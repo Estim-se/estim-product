@@ -15,7 +15,7 @@ describe('isSessionRecovery', () => {
   });
 });
 
-describe('companyRemoval (P9)', () => {
+describe('companyRemoval', () => {
   it('signs out a user whose company disappeared between two reads', () => {
     const first = companyRemoval('u1', 'u1', null, true, false);
     expect(first).toEqual({ removed: false, companyUser: 'u1' });

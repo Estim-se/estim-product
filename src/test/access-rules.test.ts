@@ -17,7 +17,7 @@ describe('R1b access rules', () => {
   it('bounds invitation inputs before validation', () => { expect(() => parseAccept({ token: 'a'.repeat(64), name: 'a'.repeat(30001), password: '1234567890' })).toThrow(); });
 });
 
-describe('access error texts (P12, P13)', () => {
+describe('access error texts', () => {
   it('translates the SQL exceptions to Swedish', () => {
     expect(accessErrorMessage({ message: 'Already a member' }, 'x')).toBe(ALREADY_MEMBER_MESSAGE);
     expect(accessErrorMessage({ message: 'Last owner' }, 'x')).toBe('Företaget måste ha minst en ägare.');
@@ -31,7 +31,7 @@ describe('access error texts (P12, P13)', () => {
   });
 });
 
-describe('login outcome (P10)', () => {
+describe('login outcome', () => {
   it('reports no access only after a proven password and a completed lockout update', () => {
     expect(loginOutcome(true, true, true)).toBe('ok');
     expect(loginOutcome(true, true, false)).toBe('no_access');
@@ -41,7 +41,7 @@ describe('login outcome (P10)', () => {
   });
 });
 
-describe('email link errors (P2)', () => {
+describe('email link errors', () => {
   it('finds error or error_code in the query or the fragment', () => {
     expect(linkError('?token=abc', '#error=access_denied&error_code=otp_expired')).toBe(true);
     expect(linkError('?token=abc&error=access_denied', '')).toBe(true);

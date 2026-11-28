@@ -233,7 +233,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     };
   }, [realStore, refresh, queryClient, router]);
 
-  // Removed from the company (P9): clear caches and sign out on this device only, then show why on the sign-in page.
+  // Removed from the company: clear caches and sign out on this device only, then show why on the sign-in page.
   useEffect(() => {
     onRemoved.current = () => {
       identityEpoch.current++;

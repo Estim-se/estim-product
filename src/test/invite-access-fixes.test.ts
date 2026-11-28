@@ -50,7 +50,7 @@ function finishedWith() {
   return (call?.[1] as { success: boolean } | undefined)?.success;
 }
 
-describe('passwordLogin (P10)', () => {
+describe('passwordLogin', () => {
   it('counts a correct password without a company as a success and tells only that caller', async () => {
     const { passwordLogin } = await import('@/lib/login.functions');
     fake.signIn.mockResolvedValue({ data: { user: { id: 'u1' }, session }, error: null });
@@ -89,7 +89,7 @@ describe('passwordLogin (P10)', () => {
   });
 });
 
-describe('inspectInvitation (P2, P6)', () => {
+describe('inspectInvitation', () => {
   const token = 'a'.repeat(64);
   const open = { email: 'b@example.com', accepted_at: null, revoked_at: null, expires_at: '2999-01-01T00:00:00Z' };
   const context = (email: string) => ({ supabase: { auth: { getUser: async () => ({ data: { user: { email } }, error: null }) } } });
