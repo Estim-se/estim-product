@@ -94,6 +94,10 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     await audit(cid, previousId ? 'Inbjudan skickad igen' : 'Inbjudan skickad', { invitation_id: saved.data, email: recipient, role });
   }
   if (data.kind === 'company') {
+    // Check the owner's address before anything is created, so a member elsewhere never leaves an empty company.
+    const member = await db.rpc('estim_email_is_member', { recipient: data.email.toLowerCase() });
+    if (member.error) throw new Error('Kunde inte skapa företaget.');
+    if (member.data) throw new Error(ALREADY_MEMBER_MESSAGE);
     const id = crypto.randomUUID();
     const created = await db.from('companies').insert({ id, name: data.name, inbound_address: `${id}@in.estim.se`, created_by: context.userId });
     if (created.error) throw new Error('Kunde inte skapa företaget.');
