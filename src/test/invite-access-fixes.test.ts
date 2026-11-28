@@ -15,7 +15,8 @@ vi.mock('@tanstack/react-start', () => {
   };
   return { createServerFn: builder };
 });
-vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined, getRequest: () => ({ url: 'https://app.test/' }) }));
+vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: (name: string) => (name === 'origin' ? 'https://app.test' : undefined), getRequest: () => ({ url: 'https://app.test/' }) }));
+vi.mock('@/lib/access.server', async importOriginal => ({ ...(await importOriginal<object>()), requireManager: async () => ({ platform: true, membership: null }) }));
 vi.mock('@/integrations/supabase/auth-middleware', () => ({ requireSupabaseAuth: {} }));
 
 const fake = vi.hoisted(() => ({
@@ -23,11 +24,12 @@ const fake = vi.hoisted(() => ({
   rpc: vi.fn(),
   signOut: vi.fn(),
   rows: {} as Record<string, { data: unknown; error: unknown }>,
+  inserts: [] as string[],
 }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ auth: { signInWithPassword: fake.signIn } }) }));
 vi.mock('@/integrations/supabase/client.server', () => {
   const from = (table: string) => {
-    const query = { select: () => query, eq: () => query, maybeSingle: async () => fake.rows[table] ?? { data: null, error: null } };
+    const query = { select: () => query, eq: () => query, maybeSingle: async () => fake.rows[table] ?? { data: null, error: null }, insert: async () => { fake.inserts.push(table); return { error: null }; } };
     return query;
   };
   return { supabaseAdmin: { from, rpc: fake.rpc, auth: { admin: { signOut: fake.signOut } } } };
@@ -39,6 +41,7 @@ const input = { email: 'Ex@Example.com', password: '1234567890' };
 beforeEach(() => {
   vi.clearAllMocks();
   fake.rows = {};
+  fake.inserts = [];
   process.env['SUPABASE_URL'] = 'https://db.test';
   process.env['SUPABASE_PUBLISHABLE_KEY'] = 'public';
   fake.rpc.mockImplementation(async (name: string) => (name === 'estim_login_begin' ? { data: 'lease', error: null } : { data: null, error: null }));
@@ -119,5 +122,24 @@ describe('inspectInvitation', () => {
   it('rejects a malformed token before reading anything', async () => {
     const { inspectInvitation } = await import('@/lib/access.functions');
     expect(() => inspectInvitation({ data: { token: 'not-a-token' }, context: context('b@example.com') } as never)).toThrow();
+  });
+});
+
+describe('manageAccess: create company', () => {
+  const create = { kind: 'company', name: 'Nytt AB', email: 'Taken@Example.com' };
+  const context = { supabase: {}, userId: '00000000-0000-4000-8000-000000000001' };
+
+  it('stops before anything is created when the owner address already belongs to a company', async () => {
+    const { manageAccess } = await import('@/lib/access.functions');
+    fake.rpc.mockImplementation(async (name: string, args: { recipient?: string }) => (name === 'estim_email_is_member' ? { data: args.recipient === 'taken@example.com', error: null } : { data: null, error: null }));
+    await expect(manageAccess({ data: create, context } as never)).rejects.toThrow('Adressen tillhör redan ett företag i estim.');
+    expect(fake.inserts).toEqual([]);
+  });
+
+  it('creates nothing when the membership check fails', async () => {
+    const { manageAccess } = await import('@/lib/access.functions');
+    fake.rpc.mockImplementation(async (name: string) => (name === 'estim_email_is_member' ? { data: null, error: { message: 'boom' } } : { data: null, error: null }));
+    await expect(manageAccess({ data: create, context } as never)).rejects.toThrow('Kunde inte skapa företaget.');
+    expect(fake.inserts).toEqual([]);
   });
 });
