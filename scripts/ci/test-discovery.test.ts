@@ -3,12 +3,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import base from '../../vitest.config';
 import proposals from '../../vitest.samtal-proposals.config';
 
-describe('required and opt-in proposal test discovery', () => {
+describe('required and opt-in Samtal test discovery', () => {
   it('keeps the original required discovery rules', () => {
     expect(base.test?.include).toEqual(['src/**/*.{test,spec}.{ts,tsx}', 'scripts/ci/**/*.test.ts']);
   });
   it('discovers only proposal files in the opt-in configuration', () => {
-    expect(proposals.test?.include).toEqual(['docs/samtal/tests/**/*.{test,spec}.{ts,tsx}', 'docs/access/tests/**/*.{test,spec}.{ts,tsx}']);
+    expect(proposals.test?.include).toEqual(['docs/samtal/tests/**/*.{test,spec}.{ts,tsx}']);
     expect(proposals.test?.setupFiles).toEqual(base.test?.setupFiles);
   });
   it('retains implemented workflow and security regressions in required CI', () => {

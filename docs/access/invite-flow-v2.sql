@@ -8,7 +8,8 @@
 --   SELECT has_table_privilege('postgres', 'auth.sessions', 'DELETE');
 -- If it answers false, leave out section 5; removed members are then signed out by the app only.
 --
--- Tests: docs/access/tests/invite-flow-v2-sql.test.ts runs this file in PGlite (bun run test:samtal-proposals).
+-- Tests: PGlite tests for these functions land in src/test/ together with the app change, once the migration is
+-- applied, and test the applied migration itself.
 
 -- 1. New: estim_invitation_lookup ------------------------------------------------------------------------------
 -- Everything /inbjudan needs for one token, without changing anything. Only the server (service_role) may run it.

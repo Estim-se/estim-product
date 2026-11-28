@@ -52,9 +52,8 @@ use the editor.
   disposable local services. Do not use production/preview databases, customer data, real provider calls, secrets, or
   external network access.
 - Do not put tests for proposed, unapplied, or otherwise unimplemented behavior in default discovery. Keep them
-  outside the default globs in an explicit opt-in suite; current proposals use `docs/samtal/tests/` (Samtal) and
-  `docs/access/tests/` (invitations and membership), both run by `bun run test:samtal-proposals`. Never hide failing
-  regression tests by skipping or deleting them.
+  outside the default globs in an explicit opt-in suite; current Samtal proposals use `docs/samtal/tests/` and
+  `bun run test:samtal-proposals`. Never hide failing regression tests by skipping or deleting them.
 - Get explicit user approval before adding tests that require a new service, binary, secret, external network,
   special permission, or separate workflow. Include approved setup, execution, isolation, and cleanup in CI, and
   document the exact local command in the same change; do not rely on an undocumented developer-machine setup.
