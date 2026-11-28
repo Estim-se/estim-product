@@ -3,7 +3,7 @@ import { getRequestHeader } from '@tanstack/react-start/server';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import type { Json } from '@/integrations/supabase/types';
 import { assertBoundedInput } from './input-limits';
-import { parseAccept, parseManagement, INVITATION_DAYS, invitationStatus, sessionAlreadyEnded } from './access-rules';
+import { parseAccept, parseInspect, parseManagement, INVITATION_DAYS, invitationStatus, sessionAlreadyEnded, accessErrorMessage, ALREADY_MEMBER_MESSAGE } from './access-rules';
 import { inviteTemplateData } from './invite-metadata';
 
 export const loadAccess = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
@@ -74,7 +74,7 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     const expires_at = new Date(Date.now() + INVITATION_DAYS * 86400000).toISOString();
     const recipient = email.toLowerCase();
     const saved = await db.rpc('estim_save_invitation',{cid,actor:context.userId,recipient,invited_role:role,hashed:token_hash,expiry:expires_at,...(previousId?{previous_id:previousId}:{})});
-    if (saved.error || !saved.data) throw new Error('Kunde inte skapa inbjudan.');
+    if (saved.error || !saved.data) throw new Error(accessErrorMessage(saved.error, 'Kunde inte skapa inbjudan.'));
     const redirectTo = `${redirectOrigin}/inbjudan?token=${token}`;
     const templateData = inviteTemplateData(inviterProfile.error ? null : inviterProfile.data?.display_name, company.data.name);
     const sent = await db.auth.admin.inviteUserByEmail(recipient, { redirectTo, data: templateData });
@@ -101,13 +101,17 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     const moments = await db.from('moments').insert(electricianMoments.map(moment => ({ ...moment, company_id: id })));
     if (moments.error) throw new Error('Kunde inte skapa arbetsmomenten.');
     await audit(id, 'Företag skapat', { name: data.name });
-    try { await invite(id, data.email, 'ägare'); } catch { throw new Error('Företaget skapades, men inbjudan kunde inte mejlas. Skicka en ny inbjudan från företaget.'); }
+    try { await invite(id, data.email, 'ägare'); } catch (e) {
+      // The membership check runs in estim_save_invitation, before any mail; the company exists by then.
+      if (e instanceof Error && e.message === ALREADY_MEMBER_MESSAGE) throw new Error('Företaget skapades, men adressen tillhör redan ett företag i estim. Bjud in en annan ägare från företaget.');
+      throw new Error('Företaget skapades, men inbjudan kunde inte mejlas. Skicka en ny inbjudan från företaget.');
+    }
     return;
   }
   if (data.kind === 'invite') return invite(data.companyId, data.email, data.role);
   if (data.kind === 'member') {
     const changed = await db.rpc('estim_manage_member', { cid: data.companyId, uid: data.userId, new_role: data.role ?? '', actor: context.userId });
-    if (changed.error) throw new Error('Ändringen nekades. Företaget måste ha minst en ägare.');
+    if (changed.error) throw new Error(accessErrorMessage(changed.error, 'Ändringen kunde inte sparas.'));
     return;
   }
   if (data.kind === 'active') {
@@ -121,6 +125,24 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
   if (data.kind === 'resend') return invite(data.companyId, invitation.data.email, invitation.data.role as 'ägare' | 'användare', data.id);
   const revoked = await db.rpc('estim_revoke_invitation',{cid:data.companyId,actor:context.userId,iid:data.id});
   if (revoked.error) throw new Error('Kunde inte återkalla inbjudan.');
+});
+
+/**
+ * Read-only check before the invitation form is shown: is the invitation still open, and is it for the signed-in
+ * account? Only the token holder learns the invited address, and nothing is changed.
+ */
+export const inspectInvitation = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(parseInspect).handler(async ({ context, data }) => {
+  const { hashInvitation } = await import('./access.server');
+  const token_hash = await hashInvitation(data.token);
+  const { supabaseAdmin: db } = await import('@/integrations/supabase/client.server');
+  const [invitation, user] = await Promise.all([
+    db.from('company_invitations').select('email,accepted_at,revoked_at,expires_at').eq('token_hash', token_hash).maybeSingle(),
+    context.supabase.auth.getUser(),
+  ]);
+  if (invitation.error || user.error || !user.data.user) throw new Error('Inbjudan kunde inte kontrolleras. Försök igen.');
+  if (!invitation.data || invitationStatus(invitation.data) !== 'Skickad') return { status: 'invalid' as const };
+  const current = user.data.user.email?.toLowerCase() ?? '';
+  return { status: 'pending' as const, invitedEmail: invitation.data.email, currentEmail: current, matches: current === invitation.data.email };
 });
 
 export const acceptInvitation = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(parseAccept).handler(async ({ context, data }) => {

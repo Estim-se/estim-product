@@ -1,0 +1,123 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { NO_ACCESS_MESSAGE } from '@/lib/access-rules';
+
+// Server functions run their validator and handler directly; no network, no real Supabase.
+type Handler = (opts: { data: unknown; context?: unknown }) => unknown;
+vi.mock('@tanstack/react-start', () => {
+  const builder = () => {
+    let validate: (input: unknown) => unknown = input => input;
+    const api = {
+      middleware: () => api,
+      inputValidator: (fn: (input: unknown) => unknown) => { validate = fn; return api; },
+      handler: (fn: Handler) => (opts: { data?: unknown; context?: unknown }) => fn({ data: validate(opts.data), context: opts.context }),
+    };
+    return api;
+  };
+  return { createServerFn: builder };
+});
+vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: () => undefined, getRequest: () => ({ url: 'https://app.test/' }) }));
+vi.mock('@/integrations/supabase/auth-middleware', () => ({ requireSupabaseAuth: {} }));
+
+const fake = vi.hoisted(() => ({
+  signIn: vi.fn(),
+  rpc: vi.fn(),
+  signOut: vi.fn(),
+  rows: {} as Record<string, { data: unknown; error: unknown }>,
+}));
+vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ auth: { signInWithPassword: fake.signIn } }) }));
+vi.mock('@/integrations/supabase/client.server', () => {
+  const from = (table: string) => {
+    const query = { select: () => query, eq: () => query, maybeSingle: async () => fake.rows[table] ?? { data: null, error: null } };
+    return query;
+  };
+  return { supabaseAdmin: { from, rpc: fake.rpc, auth: { admin: { signOut: fake.signOut } } } };
+});
+
+const session = { access_token: 'access', refresh_token: 'refresh' };
+const input = { email: 'Ex@Example.com', password: '1234567890' };
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  fake.rows = {};
+  process.env['SUPABASE_URL'] = 'https://db.test';
+  process.env['SUPABASE_PUBLISHABLE_KEY'] = 'public';
+  fake.rpc.mockImplementation(async (name: string) => (name === 'estim_login_begin' ? { data: 'lease', error: null } : { data: null, error: null }));
+  fake.signOut.mockResolvedValue({ error: null });
+});
+
+function finishedWith() {
+  const call = fake.rpc.mock.calls.find(([name]) => name === 'estim_login_finish');
+  return (call?.[1] as { success: boolean } | undefined)?.success;
+}
+
+describe('passwordLogin (P10)', () => {
+  it('counts a correct password without a company as a success and tells only that caller', async () => {
+    const { passwordLogin } = await import('@/lib/login.functions');
+    fake.signIn.mockResolvedValue({ data: { user: { id: 'u1' }, session }, error: null });
+    const result = await passwordLogin({ data: input });
+    expect(result).toEqual({ ok: false, message: NO_ACCESS_MESSAGE });
+    expect(finishedWith()).toBe(true);
+    expect(fake.signOut).toHaveBeenCalledWith('access', 'global');
+  });
+
+  it('keeps the generic failure and counts a wrong password', async () => {
+    const { passwordLogin } = await import('@/lib/login.functions');
+    fake.signIn.mockResolvedValue({ data: { user: null, session: null }, error: { message: 'Invalid login credentials' } });
+    const result = await passwordLogin({ data: input });
+    expect(result).toEqual({ ok: false, message: 'Fel e-post eller lösenord' });
+    expect(finishedWith()).toBe(false);
+  });
+
+  it('never reports "no access" when the access lookup fails', async () => {
+    const { passwordLogin } = await import('@/lib/login.functions');
+    fake.signIn.mockResolvedValue({ data: { user: { id: 'u1' }, session }, error: null });
+    fake.rows['company_members'] = { data: null, error: { message: 'boom' } };
+    const result = await passwordLogin({ data: input });
+    expect(result).toEqual({ ok: false, message: 'Fel e-post eller lösenord' });
+    expect(fake.signOut).toHaveBeenCalled();
+  });
+
+  it('signs in a member of an active company unchanged', async () => {
+    const { passwordLogin } = await import('@/lib/login.functions');
+    fake.signIn.mockResolvedValue({ data: { user: { id: 'u1' }, session }, error: null });
+    fake.rows['company_members'] = { data: { company_id: 'c1' }, error: null };
+    fake.rows['companies'] = { data: { active: true }, error: null };
+    const result = await passwordLogin({ data: input });
+    expect(result).toEqual({ ok: true, session });
+    expect(finishedWith()).toBe(true);
+    expect(fake.signOut).not.toHaveBeenCalled();
+  });
+});
+
+describe('inspectInvitation (P2, P6)', () => {
+  const token = 'a'.repeat(64);
+  const open = { email: 'b@example.com', accepted_at: null, revoked_at: null, expires_at: '2999-01-01T00:00:00Z' };
+  const context = (email: string) => ({ supabase: { auth: { getUser: async () => ({ data: { user: { email } }, error: null }) } } });
+
+  it('reports the invited address when another account is signed in', async () => {
+    const { inspectInvitation } = await import('@/lib/access.functions');
+    fake.rows['company_invitations'] = { data: open, error: null };
+    const result = await inspectInvitation({ data: { token }, context: context('A@Example.com') } as never);
+    expect(result).toEqual({ status: 'pending', invitedEmail: 'b@example.com', currentEmail: 'a@example.com', matches: false });
+  });
+
+  it('matches the invited account case-insensitively', async () => {
+    const { inspectInvitation } = await import('@/lib/access.functions');
+    fake.rows['company_invitations'] = { data: open, error: null };
+    const result = await inspectInvitation({ data: { token }, context: context('B@example.com') } as never);
+    expect(result).toMatchObject({ status: 'pending', matches: true });
+  });
+
+  it('reveals nothing for a used, revoked, expired or unknown invitation', async () => {
+    const { inspectInvitation } = await import('@/lib/access.functions');
+    for (const data of [{ ...open, accepted_at: '2026-01-01' }, { ...open, revoked_at: '2026-01-01' }, { ...open, expires_at: '2000-01-01T00:00:00Z' }, null]) {
+      fake.rows['company_invitations'] = { data, error: null };
+      expect(await inspectInvitation({ data: { token }, context: context('b@example.com') } as never)).toEqual({ status: 'invalid' });
+    }
+  });
+
+  it('rejects a malformed token before reading anything', async () => {
+    const { inspectInvitation } = await import('@/lib/access.functions');
+    expect(() => inspectInvitation({ data: { token: 'not-a-token' }, context: context('b@example.com') } as never)).toThrow();
+  });
+});
