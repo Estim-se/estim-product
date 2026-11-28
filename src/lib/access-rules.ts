@@ -28,6 +28,38 @@ export function canManageCompany(platform: boolean, membership: { company_id: st
   return platform || (membership?.company_id === companyId && membership.role === 'ägare');
 }
 
+export const ALREADY_MEMBER_MESSAGE = 'Adressen tillhör redan ett företag i estim.';
+/** Swedish text for the exceptions raised by the access SQL functions. Unknown errors get the caller's fallback. */
+const ACCESS_ERRORS: Record<string, string> = {
+  'Already a member': ALREADY_MEMBER_MESSAGE,
+  'Last owner': 'Företaget måste ha minst en ägare.',
+  'Not allowed': 'Du saknar behörighet.',
+  'Invalid member': 'Personen är inte längre medlem.',
+};
+export function accessErrorMessage(error: { message?: string } | null | undefined, fallback: string): string {
+  const known = ACCESS_ERRORS[(error?.message ?? '').trim()];
+  return known ?? fallback;
+}
+
+export const NO_ACCESS_MESSAGE = 'Kontot saknar åtkomst. Öppna din inbjudan eller kontakta din administratör.';
+/**
+ * The lockout counts a correct password as a success even without a company, so a removed person can still reach
+ * their new invitation. Only the caller who proved the password learns that the account lacks access.
+ */
+export function loginOutcome(passwordOk: boolean, finishedOk: boolean, allowed: boolean): 'ok' | 'denied' | 'no_access' {
+  if (!passwordOk || !finishedOk) return 'denied';
+  return allowed ? 'ok' : 'no_access';
+}
+
+/** Supabase reports a failed or used email link with error/error_code in the query or the fragment. */
+export function linkError(search: string, hash: string): boolean {
+  const query = new URLSearchParams(search), fragment = new URLSearchParams(hash.replace(/^#/, ''));
+  return [query, fragment].some(params => Boolean(params.get('error') || params.get('error_code')));
+}
+
+export const inspectSchema = z.object({ token: z.string().regex(/^[0-9a-f]{64}$/i) });
+export function parseInspect(input: unknown) { assertBoundedInput(input); return inspectSchema.parse(input); }
+
 /**
  * After an invitation is accepted the new account's session is signed out. A session that has already ended (for
  * example by the password change just before) answers 401, 403 or 404: the account is signed out either way.

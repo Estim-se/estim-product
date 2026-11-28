@@ -18,7 +18,8 @@ import { parseMutation } from "@/lib/real.schemas";
 import { WorkspaceContext } from "./workspace-context";
 import { interpretRequest, writeReply } from "@/lib/ai-client";
 import { sendMessage } from "@/lib/channel.functions";
-import { isSessionRecovery } from "@/lib/auth-events";
+import { companyRemoval, isSessionRecovery } from "@/lib/auth-events";
+import { REMOVED_NOTICE, SIGNED_OUT_NOTICE, setSignOutNotice } from "@/lib/auth-notice";
 import {
   createRealtimeRefreshScheduler,
   pollIntervalMs,
@@ -79,6 +80,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const lastHydrate = useRef(0);
   // The user whose workspace is loaded; a SIGNED_IN event for the same user is a session recovery, not a sign-in.
   const sessionUser = useRef<string | null>(null);
+  // The user whose last workspace read had a company; a later read for the same user without one means removal.
+  const companyUser = useRef<string | null>(null);
+  // Set by an effect below so refresh keeps its dependencies; signs a removed person out locally.
+  const onRemoved = useRef<() => void>(() => {});
   const read = useServerFn(loadWorkspace);
   const write = useServerFn(mutateWorkspace);
   const send = useServerFn(sendMessage);
@@ -89,8 +94,21 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(
     async (opts?: { force?: boolean }) => {
       const epoch = identityEpoch.current;
+      const readUser = sessionUser.current;
       const next = await read();
       if (epoch !== identityEpoch.current) return undefined;
+      const removal = companyRemoval(
+        readUser,
+        sessionUser.current,
+        companyUser.current,
+        Boolean(next.company),
+        next.platform,
+      );
+      companyUser.current = removal.companyUser;
+      if (removal.removed) {
+        onRemoved.current();
+        return undefined;
+      }
       setError("");
       const fp = workspaceFingerprint(next);
       if (
@@ -146,6 +164,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     let generation = 0;
     function signedOutState() {
       sessionUser.current = null;
+      companyUser.current = null;
       hasDataRef.current = false;
       lastFingerprint.current = "";
       setSignedIn(false);
@@ -192,6 +211,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       if (isSessionRecovery(event, session?.user.id, sessionUser.current)) return;
       if (event === "SIGNED_OUT") {
         sessionUser.current = null;
+        companyUser.current = null;
         generation++;
         identityEpoch.current++;
         hasDataRef.current = false;
@@ -213,6 +233,46 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     };
   }, [realStore, refresh, queryClient, router]);
 
+  // Removed from the company: clear caches and sign out on this device only, then show why on the sign-in page.
+  useEffect(() => {
+    onRemoved.current = () => {
+      identityEpoch.current++;
+      hasDataRef.current = false;
+      lastFingerprint.current = "";
+      setSignOutNotice(REMOVED_NOTICE);
+      void (async () => {
+        await queryClient.cancelQueries();
+        queryClient.clear();
+        await supabase.auth.signOut({ scope: "local" });
+        realStore.clear();
+        setData(null);
+        setSignedIn(false);
+        setMode("demo");
+        await navigate({ to: "/auth", replace: true });
+      })();
+    };
+  });
+
+  // A background read answered "Logga in igen." (session ended elsewhere): confirm with the server like resolve()
+  // does, and sign out locally only when the session is really gone. A network failure keeps the session.
+  const confirming = useRef(false);
+  const confirmSession = useCallback(async () => {
+    if (confirming.current) return;
+    confirming.current = true;
+    try {
+      const { data: local } = await supabase.auth.getSession();
+      if (!local.session) return;
+      const { data: verified, error: verifyError } = await supabase.auth.getUser();
+      if (verified.user || verifyError?.name === "AuthRetryableFetchError") return;
+      setSignOutNotice(SIGNED_OUT_NOTICE);
+      // SIGNED_OUT from this call clears the workspace and caches through the listener above.
+      await supabase.auth.signOut({ scope: "local" });
+      await navigate({ to: "/auth", replace: true });
+    } finally {
+      confirming.current = false;
+    }
+  }, [navigate]);
+
   // One workspace read at a time: a realtime event during a read reruns once afterwards, so an older snapshot
   // never overwrites a newer one.
   const reading = useRef<Promise<unknown> | null>(null);
@@ -224,7 +284,9 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         return reading.current;
       }
       const run = refresh({ force })
-        .catch(() => {})
+        .catch((e: unknown) => {
+          if (e instanceof Error && e.message === "Logga in igen.") void confirmSession();
+        })
         .finally(() => {
           reading.current = null;
           if (readAgain.current) {
@@ -235,7 +297,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       reading.current = run;
       return run;
     },
-    [refresh],
+    [refresh, confirmSession],
   );
 
   // Realtime (flag VITE_INBOX_REALTIME, off by default) only slows polling once the channel reports SUBSCRIBED;
@@ -307,6 +369,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     identityEpoch.current++;
     hasDataRef.current = false;
     lastFingerprint.current = "";
+    companyUser.current = null;
     await queryClient.cancelQueries();
     queryClient.clear();
     await supabase.auth.signOut();
