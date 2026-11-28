@@ -3571,6 +3571,7 @@ export type Database = {
         Args: { new_state: string; p_grant: string }
         Returns: undefined
       }
+      estim_email_is_member: { Args: { recipient: string }; Returns: boolean }
       estim_email_status: {
         Args: {
           err?: string
@@ -3579,6 +3580,10 @@ export type Database = {
           p_msg: string
         }
         Returns: undefined
+      }
+      estim_finish_invitation_send: {
+        Args: { cid: string; iid: string }
+        Returns: boolean
       }
       estim_finish_send: {
         Args: {
@@ -3602,6 +3607,7 @@ export type Database = {
         Returns: undefined
       }
       estim_import_prices: { Args: { payload: Json }; Returns: number }
+      estim_invitation_lookup: { Args: { hashed: string }; Returns: Json }
       estim_job_quote: {
         Args: { cid: string; payload: Json; tid: string }
         Returns: number
