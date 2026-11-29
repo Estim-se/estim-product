@@ -14,6 +14,7 @@ import { ingestRingNote } from '../lib/samtal/ring/ingest.server';
 import { runSamtalJobs } from '../lib/samtal/process.server';
 import { transcriptSegments } from '../lib/samtal/test-mode';
 import { buildQuoteLines } from '../../supabase/functions/_shared/build-quote';
+import { assertRingQuoteApprovable } from '../lib/samtal/ring/quote-approval.server';
 
 const dispatched: string[] = [];
 vi.mock('@/lib/channel.server', () => ({ dispatchAiJob: vi.fn(async (id: string) => { dispatched.push(id); }) }));
@@ -34,7 +35,7 @@ function localClient(db: LocalSession): SupabaseClient<Database> {
     },
     from(table: string) {
       identifier(table);
-      let columns = '*', limit: number | undefined, count = false, inserted: Record<string, unknown>[] | undefined, updated: Record<string, unknown> | undefined;
+      let columns = '*', orderBy = '', limit: number | undefined, count = false, inserted: Record<string, unknown>[] | undefined, updated: Record<string, unknown> | undefined;
       const filters: { sql: string; values: unknown[] }[] = [];
       const run = async (single = false) => {
         try {
@@ -51,7 +52,7 @@ function localClient(db: LocalSession): SupabaseClient<Database> {
             const r = await db.query(`UPDATE ${table} SET ${set}${where ? ' WHERE ' + where : ''} RETURNING ${columns}`, [...values, ...keys.map(k => updated![k])]);
             return { data: single ? r.rows[0] ?? null : r.rows, error: null };
           }
-          const r = await db.query(`SELECT ${columns} FROM ${table}${where ? ' WHERE ' + where : ''}${limit === undefined ? '' : ` LIMIT ${limit}`}`, values);
+          const r = await db.query(`SELECT ${columns} FROM ${table}${where ? ' WHERE ' + where : ''}${orderBy}${limit === undefined ? '' : ` LIMIT ${limit}`}`, values);
           return { data: single ? r.rows[0] ?? null : r.rows, error: null, ...(count ? { count: r.rows.length } : {}) };
         } catch (error) { return { data: null, error }; }
       };
@@ -60,7 +61,7 @@ function localClient(db: LocalSession): SupabaseClient<Database> {
         eq(c: string, v: unknown) { filters.push({ sql: `${identifier(c)}=?`, values: [v] }); return q; },
         neq(c: string, v: unknown) { filters.push({ sql: `${identifier(c)}<>?`, values: [v] }); return q; },
         in(c: string, v: unknown[]) { filters.push({ sql: `${identifier(c)}=ANY(?)`, values: [v] }); return q; },
-        order() { return q; },
+        order(c: string, o?: { ascending?: boolean }) { orderBy = ` ORDER BY ${identifier(c)}${o?.ascending === false ? ' DESC' : ''}`; return q; },
         limit(n: number) { limit = n; return q; },
         insert(rows: Record<string, unknown> | Record<string, unknown>[]) { inserted = Array.isArray(rows) ? rows : [rows]; return q; },
         update(values: Record<string, unknown>) { updated = values; return q; },
@@ -131,7 +132,8 @@ describe('Ring estim through ingestRingNote, the worker and Inkorg', () => {
     db = localClient(service);
   }, 180000);
   afterAll(async () => { vi.unstubAllEnvs(); await pg?.close(); });
-  beforeEach(() => { vi.stubEnv('SAMTAL', '1'); vi.stubEnv('SAMTAL_A9', '1'); vi.stubEnv('SAMTAL_A10', '1'); });
+  // SAMTAL_DISPATCH stays unset: the handoff starts the existing quote job for the handed-off thread only.
+  beforeEach(() => { vi.stubEnv('SAMTAL', '1'); vi.stubEnv('SAMTAL_A9', '1'); vi.stubEnv('SAMTAL_A10', '1'); vi.stubEnv('SAMTAL_DISPATCH', undefined); });
 
   it('a new fictional customer: one customer, one assignment, the complete message, tasks and one quote job; nothing sent', async () => {
     const { r, run, id } = await send(NOTE_1, ANSWER_1);
@@ -148,7 +150,9 @@ describe('Ring estim through ingestRingNote, the worker and Inkorg', () => {
     const tasks = (await pg.admin.query<{ kind: string; due_date: string | null; booking: string | null }>("SELECT kind, due_date::text, booking FROM samtal_tasks WHERE call_id=(SELECT id FROM samtal_calls WHERE provider_call_id=$1) ORDER BY kind", [id])).rows;
     expect(tasks).toEqual([{ kind: 'arbetsstart', due_date: '2026-12-07', booking: 'bokad' }, { kind: 'offert', due_date: '2026-12-04', booking: null }, { kind: 'paminnelse', due_date: null, booking: null }]);
     expect(await count('ai_jobs WHERE thread_id=$1', [thread])).toBe(1);
-    expect(dispatched).toHaveLength(1);
+    // The existing AI quote job for exactly this thread was started, although SAMTAL_DISPATCH is unset.
+    expect(process.env['SAMTAL_DISPATCH']).toBeUndefined();
+    expect(dispatched).toEqual([await scalar<string>(pg.admin, 'SELECT id::text AS v FROM ai_jobs WHERE thread_id=$1', [thread])]);
     // The employee is the caller: no caller number is stored on the call or the customer.
     expect(await scalar<string | null>(pg.admin, 'SELECT caller_phone AS v FROM samtal_calls WHERE provider_call_id=$1', [id])).toBeNull();
   });
@@ -192,6 +196,22 @@ describe('Ring estim through ingestRingNote, the worker and Inkorg', () => {
     expect(quotes[1]!.lines.some(l => l.t.startsWith('Montering taklampa'))).toBe(false);
     expect(quotes[1]!.lines.find(l => l.t === 'Dimmer (Ej i prislista)')).toMatchObject({ p: 0 });
     expect(v2.unpriced).toEqual(['Dimmer']);
+  });
+
+  it('final approval of the Ring estim quote is blocked while a line lacks a catalogue price; pricing it and saving unblocks it', async () => {
+    const thread = await scalar<string>(pg.admin, 'SELECT id::text AS v FROM threads WHERE company_id=$1 ORDER BY created_at LIMIT 1', [A]);
+    const client = db as never;
+    await expect(assertRingQuoteApprovable(client, client, A, thread)).rejects.toThrow('Offerten har rader utan pris från prislistan: Dimmer.');
+    // The draft can still be edited and saved: the employee prices the dimmer, which saves a new version.
+    const latest = await scalar<{ t: string; p: number }[]>(pg.admin, 'SELECT lines AS v FROM quotes WHERE thread_id=$1 ORDER BY version DESC LIMIT 1', [thread]);
+    const priced = latest.map(l => l.t === 'Dimmer (Ej i prislista)' ? { ...l, p: 450 } : l);
+    const auth = await pg.connect();
+    await auth.exec(`SET ROLE authenticated; SET request.jwt.claim.sub='${staff}'`);
+    await auth.query('SELECT public.estim_quote($1, $2)', [thread, { nr: 'auto', owners: 1, addOn: false, prisform: 'ungefar', lines: priced }]);
+    expect(await count('quotes WHERE thread_id=$1', [thread])).toBe(3);
+    await expect(assertRingQuoteApprovable(client, client, A, thread)).resolves.toBeUndefined();
+    // A thread without a Ring estim voice note is never checked.
+    await expect(assertRingQuoteApprovable(client, client, A, randomUUID())).resolves.toBeUndefined();
   });
 
   it('the same delivery twice creates nothing new', async () => {

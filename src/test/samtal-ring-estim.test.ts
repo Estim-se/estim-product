@@ -8,6 +8,7 @@ import { mergeFollowUpTasks } from '@/lib/samtal/a10/follow-up-tasks';
 import { addressRelation, corroboratedByAssignments, decideAssignment, decideCustomer, nameCompatible, type Assignment, type Customer, type Facts } from '@/lib/samtal/a9/matching';
 import { ringFacts } from '@/lib/samtal/a9/matching.server';
 import { samtalTestSendBlocked } from '@/lib/samtal/test-mode';
+import { ringApprovalBlockMessage, unresolvedPriceLines } from '@/lib/samtal/ring/quote-approval';
 import { ringNoteFromCall } from '@/lib/samtal/ring/provider-bridge.server';
 import type { Transcript } from '@/lib/samtal/transcript';
 
@@ -203,5 +204,23 @@ describe('sending protection and the provider seam', () => {
     expect('note' in r && r.note).toMatchObject({ provider: 'leverantor', account_ref: 'acct', account_verified: false });
     expect(ringNoteFromCall({ ...state, account_ref: null }, { accountVerified: true, recordingPolicy: policy })).toEqual({ rejected: 'account_missing' });
     expect(ringNoteFromCall({ ...state, completed: false }, { accountVerified: true, recordingPolicy: policy })).toEqual({ wait: true });
+  });
+});
+
+describe('Ring estim: final approval needs every catalogue price resolved', () => {
+  const line = (t: string, p: unknown) => ({ t, typ: 'arbete', q: 1, u: 'st', p, rot: false });
+  it('lists marked lines without a positive price; priced, removed and ordinary lines pass', () => {
+    expect(unresolvedPriceLines([line('Dubbelt vägguttag', 900), line('Dimmer (Ej i prislista)', 0), line('Laddbox (Ej i prislista)', null)])).toEqual(['Dimmer', 'Laddbox']);
+    expect(unresolvedPriceLines([line('Dimmer (Ej i prislista)', 450)])).toEqual([]);
+    expect(unresolvedPriceLines([line('Dimmer (Ej i prislista)', '450')])).toEqual([]);
+    expect(unresolvedPriceLines([line('Dimmer (Ej i prislista)', -1)])).toEqual(['Dimmer']);
+    expect(unresolvedPriceLines([line('Rabatt', 0)])).toEqual([]);
+    expect(unresolvedPriceLines(null)).toEqual([]);
+  });
+  it('explains what to do and shortens a long list', () => {
+    expect(ringApprovalBlockMessage([line('Dubbelt vägguttag', 900)])).toBeNull();
+    expect(ringApprovalBlockMessage([line('Dimmer (Ej i prislista)', 0)])).toBe('Offerten har rader utan pris från prislistan: Dimmer. Sätt pris eller ta bort raderna och spara offerten innan den godkänns.');
+    const many = Array.from({ length: 7 }, (_, i) => line(`Arbete ${i + 1} (Ej i prislista)`, 0));
+    expect(ringApprovalBlockMessage(many)).toContain('Arbete 1, Arbete 2, Arbete 3, Arbete 4, Arbete 5 och 2 till.');
   });
 });

@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { assertBoundedInput } from './input-limits';
 import { deliverChannel } from './channel-delivery';
 import { SAMTAL_TEST_SEND_BLOCKED, samtalTestSendBlocked } from './samtal/test-mode';
+import { assertRingQuoteApprovable } from './samtal/ring/quote-approval.server';
 import { deliverDocumentReply } from '../../supabase/functions/_shared/document-delivery';
 
 export const saveWhatsAppChannel = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
@@ -22,10 +23,12 @@ export const sendMessage = createServerFn({ method: 'POST' }).middleware([requir
     const db = context.supabase;
     const thread = await db.from('threads').select('company_id,customer_id,last_customer_wa_at').eq('id', data.id).single();
     if (!thread.data) throw new Error('Förfrågan kunde inte läsas.');
-    // RLS-readable thread and draft are verified before loading the privileged finaliser.
+    // RLS-readable thread is verified before loading the privileged client.
+    const { supabaseAdmin: admin } = await import('@/integrations/supabase/client.server');
+    // Ring estim: a voice-note quote with lines still lacking a catalogue price is not approved; the draft stays.
+    await assertRingQuoteApprovable(db, admin, thread.data.company_id, data.id);
     const prepared = await db.rpc('estim_prepare_send', { tid: data.id });
     if (prepared.error || !prepared.data) throw new Error('Svaret kunde inte sparas. Försök igen.');
-    const { supabaseAdmin: admin } = await import('@/integrations/supabase/client.server');
     const [message, customer, samtal] = await Promise.all([
       db.from('messages').select('channel,text').eq('id', prepared.data).eq('company_id', thread.data.company_id).single(),
       db.from('customers').select('phone').eq('id', thread.data.customer_id).single(),

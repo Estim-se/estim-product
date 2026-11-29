@@ -70,7 +70,11 @@ The existing engine (`interpret-request` → `estim_job_quote`) then:
 - writes a new immutable quote version; earlier versions are kept;
 - keeps lines without a catalogue price visible as *(Ej i prislista)* at 0 kr.
 
-**Open point:** approving a quote that still has unpriced lines is not blocked. That would be a change to the existing quote engine and needs a decision.
+**Final approval is blocked while a price is missing** (Ring estim only). In a thread that a Ring estim voice note was handed to, *Godkänn och skicka* is refused while the latest quote version still has a line marked *(Ej i prislista)* without a positive price. The message names the lines.
+
+Reviewing, editing and saving the draft and the quote work as before. Pricing or removing the line and saving the quote unblocks approval. Other threads and quote workflows are not checked.
+
+The code is `ring/quote-approval.ts` (pure) and `ring/quote-approval.server.ts`, called first in `sendMessage` before the draft becomes a message.
 
 ## Configuration (server environment, set in Lovable)
 
@@ -80,7 +84,11 @@ The existing engine (`interpret-request` → `estim_job_quote`) then:
 | `SAMTAL_PILOT_COMPANY_IDS` | Bygg Demo AB's company id | Testsamtal and processing for these companies only. **Replaces the former hard-coded company and e-mail list: without it Testsamtal is hidden.** |
 | `SAMTAL_ALLOW_EXTERNAL_SEND` | unset | Unset means Samtal threads are never delivered externally |
 | `BERGET_API_KEY` | needed for uploaded recordings | Without it a recording upload is refused with a clear message; pasted text works |
-| `SAMTAL_DISPATCH` | unset | Not needed: the handoff starts the existing quote job for the handed-off thread only |
+| `SAMTAL_DISPATCH` | unset | Not needed. The A10 handoff (`continueAfterHandoff`) starts the existing AI quote job for the handed-off thread only. `SAMTAL_DISPATCH` only drains the older Samtal outbox in the worker route. |
+
+**What `SAMTAL_PILOT_COMPANY_IDS` limits:** only Samtal itself, that is, Testsamtal access and the Samtal call-job worker. Email, WhatsApp, Inkorg, quotes and the existing AI jobs never read it. It replaces the previous hard-coded company with the same behaviour.
+
+A job of a non-pilot company is left queued (stopped), as before. Verify before the demo that no such jobs are queued (see the prompt below).
 
 ## Migration
 
@@ -108,19 +116,7 @@ The existing engine (`interpret-request` → `estim_job_quote`) then:
 
 ### Lovable prompt (only after approval)
 
-```
-Create one new migration with exactly the SQL in docs/samtal/ring-estim-demo.sql from branch feat/ring-estim-demo (estim Samtal, Ring estim). It adds the function samtal_ring_ingest_app (service_role only), extends samtal_tasks (task kinds 'arbetsstart', 'uppgift' and 'paminnelse', and a nullable booking column), and replaces samtal_a9_candidates, samtal_a9_save and samtal_a10_handoff with the versions in the file.
-
-Rules:
-- Run the SQL unchanged.
-- Change nothing else: no other table, policy, function, edge function, n8n flow or app code.
-- Keep existing grants.
-
-When done, report:
-1. The migration file name.
-2. That samtal_ring_ingest_app is executable only by service_role.
-3. The new check constraint on samtal_tasks.kind.
-```
+See *Lovable integration prompt* at the end of this document.
 
 ## Testing Ring estim in Lovable (after merge or branch preview, migration and configuration)
 
@@ -163,4 +159,43 @@ When done, report:
 
 ```
 python3 scripts/run-tests-isolated.py src/test/samtal-ring-estim.test.ts src/test/samtal-ring-estim-sql.test.ts src/test/samtal-ring-estim-e2e.test.ts src/test/samtal-a9-matching.test.ts src/test/samtal-a3-a4-ring.test.ts src/test/samtal-test-mode.test.ts src/test/samtal-consecutive-calls.test.ts src/test/samtal-final-local-workflows.test.ts
+```
+
+## Lovable integration prompt
+
+Send after the CI run on `feat/ring-estim-demo` has passed and the migration is approved. It checks first and stops before anything is changed if a check fails.
+
+```
+estim Samtal – Ring estim test on branch feat/ring-estim-demo. Do not merge into main and do not publish. Work in this order and STOP and report if any check fails.
+
+A. Read-only checks (change nothing):
+1. Company: run SELECT id, name, active, created_at FROM companies WHERE name ILIKE 'Bygg Demo AB%'. Several companies may share the name. Report all rows, and which one has the test users as members (SELECT company_id, role FROM company_members WHERE company_id IN (those ids)). Use only the id I confirm; the expected one is f9df621c-a4f6-4fd1-acff-a89a67d4aa9e.
+2. Schema matches the repository:
+   - the latest applied migration is 20261128231419 or later;
+   - public.samtal_ring_ingest_app does not exist yet;
+   - samtal_tasks has no column booking, and its kind check is exactly ('ring_tillbaka','platsbesok','offert');
+   - samtal_a9_candidates(uuid,uuid,uuid,uuid,text,text,text), samtal_a9_save(uuid,uuid,uuid,uuid,jsonb,jsonb) and samtal_a10_handoff(uuid,uuid,integer,uuid,uuid,uuid,boolean,jsonb,text,uuid,uuid,uuid) exist with exactly these argument types.
+   Report any difference instead of continuing.
+3. Permissions now: list the EXECUTE grants on samtal_ring_ingest, samtal_a9_candidates, samtal_a9_save and samtal_a10_handoff (information_schema.routine_privileges), so they can be compared after step B.
+4. Backup: confirm that a database backup or point-in-time recovery exists from today. Report its time; do not create anything if it is missing, just report it.
+5. External sending: confirm SAMTAL_ALLOW_EXTERNAL_SEND is unset, and SAMTAL_DISPATCH is unset. Confirm that Bygg Demo AB's company setting for automatic WhatsApp replies is off.
+6. Queue: SELECT company_id, count(*) FROM samtal_jobs WHERE state IN ('queued','running') GROUP BY company_id. Report it (expected: none, or only Bygg Demo AB).
+
+B. Migration (only after my explicit "apply"): create one new migration with exactly the SQL in docs/samtal/ring-estim-demo.sql, unchanged. Change nothing else: no other table, policy, function, edge function, n8n flow or app code. Afterwards report:
+   - the migration file name;
+   - that samtal_ring_ingest_app is executable only by service_role;
+   - the new samtal_tasks.kind check;
+   - that the grants from A3 are unchanged.
+
+C. Configuration (server environment only, never print secret values):
+   - SAMTAL=1, SAMTAL_A9=1, SAMTAL_A10=1
+   - SAMTAL_PILOT_COMPANY_IDS = the company id confirmed in A1
+   - SAMTAL_ALLOW_EXTERNAL_SEND unset and SAMTAL_DISPATCH unset
+   - BERGET_API_KEY only if already present
+   Report each as set/unset.
+
+D. Verify in the branch preview as a Bygg Demo AB member: follow "Testing Ring estim in Lovable" in docs/samtal/ring-estim.md, steps 1–6. Also:
+   - Before pricing, press "Godkänn och skicka" on the request whose quote has a "(Ej i prislista)" line. Expect it to be refused with the message naming the line, and the draft kept.
+   - Set a price on that line, save the quote, and approve again. Expect "Testläge: godkänt och sparat, men inget skickades till kunden."
+   Report the request, the tasks (type, booked/preliminary), both quote versions with their lines, and the messages shown.
 ```
