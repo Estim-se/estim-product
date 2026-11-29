@@ -55,6 +55,7 @@ export async function runSamtalJobs(db: Db, deps: SamtalDeps, options: { limit?:
 }
 
 import { assignmentTitle, fullAddress } from './a10/titles';
+import { requestSummary } from './inbox.server';
 export async function processJob(db: Db, deps: SamtalDeps, job: Job): Promise<string> {
   const company = job.company_id, token = job.lease_token;
   if (!token) return 'stopped';
@@ -108,7 +109,8 @@ export async function processJob(db: Db, deps: SamtalDeps, job: Job): Promise<st
       }
       if (a9Enabled()) {
         if (!deps.assignmentAi) throw new StepError('a9_not_configured');
-        if (!await stage('tolka', { interpretation, a9: true } as unknown as Json)) return 'stopped';
+        // handoff_text: the complete Inkorg message the existing quote engine reads (not only the description).
+        if (!await stage('tolka', { interpretation, a9: true, handoff_text: requestSummary(interpretation, { started_at: call.started_at, duration_seconds: null }) } as unknown as Json)) return 'stopped';
         if (interpretation.classification === 'osaker') return 'osaker';
         return await runA9Matching(db, { call: call.id, company, job: job.id, token }, phoneFacts(interpretation, call.caller_phone), transcript, deps.assignmentAi,
           { title: assignmentTitle(interpretation), address: fullAddress(interpretation.fields.address?.value, interpretation.fields.place?.value) });

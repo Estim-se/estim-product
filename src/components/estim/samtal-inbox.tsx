@@ -41,7 +41,8 @@ function due(t: CallTask) {
 
 // A site visit with a stated day and clock time is booked; a day without a time is preliminary; no day means a visit
 // is still needed. Derived from what was said, never assumed.
-const visit = (t: CallTask) => t.due_at ? 'Bokat' : t.due_date ? 'Preliminärt' : 'Kräver besök, ej bokat';
+// A stated booking state (Ring estim) wins; otherwise a day with a clock time counts as booked.
+const visit = (t: CallTask) => t.booking === 'bokad' ? 'Bokat' : t.booking === 'preliminar' ? 'Preliminärt' : t.due_at ? 'Bokat' : t.due_date ? 'Preliminärt' : 'Kräver besök, ej bokat';
 function Tasks({ c }: { c: ReviewCall }) {
   if (!c.tasks?.length) return null;
   return <div className="card"><h3>Uppgifter och påminnelser</h3><div className="kv">{c.tasks.map(t =>

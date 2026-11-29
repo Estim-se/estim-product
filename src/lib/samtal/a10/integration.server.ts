@@ -6,6 +6,9 @@ import type { HandoffInput } from './contracts';
 import type { Interpretation } from '../interpretation';
 import { suggestedTasks } from '../inbox.server';
 import { shortTitle } from './titles';
+import type { VoiceNote } from '../ring/voice-note';
+import { ringTasks } from '../ring/summary';
+import { mergeFollowUpTasks, type OpenTask, type PlannedTask } from './follow-up-tasks';
 export const a10Enabled=()=>process.env['SAMTAL']==='1'&&process.env['SAMTAL_A9']==='1'&&process.env['SAMTAL_A10']==='1';
 // Local proposal types are intentionally separate from generated production schema types.
 export type ProposalRpc=(name:string,args:Record<string,unknown>)=>Promise<{data:unknown;error:unknown}>;
@@ -13,7 +16,7 @@ export function proposalRpc(db:SupabaseClient<Database>):ProposalRpc {
   const invoke=db.rpc.bind(db) as unknown as ProposalRpc;
   return (name,args)=>{if(!['samtal_a10_handoff','samtal_a10_commit_quote','samtal_a10_stage_ring_draft'].includes(name))throw new Error('invalid_a10_interface');return invoke(name,args);};
 }
-export async function handoffAutomatic(db:SupabaseClient<Database>,lease:Lease,title:string,identity?:{name:string|null;address:string|null;phone:string|null}) {
+export async function handoffAutomatic(db:SupabaseClient<Database>,lease:Lease,title:string,identity?:{name:string|null;address:string|null;place?:string|null;phone:string|null}) {
   if(!a10Enabled())return false;
   const found=await db.from('samtal_a9_matches').select('customer_id,assignment_id,state,version').eq('company_id',lease.company).eq('call_id',lease.call).single();
   if(found.error||!found.data)return false;
@@ -34,30 +37,22 @@ export async function continueAfterHandoff(db:SupabaseClient<Database>,company:s
   const thread=handoff.thread_id,message=handoff.message_id;if(!thread||!message)return;
   const any=db as unknown as SupabaseClient;
   const c=await any.from('samtal_calls').select('extraction,user_id').eq('id',call).eq('company_id',company).maybeSingle();
-  const i=(c.data?.extraction as {interpretation?:Interpretation}|null)?.interpretation;
-  if(i&&Array.isArray(i.next_steps)){
+  const saved=c.data?.extraction as {interpretation?:Interpretation;voice_note?:VoiceNote}|null;
+  // A voice note gives its own tasks, reminders, appointments and quote deadline; a customer's call its next steps.
+  const planned:PlannedTask[]|null=saved?.voice_note?ringTasks(saved.voice_note)
+    :saved?.interpretation&&Array.isArray(saved.interpretation.next_steps)?suggestedTasks(saved.interpretation).map(t=>({...t,booking:null})):null;
+  if(planned){
     const has=await any.from('samtal_tasks').select('id',{count:'exact',head:true}).eq('company_id',company).eq('call_id',call);
     if(!has.error&&(has.count??0)===0){
-      const all=suggestedTasks(i).map(t=>({company_id:company,call_id:call,user_id:c.data?.user_id??null,kind:t.kind,title:t.title,due_at:t.due_at,due_date:t.due_date,due_hint:t.due_hint,address:t.address}));
-      // A follow-up call on an existing assignment must not duplicate its open tasks: an open callback or site visit
-      // already on the assignment is kept, and a new quote deadline moves the existing open quote task.
+      // A follow-up on an existing assignment must not duplicate its open tasks (see mergeFollowUpTasks).
       const others=await any.from('samtal_calls').select('id').eq('company_id',company).eq('thread_id',thread).neq('id',call);
       const ids=(others.data??[]).map((r:{id:string})=>r.id);
-      const open=ids.length?((await any.from('samtal_tasks').select('id,kind,due_date,due_at,due_hint').eq('company_id',company).in('call_id',ids).neq('state','klar')).data??[]) as {id:string;kind:string;due_date:string|null;due_at:string|null;due_hint:string|null}[]:[];
-      const tasks=[] as typeof all;
-      for(const t of all){
-        const same=open.filter(o=>o.kind===t.kind);
-        if(t.kind==='offert'&&same[0]){if(t.due_date||t.due_at){const u=await any.from('samtal_tasks').update({due_date:t.due_date,due_at:t.due_at,due_hint:t.due_hint}).eq('id',same[0].id).eq('company_id',company);if(u.error)console.error('samtal_continue_task_update_failed',u.error.code);}continue;}
-        if(t.kind==='ring_tillbaka'&&same.length&&!t.due_date)continue;
-        const visit=t.kind==='platsbesok'?open.find(o=>o.kind==='platsbesok'&&(o.due_date??null)===(t.due_date??null)):undefined;
-        // The same visit is kept once; what the new call adds to it is appended to the visit's title.
-        if(visit){const cur=await any.from('samtal_tasks').select('title').eq('id',visit.id).eq('company_id',company).maybeSingle();const old=(cur.data?.title as string|undefined)??'';
-          if(old&&!old.toLowerCase().includes(t.title.toLowerCase())){const u=await any.from('samtal_tasks').update({title:shortTitle(`${old} · ${t.title}`,200)}).eq('id',visit.id).eq('company_id',company);if(u.error)console.error('samtal_continue_task_update_failed',u.error.code);}
-          continue;}
-        tasks.push(t);
-      }
+      const open=ids.length?((await any.from('samtal_tasks').select('id,kind,title,due_date,due_at,due_hint').eq('company_id',company).in('call_id',ids).neq('state','klar').neq('state','avvisad')).data??[]) as OpenTask[]:[];
+      const plan=mergeFollowUpTasks(planned,open);
+      for(const u of plan.updates){const w=await any.from('samtal_tasks').update(u.values).eq('id',u.id).eq('company_id',company);if(w.error)console.error('samtal_continue_task_update_failed',w.error.code);}
+      const rows=plan.inserts.map(t=>({company_id:company,call_id:call,user_id:c.data?.user_id??null,kind:t.kind,title:t.title,due_at:t.due_at,due_date:t.due_date,due_hint:t.due_hint,address:t.address,...(t.booking?{booking:t.booking}:{})}));
       // The server saves tasks once per call; a refusal is logged and the inbox flow continues.
-      if(tasks.length){const w=await any.from('samtal_tasks').insert(tasks);if(w.error)console.error('samtal_continue_tasks_failed',w.error.code);}
+      if(rows.length){const w=await any.from('samtal_tasks').insert(rows);if(w.error)console.error('samtal_continue_tasks_failed',w.error.code);}
     }
   }
   // The existing AI job only fills an existing reply draft; a call is followed up by SMS, as in estim_receive.

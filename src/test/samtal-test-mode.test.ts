@@ -1,16 +1,23 @@
 import { describe, expect, it } from 'vitest';
-import { SAMTAL_TEST_COMPANY_ID, samtalCompanyAllowed, samtalTestAllowed, transcriptSegments } from '@/lib/samtal/test-mode';
+import { samtalCompanyAllowed, samtalPilotCompanies, samtalTestAllowed, samtalTestSendBlocked, transcriptSegments } from '@/lib/samtal/test-mode';
 
-describe('Samtal test mode', () => {
-  it('allows only allowlisted users in Bygg Demo AB', () => {
-    expect(samtalTestAllowed('moi-ali@hotmail.com', SAMTAL_TEST_COMPANY_ID)).toBe(true);
-    expect(samtalTestAllowed('Hassan@FutureVentures.se', SAMTAL_TEST_COMPANY_ID)).toBe(true);
-    expect(samtalTestAllowed('someone@else.se', SAMTAL_TEST_COMPANY_ID)).toBe(false);
+// Synthetic company ids only: pilot companies come from configuration, never from code.
+const PILOT = '11111111-1111-4111-8111-111111111111', OTHER = '22222222-2222-4222-8222-222222222222';
+const env = { SAMTAL_PILOT_COMPANY_IDS: ` ${PILOT.toUpperCase()} , not-a-uuid ` };
+
+describe('Samtal pilot companies', () => {
+  it('reads the pilot companies from configuration, ignoring malformed entries and case', () => {
+    expect([...samtalPilotCompanies(env)]).toEqual([PILOT]);
+    expect(samtalPilotCompanies({}).size).toBe(0);
   });
-  it('refuses the other company named Bygg Demo AB', () => {
-    expect(samtalTestAllowed('moi-ali@hotmail.com', 'afe18408-f55a-4e76-b7e2-6b33ffb8f182')).toBe(false);
-    expect(samtalCompanyAllowed('afe18408-f55a-4e76-b7e2-6b33ffb8f182')).toBe(false);
-    expect(samtalCompanyAllowed(SAMTAL_TEST_COMPANY_ID)).toBe(true);
+  it('offers Testsamtal and processing only to configured pilot companies', () => {
+    expect(samtalTestAllowed(PILOT, env)).toBe(true);
+    expect(samtalTestAllowed(OTHER, env)).toBe(false);
+    expect(samtalTestAllowed(null, env)).toBe(false);
+    expect(samtalCompanyAllowed(PILOT, env)).toBe(true);
+    expect(samtalCompanyAllowed(OTHER, env)).toBe(false);
+    // Without configuration nothing is allowed.
+    expect(samtalTestAllowed(PILOT, {})).toBe(false);
   });
   it('turns pasted lines into ordered segments with speakers', () => {
     expect(transcriptSegments('Kund: Hej\n\nDaniel: Hej, vad gäller det?')).toEqual([
@@ -20,11 +27,12 @@ describe('Samtal test mode', () => {
   });
 });
 
-describe('Samtal test sending protection', () => {
-  it('blocks external sending for Bygg Demo AB threads that hold a Samtal message, any channel', async () => {
-    const { samtalTestSendBlocked } = await import('@/lib/samtal/test-mode');
-    expect(samtalTestSendBlocked(SAMTAL_TEST_COMPANY_ID, true)).toBe(true);
-    expect(samtalTestSendBlocked(SAMTAL_TEST_COMPANY_ID, false)).toBe(false);
-    expect(samtalTestSendBlocked('f4795ac8-a755-4595-bb30-56922fee8031', true)).toBe(false);
+describe('Samtal sending protection', () => {
+  it('blocks external sending of every thread with a Samtal message, in every company, unless explicitly enabled', () => {
+    expect(samtalTestSendBlocked(PILOT, true, env)).toBe(true);
+    expect(samtalTestSendBlocked(OTHER, true, {})).toBe(true);
+    expect(samtalTestSendBlocked(OTHER, false, {})).toBe(false);
+    expect(samtalTestSendBlocked(PILOT, true, { SAMTAL_ALLOW_EXTERNAL_SEND: '1' })).toBe(false);
+    expect(samtalTestSendBlocked(PILOT, true, { SAMTAL_ALLOW_EXTERNAL_SEND: 'yes' })).toBe(true);
   });
 });

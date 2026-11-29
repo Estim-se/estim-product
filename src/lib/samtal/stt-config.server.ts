@@ -24,3 +24,13 @@ export function selectSpeechToText(
   if (!/^[a-z0-9_]{1,40}$/.test(raw) || !Object.prototype.hasOwnProperty.call(registry, raw)) return unavailable('unsupported', 'stt_unsupported_provider');
   return registry[raw]!();
 }
+
+// Whether a recording can be transcribed now, for a clear answer before audio is accepted (Testsamtal). Never returns
+// or logs a key. Berget needs BERGET_API_KEY; an unknown or disabled service is not ready. No synthetic fallback.
+export function speechToTextReadiness(env: Record<string, string | undefined> = process.env): { ready: true; provider: string } | { ready: false; code: 'stt_not_configured' | 'stt_unsupported_provider' } {
+  const raw = (env['SAMTAL_STT_PROVIDER'] ?? 'berget').trim().toLowerCase();
+  if (raw === 'none' || raw === 'off') return { ready: false, code: 'stt_not_configured' };
+  if (!Object.prototype.hasOwnProperty.call(SAMTAL_STT_PROVIDERS, raw)) return { ready: false, code: 'stt_unsupported_provider' };
+  if (raw === 'berget' && !env['BERGET_API_KEY']) return { ready: false, code: 'stt_not_configured' };
+  return { ready: true, provider: raw };
+}

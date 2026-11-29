@@ -3,6 +3,7 @@
 estim Samtal turns customer phone calls into requests, tasks and quote drafts.
 
 **Testing:** [Current regression inventory and isolated default/opt-in commands](testing.md).
+**Ring estim (demonstration flow, prepared migration):** [ring-estim.md](ring-estim.md).
 Historical “unapplied” labels below are not a reliable description of today's checked-in application.
 
 - **Flag:** `SAMTAL`, off by default.

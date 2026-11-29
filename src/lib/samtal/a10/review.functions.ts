@@ -12,7 +12,7 @@ const ready=()=>{if(process.env['SAMTAL']!=='1'||process.env['SAMTAL_A9']!=='1'|
 async function membership(db:SupabaseClient<Database>,actor:string) {const r=await db.from('company_members').select('company_id,role').eq('user_id',actor).maybeSingle();if(r.error||!r.data)throw new Error('Du saknar behörighet.');return r.data;}
 const object=(v:unknown):Record<string,unknown>=>v&&typeof v==='object'&&!Array.isArray(v)?v as Record<string,unknown>:{};
 const text=(v:unknown)=>typeof v==='string'?v:'';
-export type CallTask={id:string;kind:string;title:string;due_at:string|null;due_date:string|null;due_hint:string|null;address:string|null;state:string};
+export type CallTask={id:string;kind:string;title:string;due_at:string|null;due_date:string|null;due_hint:string|null;address:string|null;state:string;booking?:'bokad'|'preliminar'|null};
 // The original call as readable lines; speaker labels only, no audio.
 const transcriptLines=(v:unknown)=>{const seg=object(v)['segments'];return Array.isArray(seg)?seg.slice(0,500).map(x=>{const o=object(x);return {speaker:text(o['speaker'])||null,text:text(o['text'])};}).filter(l=>l.text):[];};
 export const getSamtalA10Review=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).handler(async({context})=>{
@@ -24,7 +24,7 @@ export const getSamtalA10Review=createServerFn({method:'POST'}).middleware([requ
   asSamtal(context.supabase).from('moments').select('id,name,unit,hours_per_unit,material_per_unit_ex_vat,rot_eligible').eq('company_id',company).eq('active',true).order('name').limit(1000),
   asSamtal(context.supabase).from('samtal_a9_quote_receipts').select('call_id').eq('company_id',company).limit(1000),
   asSamtal(context.supabase).from('samtal_ring_drafts').select('call_id,body').eq('company_id',company).eq('kind','offertutkast').eq('state','godkand').limit(1000),
-  (context.supabase as unknown as SupabaseClient).from('samtal_tasks').select('id,call_id,kind,title,due_at,due_date,due_hint,address,state').eq('company_id',company).order('created_at').limit(500)
+  (context.supabase as unknown as SupabaseClient).from('samtal_tasks').select('*').eq('company_id',company).order('created_at').limit(500)
  ]);if(matches.error||calls.error||catalog.error||receipts.error||ringDrafts.error||tasks.error)throw new Error('Samtalsunderlaget kunde inte läsas.');
  const savedQuotes=new Set((receipts.data??[]).map(r=>r.call_id));
  const visible=new Map((calls.data??[]).map(c=>[c.id,c]));
@@ -42,10 +42,11 @@ export const getSamtalA10Review=createServerFn({method:'POST'}).middleware([requ
 });
 export const completeSamtalA10Handoff=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator(parseHandoff).handler(async({data,context})=>{
  ready();const member=await membership(asSamtal(context.supabase),context.userId);
- const call=await asSamtal(context.supabase).from('samtal_calls').select('id,user_id,caller_phone').eq('company_id',member.company_id).eq('id',data.call).maybeSingle();
+ const call=await asSamtal(context.supabase).from('samtal_calls').select('id,user_id,caller_phone,kind').eq('company_id',member.company_id).eq('id',data.call).maybeSingle();
  if(call.error||!call.data||member.role!=='ägare'&&call.data.user_id!==context.userId)throw new Error('Du saknar behörighet.');
- // A new customer gets the number the call came from unless another number was given.
- if(data.identity&&!data.identity.phone)data={...data,identity:{...data.identity,phone:call.data.caller_phone??null}};
+ // A new customer gets the number a customer's call came from unless another number was given. A Ring estim voice
+ // note comes from the employee: their number is never stored as the customer's.
+ if(data.identity&&!data.identity.phone&&call.data.kind!=='rostanteckning')data={...data,identity:{...data.identity,phone:call.data.caller_phone??null}};
  const {supabaseAdmin}=await import('@/lib/samtal/admin.server');
  const {handoffReviewed,proposalRpc}=await import('./integration.server');return handoffReviewed(proposalRpc(supabaseAdmin),member.company_id,context.userId,data,supabaseAdmin);
 });
