@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_ACCESS_MESSAGE } from '@/lib/access-rules';
 
 // Server functions run their validator and handler directly; no network, no real Supabase.
@@ -46,7 +46,10 @@ beforeEach(() => {
   process.env['SUPABASE_PUBLISHABLE_KEY'] = 'public';
   fake.rpc.mockImplementation(async (name: string) => (name === 'estim_login_begin' ? { data: 'lease', error: null } : { data: null, error: null }));
   fake.signOut.mockResolvedValue({ error: null });
+  // The committed .env may switch the no-company page on; these tests state it.
+  vi.stubEnv('VITE_NO_COMPANY_PAGE', '');
 });
+afterEach(() => { vi.unstubAllEnvs(); });
 
 function finishedWith() {
   const call = fake.rpc.mock.calls.find(([name]) => name === 'estim_login_finish');
@@ -89,6 +92,30 @@ describe('passwordLogin', () => {
     expect(result).toEqual({ ok: true, session });
     expect(finishedWith()).toBe(true);
     expect(fake.signOut).not.toHaveBeenCalled();
+  });
+});
+
+describe('passwordLogin with VITE_NO_COMPANY_PAGE', () => {
+  beforeEach(() => { vi.stubEnv('VITE_NO_COMPANY_PAGE', 'true'); });
+
+  it('signs in an account without a company, or in a deactivated company, so the app can say why', async () => {
+    const { passwordLogin } = await import('@/lib/login.functions');
+    fake.signIn.mockResolvedValue({ data: { user: { id: 'u1' }, session }, error: null });
+    expect(await passwordLogin({ data: input })).toEqual({ ok: true, session });
+    fake.rows['company_members'] = { data: { company_id: 'c1' }, error: null };
+    fake.rows['companies'] = { data: { active: false }, error: null };
+    expect(await passwordLogin({ data: input })).toEqual({ ok: true, session });
+    expect(fake.signOut).not.toHaveBeenCalled();
+  });
+
+  it('still refuses a wrong password and a failed lookup', async () => {
+    const { passwordLogin } = await import('@/lib/login.functions');
+    fake.signIn.mockResolvedValue({ data: { user: null, session: null }, error: { message: 'Invalid login credentials' } });
+    expect(await passwordLogin({ data: input })).toEqual({ ok: false, message: 'Fel e-post eller lösenord' });
+    fake.signIn.mockResolvedValue({ data: { user: { id: 'u1' }, session }, error: null });
+    fake.rows['company_members'] = { data: null, error: { message: 'boom' } };
+    expect(await passwordLogin({ data: input })).toEqual({ ok: false, message: 'Fel e-post eller lösenord' });
+    expect(fake.signOut).toHaveBeenCalledWith('access', 'global');
   });
 });
 

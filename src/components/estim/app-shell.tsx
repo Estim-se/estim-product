@@ -10,8 +10,8 @@ import { useWorkspace } from './workspace-provider';
 import { WorkspaceAccess } from './workspace-access';
 import { SamtalNavLink } from './samtal-nav';
 import { createUnreadTitleCycler, unreadTitleEnabled } from '@/lib/unread-title';
-import { showNoCompanyPage } from '@/lib/no-company';
-import { NoCompanyPage } from './no-company-page';
+import { needsAccountCheck } from '@/lib/no-company';
+import { AccountStatusGate } from './no-company-page';
 
 // Route-aware links preserve native navigation and the shared prototype state.
 export function AppShell({ children, waiting, onReset }: {
@@ -55,12 +55,10 @@ export function AppShell({ children, waiting, onReset }: {
     };
   }, [titleOn]);
   if (workspace.loading || !workspace.signedIn) return null;
-  // A signed-in person without a company gets an explanation instead of an empty app (flag VITE_NO_COMPANY_PAGE).
-  if (showNoCompanyPage(import.meta.env['VITE_NO_COMPANY_PAGE'], workspace)) return <NoCompanyPage />;
   const real = workspace.mode === 'real';
   const company = real ? workspace.data?.company?.name ?? 'Ditt företag' : demo.company.name;
   // Both modes share the bounded inbox layout and mobile navigation; data stays mode-specific.
-  return <div className={`app real-app${path === '/' ? ' inbox-app' : ''}`}>
+  const shell = <div className={`app real-app${path === '/' ? ' inbox-app' : ''}`}>
     <aside className="side" aria-label="Huvudnavigation">
       <div className="side-logo"><Logo /></div>
       <div className="ws"><div className="ws-badge">{real ? company.split(' ').map(n=>n[0]).slice(0,2).join('') : demo.company.initials}</div><div><b>{company}</b><span>{real ? workspace.data?.profile?.display_name ?? '' : demo.company.users}</span></div></div>
@@ -85,4 +83,7 @@ export function AppShell({ children, waiting, onReset }: {
       ['/', 'Inkorg', 'inbox'], ['/offerter', 'Offerter', 'offert'], ['/anbud', 'Anbud', 'doc'], ['/kanaler', 'Kanaler', 'plug'], ['/installningar', 'Inställningar', 'settings'],
     ] as const).map(([to, label, icon]) => <Button key={to} asChild variant="prototype" className="nav"><Link to={to} activeOptions={{ exact: true }} activeProps={{ className: 'active' }}><Icon name={icon} /><span>{label}</span></Link></Button>)}<DropdownMenu><DropdownMenuTrigger asChild><Button type="button" variant="prototype" className="nav" aria-label="Konto och läge"><Icon name="user" /><span>Konto</span></Button></DropdownMenuTrigger><DropdownMenuContent align="end" side="top"><DropdownMenuItem onSelect={() => workspace.setMode('real')}>Live</DropdownMenuItem><DropdownMenuItem onSelect={() => workspace.setMode('demo')}>Demo</DropdownMenuItem><DropdownMenuSeparator />{real && workspace.data?.platform && <DropdownMenuItem asChild><Link to="/admin">Administration</Link></DropdownMenuItem>}<DropdownMenuItem asChild><Link to="/mobil" onClick={() => actions.openMobile(path)}>Appen i mobilen</Link></DropdownMenuItem>{!real && <DropdownMenuItem onSelect={onReset}>Återställ demo</DropdownMenuItem>}{workspace.signedIn ? <DropdownMenuItem onSelect={() => void workspace.signOut()}>Logga ut</DropdownMenuItem> : <DropdownMenuItem asChild><Link to="/auth">Logga in</Link></DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></nav>}
   </div>;
+  // Without a company, or with a failed read, the server says whether the person was removed or the company is
+  // deactivated, and a page explains it instead of the app (flag VITE_NO_COMPANY_PAGE).
+  return needsAccountCheck(import.meta.env['VITE_NO_COMPANY_PAGE'], workspace) ? <AccountStatusGate>{shell}</AccountStatusGate> : shell;
 }
