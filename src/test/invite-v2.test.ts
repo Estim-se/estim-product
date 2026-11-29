@@ -284,6 +284,16 @@ describe('sendInvitation', () => {
     expect(fake.updates).toEqual([]);
   });
 
+  it('welcomes the first owner of a new company in the mail', async () => {
+    const { sendInvitation } = await import('@/lib/invite.server');
+    const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
+    const send = vi.fn().mockResolvedValue('id');
+    await sendInvitation(supabaseAdmin as never, { ...input, role: 'ägare', inviterName: null, newCompany: true }, env, send);
+    const mail = send.mock.calls[0]![0] as { html: string; text: string };
+    expect(mail.html).toContain('Välkommen till estim');
+    expect(mail.text).toContain('Bygg AB har lagts upp i estim, och du är inbjuden som ägare.');
+  });
+
   it('revokes only the new row when the provider refuses, leaving older links open', async () => {
     const { sendInvitation } = await import('@/lib/invite.server');
     const { supabaseAdmin } = await import('@/integrations/supabase/client.server');

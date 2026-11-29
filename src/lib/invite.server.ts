@@ -30,6 +30,8 @@ export interface SendInput {
   role: 'ägare' | 'användare';
   companyName: string | null;
   inviterName: string | null;
+  /** The first owner of a company created in the admin panel; the mail welcomes them instead of naming an inviter. */
+  newCompany?: boolean;
   origin: string;
   expiresAt: string;
 }
@@ -49,7 +51,7 @@ export async function sendInvitation(db: Db, input: SendInput, env: Env = proces
   const saved = await db.rpc('estim_save_invitation', { cid: input.companyId, actor: input.actor, recipient: input.recipient, invited_role: input.role, hashed: hash, expiry: input.expiresAt });
   if (saved.error || !saved.data) throw new Error(accessErrorMessage(saved.error, 'Kunde inte skapa inbjudan.'));
   const invitationId = saved.data;
-  const content = inviteEmailContent({ inviterName: input.inviterName, companyName: input.companyName, link: `${input.origin}/inbjudan?token=${token}` });
+  const content = inviteEmailContent({ inviterName: input.inviterName, companyName: input.companyName, newCompany: input.newCompany === true, link: `${input.origin}/inbjudan?token=${token}` });
   const mail = {
     to: input.recipient,
     subject: content.subject,
