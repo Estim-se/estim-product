@@ -5,6 +5,7 @@ import type { Json } from '@/integrations/supabase/types';
 import { assertBoundedInput } from './input-limits';
 import { parseAccept, parseInspect, parseManagement, INVITATION_DAYS, invitationStatus, sessionAlreadyEnded, accessErrorMessage, ALREADY_MEMBER_MESSAGE } from './access-rules';
 import { inviteTemplateData } from './invite-metadata';
+import { INVITE_UNCERTAIN_MESSAGE } from './invite-rules';
 
 export const loadAccess = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
   const { readAccess } = await import('./access.server');
@@ -73,6 +74,14 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     const token_hash = await hashInvitation(token);
     const expires_at = new Date(Date.now() + INVITATION_DAYS * 86400000).toISOString();
     const recipient = email.toLowerCase();
+    if (process.env['INVITE_FLOW_V2'] === 'true') {
+      const { sendInvitation } = await import('./invite.server');
+      // v2: our own link by Resend; "Skicka igen" saves a new row and the old link works until the new mail is out.
+      const outcome = await sendInvitation(db, { companyId: cid, actor: context.userId, recipient, role, companyName: company.data.name, inviterName: inviterProfile.error ? null : inviterProfile.data?.display_name ?? null, origin: redirectOrigin, expiresAt: expires_at });
+      await audit(cid, outcome.result === 'sent' ? (previousId ? 'Inbjudan skickad igen' : 'Inbjudan skickad') : 'Inbjudan kanske inte skickad', { invitation_id: outcome.invitationId, email: recipient, role });
+      if (outcome.result === 'uncertain') throw new Error(INVITE_UNCERTAIN_MESSAGE);
+      return;
+    }
     const saved = await db.rpc('estim_save_invitation',{cid,actor:context.userId,recipient,invited_role:role,hashed:token_hash,expiry:expires_at,...(previousId?{previous_id:previousId}:{})});
     if (saved.error || !saved.data) throw new Error(accessErrorMessage(saved.error, 'Kunde inte skapa inbjudan.'));
     const redirectTo = `${redirectOrigin}/inbjudan?token=${token}`;
@@ -108,6 +117,7 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     try { await invite(id, data.email, 'ägare'); } catch (e) {
       // The membership check runs in estim_save_invitation, before any mail; the company exists by then.
       if (e instanceof Error && e.message === ALREADY_MEMBER_MESSAGE) throw new Error('Företaget skapades, men adressen tillhör redan ett företag i estim. Bjud in en annan ägare från företaget.');
+      if (e instanceof Error && e.message === INVITE_UNCERTAIN_MESSAGE) throw new Error(`Företaget skapades. ${INVITE_UNCERTAIN_MESSAGE}`);
       throw new Error('Företaget skapades, men inbjudan kunde inte mejlas. Skicka en ny inbjudan från företaget.');
     }
     return;
