@@ -7,7 +7,7 @@ const fx = vi.hoisted(() => ({
   workspace: {
     mode: 'real' as 'demo' | 'real', signedIn: true, loading: false, error: '',
     data: { company: null as null | { name: string }, platform: false, profile: null },
-    setMode: vi.fn(), signOut: vi.fn(), refresh: vi.fn(),
+    setMode: vi.fn(), signOut: vi.fn(),
   },
   navigate: vi.fn(),
 }));
@@ -97,24 +97,6 @@ describe('NoCompanyPage', () => {
     render(<NoCompanyPage />);
     await waitFor(() => expect(screen.getByText('När någon bjuder in dig till ett företag får du ett mejl.')).toBeTruthy());
     expect(screen.queryByText('Inloggad som')).toBeNull();
-  });
-
-  it('checks again and says so while there is still no company, or when the check fails', async () => {
-    fx.workspace.refresh.mockResolvedValueOnce({ company: null });
-    render(<NoCompanyPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Kontrollera igen' }));
-    expect(await screen.findByText(/fortfarande inte med i något företag/)).toBeTruthy();
-    fx.workspace.refresh.mockRejectedValueOnce(new Error('network'));
-    fireEvent.click(screen.getByRole('button', { name: 'Kontrollera igen' }));
-    expect(await screen.findByText('Kunde inte kontrollera kontot. Försök igen.')).toBeTruthy();
-  });
-
-  it('says nothing when the check finds a company, since the app replaces the page', async () => {
-    fx.workspace.refresh.mockResolvedValueOnce({ company: { name: 'Bygg AB' } });
-    render(<NoCompanyPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Kontrollera igen' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Kontrollera igen' })).toHaveProperty('disabled', false));
-    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('opens the demo or signs out', async () => {

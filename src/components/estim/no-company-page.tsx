@@ -5,15 +5,14 @@ import { Logo } from './logo';
 import { Icon } from './icon';
 import { AuthDecor } from './auth-decor';
 import { useWorkspace } from './workspace-provider';
-import { RECHECK_FAILED, STILL_NO_COMPANY, accountInitials } from '@/lib/no-company';
+import { accountInitials } from '@/lib/no-company';
 
 // Shown instead of the app for a signed-in person without a company (flag VITE_NO_COMPANY_PAGE). It explains why
 // and how to get back in; it reads nothing but the person's own address and changes no company data.
 export function NoCompanyPage() {
   const workspace = useWorkspace();
   const [email, setEmail] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'check' | 'signout' | null>(null);
-  const [status, setStatus] = useState('');
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -21,23 +20,9 @@ export function NoCompanyPage() {
     return () => { active = false; };
   }, []);
 
-  async function recheck() {
-    setBusy('check');
-    setStatus('');
-    try {
-      const next = await workspace.refresh();
-      // A company found here replaces this page with the app on the next render.
-      if (!next?.company) setStatus(STILL_NO_COMPANY);
-    } catch {
-      setStatus(RECHECK_FAILED);
-    } finally {
-      setBusy(null);
-    }
-  }
-
   async function signOut() {
-    setBusy('signout');
-    try { await workspace.signOut(); } finally { setBusy(null); }
+    setBusy(true);
+    try { await workspace.signOut(); } finally { setBusy(false); }
   }
 
   return <main className="account-page auth-shell no-company">
@@ -54,13 +39,9 @@ export function NoCompanyPage() {
         <li><span className="nc-step" aria-hidden="true">1</span><div><b>Vänta på en inbjudan</b><p>När någon bjuder in dig till ett företag får du ett mejl{email ? <> till <b>{email}</b></> : null}.</p></div></li>
         <li><span className="nc-step" aria-hidden="true">2</span><div><b>Klicka på länken i mejlet</b><p>Logga in med det här kontot, så kommer du direkt till företagets inkorg.</p></div></li>
       </ol>
-      <div className="nc-actions">
-        <Button variant="prototype" className="btn btn-primary" type="button" disabled={busy !== null} onClick={() => void recheck()}>{busy === 'check' ? 'Kontrollerar…' : 'Kontrollera igen'}</Button>
-        {status && <p role="status" className="nc-status">{status}</p>}
-        <div className="nc-secondary">
-          <Button variant="prototype" className="btn btn-ghost" type="button" disabled={busy !== null} onClick={() => workspace.setMode('demo')}><Icon name="play" />Visa demoläget</Button>
-          <Button variant="prototype" className="btn btn-ghost" type="button" disabled={busy !== null} onClick={() => void signOut()}><Icon name="back" />{busy === 'signout' ? 'Loggar ut…' : 'Logga ut'}</Button>
-        </div>
+      <div className="nc-secondary">
+        <Button variant="prototype" className="btn btn-ghost" type="button" disabled={busy} onClick={() => workspace.setMode('demo')}><Icon name="play" />Visa demoläget</Button>
+        <Button variant="prototype" className="btn btn-ghost" type="button" disabled={busy} onClick={() => void signOut()}><Icon name="back" />{busy ? 'Loggar ut…' : 'Logga ut'}</Button>
       </div>
     </div>
   </main>;

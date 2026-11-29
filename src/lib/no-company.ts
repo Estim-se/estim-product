@@ -26,6 +26,3 @@ export function accountInitials(email: string | null): string {
   const letters = (parts.length > 1 ? parts.slice(0, 2).map(part => part[0]) : Array.from(local).slice(0, 2)).join('');
   return letters.toUpperCase() || '?';
 }
-
-export const STILL_NO_COMPANY = 'Kontot är fortfarande inte med i något företag. Har du fått en inbjudan öppnar du länken i mejlet först.';
-export const RECHECK_FAILED = 'Kunde inte kontrollera kontot. Försök igen.';
