@@ -1,0 +1,48 @@
+import { useEffect, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { supabase } from '@/integrations/supabase/client';
+import { Logo } from './logo';
+import { Icon } from './icon';
+import { AuthDecor } from './auth-decor';
+import { useWorkspace } from './workspace-provider';
+import { accountInitials } from '@/lib/no-company';
+
+// Shown instead of the app for a signed-in person without a company (flag VITE_NO_COMPANY_PAGE). It explains why
+// and how to get back in; it reads nothing but the person's own address and changes no company data.
+export function NoCompanyPage() {
+  const workspace = useWorkspace();
+  const [email, setEmail] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void supabase.auth.getUser().then(({ data }) => { if (active) setEmail(data.user?.email ?? null); }, () => {});
+    return () => { active = false; };
+  }, []);
+
+  async function signOut() {
+    setBusy(true);
+    try { await workspace.signOut(); } finally { setBusy(false); }
+  }
+
+  return <main className="account-page auth-shell no-company">
+    <AuthDecor />
+    <div className="auth-card">
+      <Logo />
+      <div className="nc-badge" aria-hidden="true"><Icon name="inbox" /></div>
+      <div className="nc-head">
+        <h1>Du är inte med i något företag</h1>
+        <p className="muted">Den här sidan visas när du inte är kopplad till ett företag.</p>
+      </div>
+      {email && <div className="nc-account"><span className="nc-avatar" aria-hidden="true">{accountInitials(email)}</span><div><span>Inloggad som</span><b>{email}</b></div></div>}
+      <ol className="nc-steps" aria-label="Så kommer du tillbaka">
+        <li><span className="nc-step" aria-hidden="true">1</span><div><b>Vänta på en inbjudan</b><p>När någon bjuder in dig till ett företag får du ett mejl{email ? <> till <b>{email}</b></> : null}.</p></div></li>
+        <li><span className="nc-step" aria-hidden="true">2</span><div><b>Klicka på länken i mejlet</b><p>Logga in med det här kontot, så kommer du direkt till företagets inkorg.</p></div></li>
+      </ol>
+      <div className="nc-secondary">
+        <Button variant="prototype" className="btn btn-ghost" type="button" disabled={busy} onClick={() => workspace.setMode('demo')}><Icon name="play" />Visa demoläget</Button>
+        <Button variant="prototype" className="btn btn-ghost" type="button" disabled={busy} onClick={() => void signOut()}><Icon name="back" />{busy ? 'Loggar ut…' : 'Logga ut'}</Button>
+      </div>
+    </div>
+  </main>;
+}

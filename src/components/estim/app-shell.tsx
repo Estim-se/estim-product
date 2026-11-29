@@ -10,6 +10,8 @@ import { useWorkspace } from './workspace-provider';
 import { WorkspaceAccess } from './workspace-access';
 import { SamtalNavLink } from './samtal-nav';
 import { createUnreadTitleCycler, unreadTitleEnabled } from '@/lib/unread-title';
+import { showNoCompanyPage } from '@/lib/no-company';
+import { NoCompanyPage } from './no-company-page';
 
 // Route-aware links preserve native navigation and the shared prototype state.
 export function AppShell({ children, waiting, onReset }: {
@@ -53,6 +55,8 @@ export function AppShell({ children, waiting, onReset }: {
     };
   }, [titleOn]);
   if (workspace.loading || !workspace.signedIn) return null;
+  // A signed-in person without a company gets an explanation instead of an empty app (flag VITE_NO_COMPANY_PAGE).
+  if (showNoCompanyPage(import.meta.env['VITE_NO_COMPANY_PAGE'], workspace)) return <NoCompanyPage />;
   const real = workspace.mode === 'real';
   const company = real ? workspace.data?.company?.name ?? 'Ditt företag' : demo.company.name;
   // Both modes share the bounded inbox layout and mobile navigation; data stays mode-specific.
