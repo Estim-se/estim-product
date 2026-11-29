@@ -60,6 +60,11 @@ Configure these in your hosting environment and Supabase Edge Function secrets (
 - `N8N_WA_SEND_URL` — HTTPS webhook URL for outbound WhatsApp delivery
 - `N8N_SHARED_SECRET` — Shared secret (32+ chars) for inbound/outbound webhook auth
 
+### Feature flags (all off by default)
+- `INVITE_FLOW_V2` — `true` turns on the new invitation flow (needs the Resend settings above and `APP_URL`)
+- `MEMBER_REMOVAL_V2` — `true` disconnects a removed person's own mailbox and sends them an information mail
+- `VITE_NO_COMPANY_PAGE` — `true` shows a signed-in person without a company how to get back in, instead of the empty app (build-time variable, rebuild after changing)
+
 ## 3. DNS & Transactional Email Setup (Resend)
 
 1. Verify a dedicated sending subdomain (e.g. `mail.example.com`) with SPF, DKIM, and DMARC records.
