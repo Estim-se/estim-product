@@ -95,7 +95,7 @@ describe('NoCompanyPage', () => {
   it('works without an address', async () => {
     fx.email = null;
     render(<NoCompanyPage />);
-    await waitFor(() => expect(screen.getByText(/ny inbjudan till ditt konto/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText('När någon bjuder in dig till ett företag får du ett mejl.')).toBeTruthy());
     expect(screen.queryByText('Inloggad som')).toBeNull();
   });
 

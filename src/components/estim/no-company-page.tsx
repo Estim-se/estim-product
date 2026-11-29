@@ -40,7 +40,6 @@ export function NoCompanyPage() {
     try { await workspace.signOut(); } finally { setBusy(null); }
   }
 
-  const invitee = email ? <b>{email}</b> : 'ditt konto';
   return <main className="account-page auth-shell no-company">
     <AuthDecor />
     <div className="auth-card">
@@ -48,12 +47,12 @@ export function NoCompanyPage() {
       <div className="nc-badge" aria-hidden="true"><Icon name="inbox" /></div>
       <div className="nc-head">
         <h1>Du är inte med i något företag</h1>
-        <p className="muted">Kontot är inloggat men inte kopplat till något företag i estim just nu. Det händer när en ägare har tagit bort dig, eller när en inbjudan inte har accepterats än.</p>
+        <p className="muted">Kontot är inloggat men inte kopplat till något företag i estim just nu. Det händer när du har tagits bort från ett företag, eller innan du har gått med via en inbjudan.</p>
       </div>
       {email && <div className="nc-account"><span className="nc-avatar" aria-hidden="true">{accountInitials(email)}</span><div><span>Inloggad som</span><b>{email}</b></div></div>}
       <ol className="nc-steps" aria-label="Så kommer du tillbaka">
-        <li><span className="nc-step" aria-hidden="true">1</span><div><b>Be en ägare bjuda in dig</b><p>Ägaren skickar en ny inbjudan till {invitee} från företagets inställningar.</p></div></li>
-        <li><span className="nc-step" aria-hidden="true">2</span><div><b>Öppna länken i mejlet</b><p>Använd samma konto när du går med, så öppnas företagets inkorg igen.</p></div></li>
+        <li><span className="nc-step" aria-hidden="true">1</span><div><b>Vänta på en inbjudan</b><p>När någon bjuder in dig till ett företag får du ett mejl{email ? <> till <b>{email}</b></> : null}.</p></div></li>
+        <li><span className="nc-step" aria-hidden="true">2</span><div><b>Klicka på länken i mejlet</b><p>Logga in med det här kontot, så kommer du direkt till företagets inkorg.</p></div></li>
       </ol>
       <div className="nc-actions">
         <Button variant="prototype" className="btn btn-primary" type="button" disabled={busy !== null} onClick={() => void recheck()}>{busy === 'check' ? 'Kontrollerar…' : 'Kontrollera igen'}</Button>
