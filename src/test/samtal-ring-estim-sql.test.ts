@@ -40,15 +40,16 @@ describe('Ring estim migration: replaced functions change only the intended line
   it('samtal_a10_handoff: the complete message and the new customer place, nothing else', () => {
     const before = between(read('supabase/migrations/20261127131507_8bfcee45-71b0-4e34-ae89-379df7188938.sql'), 'CREATE OR REPLACE FUNCTION public.samtal_a10_handoff(', 'END $function$;');
     const after = between(sql, 'CREATE OR REPLACE FUNCTION public.samtal_a10_handoff(', 'END $function$;');
-    const changedLines = ['    INSERT INTO customers(company_id,name,address', ' body:=coalesce(', ' -- The complete Inkorg message', ' -- existing quote engine reads all of it'];
+    const changedLines = ['    INSERT INTO customers(company_id,name,address', ' body:=coalesce(', ' -- The complete Inkorg message', ' -- existing quote engine reads all of it', ' -- Added to an existing assignment', ' IF NOT p_create THEN body:='];
     expect(without(after, changedLines)).toBe(without(before, changedLines));
     expect(after).toContain("INSERT INTO customers(company_id,name,address,place,phone) VALUES(p_company,n,a,nullif(left(trim(coalesce(p_identity->>'place','')),200),''),ph)");
+    expect(after).toContain("IF NOT p_create THEN body:=left('Tillägg till pågående uppdrag: tidigare arbeten, antal och tider i tråden gäller om de inte ändras eller tas bort nedan.'||chr(10)||body,30000); END IF;");
     expect(after).toContain("body:=coalesce(nullif(left(c.extraction->>'handoff_text',30000),''),nullif(c.extraction#>>'{interpretation,fields,description,value}',''),nullif(c.extraction#>>'{voice_note,work,0}',''),p_title);");
   });
 });
 
 describe('Ring estim migration: the app-session ingest', () => {
-  const app = between(sql, 'CREATE FUNCTION public.samtal_ring_ingest_app(', 'END $$;');
+  const app = between(sql, 'CREATE OR REPLACE FUNCTION public.samtal_ring_ingest_app(', 'END $$;');
   const provider = between(read('supabase/migrations/20261127103626_c2d26540-bf24-4723-9fbc-610e7859614e.sql'), 'CREATE FUNCTION public.samtal_ring_ingest(', 'END $$;');
   it('accepts only the app provider id, verifies membership and an active company in the database, and is server only', () => {
     expect(app).toContain("payload->>'provider' IS DISTINCT FROM 'estim_app'");
@@ -66,7 +67,7 @@ describe('Ring estim migration: the app-session ingest', () => {
   });
   it('task kinds and the booking state are added without dropping other constraints', () => {
     expect(sql).toContain("pg_get_constraintdef(oid) LIKE '%ring_tillbaka%'");
-    expect(sql).toContain("CHECK (kind IN ('ring_tillbaka','platsbesok','offert','uppgift','paminnelse'))");
+    expect(sql).toContain("CHECK (kind IN ('ring_tillbaka','platsbesok','arbetsstart','offert','uppgift','paminnelse'))");
     expect(sql).toContain("ADD COLUMN IF NOT EXISTS booking text CHECK (booking IN ('bokad','preliminar'))");
   });
 });

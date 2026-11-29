@@ -46,7 +46,7 @@ const visit = (t: CallTask) => t.booking === 'bokad' ? 'Bokat' : t.booking === '
 function Tasks({ c }: { c: ReviewCall }) {
   if (!c.tasks?.length) return null;
   return <div className="card"><h3>Uppgifter och påminnelser</h3><div className="kv">{c.tasks.map(t =>
-    <div key={t.id}><span>{TASK_KIND[t.kind] ?? t.kind}</span><span>{t.title}{due(t) ? ` · ${due(t)}` : ''}{t.kind === 'platsbesok' ? ` · ${visit(t)}` : ''} <span className="xs muted">({TASK_STATE[t.state] ?? t.state})</span></span></div>)}</div></div>;
+    <div key={t.id}><span>{TASK_KIND[t.kind] ?? t.kind}</span><span>{t.title}{due(t) ? ` · ${due(t)}` : ''}{t.kind === 'platsbesok' || t.kind === 'arbetsstart' ? ` · ${visit(t)}` : ''} <span className="xs muted">({TASK_STATE[t.state] ?? t.state})</span></span></div>)}</div></div>;
 }
 function Transcript({ c }: { c: ReviewCall }) {
   if (!c.transcript?.length) return null;

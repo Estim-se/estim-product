@@ -13,6 +13,7 @@ const day = (d: Due) => {
   const time = d.due_at ? new Date(d.due_at).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' }) : null;
   return time ? `${date} kl. ${time}` : date;
 };
+const APPOINTMENT_LABEL: Record<string, string> = { platsbesok: 'Platsbesök', arbetsstart: 'Arbetsstart', aterkoppling: 'Återkoppling', annat: 'Tid' };
 const amount = (q: number | null, unit: string | null) => q === null ? null : `${String(q).replace('.', ',')} ${unit?.trim() || 'st'}`;
 
 // Work items: from the structured list when present, else the plain work texts of older notes.
@@ -42,7 +43,7 @@ export function ringRequestText(note: VoiceNote, startedAt: string) {
     ...note.materials.map(m => `- ${m.item} (${m.quantity === null ? 'antal saknas – kontrollera' : `${amount(m.quantity, m.unit)}, ${m.certainty === 'angiven' ? 'angivet' : 'osäkert'}`})`));
   if (note.agreements.length) lines.push('Överenskommet:', ...note.agreements.map(a => `- ${a}`));
   const appointments = note.appointments ?? [];
-  if (appointments.length) lines.push('Tider:', ...appointments.map(a => `- ${a.title}: ${day(a.due) ?? 'tid ej bestämd'} (${a.status === 'bokad' ? 'bokad' : 'preliminär'})`));
+  if (appointments.length) lines.push('Tider:', ...appointments.map(a => `- ${APPOINTMENT_LABEL[a.type ?? 'annat']}: ${a.title}, ${day(a.due) ?? 'tid ej bestämd'} (${a.status === 'bokad' ? 'bokad' : 'preliminär'})`));
   if (note.quote.needed) lines.push(`Offert ska tas fram${note.quote.due ? `, senast ${day(note.quote.due)}` : ''}.`);
   if (note.customer_notes.length) lines.push('Om kunden:', ...note.customer_notes.map(n => `- ${n}`));
   if (note.follow_ups.length) lines.push('Uppföljning:', ...note.follow_ups.map(n => `- ${n}`));
@@ -56,14 +57,17 @@ export function ringTitle(note: VoiceNote) {
   return shortTitle(note.project || work.slice(0, 2).join(', ')) || 'Arbete';
 }
 
-export type RingTask = { kind: 'platsbesok' | 'uppgift' | 'paminnelse' | 'offert'; title: string; due_at: string | null; due_date: string | null; due_hint: null; address: string | null; booking: 'bokad' | 'preliminar' | null };
+export type RingTask = { kind: 'platsbesok' | 'arbetsstart' | 'ring_tillbaka' | 'uppgift' | 'paminnelse' | 'offert'; title: string; due_at: string | null; due_date: string | null; due_hint: null; address: string | null; booking: 'bokad' | 'preliminar' | null };
 const due = (d: Due) => ({ due_at: d?.due_at ?? null, due_date: d?.date ?? null, due_hint: null });
 
+// Each appointment type is its own task kind, so a work start never becomes a site visit and a follow-up moves the right
+// one: a site visit, the start of the work, a call back (ring_tillbaka) or another dated task.
+const KIND_OF: Record<string, RingTask['kind']> = { platsbesok: 'platsbesok', arbetsstart: 'arbetsstart', aterkoppling: 'ring_tillbaka', annat: 'uppgift' };
 // Tasks and reminders for the employee: appointments (booked or preliminary), tasks, reminders and the quote deadline.
 export function ringTasks(note: VoiceNote): RingTask[] {
   const address = [note.customer.address, note.customer.place].filter(Boolean).join(', ') || null;
   return [
-    ...(note.appointments ?? []).map(a => ({ kind: 'platsbesok' as const, title: shortTitle(a.title, 200), ...due(a.due), address, booking: a.status })),
+    ...(note.appointments ?? []).map(a => { const kind = KIND_OF[a.type ?? 'annat']!; return { kind, title: shortTitle(a.title, 200), ...due(a.due), address: kind === 'platsbesok' || kind === 'arbetsstart' ? address : null, booking: a.status }; }),
     ...note.tasks.map(t => ({ kind: 'uppgift' as const, title: shortTitle(t.title, 200), ...due(t.due), address: null, booking: null })),
     ...note.reminders.map(t => ({ kind: 'paminnelse' as const, title: shortTitle(t.title, 200), ...due(t.due), address: null, booking: null })),
     ...(note.quote.needed ? [{ kind: 'offert' as const, title: 'Skapa offert', ...due(note.quote.due), address: null, booking: null }] : []),

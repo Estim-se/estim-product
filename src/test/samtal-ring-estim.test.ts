@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { validateVoiceNote, type VoiceNote } from '@/lib/samtal/ring/voice-note';
 import { ringRequestText, ringTasks, ringTitle } from '@/lib/samtal/ring/summary';
 import { mergeFollowUpTasks } from '@/lib/samtal/a10/follow-up-tasks';
-import { addressRelation, decideAssignment, decideCustomer, nameCompatible, type Assignment, type Customer, type Facts } from '@/lib/samtal/a9/matching';
+import { addressRelation, corroboratedByAssignments, decideAssignment, decideCustomer, nameCompatible, type Assignment, type Customer, type Facts } from '@/lib/samtal/a9/matching';
 import { ringFacts } from '@/lib/samtal/a9/matching.server';
 import { samtalTestSendBlocked } from '@/lib/samtal/test-mode';
 import { ringNoteFromCall } from '@/lib/samtal/ring/provider-bridge.server';
@@ -32,7 +32,7 @@ const raw = (over: Record<string, unknown> = {}) => ({
     { text: 'Ny taklampa i hallen', quantity: 1, unit: 'st', quantity_kind: 'angiven', change: 'ny', source: src(1) },
   ],
   materials: [{ item: 'kabel', quantity: 15, unit: 'm', source: src(2) }, { item: 'rör', quantity: 20, unit: 'm', source: src(2) }],
-  appointments: [{ title: 'Arbetsstart', when: 'den 7 december klockan 8', status: 'bokad', source: src(3) }],
+  appointments: [{ title: 'Arbetet börjar', type: 'arbetsstart', when: 'den 7 december klockan 8', status: 'bokad', source: src(3) }],
   tasks: [], reminders: [{ title: 'Beställ dimmer', when: null, source: src(4) }],
   quote: { needed: true, deadline: 'den 4 december', source: src(4) }, customer_notes: [], follow_ups: [], uncertain: [], ...over,
 });
@@ -44,7 +44,7 @@ describe('Ring estim voice note', () => {
     expect(n.customer).toEqual({ name: 'Karin Lund', address: 'Björkvägen 3', place: 'Bromma', phone: '+46701740631' });
     expect(n.work_items?.map(w => [w.text, w.quantity, w.quantity_kind])).toEqual([['Dubbla uttag i köket', 3, 'angiven'], ['Ny taklampa i hallen', 1, 'angiven']]);
     expect(n.work).toEqual(['Dubbla uttag i köket', 'Ny taklampa i hallen']);
-    expect(n.appointments).toEqual([{ title: 'Arbetsstart', status: 'bokad', due: { date: '2026-12-07', due_at: '2026-12-07T07:00:00.000Z', time_source: 'angiven' } }]);
+    expect(n.appointments).toEqual([{ title: 'Arbetet börjar', type: 'arbetsstart', status: 'bokad', due: { date: '2026-12-07', due_at: '2026-12-07T07:00:00.000Z', time_source: 'angiven' } }]);
     expect(n.quote.due?.date).toBe('2026-12-04');
   });
   it('drops a phone or quantity that is not said, and marks it uncertain; never invents', () => {
@@ -74,7 +74,7 @@ describe('Ring estim Inkorg message and tasks', () => {
     expect(text).toContain('- Rör för kabel (20 m, uppskattat – kontrollera)');
     expect(text).toContain('Materialbehov (beställs inte automatiskt):');
     expect(text).toContain('- kabel (15 m, angivet)');
-    expect(text).toMatch(/Arbetsstart: måndag 7 december kl\. 08:00 \(bokad\)/);
+    expect(text).toContain('- Arbetsstart: Arbetet börjar, måndag 7 december kl. 08:00 (bokad)');
     expect(text).toContain('Offert ska tas fram, senast fredag 4 december.');
     expect(text).toContain('Kundens telefon: +46701740631');
     expect(text).not.toMatch(/kr\b|pris/i);
@@ -86,10 +86,23 @@ describe('Ring estim Inkorg message and tasks', () => {
     expect(text).toContain('Ändringar av tidigare arbeten (ersätter tidigare antal):\n- Dubbla uttag i köket (3 st, angivet)');
     expect(text).toContain('Tas bort ur offerten:\n- Ny taklampa i hallen');
   });
-  it('tasks: the booked appointment, reminders and the quote deadline', () => {
+  it('tasks: the booked work start (never a site visit), reminders and the quote deadline', () => {
     expect(ringTasks(note()).map(t => [t.kind, t.title, t.due_date, t.booking])).toEqual([
-      ['platsbesok', 'Arbetsstart', '2026-12-07', 'bokad'], ['paminnelse', 'Beställ dimmer', null, null], ['offert', 'Skapa offert', '2026-12-04', null]]);
+      ['arbetsstart', 'Arbetet börjar', '2026-12-07', 'bokad'], ['paminnelse', 'Beställ dimmer', null, null], ['offert', 'Skapa offert', '2026-12-04', null]]);
     expect(ringTitle(note())).toBe('Dubbla uttag i köket, Ny taklampa i hallen');
+  });
+  it('each appointment type is its own task: site visit, work start, call back, other', () => {
+    const n = note({ appointments: [
+      { title: 'Titta på elcentralen', type: 'platsbesok', when: 'den 7 december klockan 8', status: 'preliminar', source: src(3) },
+      { title: 'Arbetet börjar', type: 'arbetsstart', when: 'den 7 december klockan 8', status: 'bokad', source: src(3) },
+      { title: 'Ring Karin', type: 'aterkoppling', when: 'den 4 december', status: 'bokad', source: src(4) }] });
+    expect(ringTasks(n).slice(0, 3).map(t => [t.kind, t.booking])).toEqual([['platsbesok', 'preliminar'], ['arbetsstart', 'bokad'], ['ring_tillbaka', 'bokad']]);
+  });
+  it('a moved work start updates the open work start and never the site visit', () => {
+    const open = [{ id: 'v1', kind: 'platsbesok', title: 'Titta på elcentralen', due_date: '2026-12-02', due_at: null, due_hint: null },
+      { id: 'w1', kind: 'arbetsstart', title: 'Arbetet börjar', due_date: '2026-12-07', due_at: '2026-12-07T07:00:00.000Z', due_hint: null }];
+    const plan = mergeFollowUpTasks([{ kind: 'arbetsstart', title: 'Arbetet börjar', due_at: '2026-12-09T12:00:00.000Z', due_date: '2026-12-09', due_hint: null, address: null, booking: 'preliminar' }], open);
+    expect(plan).toEqual({ inserts: [], updates: [{ id: 'w1', values: { due_date: '2026-12-09', due_at: '2026-12-09T12:00:00.000Z', due_hint: null, booking: 'preliminar' } }] });
   });
   it('a follow-up moves the open appointment, updates the quote deadline and does not repeat a reminder', () => {
     const open = [{ id: 'v1', kind: 'platsbesok', title: 'Arbetsstart', due_date: '2026-12-07', due_at: '2026-12-07T07:00:00.000Z', due_hint: null },
@@ -129,8 +142,12 @@ describe('customer matching (generic rules, no phrase lists)', () => {
     expect(decideCustomer(C, facts({ place: null }), existing)).toMatchObject({ state: 'matched', customer_id: 'k1', reason: 'name_address' });
     expect(decideCustomer(C, facts({ name: 'Per Holm', address: null, place: null, phone: '070-174 06 22' }), existing)).toMatchObject({ state: 'matched', customer_id: 'k2', reason: 'spoken_phone' });
   });
-  it('a follow-up naming only the customer (first and last name) reuses the unique customer', () => {
-    expect(decideCustomer(C, facts({ address: null, place: null }), [customer('k1', 'Karin Lund', 'Björkvägen 3, Bromma')])).toMatchObject({ state: 'matched', customer_id: 'k1', reason: 'unique_full_name' });
+  it('a full name alone is never proof: it is held as name_only, and accepted only when the customer\'s open assignments corroborate the note', () => {
+    expect(decideCustomer(C, facts({ address: null, place: null }), [customer('k1', 'Karin Lund', 'Björkvägen 3, Bromma')])).toMatchObject({ state: 'ambiguous', reason: 'name_only', alternatives: ['k1'] });
+    const open = [thread(T1, 'Dubbla uttag i köket', 'Björkvägen 3')];
+    expect(corroboratedByAssignments(facts({ text: 'Karin vill ha uttagen i köket vita' }), open)).toBe(true);
+    expect(corroboratedByAssignments(facts({ text: 'Karin vill ha ny utebelysning' }), open)).toBe(false);
+    expect(corroboratedByAssignments(facts({ text: 'Karin vill ha uttagen i köket vita' }), [thread(T1, 'Dubbla uttag i köket', 'Björkvägen 3', 'stangd')])).toBe(false);
   });
   it('a clearly new customer is new even when other customers share a first name', () => {
     expect(decideCustomer(C, facts({ name: 'Karin Ström', address: 'Ågatan 1', place: 'Kista' }), [customer('k1', 'Karin Lund', 'Björkvägen 3, Bromma')])).toMatchObject({ state: 'new', alternatives: [] });

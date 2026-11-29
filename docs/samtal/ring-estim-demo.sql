@@ -6,15 +6,22 @@
 --   1. samtal_ring_ingest_app (new): a voice note entered by a signed-in employee in the app (Testsamtal) through the
 --      same steps as samtal_ring_ingest: provider id 'estim_app' only, membership and active company verified in the
 --      database, then the existing samtal_ring_create_call / transcript / audio reservation. Server only.
---   2. samtal_tasks: task kinds 'uppgift' and 'paminnelse' for Ring estim, and the booking state of an appointment.
+--   2. samtal_tasks: task kinds 'arbetsstart', 'uppgift' and 'paminnelse' for Ring estim, and the booking state of an
+--      appointment. Only widens what is allowed; existing rows are untouched.
+--
+-- Safe to run again: CREATE OR REPLACE, the kind check is replaced as a whole, ADD COLUMN IF NOT EXISTS. No row is
+-- changed or deleted. Replaced functions keep their grants. Apply the migration before deploying the branch's app code
+-- (the old app keeps working against the new functions); the Samtal worker need not be paused, since each function is
+-- swapped atomically and every worker write is lease-fenced.
 --   3. samtal_a9_candidates: valid candidates reach the matching code: names equal or a first name only, addresses
 --      with or without the town (street part), newest customers first, and the customer's place.
 --   4. samtal_a9_save: a new customer needs the code's decision 'new' with no remaining alternatives (instead of an
 --      empty candidate list, which the broader lookup no longer gives for clearly different customers).
---   5. samtal_a10_handoff: the Inkorg message is the complete summary (handoff_text); a new customer gets its place.
+--   5. samtal_a10_handoff: the Inkorg message is the complete summary (handoff_text), marked as an addition when it
+--      joins an existing assignment (so the existing quote engine keeps earlier work); a new customer gets its place.
 
 -- 1. Ring estim from the app
-CREATE FUNCTION public.samtal_ring_ingest_app(p_company uuid, p_user uuid, payload jsonb, p_transcript jsonb, p_request uuid, p_extension text) RETURNS jsonb
+CREATE OR REPLACE FUNCTION public.samtal_ring_ingest_app(p_company uuid, p_user uuid, payload jsonb, p_transcript jsonb, p_request uuid, p_extension text) RETURNS jsonb
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE digest text; c samtal_calls; j samtal_jobs; a samtal_audio_ledger; l samtal_runtime_limits;
 BEGIN
@@ -61,7 +68,7 @@ BEGIN
   IF c IS NULL THEN RAISE EXCEPTION 'samtal_tasks kind check not found'; END IF;
   EXECUTE format('ALTER TABLE public.samtal_tasks DROP CONSTRAINT %I', c);
 END $do$;
-ALTER TABLE public.samtal_tasks ADD CONSTRAINT samtal_tasks_kind_check CHECK (kind IN ('ring_tillbaka','platsbesok','offert','uppgift','paminnelse'));
+ALTER TABLE public.samtal_tasks ADD CONSTRAINT samtal_tasks_kind_check CHECK (kind IN ('ring_tillbaka','platsbesok','arbetsstart','offert','uppgift','paminnelse'));
 -- Whether an appointment is booked or only preliminary, as said in the note (null: derived as before).
 ALTER TABLE public.samtal_tasks ADD COLUMN IF NOT EXISTS booking text CHECK (booking IN ('bokad','preliminar'));
 GRANT UPDATE (booking) ON public.samtal_tasks TO service_role;
@@ -193,6 +200,8 @@ BEGIN
  -- The complete Inkorg message saved by the worker (every work item, quantity, material and appointment), so the
  -- existing quote engine reads all of it; older calls keep the description or first work item.
  body:=coalesce(nullif(left(c.extraction->>'handoff_text',30000),''),nullif(c.extraction#>>'{interpretation,fields,description,value}',''),nullif(c.extraction#>>'{voice_note,work,0}',''),p_title);
+ -- Added to an existing assignment: the existing quote engine keeps earlier work unless it is changed or removed here.
+ IF NOT p_create THEN body:=left('Tillägg till pågående uppdrag: tidigare arbeten, antal och tider i tråden gäller om de inte ändras eller tas bort nedan.'||chr(10)||body,30000); END IF;
  INSERT INTO messages(company_id,thread_id,"from",channel,text,provider_message_id,sent_at)
  VALUES(p_company,tid,'kund','samtal',body,'samtal-a10:'||p_call::text,c.started_at) RETURNING id INTO mid;
  UPDATE threads SET read=false,last_message_at=greatest(last_message_at,c.started_at) WHERE id=tid AND company_id=p_company;

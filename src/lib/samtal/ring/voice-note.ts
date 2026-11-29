@@ -23,8 +23,9 @@ const rawSchema = z.object({
   // or removes it. Older answers without work items keep using `work`.
   work_items: z.array(z.object({ text, quantity: z.number().min(0).max(100000).nullable(), unit: z.string().max(20).nullable(),
     quantity_kind: z.enum(['angiven', 'uppskattad']).nullable(), change: z.enum(['ny', 'andrad', 'borttagen']), source: span })).max(30).default([]),
-  // Agreed or proposed appointments (site visit, start of work ...): booked only when the note says it is agreed.
-  appointments: z.array(z.object({ title: text, when: phrase, status: z.enum(['bokad', 'preliminar']), source: span })).max(10).default([]),
+  // Agreed or proposed appointments, by type (a site visit, the start of the work, a call back to the customer, other):
+  // booked only when the note says it is agreed. The quote deadline and reminders are separate fields.
+  appointments: z.array(z.object({ title: text, type: z.enum(['platsbesok', 'arbetsstart', 'aterkoppling', 'annat']).default('annat'), when: phrase, status: z.enum(['bokad', 'preliminar']), source: span })).max(10).default([]),
   agreements: z.array(z.object({ text, source: span })).max(10),
   measurements: z.array(z.object({ text, quantity: z.number().min(0).max(100000).nullable(), unit: z.string().max(20).nullable(), source: span })).max(20),
   materials: z.array(z.object({ item: text, quantity: z.number().min(0).max(100000).nullable(), unit: z.string().max(20).nullable(), source: span })).max(30),
@@ -52,7 +53,7 @@ export type VoiceNote = {
   reminders: { title: string; due: Due }[];
   // Optional on notes saved before work items and appointments existed.
   work_items?: { text: string; quantity: number | null; unit: string | null; quantity_kind: 'angiven' | 'uppskattad' | null; change: 'ny' | 'andrad' | 'borttagen' }[];
-  appointments?: { title: string; status: 'bokad' | 'preliminar'; due: Due }[];
+  appointments?: { title: string; type?: 'platsbesok' | 'arbetsstart' | 'aterkoppling' | 'annat'; status: 'bokad' | 'preliminar'; due: Due }[];
   quote: { needed: boolean; due: Due };
   uncertain: string[];
   private_spans: Span[];
@@ -156,7 +157,7 @@ export function validateVoiceNote(raw: unknown, transcript: Transcript, callInst
     work_items: workItems,
     work: workItems.length ? workItems.filter(w => w.change !== 'borttagen').map(w => w.text)
       : r.work.flatMap(w => { const p = passage(w.source); if (!p || !anyWordSaid(p, w.text)) { uncertain.push('Ett arbete saknar stöd i anteckningen'); return []; } return [w.text]; }),
-    appointments: r.appointments.flatMap(a => { const p = passage(a.source); if (!p) return []; return [{ title: a.title, status: a.status, due: due(a.when, p) }]; }),
+    appointments: r.appointments.flatMap(a => { const p = passage(a.source); if (!p) return []; return [{ title: a.title, type: a.type, status: a.status, due: due(a.when, p) }]; }),
     agreements: texts(r.agreements, 'Överenskommelse'),
     customer_notes: texts(r.customer_notes, 'Kundanteckning'),
     follow_ups: texts(r.follow_ups, 'Uppföljning'),
@@ -189,7 +190,7 @@ export const voiceNoteToolSchema = {
     customer: { type: 'object', additionalProperties: false, required: ['name', 'address', 'place', 'phone'], properties: { name: f, address: f, place: f, phone: f } }, project: f,
     work: list({ text: { type: 'string' } }, 20), agreements: list({ text: { type: 'string' } }, 10),
     work_items: list({ text: { type: 'string' }, quantity: nnum, unit: nstr, quantity_kind: { anyOf: [{ type: 'string', enum: ['angiven', 'uppskattad'] }, { type: 'null' }] }, change: { type: 'string', enum: ['ny', 'andrad', 'borttagen'] } }, 30),
-    appointments: list({ title: { type: 'string' }, when: nstr, status: { type: 'string', enum: ['bokad', 'preliminar'] } }, 10),
+    appointments: list({ title: { type: 'string' }, type: { type: 'string', enum: ['platsbesok', 'arbetsstart', 'aterkoppling', 'annat'] }, when: nstr, status: { type: 'string', enum: ['bokad', 'preliminar'] } }, 10),
     measurements: list({ text: { type: 'string' }, quantity: nnum, unit: nstr }, 20), materials: list({ item: { type: 'string' }, quantity: nnum, unit: nstr }, 30),
     tasks: list({ title: { type: 'string' }, deadline: nstr }, 10), reminders: list({ title: { type: 'string' }, when: nstr }, 10),
     quote: { type: 'object', additionalProperties: false, required: ['needed', 'deadline', 'source'], properties: { needed: { type: 'boolean' }, deadline: nstr, source: ns } },
@@ -204,6 +205,6 @@ Ta bara med det som sägs, med källa [start, end] i sekunder. Gissa aldrig: hit
 Tider och tidsfrister: citera den talade frasen ordagrant (till exempel "senast på fredag"); räkna aldrig ut datum själv.
 Kund: namn, gatuadress, ort och kundens telefon bara när de sägs. Hantverkarens eget nummer är aldrig kundens.
 work_items: VARJE arbete som ska utföras eller offereras, ett per rad, med antal och enhet när de sägs. quantity_kind = angiven när antalet sägs bestämt, uppskattad när det sägs ungefärligt ("ungefär", "runt", "kanske"); saknas antal: null. change = ny för nytt arbete, andrad när ett tidigare arbete ändras (till exempel nytt antal), borttagen när något ska tas bort ur offerten. Fyll också work med samma arbeten som text.
-appointments: överenskomna eller föreslagna tider (platsbesök, arbetsstart): status bokad bara när det sägs att tiden är bestämd eller bokad, annars preliminar; citera tidsfrasen ordagrant i when.
+appointments: överenskomna eller föreslagna tider med type: platsbesok (besök för att titta, mäta eller offerera), arbetsstart (när arbetet börjar), aterkoppling (ringa tillbaka till kunden) eller annat. En arbetsstart är aldrig ett platsbesök. status bokad bara när det sägs att tiden är bestämd eller bokad, annars preliminar; citera tidsfrasen ordagrant i when. Offertens sista dag hör till quote, påminnelser till reminders.
 quote.needed = true bara när det sägs att en offert ska tas fram, skickas eller ändras. Priser sätts aldrig här.
 Använd verktyget rostanteckning.`;

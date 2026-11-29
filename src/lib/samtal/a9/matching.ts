@@ -35,6 +35,10 @@ export function addressRelation(aAddress: string | null | undefined, aPlace: str
   const aTown = townOf(aAddress, aPlace) || (a === long ? extra : ''), bTown = townOf(bAddress, bPlace) || (b === long ? extra : '');
   return aTown && bTown && aTown !== bTown ? 'conflict' : 'same';
 }
+const contentWordsOf = (s: string) => normalText(s).split(' ').filter(w => w.length >= 4);
+const stemOf = (w: string) => w.slice(0, Math.max(4, w.length - 3));
+// Does the text name some of this work ("köksrenoveringen" names "Köksrenovering")?
+function namesWorkIn(job: string, said: string[]) { return contentWordsOf(job).some(w => said.some(c => c.length >= 4 && (c.startsWith(stemOf(w)) || w.startsWith(stemOf(c))))); }
 export function decideCustomer(company: string, f: Facts, candidates: Customer[], truncated = false): CustomerDecision {
   if (candidates.length > MAX_CANDIDATES || candidates.some(c => c.company_id !== company)) throw new Error('unauthorized_candidates');
   // A phone said in the call or note identifies the customer; the caller's own number counts only for a customer's
@@ -64,14 +68,22 @@ export function decideCustomer(company: string, f: Facts, candidates: Customer[]
   // 3. The caller's own number on a customer's call, unique and not contradicted by what was said.
   const callerFit = byCaller.filter(consistent);
   if (callerFit.length === 1 && byCaller.length === 1) return matched(callerFit[0]!, 'unique_phone');
-  // 4. A unique full name (first and last name) when no address was said and nothing contradicts it.
+  // 4. A unique full name without an address is not proof on its own (two people can share a name): it is held as
+  // 'name_only', and the orchestration accepts it only when the customer's own open assignments corroborate the note.
   const sameName = candidates.filter(c => nameCompatible(f.name, c.name));
-  if (!hasAddress && tokens(f.name).length >= 2 && sameName.length === 1 && normalText(sameName[0]!.name) === normalText(f.name)) return matched(sameName[0]!, 'unique_full_name');
+  if (!hasAddress && tokens(f.name).length >= 2 && sameName.length === 1 && normalText(sameName[0]!.name) === normalText(f.name) && relevant.length === 1)
+    return { state: 'ambiguous', customer_id: null, alternatives: [sameName[0]!.id], reason: 'name_only' };
   // Anything else that could be the same customer (same name with another address, same address with another name, a
   // first name only) is a real question for a person.
   if (relevant.length) return ambiguous('multiple_or_partial');
   // Never create a nameless customer or one without an address.
   return { state: hasName && hasAddress ? 'new' : 'insufficient', customer_id: null, alternatives: [], reason: hasName && hasAddress ? 'no_existing_match' : 'identity_missing' };
+}
+// A name-only customer is corroborated when the note names the work of one of that customer's open assignments
+// (in any inflection). Shared names never merge on the name alone.
+export function corroboratedByAssignments(f: Facts, assignments: Assignment[]) {
+  const said = contentWordsOf(f.text);
+  return assignments.some(a => a.status !== 'stangd' && namesWorkIn(a.job, said));
 }
 export const intentSchema = z.enum(['follow_up', 'additional_work', 'quote_change', 'new_assignment', 'general', 'ambiguous']);
 export type Intent = z.infer<typeof intentSchema>;
@@ -82,9 +94,7 @@ export type Segment = { start: number; end: number; text: string };
 // The assignment's current quote: the highest version, whatever its number.
 export const currentQuote = (a: Assignment) => a.quotes.reduce<Assignment['quotes'][number] | null>((best, q) => !best || q.version > best.version ? q : best, null);
 const contentWords = (s: string) => normalText(s).split(' ').filter(w => w.length >= 4);
-const stem = (w: string) => w.slice(0, Math.max(4, w.length - 3));
-// Does the cited text name some of this work ("köksrenoveringen" names "Köksrenovering")?
-const namesWork = (job: string, cited: string[]) => contentWords(job).some(w => cited.some(c => c.length >= 4 && (c.startsWith(stem(w)) || w.startsWith(stem(c)))));
+const namesWork = (job: string, cited: string[]) => namesWorkIn(job, cited);
 // The AI decides the intent from the meaning of the call; code checks only that the cited source is verbatim, that
 // identifiers are authorized candidates, and that no competing assignment is named.
 export function decideAssignment(company: string, customer: string, f: Facts, assignments: Assignment[], raw: unknown, segments: Segment[], truncated = false): AssignmentDecision {

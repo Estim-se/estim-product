@@ -13,6 +13,7 @@ import { docSql, scalar, LOCAL_A as A, LOCAL_STAFF as staff, LOCAL_OTHER as outs
 import { ingestRingNote } from '../lib/samtal/ring/ingest.server';
 import { runSamtalJobs } from '../lib/samtal/process.server';
 import { transcriptSegments } from '../lib/samtal/test-mode';
+import { buildQuoteLines } from '../../supabase/functions/_shared/build-quote';
 
 const dispatched: string[] = [];
 vi.mock('@/lib/channel.server', () => ({ dispatchAiJob: vi.fn(async (id: string) => { dispatched.push(id); }) }));
@@ -83,12 +84,12 @@ const NOTE_1 = ['Var hos Karin Lund på Björkvägen 3 i Bromma idag.', 'Hon vil
   'Vi bokade arbetsstart den 7 december klockan 8.', 'Påminn mig att beställa dimmer. Offert senast den 4 december.'];
 const ANSWER_1 = voice({ customer: { name: f('Karin Lund'), address: f('Björkvägen 3'), place: f('Bromma'), phone: f(null) },
   work_items: [{ text: 'Dubbla uttag i köket', quantity: 3, unit: 'st', quantity_kind: 'angiven', change: 'ny', source: at(1) }, { text: 'Ny taklampa i hallen', quantity: 1, unit: 'st', quantity_kind: 'angiven', change: 'ny', source: at(1) }],
-  materials: [{ item: 'kabel', quantity: 15, unit: 'm', source: at(2) }], appointments: [{ title: 'Arbetsstart', when: 'den 7 december klockan 8', status: 'bokad', source: at(3) }],
+  materials: [{ item: 'kabel', quantity: 15, unit: 'm', source: at(2) }], appointments: [{ title: 'Arbetet börjar', type: 'arbetsstart', when: 'den 7 december klockan 8', status: 'bokad', source: at(3) }],
   reminders: [{ title: 'Beställ dimmer', when: null, source: at(4) }], quote: { needed: true, deadline: 'den 4 december', source: at(4) } });
 const NOTE_2 = ['Ringde Karin Lund på Björkvägen 3 igen.', 'Hon vill ha fyra dubbla uttag i köket i stället för tre, och taklampan i hallen stryker vi.', 'Arbetsstarten flyttas preliminärt till den 9 december klockan 13.'];
 const ANSWER_2 = voice({ customer: { name: f('Karin Lund'), address: f('Björkvägen 3'), place: f(null), phone: f(null) },
   work_items: [{ text: 'Dubbla uttag i köket', quantity: 4, unit: 'st', quantity_kind: 'angiven', change: 'andrad', source: at(1) }, { text: 'Taklampan i hallen', quantity: null, unit: null, quantity_kind: null, change: 'borttagen', source: at(1) }],
-  appointments: [{ title: 'Arbetsstart', when: 'den 9 december klockan 13', status: 'preliminar', source: at(2) }] });
+  appointments: [{ title: 'Arbetet börjar', type: 'arbetsstart', when: 'den 9 december klockan 13', status: 'preliminar', source: at(2) }] });
 const NOTE_3 = ['Karin Lund på Björkvägen 3 vill också ha en laddbox i garaget, det blir ett nytt uppdrag.'];
 const ANSWER_3 = voice({ customer: { name: f('Karin Lund'), address: f('Björkvägen 3'), place: f(null), phone: f(null) },
   work_items: [{ text: 'Laddbox i garaget', quantity: null, unit: null, quantity_kind: null, change: 'ny', source: at(0) }], quote: { needed: true, deadline: null, source: at(0) } });
@@ -96,6 +97,13 @@ const NOTE_4 = ['Nytt besök hos Ola Berg på Kvarngatan 2 i Kista, hans nummer 
 const ANSWER_4 = voice({ customer: { name: f('Ola Berg'), address: f('Kvarngatan 2'), place: f('Kista'), phone: f('070-174 06 44') },
   work_items: [{ text: 'Byta elcentralen', quantity: null, unit: null, quantity_kind: null, change: 'ny', source: at(1) }] });
 const NOTE_PRIVATE = ['Glöm inte att hämta barnen på fotbollen klockan fem.'];
+// Name only (no address): corroborated by the customer's own open assignment, or not.
+const NOTE_5 = ['Karin Lund ringde om uttagen i köket, hon vill ha dem vita.'];
+const ANSWER_5 = voice({ customer: { name: f('Karin Lund'), address: f(null), place: f(null), phone: f(null) },
+  work_items: [{ text: 'Vita uttag i köket', quantity: null, unit: null, quantity_kind: null, change: 'andrad', source: at(0) }] });
+const NOTE_6 = ['Var hos Karin Lund idag, hon vill ha ny utebelysning.'];
+const ANSWER_6 = voice({ customer: { name: f('Karin Lund'), address: f(null), place: f(null), phone: f(null) },
+  work_items: [{ text: 'Ny utebelysning', quantity: null, unit: null, quantity_kind: null, change: 'ny', source: at(0) }] });
 
 let pg: Awaited<ReturnType<typeof a10Database>>, service: LocalSession, db: SupabaseClient<Database>;
 const ringAi = { id: 'synthetic-fixture', interpretVoiceNote: vi.fn() };
@@ -135,17 +143,17 @@ describe('Ring estim through ingestRingNote, the worker and Inkorg', () => {
     const thread = await threadOf(id);
     expect(await scalar<string>(pg.admin, 'SELECT channel AS v FROM threads WHERE id=$1', [thread])).toBe('samtal');
     const text = await scalar<string>(pg.admin, "SELECT text AS v FROM messages WHERE thread_id=$1 AND channel='samtal'", [thread]);
-    for (const part of ['- Dubbla uttag i köket (3 st, angivet)', '- Ny taklampa i hallen (1 st, angivet)', '- kabel (15 m, angivet)', 'Arbetsstart: måndag 7 december kl. 08:00 (bokad)', 'Offert ska tas fram, senast fredag 4 december.'])
+    for (const part of ['- Dubbla uttag i köket (3 st, angivet)', '- Ny taklampa i hallen (1 st, angivet)', '- kabel (15 m, angivet)', '- Arbetsstart: Arbetet börjar, måndag 7 december kl. 08:00 (bokad)', 'Offert ska tas fram, senast fredag 4 december.'])
       expect(text).toContain(part);
     const tasks = (await pg.admin.query<{ kind: string; due_date: string | null; booking: string | null }>("SELECT kind, due_date::text, booking FROM samtal_tasks WHERE call_id=(SELECT id FROM samtal_calls WHERE provider_call_id=$1) ORDER BY kind", [id])).rows;
-    expect(tasks).toEqual([{ kind: 'offert', due_date: '2026-12-04', booking: null }, { kind: 'paminnelse', due_date: null, booking: null }, { kind: 'platsbesok', due_date: '2026-12-07', booking: 'bokad' }]);
+    expect(tasks).toEqual([{ kind: 'arbetsstart', due_date: '2026-12-07', booking: 'bokad' }, { kind: 'offert', due_date: '2026-12-04', booking: null }, { kind: 'paminnelse', due_date: null, booking: null }]);
     expect(await count('ai_jobs WHERE thread_id=$1', [thread])).toBe(1);
     expect(dispatched).toHaveLength(1);
     // The employee is the caller: no caller number is stored on the call or the customer.
     expect(await scalar<string | null>(pg.admin, 'SELECT caller_phone AS v FROM samtal_calls WHERE provider_call_id=$1', [id])).toBeNull();
   });
 
-  it('a follow-up note: same customer and assignment, changed quantity and removal in the message, the appointment moved not duplicated', async () => {
+  it('a follow-up note: same customer and assignment, marked as an addition, changed quantity and removal in the message, the work start moved not duplicated', async () => {
     const first = await scalar<string>(pg.admin, "SELECT provider_call_id AS v FROM samtal_calls WHERE kind='rostanteckning' ORDER BY created_at LIMIT 1");
     const thread = await threadOf(first);
     assignmentAi.mockImplementationOnce(async () => ({ intent: 'follow_up', assignment_id: thread, quote_id: null, source: { start: 6, end: 12, text: NOTE_2[1] } }));
@@ -157,9 +165,33 @@ describe('Ring estim through ingestRingNote, the worker and Inkorg', () => {
     const latest = await scalar<string>(pg.admin, "SELECT text AS v FROM messages WHERE thread_id=$1 AND provider_message_id LIKE 'samtal-a10:%' ORDER BY sent_at DESC, created_at DESC LIMIT 1", [thread]);
     expect(latest).toContain('Ändringar av tidigare arbeten (ersätter tidigare antal):\n- Dubbla uttag i köket (4 st, angivet)');
     expect(latest).toContain('Tas bort ur offerten:\n- Taklampan i hallen');
-    const visits = (await pg.admin.query<{ due_date: string; booking: string }>("SELECT t.due_date::text, t.booking FROM samtal_tasks t JOIN samtal_calls c ON c.id=t.call_id WHERE c.thread_id=$1 AND t.kind='platsbesok'", [thread])).rows;
-    expect(visits).toEqual([{ due_date: '2026-12-09', booking: 'preliminar' }]);
+    expect(latest.startsWith('Tillägg till pågående uppdrag: tidigare arbeten, antal och tider i tråden gäller om de inte ändras eller tas bort nedan.')).toBe(true);
+    const starts = (await pg.admin.query<{ due_date: string; booking: string }>("SELECT t.due_date::text, t.booking FROM samtal_tasks t JOIN samtal_calls c ON c.id=t.call_id WHERE c.thread_id=$1 AND t.kind='arbetsstart'", [thread])).rows;
+    expect(starts).toEqual([{ due_date: '2026-12-09', booking: 'preliminar' }]);
+    expect(await count("samtal_tasks t JOIN samtal_calls c ON c.id=t.call_id WHERE c.thread_id=$1 AND t.kind='platsbesok'", [thread])).toBe(0);
     expect(await count('ai_jobs WHERE thread_id=$1', [thread])).toBe(2);
+  });
+
+  it('the existing quote engine: a new version for the follow-up, the earlier version untouched, an unpriced line visible', async () => {
+    // The deterministic part of interpret-request (buildQuoteLines from the company catalogue, then estim_quote as the
+    // signed-in employee). Which items the AI reads from the thread is verified separately with the real model.
+    const thread = await scalar<string>(pg.admin, 'SELECT id::text AS v FROM threads WHERE company_id=$1 ORDER BY created_at LIMIT 1', [A]);
+    const catalog = [{ id: 'm-uttag', name: 'Dubbelt vägguttag', unit: 'st', hours_per_unit: 0.8, material_per_unit_ex_vat: 180, rot_eligible: true },
+      { id: 'm-lampa', name: 'Montering taklampa', unit: 'st', hours_per_unit: 0.7, material_per_unit_ex_vat: 0, rot_eligible: true }];
+    const company = { hourly_rate_ex_vat: 650, travel_fee: 450 };
+    const v1 = buildQuoteLines([{ moment_id: 'm-uttag', moment_name: 'Dubbelt vägguttag', quantity: 3, unit: 'st' }, { moment_id: 'm-lampa', moment_name: 'Montering taklampa', quantity: 1, unit: 'st' },
+      { moment_id: null, moment_name: 'Dimmer', quantity: 1, unit: 'st' }], catalog, company);
+    const v2 = buildQuoteLines([{ moment_id: 'm-uttag', moment_name: 'Dubbelt vägguttag', quantity: 4, unit: 'st' }, { moment_id: null, moment_name: 'Dimmer', quantity: 1, unit: 'st' }], catalog, company);
+    const auth = await pg.connect();
+    await auth.exec(`SET ROLE authenticated; SET request.jwt.claim.sub='${staff}'`);
+    for (const lines of [v1.lines, v2.lines]) await auth.query('SELECT public.estim_quote($1, $2)', [thread, { by: 'ai', nr: 'auto', owners: 1, addOn: false, prisform: 'ungefar', lines }]);
+    const quotes = (await pg.admin.query<{ version: number; status: string; lines: { t: string; q: number; p: number }[] }>('SELECT version, status, lines FROM quotes WHERE thread_id=$1 ORDER BY version', [thread])).rows;
+    expect(quotes.map(q => [q.version, q.status])).toEqual([[1, 'utkast'], [2, 'utkast']]);
+    expect(quotes[0]!.lines).toEqual(v1.lines);
+    expect(quotes[1]!.lines.find(l => l.t === 'Dubbelt vägguttag · material')?.q).toBe(4);
+    expect(quotes[1]!.lines.some(l => l.t.startsWith('Montering taklampa'))).toBe(false);
+    expect(quotes[1]!.lines.find(l => l.t === 'Dimmer (Ej i prislista)')).toMatchObject({ p: 0 });
+    expect(v2.unpriced).toEqual(['Dimmer']);
   });
 
   it('the same delivery twice creates nothing new', async () => {
@@ -186,6 +218,24 @@ describe('Ring estim through ingestRingNote, the worker and Inkorg', () => {
     expect(run?.results).toEqual(['done']);
     expect(await scalar<string>(pg.admin, "SELECT phone AS v FROM customers WHERE name='Ola Berg'")).toBe('+46701740644');
     expect(await count('customers WHERE company_id=$1', [A])).toBe(2);
+  });
+
+  it('a name-only follow-up is matched when the customer\'s open assignment corroborates it, and goes to that assignment', async () => {
+    const uttag = await scalar<string>(pg.admin, "SELECT id::text AS v FROM threads WHERE company_id=$1 AND job LIKE 'Dubbla uttag%'", [A]);
+    assignmentAi.mockImplementationOnce(async () => ({ intent: 'follow_up', assignment_id: uttag, quote_id: null, source: { start: 0, end: 6, text: NOTE_5[0] } }));
+    const before = await count('customers');
+    const { run, id } = await send(NOTE_5, ANSWER_5);
+    expect(run?.results).toEqual(['done']);
+    expect(await threadOf(id)).toBe(uttag);
+    expect(await count('customers')).toBe(before);
+  });
+
+  it('a name-only note that nothing corroborates waits for confirmation: no customer, assignment or task is created', async () => {
+    const before = await Promise.all(['customers', 'threads', 'samtal_tasks'].map(t => count(t)));
+    const { run, id } = await send(NOTE_6, ANSWER_6);
+    expect(run?.results).toEqual(['matching_needs_review']);
+    expect(await scalar<string>(pg.admin, 'SELECT m.state AS v FROM samtal_a9_matches m JOIN samtal_calls c ON c.id=m.call_id WHERE c.provider_call_id=$1', [id])).toBe('pending');
+    expect(await Promise.all(['customers', 'threads', 'samtal_tasks'].map(t => count(t)))).toEqual(before);
   });
 
   it('a signed-in user of another company cannot submit a note for this company', async () => {

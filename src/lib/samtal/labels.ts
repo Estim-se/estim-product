@@ -3,7 +3,7 @@ export const CALL_STATUS: Record<string, string> = { mottagen: 'Väntar', bearbe
 // List labels for the actual processing state (see page.server progress).
 export const CALL_PROGRESS: Record<string, string> = { mottagen: 'Väntar', bearbetas: 'Bearbetas', kund: 'Väntar på kundbekräftelse', uppdrag: 'Väntar på uppdragsbekräftelse', retry: 'Försöker igen automatiskt', klar: 'Klar', misslyckad: 'Bearbetningen misslyckades', privat: 'Privat – raderas' };
 export const CLASSIFICATION: Record<string, string> = { jobb: 'Jobb', privat: 'Privat', osaker: 'Osäker' };
-export const TASK_KIND: Record<string, string> = { ring_tillbaka: 'Ring tillbaka', platsbesok: 'Platsbesök', offert: 'Offert', uppgift: 'Uppgift', paminnelse: 'Påminnelse' };
+export const TASK_KIND: Record<string, string> = { ring_tillbaka: 'Ring tillbaka', platsbesok: 'Platsbesök', arbetsstart: 'Arbetsstart', offert: 'Offert', uppgift: 'Uppgift', paminnelse: 'Påminnelse' };
 export const TASK_STATE: Record<string, string> = { forslag: 'Förslag', bekraftad: 'Bekräftad', avvisad: 'Avvisad', klar: 'Klar' };
 export const RETENTION_CHOICES = [7, 14, 30, 60, 90, 180, 365] as const;
 

@@ -1,7 +1,8 @@
 // estim Samtal: how the tasks of a new call or voice note combine with the open tasks already on the same assignment.
 // Browser-safe and pure, so the rules are tested without a database.
 //   - an open quote task gets the new deadline instead of a second quote task;
-//   - an open site visit is moved (new day, time and booked/preliminary state) instead of a second visit being added;
+//   - an open appointment of the same kind (site visit, work start, call back) is moved (new day, time and
+//     booked/preliminary state) instead of a second one being added; a work start never moves a site visit;
 //   - an open call-back without a new day is kept once;
 //   - a task or reminder with the same title as an open one is not added again.
 import { shortTitle } from './titles';
@@ -22,8 +23,8 @@ export function mergeFollowUpTasks(planned: PlannedTask[], open: OpenTask[]): { 
       if (scheduled) updates.push({ id: existing[0].id, values: { due_date: t.due_date, due_at: t.due_at, due_hint: t.due_hint } });
       continue;
     }
-    if (t.kind === 'platsbesok' && existing[0]) {
-      // A changed appointment moves the open visit; a visit without a new time keeps the existing one.
+    if ((t.kind === 'platsbesok' || t.kind === 'arbetsstart' || t.kind === 'ring_tillbaka' && scheduled) && existing[0]) {
+      // A changed appointment moves the open one of the same kind; one without a new time keeps the existing one.
       const visit = existing[0]; used.add(visit.id);
       const values: TaskUpdate['values'] = {};
       if (scheduled && (visit.due_date !== t.due_date || visit.due_at !== t.due_at)) Object.assign(values, { due_date: t.due_date, due_at: t.due_at, due_hint: t.due_hint });
