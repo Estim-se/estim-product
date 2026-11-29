@@ -9,6 +9,8 @@ export function EmailChannelCard({ isOwner }: { isOwner: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirming, setConfirming] = useState(false);
+  // The provider the person is being sent to; the sign-in link can take a few seconds to prepare.
+  const [connecting, setConnecting] = useState<'google' | 'microsoft' | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -16,10 +18,18 @@ export function EmailChannelCard({ isOwner }: { isOwner: boolean }) {
     return () => { alive = false; };
   }, []);
 
-  async function connect(provider?: 'google' | 'microsoft') {
-    setBusy(true); setError('');
+  // Back from the provider's page, the browser can restore this page from its cache with the buttons still
+  // disabled; a restored page starts over.
+  useEffect(() => {
+    const onShow = (event: PageTransitionEvent) => { if (event.persisted) { setBusy(false); setConnecting(null); } };
+    window.addEventListener('pageshow', onShow);
+    return () => window.removeEventListener('pageshow', onShow);
+  }, []);
+
+  async function connect(provider: 'google' | 'microsoft') {
+    setBusy(true); setConnecting(provider); setError('');
     try { const { url } = await startEmailConnect(provider); window.location.assign(url); }
-    catch (e) { setError(e instanceof Error ? e.message : 'Något gick fel. Försök igen.'); setBusy(false); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Något gick fel. Försök igen.'); setBusy(false); setConnecting(null); }
   }
   async function disconnect() {
     setBusy(true); setError('');
@@ -43,7 +53,7 @@ export function EmailChannelCard({ isOwner }: { isOwner: boolean }) {
       ? (confirming
         ? <div className="price-warn col gap-3" role="group" aria-label="Bekräfta frånkoppling"><p className="break-words">Koppla från {connection.email}? Nya mejl kommer inte längre in och svar kan inte skickas. Befintliga ärenden finns kvar.</p><div className="row wrap"><Button variant="prototype" className="btn btn-sm chip-pink border border-foreground" disabled={busy} onClick={disconnect}>Koppla från</Button><Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setConfirming(false)}>Avbryt</Button></div></div>
         : <div><Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setConfirming(true)}>Koppla från</Button></div>)
-      : <div className="row wrap mt12"><Button variant="prototype" className="btn btn-ghost" disabled={busy} onClick={() => connect('google')}>Google</Button><Button variant="prototype" className="btn btn-ghost" disabled={busy} onClick={() => connect('microsoft')}>Microsoft 365</Button></div>)}
+      : <div className="mt12"><div className="row wrap"><Button variant="prototype" className="btn btn-ghost" disabled={busy} aria-busy={connecting === 'google'} onClick={() => connect('google')}>{connecting === 'google' ? 'Öppnar Google…' : 'Google'}</Button><Button variant="prototype" className="btn btn-ghost" disabled={busy} aria-busy={connecting === 'microsoft'} onClick={() => connect('microsoft')}>{connecting === 'microsoft' ? 'Öppnar Microsoft…' : 'Microsoft 365'}</Button></div>{connecting && <p className="muted small mt8" role="status">Du skickas vidare till {connecting === 'google' ? 'Google' : 'Microsoft'}. Det kan ta några sekunder.</p>}</div>)}
     {!isOwner && !active && connection !== undefined && <p className="muted small mt12">Be en ägare koppla e-post.</p>}
     {error && <p className="mt12" role="alert">{error}</p>}
   </div>;
