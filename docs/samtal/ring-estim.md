@@ -72,7 +72,7 @@ The existing engine (`interpret-request` → `estim_job_quote`) then:
 
 **Final approval is blocked while a price is missing** (Ring estim only). In a thread that a Ring estim voice note was handed to, *Godkänn och skicka* is refused while the latest quote version still has a line marked *(Ej i prislista)* without a positive price. The message names the lines.
 
-Reviewing, editing and saving the draft and the quote work as before. Pricing or removing the line and saving the quote unblocks approval. Other threads and quote workflows are not checked.
+Reviewing, editing and saving the draft and the quote work as before. Pricing or removing the line and saving the quote unblocks approval. Other threads and quote workflows are not checked. Only a thread confirmed to come from a voice note can be blocked: if that lookup fails, the send goes on as before, so ordinary email and WhatsApp threads are never stopped by it.
 
 The code is `ring/quote-approval.ts` (pure) and `ring/quote-approval.server.ts`, called first in `sendMessage` before the draft becomes a message.
 

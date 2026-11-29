@@ -9,6 +9,7 @@ import { addressRelation, corroboratedByAssignments, decideAssignment, decideCus
 import { ringFacts } from '@/lib/samtal/a9/matching.server';
 import { samtalTestSendBlocked } from '@/lib/samtal/test-mode';
 import { ringApprovalBlockMessage, unresolvedPriceLines } from '@/lib/samtal/ring/quote-approval';
+import { assertRingQuoteApprovable } from '@/lib/samtal/ring/quote-approval.server';
 import { ringNoteFromCall } from '@/lib/samtal/ring/provider-bridge.server';
 import type { Transcript } from '@/lib/samtal/transcript';
 
@@ -222,5 +223,44 @@ describe('Ring estim: final approval needs every catalogue price resolved', () =
     expect(ringApprovalBlockMessage([line('Dimmer (Ej i prislista)', 0)])).toBe('Offerten har rader utan pris från prislistan: Dimmer. Sätt pris eller ta bort raderna och spara offerten innan den godkänns.');
     const many = Array.from({ length: 7 }, (_, i) => line(`Arbete ${i + 1} (Ej i prislista)`, 0));
     expect(ringApprovalBlockMessage(many)).toContain('Arbete 1, Arbete 2, Arbete 3, Arbete 4, Arbete 5 och 2 till.');
+  });
+});
+
+describe('Ring estim approval check never blocks ordinary email or WhatsApp threads', () => {
+  // A fake client: every query builder call returns itself; awaiting gives `result`, or throws when `result` is an Error.
+  const fake = (results: Record<string, unknown>) => {
+    const read: string[] = [];
+    const client = { from(table: string) {
+      read.push(table);
+      const r = results[table];
+      const q: Record<string, unknown> = {};
+      for (const m of ['select', 'eq', 'order', 'limit']) q[m] = () => q;
+      const settle = () => r instanceof Error ? Promise.reject(r) : Promise.resolve(r);
+      q['maybeSingle'] = settle;
+      q['then'] = (a: (v: unknown) => unknown, b: (e: unknown) => unknown) => settle().then(a, b);
+      return q;
+    } };
+    return { client: client as never, read };
+  };
+  const unpriced = { data: { lines: [{ t: 'Dimmer (Ej i prislista)', p: 0 }] }, error: null };
+  const C = '11111111-1111-4111-8111-111111111111', T = '22222222-2222-4222-8222-222222222222';
+
+  it('a failed voice-note lookup (error or exception) lets the send go on and never reads the quote', async () => {
+    for (const failure of [{ data: null, error: { code: '57014' } }, new Error('network')]) {
+      const admin = fake({ samtal_calls: failure }), db = fake({ quotes: unpriced });
+      await expect(assertRingQuoteApprovable(db.client, admin.client, C, T)).resolves.toBeUndefined();
+      expect(db.read).toEqual([]);
+    }
+  });
+  it('a thread without a voice note is never blocked, even with an unpriced quote line', async () => {
+    const admin = fake({ samtal_calls: { data: [], error: null } }), db = fake({ quotes: unpriced });
+    await expect(assertRingQuoteApprovable(db.client, admin.client, C, T)).resolves.toBeUndefined();
+    expect(db.read).toEqual([]);
+  });
+  it('only a confirmed voice-note thread is blocked: unpriced line, or a quote that cannot be read', async () => {
+    const ring = { data: [{ id: 'c' }], error: null };
+    await expect(assertRingQuoteApprovable(fake({ quotes: unpriced }).client, fake({ samtal_calls: ring }).client, C, T)).rejects.toThrow('Dimmer');
+    await expect(assertRingQuoteApprovable(fake({ quotes: { data: null, error: { code: 'x' } } }).client, fake({ samtal_calls: ring }).client, C, T)).rejects.toThrow('Offerten kunde inte kontrolleras');
+    await expect(assertRingQuoteApprovable(fake({ quotes: { data: { lines: [{ t: 'Dimmer (Ej i prislista)', p: 450 }] }, error: null } }).client, fake({ samtal_calls: ring }).client, C, T)).resolves.toBeUndefined();
   });
 });
