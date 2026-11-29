@@ -57,6 +57,9 @@ export function linkError(search: string, hash: string): boolean {
   return [query, fragment].some(params => Boolean(params.get('error') || params.get('error_code')));
 }
 
+export const removalPreviewSchema = z.object({ companyId: z.string().uuid(), userId: z.string().uuid() });
+export function parseRemovalPreview(input: unknown) { assertBoundedInput(input); return removalPreviewSchema.parse(input); }
+
 export const inspectSchema = z.object({ token: z.string().regex(/^[0-9a-f]{64}$/i) });
 export function parseInspect(input: unknown) { assertBoundedInput(input); return inspectSchema.parse(input); }
 

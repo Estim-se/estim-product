@@ -3,9 +3,10 @@ import { getRequestHeader } from '@tanstack/react-start/server';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import type { Json } from '@/integrations/supabase/types';
 import { assertBoundedInput } from './input-limits';
-import { parseAccept, parseInspect, parseManagement, INVITATION_DAYS, invitationStatus, sessionAlreadyEnded, accessErrorMessage, ALREADY_MEMBER_MESSAGE } from './access-rules';
+import { parseAccept, parseInspect, parseManagement, parseRemovalPreview, INVITATION_DAYS, invitationStatus, sessionAlreadyEnded, accessErrorMessage, ALREADY_MEMBER_MESSAGE } from './access-rules';
 import { inviteTemplateData } from './invite-metadata';
 import { INVITE_UNCERTAIN_MESSAGE } from './invite-rules';
+import type { RemovalPreview } from './member-removal';
 
 export const loadAccess = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
   const { readAccess } = await import('./access.server');
@@ -124,9 +125,15 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
   }
   if (data.kind === 'invite') return invite(data.companyId, data.email, data.role);
   if (data.kind === 'member') {
+    // MEMBER_REMOVAL_V2: read what the removal affects first, so nothing has changed if that read fails.
+    const removal = data.role === null && process.env['MEMBER_REMOVAL_V2'] === 'true' ? await import('./member-removal.server') : null;
+    const facts = removal ? await removal.readRemovalFacts(db, data.companyId, data.userId) : null;
     const changed = await db.rpc('estim_manage_member', { cid: data.companyId, uid: data.userId, new_role: data.role ?? '', actor: context.userId });
     if (changed.error) throw new Error(accessErrorMessage(changed.error, 'Ändringen kunde inte sparas.'));
-    return;
+    if (!removal || !facts) return;
+    const callerOwnsCompany = access.membership?.company_id === data.companyId && access.membership.role === 'ägare';
+    const bearer = getRequestHeader('authorization')?.replace(/^Bearer /i, '') || null;
+    return removal.afterRemoval({ facts, callerOwnsCompany, bearer });
   }
   if (data.kind === 'active') {
     const changed = await db.from('companies').update({ active: data.active }).eq('id', data.companyId);
@@ -139,6 +146,18 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
   if (data.kind === 'resend') return invite(data.companyId, invitation.data.email, invitation.data.role as 'ägare' | 'användare', data.id);
   const revoked = await db.rpc('estim_revoke_invitation',{cid:data.companyId,actor:context.userId,iid:data.id});
   if (revoked.error) throw new Error('Kunde inte återkalla inbjudan.');
+});
+
+/** What removing a member affects, for the confirmation; `enabled: false` while MEMBER_REMOVAL_V2 is off. */
+export const previewMemberRemoval = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(parseRemovalPreview).handler(async ({ context, data }): Promise<RemovalPreview> => {
+  const { requireManager } = await import('./access.server');
+  await requireManager(context.supabase, context.userId, data.companyId);
+  if (process.env['MEMBER_REMOVAL_V2'] !== 'true') return { enabled: false };
+  const { supabaseAdmin: db } = await import('@/integrations/supabase/client.server');
+  const member = await db.from('company_members').select('user_id').eq('company_id', data.companyId).eq('user_id', data.userId).maybeSingle();
+  if (member.error || !member.data) throw new Error('Personen är inte längre medlem.');
+  const { readRemovalFacts, previewFromFacts } = await import('./member-removal.server');
+  return previewFromFacts(await readRemovalFacts(db, data.companyId, data.userId));
 });
 
 /**

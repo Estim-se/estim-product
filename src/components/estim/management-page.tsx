@@ -3,22 +3,37 @@ import { useQuery } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
 import { Link } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
-import { loadManagement, manageAccess } from '@/lib/access.functions';
+import { loadManagement, manageAccess, previewMemberRemoval } from '@/lib/access.functions';
+import { removalConfirmText, type RemovalPreview } from '@/lib/member-removal';
 import { invitationStatus, parseManagement, type ManagementInput } from '@/lib/access-rules';
 import { useWorkspace } from './workspace-provider';
 import { Icon } from './icon';
 
 export function ManagementPage({ companyId, enabled = true }: { companyId?: string; enabled?: boolean }) {
   const workspace = useWorkspace();
-  const read = useServerFn(loadManagement), write = useServerFn(manageAccess);
+  const read = useServerFn(loadManagement), write = useServerFn(manageAccess), previewRemoval = useServerFn(previewMemberRemoval);
   const query = useQuery({ queryKey: ['management', companyId ?? 'platform'], queryFn: () => read({ data: companyId ? { companyId } : {} }), enabled: enabled && workspace.signedIn && workspace.mode === 'real', staleTime: 60_000, retry: false });
   const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [name, setName] = useState(''), [email, setEmail] = useState('');
   async function act(input: ManagementInput) {
     setBusy(true); setMessage('');
-    try { await write({ data: parseManagement(input) }); setMessage('Ändringen är sparad.'); }
+    try {
+      const result = await write({ data: parseManagement(input) });
+      const notice = result && typeof result === 'object' && 'notice' in result && typeof result.notice === 'string' ? ` ${result.notice}` : '';
+      setMessage(`Ändringen är sparad.${notice}`);
+    }
     catch (error) { setMessage(error instanceof Error ? error.message : 'Ändringen kunde inte sparas.'); }
     finally { await query.refetch(); setBusy(false); }
+  }
+  // The confirmation says what else the removal does (mailbox, Samtal numbers) when MEMBER_REMOVAL_V2 is on.
+  async function remove(companyId: string, member: { user_id: string; name: string; email: string }) {
+    const name = member.name || member.email;
+    let preview: RemovalPreview;
+    setBusy(true);
+    try { preview = await previewRemoval({ data: { companyId, userId: member.user_id } }); }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'Kunde inte läsa vad borttagningen påverkar.'); setBusy(false); return; }
+    setBusy(false);
+    if (window.confirm(removalConfirmText(name, preview))) await act({ kind: 'member', companyId, userId: member.user_id, role: null });
   }
   function create(event: FormEvent) { event.preventDefault(); void act({ kind: 'company', name, email }); }
   if (!workspace.signedIn) return <main className="onboarding-page"><h1>Logga in</h1><Link to="/auth" className="link mt16">Till inloggningen</Link></main>;
@@ -34,7 +49,7 @@ export function ManagementPage({ companyId, enabled = true }: { companyId?: stri
       <p className="muted small mt8">{company.requests} förfrågningar · Senast aktiv {new Date(company.activity).toLocaleString('sv-SE')}</p>
       <h3 className="mt24">Medlemmar</h3>
       {!company.members.length && <p className="muted small mt8">Inga medlemmar ännu.</p>}
-      {company.members.map(member => <div className="management-row" key={member.user_id}><div className="grow"><b>{member.name || member.email}</b>{member.name && <div className="muted small">{member.email}</div>}</div><label className="field"><span className="sr-only">Roll för {member.email}</span><select className="input sm" value={member.role} disabled={busy} onChange={e => void act({ kind: 'member', companyId: company.id, userId: member.user_id, role: e.target.value as 'ägare' | 'användare' })}><option value="ägare">Ägare</option><option value="användare">Användare</option></select></label><Button variant="prototype" className="xbtn" title={`Ta bort ${member.email}`} aria-label={`Ta bort ${member.email}`} disabled={busy} onClick={() => { if (window.confirm(`Ta bort ${member.name || member.email} från företaget?`)) void act({ kind: 'member', companyId: company.id, userId: member.user_id, role: null }); }}><Icon name="trash" /></Button></div>)}
+      {company.members.map(member => <div className="management-row" key={member.user_id}><div className="grow"><b>{member.name || member.email}</b>{member.name && <div className="muted small">{member.email}</div>}</div><label className="field"><span className="sr-only">Roll för {member.email}</span><select className="input sm" value={member.role} disabled={busy} onChange={e => void act({ kind: 'member', companyId: company.id, userId: member.user_id, role: e.target.value as 'ägare' | 'användare' })}><option value="ägare">Ägare</option><option value="användare">Användare</option></select></label><Button variant="prototype" className="xbtn" title={`Ta bort ${member.email}`} aria-label={`Ta bort ${member.email}`} disabled={busy} onClick={() => void remove(company.id, member)}><Icon name="trash" /></Button></div>)}
       <InviteForm companyId={company.id} busy={busy || !company.active} onInvite={act} />
       <h3 className="mt24">Inbjudningar</h3>
       {!company.invitations.length && <p className="muted small mt8">Inga inbjudningar.</p>}
