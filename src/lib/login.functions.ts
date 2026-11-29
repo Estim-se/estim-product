@@ -1,6 +1,7 @@
 import { createServerFn } from '@tanstack/react-start';
 import { createClient } from '@supabase/supabase-js';
 import { parseLogin, loginOutcome, NO_ACCESS_MESSAGE } from './access-rules';
+import { noCompanyPageEnabled } from './no-company';
 
 // Public authentication returns credentials only to the caller who proves the password.
 export const passwordLogin = createServerFn({ method: 'POST' }).inputValidator(parseLogin).handler(async ({ data }) => {
@@ -31,7 +32,9 @@ export const passwordLogin = createServerFn({ method: 'POST' }).inputValidator(p
   const passwordOk = !signed.error && Boolean(signed.data.session);
   const finished = await db.rpc('estim_login_finish', { h, lease: attempt.data, success: passwordOk, email_address: data.email.toLowerCase() });
   // A failed access lookup is never reported as "no access"; it stays the generic failure.
-  const outcome = loginOutcome(passwordOk, !finished.error && lookupOk, allowed);
+  // With the no-company page on, an account without an active company signs in and is told why; RLS still gives it no
+  // company data. A failed lookup stays the generic failure either way.
+  const outcome = loginOutcome(passwordOk, !finished.error && lookupOk, allowed || noCompanyPageEnabled());
   if (outcome !== 'ok' || !signed.data.session) {
     if (signed.data.session) await db.auth.admin.signOut(signed.data.session.access_token, 'global');
     return outcome === 'no_access' ? { ok: false as const, message: NO_ACCESS_MESSAGE } : failure;

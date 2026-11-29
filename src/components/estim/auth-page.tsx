@@ -10,6 +10,7 @@ import { assertBoundedInput } from '@/lib/input-limits';
 import { useServerFn } from '@tanstack/react-start';
 import { passwordLogin } from '@/lib/login.functions';
 import { takeSignOutNotice } from '@/lib/auth-notice';
+import { noCompanyPageEnabled } from '@/lib/no-company';
 
 export function AuthPage(){
   const workspace=useWorkspace(),navigate=useNavigate();
@@ -27,7 +28,10 @@ export function AuthPage(){
       if(!result.ok){denial=result.message;throw new Error(result.message);}
       const session=await supabase.auth.setSession(result.session);
       if(session.error)throw new Error('Fel e-post eller lösenord');
-      try {const next=await workspace.refresh();await navigate({to:next?.platform?'/admin':'/',replace:true});}catch{await workspace.signOut();throw new Error('Fel e-post eller lösenord');}
+      try {const next=await workspace.refresh();await navigate({to:next?.platform?'/admin':'/',replace:true});}catch{
+        // A deactivated company fails the read; with the no-company page the app explains it instead of signing out.
+        if(noCompanyPageEnabled()){await navigate({to:'/',replace:true});return;}
+        await workspace.signOut();throw new Error('Fel e-post eller lösenord');}
     }else{
       const result=alternative==='reset'?await supabase.auth.resetPasswordForEmail(email,{redirectTo:window.location.origin+'/reset-password?type=recovery'}):await supabase.auth.signInWithOtp({email,options:{shouldCreateUser:false,emailRedirectTo:window.location.origin+'/auth/callback'}});
       if(result.error)throw new Error('Länken kunde inte skickas. Försök igen.');setSent(true);
