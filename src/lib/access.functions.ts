@@ -66,7 +66,7 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     const saved = await db.from('audit_log').insert({ company_id: cid, user_id: context.userId, event, after });
     if (saved.error) throw new Error('Kunde inte spara händelsen.');
   }
-  async function invite(cid: string, email: string, role: 'ägare' | 'användare', previousId?: string) {
+  async function invite(cid: string, email: string, role: 'ägare' | 'användare', previousId?: string, newCompany = false) {
     const company = await db.from('companies').select('active,name').eq('id', cid).single();
     if (!company.data?.active) throw new Error('Företaget är avaktiverat.');
     // The inviter's name only personalises the mail; if it cannot be read the invitation is still sent.
@@ -77,8 +77,10 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     const recipient = email.toLowerCase();
     if (process.env['INVITE_FLOW_V2'] === 'true') {
       const { sendInvitation } = await import('./invite.server');
+      // Only someone in the company is named in the mail; an admin from the admin panel stays anonymous.
+      const inviterInCompany = access.membership?.company_id === cid;
       // v2: our own link by Resend; "Skicka igen" saves a new row and the old link works until the new mail is out.
-      const outcome = await sendInvitation(db, { companyId: cid, actor: context.userId, recipient, role, companyName: company.data.name, inviterName: inviterProfile.error ? null : inviterProfile.data?.display_name ?? null, origin: redirectOrigin, expiresAt: expires_at });
+      const outcome = await sendInvitation(db, { companyId: cid, actor: context.userId, recipient, role, companyName: company.data.name, inviterName: inviterInCompany && !inviterProfile.error ? inviterProfile.data?.display_name ?? null : null, newCompany, origin: redirectOrigin, expiresAt: expires_at });
       await audit(cid, outcome.result === 'sent' ? (previousId ? 'Inbjudan skickad igen' : 'Inbjudan skickad') : 'Inbjudan kanske inte skickad', { invitation_id: outcome.invitationId, email: recipient, role });
       if (outcome.result === 'uncertain') throw new Error(INVITE_UNCERTAIN_MESSAGE);
       return;
@@ -115,7 +117,7 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     const moments = await db.from('moments').insert(electricianMoments.map(moment => ({ ...moment, company_id: id })));
     if (moments.error) throw new Error('Kunde inte skapa arbetsmomenten.');
     await audit(id, 'Företag skapat', { name: data.name });
-    try { await invite(id, data.email, 'ägare'); } catch (e) {
+    try { await invite(id, data.email, 'ägare', undefined, true); } catch (e) {
       // The membership check runs in estim_save_invitation, before any mail; the company exists by then.
       if (e instanceof Error && e.message === ALREADY_MEMBER_MESSAGE) throw new Error('Företaget skapades, men adressen tillhör redan ett företag i estim. Bjud in en annan ägare från företaget.');
       if (e instanceof Error && e.message === INVITE_UNCERTAIN_MESSAGE) throw new Error(`Företaget skapades. ${INVITE_UNCERTAIN_MESSAGE}`);

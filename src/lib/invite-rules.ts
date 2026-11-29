@@ -137,15 +137,20 @@ function cleanName(value: string | null | undefined): string | null {
   return Array.from(trimmed).slice(0, 80).join('');
 }
 
-/** Plain-text parts of the invitation mail; the layout escapes every value. */
-export function inviteEmailContent(input: { inviterName: string | null | undefined; companyName: string | null | undefined; link: string }) {
+/**
+ * Plain-text parts of the invitation mail; the layout escapes every value. A new company's first owner gets a welcome;
+ * otherwise the inviter is named only when given (the caller leaves it out for an admin outside the company).
+ */
+export function inviteEmailContent(input: { inviterName: string | null | undefined; companyName: string | null | undefined; link: string; newCompany?: boolean }) {
   const inviter = cleanName(input.inviterName), company = cleanName(input.companyName) ?? 'ett företag';
-  const intro = inviter ? `${inviter} har bjudit in dig till **${company}** i estim.` : `Du har blivit inbjuden till **${company}** i estim.`;
+  const intro = input.newCompany
+    ? `**${company}** har lagts upp i estim, och du är inbjuden som ägare.`
+    : inviter ? `${inviter} har bjudit in dig till **${company}** i estim.` : `Du har blivit inbjuden till **${company}** i estim.`;
   const subject = `Inbjudan till ${company} i estim`;
   return {
     subject,
     preheader: intro.replace(/\*\*/g, ''),
-    heading: 'Du har blivit inbjuden',
+    heading: input.newCompany ? 'Välkommen till estim' : 'Du har blivit inbjuden',
     paragraphs: [intro, `Öppna inbjudan för att gå med. Länken gäller i ${INVITATION_DAYS} dagar.`],
     button: { label: 'Öppna inbjudan', url: input.link },
     footer: 'Väntade du dig inte den här inbjudan kan du ignorera mejlet.',

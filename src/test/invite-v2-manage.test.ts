@@ -17,9 +17,9 @@ vi.mock('@tanstack/react-start', () => {
 });
 vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: (name: string) => (name === 'origin' ? 'https://app.test' : undefined), getRequest: () => ({ url: 'https://app.test/_server' }) }));
 vi.mock('@/integrations/supabase/auth-middleware', () => ({ requireSupabaseAuth: {} }));
-vi.mock('@/lib/access.server', async importOriginal => ({ ...(await importOriginal<object>()), requireManager: async () => ({ platform: true, membership: null }) }));
+vi.mock('@/lib/access.server', async importOriginal => ({ ...(await importOriginal<object>()), requireManager: async () => fake.access }));
 
-const fake = vi.hoisted(() => ({ send: vi.fn(), invite: vi.fn(), audits: [] as unknown[], rpc: vi.fn() }));
+const fake = vi.hoisted(() => ({ send: vi.fn(), invite: vi.fn(), audits: [] as unknown[], rpc: vi.fn(), access: { platform: false, membership: null as null | { company_id: string; role: string } } }));
 vi.mock('@/lib/invite.server', async importOriginal => ({ ...(await importOriginal<object>()), sendInvitation: (...a: unknown[]) => fake.send(...a) }));
 vi.mock('@/integrations/supabase/client.server', () => {
   const rows: Record<string, unknown> = {
@@ -51,6 +51,7 @@ beforeEach(() => {
   fake.send.mockResolvedValue({ result: 'sent', invitationId: 'inv-new' });
   fake.rpc.mockResolvedValue({ data: 'inv-v1', error: null });
   fake.invite.mockResolvedValue({ error: null });
+  fake.access = { platform: false, membership: { company_id: C, role: 'ägare' } };
 });
 
 describe('manageAccess with INVITE_FLOW_V2', () => {
@@ -61,6 +62,16 @@ describe('manageAccess with INVITE_FLOW_V2', () => {
     expect(fake.send.mock.calls[0]![1]).toMatchObject({ companyId: C, recipient: 'b@example.com', role: 'användare', companyName: 'Bygg AB', inviterName: 'Anna', origin: 'https://app.estim.se' });
     expect(fake.invite).not.toHaveBeenCalled();
     expect(fake.audits).toEqual([expect.objectContaining({ event: 'Inbjudan skickad', after: expect.objectContaining({ invitation_id: 'inv-new' }) })]);
+  });
+
+  it('names only an inviter who is in the company, and welcomes the first owner of a new company', async () => {
+    const { manageAccess } = await import('@/lib/access.functions');
+    fake.access = { platform: true, membership: { company_id: '00000000-0000-4000-8000-0000000000c9', role: 'ägare' } };
+    await manageAccess({ data: { kind: 'invite', companyId: C, email: 'b@example.com', role: 'användare' }, context } as never);
+    expect(fake.send.mock.calls[0]![1]).toMatchObject({ inviterName: null, newCompany: false });
+    fake.rpc.mockImplementation(async (name: string) => ({ data: name === 'estim_email_is_member' ? false : 'inv-v1', error: null }));
+    await manageAccess({ data: { kind: 'company', name: 'Nya Bygg AB', email: 'agare@example.com' }, context } as never);
+    expect(fake.send.mock.calls[1]![1]).toMatchObject({ recipient: 'agare@example.com', role: 'ägare', inviterName: null, newCompany: true });
   });
 
   it('re-sends as a new invitation with the old address and role', async () => {

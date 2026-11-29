@@ -81,6 +81,12 @@ describe('invitation mail', () => {
     expect(html).toContain(`href="${link}"`);
     expect(content.text).toContain(link);
   });
+  it('welcomes the first owner of a new company without naming anyone', () => {
+    const content = inviteEmailContent({ inviterName: 'Admin', companyName: 'Nya Bygg AB', link, newCompany: true });
+    expect(content.heading).toBe('Välkommen till estim');
+    expect(content.paragraphs[0]).toBe('**Nya Bygg AB** har lagts upp i estim, och du är inbjuden som ägare.');
+    expect(content.text).not.toContain('Admin');
+  });
   it('works without an inviter name and strips control characters', () => {
     const content = inviteEmailContent({ inviterName: '  ', companyName: 'Bygg\r\nAB', link });
     expect(content.paragraphs[0]).toBe('Du har blivit inbjuden till **Bygg AB** i estim.');
