@@ -47,7 +47,7 @@ export function NoCompanyPage() {
       <div className="nc-badge" aria-hidden="true"><Icon name="inbox" /></div>
       <div className="nc-head">
         <h1>Du är inte med i något företag</h1>
-        <p className="muted">Kontot är inloggat men inte kopplat till något företag i estim just nu. Det händer när du har tagits bort från ett företag, eller innan du har gått med via en inbjudan.</p>
+        <p className="muted">Den här sidan visas när du inte är kopplad till ett företag.</p>
       </div>
       {email && <div className="nc-account"><span className="nc-avatar" aria-hidden="true">{accountInitials(email)}</span><div><span>Inloggad som</span><b>{email}</b></div></div>}
       <ol className="nc-steps" aria-label="Så kommer du tillbaka">
