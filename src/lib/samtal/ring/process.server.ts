@@ -15,6 +15,8 @@ import type { RingAi } from './ai.server';
 import { stockholmDate } from './deadline';
 import { buildRingDrafts, matchRingCustomer, redactTranscript } from './drafts';
 import { validateVoiceNote, type VoiceNote } from './voice-note';
+import { ringRequestText, ringTitle } from './summary';
+import { fullAddress } from '../a10/titles';
 import type { AssignmentAi } from '../a9/orchestrate';
 import { a9Enabled, ringFacts, runA9Matching, spokenRingPhone } from '../a9/matching.server';
 
@@ -78,12 +80,15 @@ export async function processRingJob(db: Db, deps: RingDeps, job: Job, call: Rin
     if (a9Enabled()) {
       if (!deps.assignmentAi || !transcript) throw new StepError('a9_not_configured');
       const business = note.mixed ? redactTranscript(transcript, note.private_spans) : transcript;
-      const stored = { interpretation: { classification: 'jobb' }, voice_note: { ...note, private_spans: [] }, a9: true };
+      // handoff_text is the complete Inkorg message (every work item, quantity, material and appointment) that the
+      // existing quote engine reads; the handoff never falls back to only the first work item.
+      const stored = { interpretation: { classification: 'jobb' }, voice_note: { ...note, private_spans: [] }, a9: true, handoff_text: ringRequestText(note, call.started_at) };
       // Save through the existing redaction/fencing boundary; A9 intentionally avoids duplicate standalone notes.
       const staged = await db.rpc('samtal_a9_ring_stage', { ...lease, p_extraction: stored as unknown as Json, p_transcript: business as unknown as Json });
       if (staged.error || staged.data !== true) return 'stopped';
-      const f = { ...ringFacts(note), phone: spokenRingPhone(business) };
-      return await runA9Matching(db, { call: call.id, company, job: job.id, token }, f, business, deps.assignmentAi);
+      const f = { ...ringFacts(note), phone: note.customer.phone ?? spokenRingPhone(business) };
+      return await runA9Matching(db, { call: call.id, company, job: job.id, token }, f, business, deps.assignmentAi,
+        { title: ringTitle(note), address: fullAddress(note.customer.address, note.customer.place), place: note.customer.place });
     }
     const candidates = await db.from('customers').select('id, name, phone, address, place').eq('company_id', company).order('created_at', { ascending: false }).limit(5000);
     if (candidates.error) throw new StepError('customers_read_failed', true);

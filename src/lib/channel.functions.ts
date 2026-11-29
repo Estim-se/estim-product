@@ -4,6 +4,8 @@ import { z } from 'zod';
 import { assertBoundedInput } from './input-limits';
 import { deliverChannel } from './channel-delivery';
 import { SAMTAL_TEST_SEND_BLOCKED, samtalTestSendBlocked } from './samtal/test-mode';
+import { assertRingQuoteApprovable } from './samtal/ring/quote-approval.server';
+import { samtalThreadConfirmed } from './samtal/send-guard.server';
 import { deliverDocumentReply } from '../../supabase/functions/_shared/document-delivery';
 
 export const saveWhatsAppChannel = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
@@ -20,20 +22,22 @@ export const sendMessage = createServerFn({ method: 'POST' }).middleware([requir
   .inputValidator((v: unknown) => { assertBoundedInput(v); return z.object({ id: z.string().uuid() }).parse(v); })
   .handler(async ({ data, context }) => {
     const db = context.supabase;
-    const thread = await db.from('threads').select('company_id,customer_id,last_customer_wa_at').eq('id', data.id).single();
+    const thread = await db.from('threads').select('company_id,customer_id,last_customer_wa_at,channel').eq('id', data.id).single();
     if (!thread.data) throw new Error('Förfrågan kunde inte läsas.');
-    // RLS-readable thread and draft are verified before loading the privileged finaliser.
+    // RLS-readable thread is verified before loading the privileged client.
+    const { supabaseAdmin: admin } = await import('@/integrations/supabase/client.server');
+    // Ring estim: a voice-note quote with lines still lacking a catalogue price is not approved; the draft stays.
+    await assertRingQuoteApprovable(db, admin, thread.data.company_id, data.id);
     const prepared = await db.rpc('estim_prepare_send', { tid: data.id });
     if (prepared.error || !prepared.data) throw new Error('Svaret kunde inte sparas. Försök igen.');
-    const { supabaseAdmin: admin } = await import('@/integrations/supabase/client.server');
-    const [message, customer, samtal] = await Promise.all([
+    const [message, customer, fromSamtal] = await Promise.all([
       db.from('messages').select('channel,text').eq('id', prepared.data).eq('company_id', thread.data.company_id).single(),
       db.from('customers').select('phone').eq('id', thread.data.customer_id).single(),
-      // Samtal test mode: any Samtal message in this thread blocks external delivery (checked with the service client).
-      admin.from('messages').select('id').eq('thread_id', data.id).eq('company_id', thread.data.company_id).eq('channel', 'samtal').limit(1),
+      // Samtal test mode: a thread confirmed to come from Samtal is not delivered externally. A failed lookup never
+      // stops an ordinary email or WhatsApp thread (see samtalThreadConfirmed).
+      samtalThreadConfirmed(admin, thread.data.company_id, data.id, thread.data.channel),
     ]);
-    if (samtal.error) throw new Error('Svaret kunde inte skickas. Försök igen.');
-    const testBlocked = samtalTestSendBlocked(thread.data.company_id, (samtal.data ?? []).length > 0);
+    const testBlocked = samtalTestSendBlocked(thread.data.company_id, fromSamtal);
     const deliver = async (input: Parameters<typeof deliverChannel>[0]) => {
       if (testBlocked) return { sent: false, error: SAMTAL_TEST_SEND_BLOCKED, providerId: null };
       if (input.channel !== 'wa') return deliverChannel(input);

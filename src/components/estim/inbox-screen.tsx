@@ -14,7 +14,8 @@ import { NewRequest, type RequestPrefill } from './new-request';
 import { Button } from '@/components/ui/button';
 import { customerKeyOf, latestActivityOrder, SCROLL_JUMP_THRESHOLD, scrollToEdge } from '@/lib/inbox-layout';
 import { CustomerHub } from './customer-hub';
-import { pendingCallThreads, SAMTAL_ITEM, SamtalCallDetails, SamtalCallPane, SamtalCallTasks, useSamtalCalls } from './samtal-inbox';
+import { SamtalCallDetails, SamtalCallPane, SamtalCallTasks } from './samtal-inbox';
+import { pendingCallThreads, SAMTAL_ITEM, useSamtalCalls } from './samtal-inbox-data';
 
 export function InboxScreen() {
   const { state, actions } = useEstim();

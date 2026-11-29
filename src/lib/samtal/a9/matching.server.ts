@@ -8,17 +8,20 @@ import { normalisePhone } from '../call';
 import { continueFrom, prepareMatching, type AssignmentAi, type Lease, type Rpc } from './orchestrate';
 import type { Facts } from './matching';
 import { shortTitle } from '../a10/titles';
+import { ringWorkItems } from '../ring/summary';
 export const a9Enabled = () => process.env['SAMTAL'] === '1' && process.env['SAMTAL_A9'] === '1';
-export const phoneFacts = (i: Interpretation, caller: string | null): Facts => ({kind:'telefonsamtal',name:i.fields.customer_name?.value??null,phone:i.fields.customer_phone?.value??null,callerPhone:caller,address:i.fields.address?.value??null,text:i.fields.description?.value??'',quoteRequested:i.quote_ready});
-// Employee number is deliberately discarded; spoken phone is extracted only when an explicit customer phrase occurs.
-export const ringFacts = (n: VoiceNote): Facts => ({kind:'rostanteckning',name:n.customer.name,phone:null,callerPhone:null,address:n.customer.address,text:[...n.work,...n.agreements,...n.follow_ups].join('\n'),quoteRequested:n.quote.needed});
+export const phoneFacts = (i: Interpretation, caller: string | null): Facts => ({kind:'telefonsamtal',name:i.fields.customer_name?.value??null,phone:i.fields.customer_phone?.value??null,callerPhone:caller,address:i.fields.address?.value??null,place:i.fields.place?.value??null,text:i.fields.description?.value??'',quoteRequested:i.quote_ready});
+// The caller of a voice note is the employee: the caller number is never customer evidence. The customer's phone is
+// only the one said in the note (validated against the transcript).
+export const ringFacts = (n: VoiceNote): Facts => ({kind:'rostanteckning',name:n.customer.name,phone:n.customer.phone??null,callerPhone:null,address:n.customer.address,place:n.customer.place,
+  text:[...ringWorkItems(n).map(w=>w.text),...n.agreements,...n.follow_ups].join('\n'),quoteRequested:n.quote.needed});
 export function spokenRingPhone(t: Transcript): string | null {
   const numbers=t.segments.flatMap(s=>[...s.text.matchAll(/(?:kundens telefon|kundens nummer|kundens telefonnummer)\s*(?:är|:)??\s*([+\d][\d\s().-]{6,25})/giu)].map(m=>normalisePhone(m[1]))).filter((p):p is string=>p!==null);
   return new Set(numbers).size===1 ? numbers[0]??null : null;
 }
 // `handoff` carries the short assignment title and the full address (street and town) used only when the
 // assignment or customer is created; matching itself uses the facts as heard.
-export async function runA9Matching(db: SupabaseClient<Database>, lease: Lease, f: Facts, t: Transcript, ai: AssignmentAi, handoff?: { title: string; address: string | null }) {
+export async function runA9Matching(db: SupabaseClient<Database>, lease: Lease, f: Facts, t: Transcript, ai: AssignmentAi, handoff?: { title: string; address: string | null; place?: string | null }) {
   // Restrict the generic dependency-injected orchestration to the four A9 SQL interfaces.
   const rpc:Rpc=async(fn,args)=>{
     switch(fn){
@@ -42,7 +45,7 @@ export async function runA9Matching(db: SupabaseClient<Database>, lease: Lease, 
   // the call waits for confirmation in Inkorg instead.
   if (a10Enabled() && result.status === 'new') {
     const phone = normalisePhone(f.phone) ?? normalisePhone(f.kind === 'telefonsamtal' ? f.callerPhone : null);
-    return await handoffAutomatic(db,lease,title,{name:f.name,address:handoff?.address??f.address,phone}) ? 'done' : 'matching_needs_review';
+    return await handoffAutomatic(db,lease,title,{name:f.name,address:handoff?.address??f.address,place:handoff?.place??f.place??null,phone}) ? 'done' : 'matching_needs_review';
   }
   // A matching result is not a shared Inbox receipt. Never feed it through legacy phone rematching.
   const done=await db.rpc('samtal_release_job',{p_job:lease.job,p_token:lease.token,p_state:'done',p_step:'klar',p_error:'shared_handoff_approval_required',p_retry_seconds:0});

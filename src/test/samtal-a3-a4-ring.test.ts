@@ -239,7 +239,7 @@ describe.skipIf(!LOCAL_POSTGRES_AVAILABLE)('Samtal A3 + A4 Ring estim (current i
     it('drops values without a source, outside the note, or not said (name, quantity, product)', () => {
       const v = validate(raw({ customer: { name: val('Anders Persson', 0), address: { value: 'Storgatan 12', source: { start: 500, end: 510 } }, place: none },
         materials: [{ item: 'spotlights', quantity: 10, unit: 'st', source: at(1) }, { item: 'Hue Gen 4', quantity: 1, unit: null, source: at(1) }], tasks: [{ title: 'X', deadline: null, source: null }] }));
-      expect(v['customer']).toEqual({ name: null, address: null, place: null });
+      expect(v['customer']).toEqual({ name: null, address: null, place: null, phone: null });
       expect(v['materials']).toEqual([{ item: 'spotlights', quantity: null, unit: 'st', certainty: 'osaker', evidence: KARLSSON[1] }]);
       expect(v['tasks']).toEqual([]);
       expect((v['uncertain'] as string[]).length).toBeGreaterThanOrEqual(4);
