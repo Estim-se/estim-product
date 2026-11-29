@@ -82,7 +82,7 @@ The code is `ring/quote-approval.ts` (pure) and `ring/quote-approval.server.ts`,
 |---|---|---|
 | `SAMTAL`, `SAMTAL_A9`, `SAMTAL_A10` | `1` | Samtal, matching and Inkorg handoff |
 | `SAMTAL_PILOT_COMPANY_IDS` | Bygg Demo AB's company id | Testsamtal and processing for these companies only. **Replaces the former hard-coded company and e-mail list: without it Testsamtal is hidden.** |
-| `SAMTAL_ALLOW_EXTERNAL_SEND` | unset | Unset means Samtal threads are never delivered externally |
+| `SAMTAL_ALLOW_EXTERNAL_SEND` | unset | Unset means a thread confirmed to come from Samtal (created by Samtal, or holding a Samtal message) is never delivered externally. If the message lookup fails, an ordinary email or WhatsApp thread is sent as before and an error code is logged (`samtal/send-guard.server.ts`). |
 | `BERGET_API_KEY` | needed for uploaded recordings | Without it a recording upload is refused with a clear message; pasted text works |
 | `SAMTAL_DISPATCH` | unset | Not needed. The A10 handoff (`continueAfterHandoff`) starts the existing AI quote job for the handed-off thread only. `SAMTAL_DISPATCH` only drains the older Samtal outbox in the worker route. |
 
