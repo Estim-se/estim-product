@@ -39,8 +39,8 @@ function localClient(db: LocalSession): SupabaseClient<Database> {
       const filters: { sql: string; values: unknown[] }[] = [];
       const run = async (single = false) => {
         try {
-          let n = 0; const values: unknown[] = [];
-          const where = filters.map(f => f.sql.replace(/\?/g, () => { values.push(f.values[n++ % f.values.length]); return `$${values.length}`; })).join(' AND ');
+          const values: unknown[] = [];
+          const where = filters.map(f => { let i = 0; return f.sql.replace(/\?/g, () => { values.push(f.values[i++]); return `$${values.length}`; }); }).join(' AND ');
           if (inserted) {
             const rows: unknown[] = [];
             for (const row of inserted) { const keys = Object.keys(row); keys.forEach(identifier); const r = await db.query(`INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(',')}) RETURNING ${columns}`, keys.map(k => row[k])); rows.push(r.rows[0]); }
@@ -60,7 +60,8 @@ function localClient(db: LocalSession): SupabaseClient<Database> {
         select(c: string, options?: { count?: string; head?: boolean }) { c.split(',').forEach(x => identifier(x.trim())); columns = c; count = !!options?.count; return q; },
         eq(c: string, v: unknown) { filters.push({ sql: `${identifier(c)}=?`, values: [v] }); return q; },
         neq(c: string, v: unknown) { filters.push({ sql: `${identifier(c)}<>?`, values: [v] }); return q; },
-        in(c: string, v: unknown[]) { filters.push({ sql: `${identifier(c)}=ANY(?)`, values: [v] }); return q; },
+        // One placeholder per value: the local session sends objects (and arrays) as JSON.
+        in(c: string, v: unknown[]) { filters.push(v.length ? { sql: `${identifier(c)} IN (${v.map(() => '?').join(',')})`, values: v } : { sql: 'false', values: [] }); return q; },
         order(c: string, o?: { ascending?: boolean }) { orderBy = ` ORDER BY ${identifier(c)}${o?.ascending === false ? ' DESC' : ''}`; return q; },
         limit(n: number) { limit = n; return q; },
         insert(rows: Record<string, unknown> | Record<string, unknown>[]) { inserted = Array.isArray(rows) ? rows : [rows]; return q; },
@@ -186,8 +187,10 @@ describe('Ring estim through ingestRingNote, the worker and Inkorg', () => {
     const v1 = buildQuoteLines([{ moment_id: 'm-uttag', moment_name: 'Dubbelt vägguttag', quantity: 3, unit: 'st' }, { moment_id: 'm-lampa', moment_name: 'Montering taklampa', quantity: 1, unit: 'st' },
       { moment_id: null, moment_name: 'Dimmer', quantity: 1, unit: 'st' }], catalog, company);
     const v2 = buildQuoteLines([{ moment_id: 'm-uttag', moment_name: 'Dubbelt vägguttag', quantity: 4, unit: 'st' }, { moment_id: null, moment_name: 'Dimmer', quantity: 1, unit: 'st' }], catalog, company);
+    // As the employee (auth.uid() from the claim), like the other estim_quote tests: the disposable fixture has no
+    // Supabase default table grants for the authenticated role.
     const auth = await pg.connect();
-    await auth.exec(`SET ROLE authenticated; SET request.jwt.claim.sub='${staff}'`);
+    await auth.exec(`SET request.jwt.claim.sub='${staff}'`);
     for (const lines of [v1.lines, v2.lines]) await auth.query('SELECT public.estim_quote($1, $2)', [thread, { by: 'ai', nr: 'auto', owners: 1, addOn: false, prisform: 'ungefar', lines }]);
     const quotes = (await pg.admin.query<{ version: number; status: string; lines: { t: string; q: number; p: number }[] }>('SELECT version, status, lines FROM quotes WHERE thread_id=$1 ORDER BY version', [thread])).rows;
     expect(quotes.map(q => [q.version, q.status])).toEqual([[1, 'utkast'], [2, 'utkast']]);
@@ -206,7 +209,7 @@ describe('Ring estim through ingestRingNote, the worker and Inkorg', () => {
     const latest = await scalar<{ t: string; p: number }[]>(pg.admin, 'SELECT lines AS v FROM quotes WHERE thread_id=$1 ORDER BY version DESC LIMIT 1', [thread]);
     const priced = latest.map(l => l.t === 'Dimmer (Ej i prislista)' ? { ...l, p: 450 } : l);
     const auth = await pg.connect();
-    await auth.exec(`SET ROLE authenticated; SET request.jwt.claim.sub='${staff}'`);
+    await auth.exec(`SET request.jwt.claim.sub='${staff}'`);
     await auth.query('SELECT public.estim_quote($1, $2)', [thread, { nr: 'auto', owners: 1, addOn: false, prisform: 'ungefar', lines: priced }]);
     expect(await count('quotes WHERE thread_id=$1', [thread])).toBe(3);
     await expect(assertRingQuoteApprovable(client, client, A, thread)).resolves.toBeUndefined();
