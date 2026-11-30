@@ -37,8 +37,12 @@ jobs:
           found="$(env | cut -d= -f1 | grep -iE 'supabase|lovable|service_role|database_url|nylas|unipile|anthropic|openai|_secret|_api_key|password' || true)"
           if [ -n "$found" ]; then echo "Credential-like variables present: $found"; exit 1; fi
           if git config --get-regexp '^http\..*extraheader' >/dev/null; then echo "Checkout kept credentials"; exit 1; fi
-          ls -a | grep -E '^\.env' && { echo ".env file in checkout"; exit 1; } || true
-          echo "No live credentials: no credential variables, no checkout token, no .env files"
+          # The committed .env is Lovable's public client config (URL and publishable key, shipped to every browser).
+          # Anything else in it fails the run. The isolated launcher excludes every .env* from the test copy anyway.
+          extra="$(cut -d= -f1 .env | grep -vxE '(VITE_)?SUPABASE_(PROJECT_ID|PUBLISHABLE_KEY|URL)|VITE_NO_COMPANY_PAGE|' || true)"
+          if [ -n "$extra" ]; then echo "Non-public keys in .env: $extra"; exit 1; fi
+          grep -n 'startswith((".env"' scripts/run-tests-isolated.py
+          echo "No live credentials: no credential variables, no checkout token; .env holds public client config only and is excluded from the test copy"
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
