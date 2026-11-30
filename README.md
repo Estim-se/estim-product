@@ -64,6 +64,7 @@ Configure these in your hosting environment and Supabase Edge Function secrets (
 - `INVITE_FLOW_V2` — `true` turns on the new invitation flow (needs the Resend settings above and `APP_URL`)
 - `MEMBER_REMOVAL_V2` — `true` disconnects a removed person's own mailbox and sends them an information mail
 - `VITE_NO_COMPANY_PAGE` — `true` shows a signed-in person without a company how to get back in, instead of the empty app (build-time variable, rebuild after changing)
+- `DEACTIVATION_DISCONNECTS_EMAIL` — `true` disconnects a company's mailbox when a platform admin deactivates it, with a "Koppla från e-post" retry in the admin panel (needs `INTERNAL_FUNCTION_KEY` and `SUPABASE_URL` for the app server)
 
 ## 3. DNS & Transactional Email Setup (Resend)
 
