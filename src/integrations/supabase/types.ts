@@ -524,6 +524,45 @@ export type Database = {
           },
         ]
       }
+      company_retention: {
+        Row: {
+          company_id: string
+          created_at: string
+          deactivated_since: string
+          deleted_at: string | null
+          files_removed_at: string | null
+          first_warned_at: string | null
+          last_warned_at: string | null
+          last_warning_day: number | null
+          pending_user_ids: string[]
+          updated_at: string
+        }
+        Insert: {
+          company_id: string
+          created_at?: string
+          deactivated_since?: string
+          deleted_at?: string | null
+          files_removed_at?: string | null
+          first_warned_at?: string | null
+          last_warned_at?: string | null
+          last_warning_day?: number | null
+          pending_user_ids?: string[]
+          updated_at?: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          deactivated_since?: string
+          deleted_at?: string | null
+          files_removed_at?: string | null
+          first_warned_at?: string | null
+          last_warned_at?: string | null
+          last_warning_day?: number | null
+          pending_user_ids?: string[]
+          updated_at?: string
+        }
+        Relationships: []
+      }
       customers: {
         Row: {
           address: string | null
@@ -3648,6 +3687,40 @@ export type Database = {
         Returns: boolean
       }
       estim_company_active: { Args: { cid: string }; Returns: boolean }
+      estim_company_retention_blocker: {
+        Args: { cid: string }
+        Returns: string
+      }
+      estim_company_retention_delete: { Args: { cid: string }; Returns: string }
+      estim_company_retention_files_removed: {
+        Args: { cid: string }
+        Returns: boolean
+      }
+      estim_company_retention_release: {
+        Args: { cid: string; uid: string }
+        Returns: boolean
+      }
+      estim_company_retention_sync: {
+        Args: { max_rows: number }
+        Returns: {
+          company_id: string
+          company_name: string
+          deactivated_since: string
+          delete_after_days: number
+          deleted: boolean
+          files_removed: boolean
+          first_warned_at: string
+          last_warned_at: string
+          last_warning_day: number
+          pending_user_ids: string[]
+          recipients: string[]
+          warning_days: number[]
+        }[]
+      }
+      estim_company_retention_warned: {
+        Args: { cid: string; day: number }
+        Returns: boolean
+      }
       estim_complete_tender: {
         Args: { files: Json; tid: string }
         Returns: undefined
