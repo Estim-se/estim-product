@@ -1,0 +1,57 @@
+# THROWAWAY (never merged): one approved run of the Samtal opt-in proposal suite for #142 and #154, on the same runner,
+# setup and isolation launcher as ci.yml. No secrets are referenced; checkout keeps no credentials.
+name: samtal-proposals-run
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  proposals:
+    if: ${{ github.head_ref == 'ci/samtal-proposals-run' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+          no-cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      - name: No live credentials on the runner
+        run: |
+          found="$(env | cut -d= -f1 | grep -iE 'supabase|lovable|service_role|database_url|nylas|unipile|anthropic|openai|_secret|_api_key|password' || true)"
+          if [ -n "$found" ]; then echo "Credential-like variables present: $found"; exit 1; fi
+          if git config --get-regexp '^http\..*extraheader' >/dev/null; then echo "Checkout kept credentials"; exit 1; fi
+          ls -a | grep -E '^\.env' && { echo ".env file in checkout"; exit 1; } || true
+          echo "No live credentials: no credential variables, no checkout token, no .env files"
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Opt-in proposal suite (isolated launcher)
+        run: >-
+          python3 scripts/run-tests-isolated.py --samtal-proposals
+          docs/samtal/tests/samtal-tenant-binding.test.ts
+          docs/samtal/tests/samtal-matching-e2e.test.ts
+          docs/samtal/tests/zz-combined-isolation.test.ts
+
+      - name: No root-owned files left by the isolated tests
+        if: ${{ !cancelled() }}
+        run: |
+          leftover="$(find . -path ./.git -prune -o -user 0 -print | head -20)"
+          if [ -n "$leftover" ]; then echo "Root-owned files after tests:"; echo "$leftover"; exit 1; fi
