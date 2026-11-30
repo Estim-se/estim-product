@@ -11,6 +11,8 @@ export type PlannedTask = { kind: string; title: string; due_at: string | null; 
 export type OpenTask = { id: string; kind: string; title: string | null; due_date: string | null; due_at: string | null; due_hint: string | null };
 export type TaskUpdate = { id: string; values: Partial<Pick<PlannedTask, 'title' | 'due_at' | 'due_date' | 'due_hint' | 'booking'>> };
 
+// The same instant whatever its text form ("…Z" from code, "…+00:00" from the database).
+const sameInstant = (a: string | null, b: string | null) => a === b || a !== null && b !== null && Date.parse(a) === Date.parse(b);
 const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? '').trim().toLocaleLowerCase('sv') === (b ?? '').trim().toLocaleLowerCase('sv');
 
 export function mergeFollowUpTasks(planned: PlannedTask[], open: OpenTask[]): { inserts: PlannedTask[]; updates: TaskUpdate[] } {
@@ -30,7 +32,7 @@ export function mergeFollowUpTasks(planned: PlannedTask[], open: OpenTask[]): { 
       const values: TaskUpdate['values'] = {};
       // The same day said again without a time keeps the time already saved; a new day or a new time moves it.
       const sameDayNoTime = !t.due_at && !!t.due_date && t.due_date === visit.due_date;
-      if (scheduled && !sameDayNoTime && (visit.due_date !== t.due_date || visit.due_at !== t.due_at)) Object.assign(values, { due_date: t.due_date, due_at: t.due_at, due_hint: t.due_hint });
+      if (scheduled && !sameDayNoTime && (visit.due_date !== t.due_date || !sameInstant(visit.due_at, t.due_at))) Object.assign(values, { due_date: t.due_date, due_at: t.due_at, due_hint: t.due_hint });
       if (t.booking) values.booking = t.booking;
       if (t.title && !(visit.title ?? '').toLocaleLowerCase('sv').includes(t.title.toLocaleLowerCase('sv'))) values.title = shortTitle(visit.title ? `${visit.title} · ${t.title}` : t.title, 200);
       if (Object.keys(values).length) updates.push({ id: visit.id, values });

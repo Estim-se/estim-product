@@ -79,7 +79,8 @@ describe('Ring estim Inkorg message and tasks', () => {
     expect(text).toContain('- Arbetsstart: Arbetet börjar, måndag 7 december kl. 08:00 (bokad)');
     expect(text).toContain('Offert ska tas fram, senast fredag 4 december.');
     expect(text).toContain('Kundens telefon: +46701740631');
-    expect(text).not.toMatch(/kr\b|pris/i);
+    // No amounts or prices; the catalogue note may name the price list ("Ej i prislista").
+    expect(text).not.toMatch(/\d\s*kr\b|\bkronor\b|\bpris\b|á-pris/i);
   });
   it('a follow-up note lists changed and removed work for the quote engine', () => {
     const text = ringRequestText(note({ work_items: [

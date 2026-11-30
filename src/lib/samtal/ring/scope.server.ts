@@ -27,7 +27,7 @@ export async function reconcileRingScope(db: Db, lease: Lease, input: { assignme
   if (extraction['scope_for'] === input.assignment) return 'unchanged' as const;
   // The assignment's current scope: the latest earlier voice note on it that recorded one.
   const earlier = await db.from('samtal_calls').select('id, extraction').eq('company_id', lease.company).eq('thread_id', input.assignment)
-    .eq('kind', 'rostanteckning').neq('id', lease.call).order('started_at', { ascending: false }).limit(20);
+    .eq('kind', 'rostanteckning').neq('id', lease.call).order('started_at', { ascending: false }).order('created_at', { ascending: false }).limit(20);
   if (earlier.error) throw Object.assign(new Error('scope_read_failed'), { retryable: true });
   let previous: Scope | null = null;
   for (const c of earlier.data ?? []) { previous = readScope((c.extraction as Record<string, unknown> | null)?.['scope']); if (previous) break; }
