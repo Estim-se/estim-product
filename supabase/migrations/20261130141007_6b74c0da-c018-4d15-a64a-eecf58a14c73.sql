@@ -1,0 +1,1 @@
+REVOKE EXECUTE ON FUNCTION public.samtal_refuse_shared_number() FROM PUBLIC, anon, authenticated;
