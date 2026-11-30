@@ -12,6 +12,11 @@
 -- The database refuses warning days that are empty, more than ten, outside 1-365, without one of at least 7 days, or
 -- not all before the deletion day, so a person is always warned at least a week ahead.
 --
+-- On/off: account_deletion_enabled and company_deletion_enabled (both off to begin with) are switches in the admin
+-- panel. While a switch is off the daily run still keeps track of how long accounts have been without a company and
+-- companies deactivated, but sends no warnings and deletes nothing; the database refuses every deletion as well.
+-- Switching on never deletes anyone at once: the first warning still has to be as old as the earliest warning day.
+--
 -- What counts as "without a company": an account with no company_members row, that is not a platform admin and has
 -- no open invitation (not accepted, not revoked, not expired). Members of a deactivated company still have their
 -- membership and are handled with the company (company-retention.sql). The countdown starts the first time the daily
@@ -41,6 +46,8 @@ CREATE TABLE public.retention_settings (
   company_days integer NOT NULL DEFAULT 90 CHECK (company_days BETWEEN 30 AND 3650),
   account_warning_days integer[] NOT NULL DEFAULT '{14,9,4,3,2,1}',
   company_warning_days integer[] NOT NULL DEFAULT '{14,9,4,3,2,1}',
+  account_deletion_enabled boolean NOT NULL DEFAULT false,
+  company_deletion_enabled boolean NOT NULL DEFAULT false,
   updated_by uuid,
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
@@ -139,10 +146,11 @@ GRANT EXECUTE ON FUNCTION public.estim_account_retention_warned(uuid, integer) T
 -- deletes the account only after true. The row is locked so two runs cannot both claim it.
 CREATE FUNCTION public.estim_account_retention_claim(uid uuid) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE r public.account_retention; n_days integer; notice integer;
+DECLARE r public.account_retention; n_days integer; notice integer; enabled boolean;
 BEGIN
-  SELECT s.account_days, public.estim_retention_notice(s.account_warning_days) INTO n_days, notice
+  SELECT s.account_days, public.estim_retention_notice(s.account_warning_days), s.account_deletion_enabled INTO n_days, notice, enabled
     FROM public.retention_settings s WHERE s.id;
+  IF NOT coalesce(enabled, false) THEN RETURN false; END IF;
   SELECT * INTO r FROM public.account_retention WHERE user_id = uid FOR UPDATE SKIP LOCKED;
   IF r.user_id IS NULL OR n_days IS NULL THEN RETURN false; END IF;
   IF NOT public.estim_account_without_company(uid) THEN
