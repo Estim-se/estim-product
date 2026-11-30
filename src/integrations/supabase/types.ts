@@ -2563,6 +2563,7 @@ export type Database = {
       samtal_tasks: {
         Row: {
           address: string | null
+          booking: string | null
           call_id: string
           company_id: string
           created_at: string
@@ -2580,6 +2581,7 @@ export type Database = {
         }
         Insert: {
           address?: string | null
+          booking?: string | null
           call_id: string
           company_id: string
           created_at?: string
@@ -2597,6 +2599,7 @@ export type Database = {
         }
         Update: {
           address?: string | null
+          booking?: string | null
           call_id?: string
           company_id?: string
           created_at?: string
@@ -3986,6 +3989,7 @@ export type Database = {
         Args: { p_decision: string; p_task: string }
         Returns: {
           address: string | null
+          booking: string | null
           call_id: string
           company_id: string
           created_at: string
@@ -4301,6 +4305,17 @@ export type Database = {
           p_extension: string
           p_request: string
           p_transcript: Json
+          payload: Json
+        }
+        Returns: Json
+      }
+      samtal_ring_ingest_app: {
+        Args: {
+          p_company: string
+          p_extension: string
+          p_request: string
+          p_transcript: Json
+          p_user: string
           payload: Json
         }
         Returns: Json
