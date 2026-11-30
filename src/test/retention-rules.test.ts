@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import {
   DAY_MS, accountWarningMail, companyDeletionText, companyWarningMail, deletionDate, disconnectReason, dueWarningDay,
-  mailboxStatusText, parseRetentionSettings, parseWarningDays, plainText, warningDaysProblem,
+  formSettings, mailboxStatusText, parseRetentionSettings, parseWarningDays, plainText, warningDaysProblem,
 } from '@/lib/retention-rules';
 import { accountDeletionText } from '@/lib/no-company';
-import { formSettings } from '@/components/estim/retention-settings';
+
 
 const NOW = Date.parse('2027-03-01T08:00:00Z');
 const daysAgo = (d: number) => new Date(NOW - d * DAY_MS).toISOString();

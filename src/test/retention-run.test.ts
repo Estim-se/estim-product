@@ -26,25 +26,24 @@ class Fake {
   };
   from = (table: string) => {
     const filters: Record<string, unknown> = {};
-    const fake = this;
     const q = {
       select: () => q, is: () => q, lte: () => q, order: () => q, limit: () => q,
       in: () => q,
       eq: (col: string, v: unknown) => { filters[col] = v; return q; },
       insert: async (row: Record<string, unknown>) => {
-        fake.inserts.push({ table, row });
-        if (table === 'audit_log') fake.audit.unshift({ company_id: row['company_id'] as string, event: row['event'] as string, after: row['after'], created_at: new Date().toISOString() });
+        this.inserts.push({ table, row });
+        if (table === 'audit_log') this.audit.unshift({ company_id: row['company_id'] as string, event: row['event'] as string, after: row['after'], created_at: new Date().toISOString() });
         return { error: null };
       },
       maybeSingle: async () => {
-        if (table === 'retention_settings') return { data: fake.settings, error: null };
-        if (table === 'email_connections') { const s = fake.mailboxes[filters['company_id'] as string]; return { data: s ? { status: s } : null, error: null }; }
-        if (table === 'company_retention') return { data: { pending_user_ids: fake.pendingAfterDelete }, error: null };
+        if (table === 'retention_settings') return { data: this.settings, error: null };
+        if (table === 'email_connections') { const s = this.mailboxes[filters['company_id'] as string]; return { data: s ? { status: s } : null, error: null }; }
+        if (table === 'company_retention') return { data: { pending_user_ids: this.pendingAfterDelete }, error: null };
         return { data: null, error: null };
       },
       then: (resolve: (r: unknown) => void) => {
-        if (table === 'companies') return resolve({ data: fake.companies.filter(c => c.active === filters['active']), error: null });
-        if (table === 'audit_log') return resolve({ data: fake.audit.filter(e => e.company_id === filters['company_id']), error: null });
+        if (table === 'companies') return resolve({ data: this.companies.filter(c => c.active === filters['active']), error: null });
+        if (table === 'audit_log') return resolve({ data: this.audit.filter(e => e.company_id === filters['company_id']), error: null });
         if (table === 'platform_admins') return resolve({ data: [{ user_id: 'admin-1' }], error: null });
         return resolve({ data: [], error: null });
       },

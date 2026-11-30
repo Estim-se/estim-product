@@ -2,27 +2,9 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { useServerFn } from '@tanstack/react-start';
 import { Button } from '@/components/ui/button';
 import { loadRetention, saveRetention, type RetentionPanel } from '@/lib/retention.functions';
-import { notice, parseWarningDays, warningDaysProblem, type RetentionSettings } from '@/lib/retention-rules';
+import { GDPR_WARNING, formSettings, notice, settingsForm, type RetentionForm as Form } from '@/lib/retention-rules';
 
-export const GDPR_WARNING = 'Radering är avstängd. Personuppgifter sparas då utan tidsgräns, vilket kan strida mot GDPR:s krav på att inte spara uppgifter längre än nödvändigt. Stäng bara av tillfälligt, till exempel under utveckling.';
-
-type Form = { accountDays: string; companyDays: string; accountWarnings: string; companyWarnings: string; accountOn: boolean; companyOn: boolean };
-const toForm = (s: RetentionSettings): Form => ({
-  accountDays: String(s.accountDays), companyDays: String(s.companyDays),
-  accountWarnings: s.accountWarningDays.join(', '), companyWarnings: s.companyWarningDays.join(', '),
-  accountOn: s.accountDeletionEnabled, companyOn: s.companyDeletionEnabled,
-});
-
-/** Turns the form into settings, or a Swedish problem. */
-export function formSettings(form: Form): RetentionSettings | string {
-  const accountDays = Number(form.accountDays), companyDays = Number(form.companyDays);
-  if (![accountDays, companyDays].every(d => Number.isInteger(d) && d >= 30 && d <= 3650)) return 'Antal dagar ska vara mellan 30 och 3650.';
-  const accountWarningDays = parseWarningDays(form.accountWarnings), companyWarningDays = parseWarningDays(form.companyWarnings);
-  if (!accountWarningDays || !companyWarningDays) return 'Skriv varningsdagarna som siffror med komma emellan, till exempel 14, 9, 4, 3, 2, 1.';
-  const problem = warningDaysProblem(accountWarningDays, accountDays) ?? warningDaysProblem(companyWarningDays, companyDays);
-  if (problem) return problem;
-  return { accountDays, companyDays, accountWarningDays, companyWarningDays, accountDeletionEnabled: form.accountOn, companyDeletionEnabled: form.companyOn };
-}
+const toForm = settingsForm;
 
 /** Platform admins: days before deletion, warning days and the on/off switches (ACCOUNT_RETENTION / COMPANY_RETENTION). */
 export function RetentionSettingsCard() {
