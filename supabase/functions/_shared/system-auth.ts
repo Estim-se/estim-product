@@ -1,5 +1,6 @@
 // System mode for the mail webhook: lets OUR OWN edge function call triage-email without a logged-in user.
-// Used only by triage-email (the AI job itself goes through the existing ai_jobs mechanism).
+// requireSystem is used only by triage-email (the AI job itself goes through the existing ai_jobs mechanism);
+// systemKeyValid only by nylas-connect's system disconnect.
 // Safe by construction: the key must match INTERNAL_FUNCTION_KEY (at least 32 characters, constant-time compare),
 // and the company id is validated as a uuid and must exist and be active in our database.
 
@@ -12,6 +13,17 @@ function safeEqual(a: string, b: string): boolean {
   let diff = x.length ^ y.length;
   for (let i = 0; i < Math.max(x.length, y.length); i++) diff |= (x[i] ?? 0) ^ (y[i] ?? 0);
   return diff === 0;
+}
+
+/**
+ * Only checks the internal key (at least 32 characters, constant-time compare). Used by nylas-connect's system
+ * disconnect (system-disconnect.ts), which must also work for a company that has just been deactivated, so it cannot
+ * use requireSystem below; requireSystem and triage-email are unchanged.
+ */
+export function systemKeyValid(req: Request): boolean {
+  const supplied = req.headers.get("x-internal-key") ?? "";
+  const expected = Deno.env.get("INTERNAL_FUNCTION_KEY") ?? "";
+  return expected.length >= 32 && safeEqual(supplied, expected);
 }
 
 export interface SystemContext { companyId: string; userId: string }

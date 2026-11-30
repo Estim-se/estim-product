@@ -9,6 +9,7 @@ export function parseLogin(input: unknown) { assertBoundedInput(input); return l
 export const managementSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('company'), name: z.string().trim().min(1).max(200), email: z.string().trim().max(254).email() }),
   z.object({ kind: z.literal('active'), companyId: z.string().uuid(), active: z.boolean() }),
+  z.object({ kind: z.literal('disconnect-email'), companyId: z.string().uuid() }),
   z.object({ kind: z.literal('invite'), companyId: z.string().uuid(), email: z.string().trim().max(254).email(), role: roleSchema }),
   z.object({ kind: z.literal('revoke'), companyId: z.string().uuid(), id: z.string().uuid() }),
   z.object({ kind: z.literal('resend'), companyId: z.string().uuid(), id: z.string().uuid() }),
