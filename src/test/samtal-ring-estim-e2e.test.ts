@@ -136,8 +136,6 @@ describe('Ring estim through ingestRingNote, the worker and Inkorg', () => {
   beforeAll(async () => {
     pg = await a10Database();
     await pg.admin.exec(docSql('ring-estim-demo.sql'));
-    // The prepared matching migration (address variants; a new customer with a phone but no address).
-    await pg.admin.exec(docSql('samtal-matching.sql'));
     service = await pg.connect('service_role');
     db = localClient(service);
   }, 180000);
@@ -383,27 +381,5 @@ describe('Ring estim through ingestRingNote, the worker and Inkorg', () => {
       await auth.query('SELECT public.estim_quote($1, $2)', [thread, { by: 'ai', nr: 'auto', owners: 1, addOn: false, prisform: 'ungefar', lines: q.lines }]);
       await expect(assertRingQuoteApprovable(db as never, db as never, A, thread)).rejects.toThrow('Reparation av trasig strömbrytare');
     });
-
-    it('the customer said with an abbreviated street address is the same customer, on the same assignment', async () => {
-      const S = ['Lena Nordin på Sjöv. 12 ringde.', 'Hon undrar om arbetsstarten står kvar.'];
-      assignmentAi.mockImplementationOnce(async () => ({ intent: 'follow_up', assignment_id: thread, quote_id: null, source: { start: 6, end: 12, text: S[1] } }));
-      const customers = await count('customers WHERE company_id=$1', [A]);
-      const { run, id } = await send(S, voice({ customer: { name: f('Lena Nordin'), address: f('Sjöv. 12'), place: f(null), phone: f(null) } }));
-      expect(run?.results).toEqual(['done']);
-      expect(await threadOf(id)).toBe(thread);
-      expect(await count('customers WHERE company_id=$1', [A])).toBe(customers);
-    });
-  });
-
-  it('a new customer with a name and a phone said in the note, but no address, is created without asking anyone', async () => {
-    const T = ['Nytt jobb åt Tove Ek, hennes nummer är 070-555 12 34.', 'Hon vill ha ny utebelysning vid entrén.'];
-    const { run, id } = await send(T, voice({ customer: { name: f('Tove Ek'), address: f(null), place: f(null), phone: f('070-555 12 34') },
-      work_items: [{ text: 'Ny utebelysning vid entrén', quantity: null, unit: null, quantity_kind: null, change: 'ny', work_type: 'nyinstallation', source: at(1) }] }));
-    expect(run?.results).toEqual(['done']);
-    expect(await scalar<{ address: string | null; phone: string }>(pg.admin, "SELECT jsonb_build_object('address',address,'phone',phone) AS v FROM customers WHERE company_id=$1 AND name='Tove Ek'", [A]))
-      .toEqual({ address: null, phone: '+46705551234' });
-    expect(await scalar<string>(pg.admin, 'SELECT channel AS v FROM threads WHERE id=$1', [await threadOf(id)])).toBe('samtal');
-    // The employee's own number is never stored on the customer.
-    expect(await scalar<string | null>(pg.admin, 'SELECT caller_phone AS v FROM samtal_calls WHERE provider_call_id=$1', [id])).toBeNull();
   });
 });

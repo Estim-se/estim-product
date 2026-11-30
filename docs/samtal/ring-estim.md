@@ -262,6 +262,8 @@ Prepared and not applied. It replaces two functions with verbatim copies of thei
 
 There are no table, policy or grant changes, and no rows change. It is safe to run again and the worker needs no pause.
 
+**Behaviour tests:** they apply the migration to a disposable database and run in the opt-in suite only (`bun run test:samtal-proposals`, `docs/samtal/tests/samtal-matching-e2e.test.ts`). The default suite tests committed behaviour.
+
 **Order:** apply it before or together with the app code. Until it is applied, a new customer without an address waits for confirmation, as before.
 
 Lovable prompt (only after approval):
