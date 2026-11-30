@@ -36,25 +36,44 @@ voice note ──▶ ingestRingNote ──▶ worker (runSamtalJobs → processR
 
 ### Customer
 
-`a9/matching.ts` and the candidate lookup in SQL handle the customer. The employee is the caller of a voice note, so their number is never customer evidence and never stored on a customer.
+`a9/matching.ts` and the candidate lookup in SQL handle the customer, the same way for customer calls (Kundsamtal) and voice notes. The employee is the caller of a voice note, so their number is never customer evidence and never stored on a customer. On a customer call the caller's own number is evidence.
 
 **Matched when one of these holds:**
 - a phone number said in the note belongs to exactly one customer, and nothing said contradicts it;
 - name and street match exactly one customer, with or without the town;
 - a full first and last name matches exactly one customer, no address was said, **and** the note names that customer's open or earlier work (corroboration by assignment). A unique name alone is held for review (`name_only`), never merged.
 
-**Normalisation:** names and addresses are normalised. A first name only, the same name at another address, the same address under another name, or two known towns that differ is asked about; it is never merged.
+**Normalisation:** names and addresses are normalised. The address variants below are the same address (`parseAddress`):
+- the house letter written apart or together ("Storgatan 5 B", "Storgatan 5b");
+- an abbreviated street type ("Storg. 5", "Kyrkv. 4");
+- flat or floor details and postcodes ("lgh 1102", "2 tr", "222 22 Lund");
+- with or without the town;
+- a house number or letter said on one side only.
 
-**Created:** a clearly new customer and assignment are created automatically when name and address are known and no customer could be the same.
+These are asked about and never merged:
+- a first name only;
+- the same name at another address or house number;
+- the same address under another name;
+- two known towns that differ;
+- a known number with another name.
+
+**Created:** a clearly new customer and assignment are created automatically when no customer could be the same and a name plus one reliable contact is known:
+- an address;
+- a phone said in the call or note;
+- on a customer call, the caller's own number when it belongs to no other customer.
+
+A name alone never creates a customer. Without an address, the database reuses an existing customer only on the same name **and** phone (`docs/samtal/samtal-matching.sql`).
 
 ### Assignment
 
 The AI interprets meaning; there are no Swedish phrase lists. Code checks three things:
-- the citation is verbatim from the call;
+- the citation is verbatim from the call (anywhere in it; a slightly wrong time span is not a reason to ask, a paraphrase is);
 - the identifiers are the customer's authorized candidates;
 - with several open assignments, the cited words tell the chosen one apart (its work, its own address or a quote number) and name no competing one.
 
-A customer without an open assignment gets a new one, never a quote change. *New assignment* is refused when the cited words name an open assignment's work.
+A customer without an open assignment gets a new one, never a quote change. *New assignment* is refused when the cited words name an open assignment's work at the same place. The same kind of work at another address the call gives is a new assignment. Abbreviated street addresses in the citation ("Sommarstugev. 3") tell assignments apart like written-out ones.
+
+A held call logs its reason codes (`[samtal-a9-hold]`, including `identity_missing`), never personal data.
 
 ### Appointments and follow-ups
 
@@ -233,4 +252,22 @@ D. Verify in the branch preview as a Bygg Demo AB member: follow "Testing Ring e
    - Before pricing, press "Godkänn och skicka" on the request whose quote has a "(Ej i prislista)" line. Expect it to be refused with the message naming the line, and the draft kept.
    - Set a price on that line, save the quote, and approve again. Expect "Testläge: godkänt och sparat, men inget skickades till kunden."
    Report the request, the tasks (type, booked/preliminary), both quote versions with their lines, and the messages shown.
+```
+
+## Matching migration (docs/samtal/samtal-matching.sql)
+
+Prepared and not applied. It replaces two functions with verbatim copies of their current definitions plus the marked changes, proven by `src/test/samtal-matching-sql.test.ts`:
+- **`samtal_a9_candidates`:** finds customers by street name and house number in any common written variant.
+- **`samtal_a10_handoff`:** creates a new customer without an address when a phone identifies them.
+
+There are no table, policy or grant changes, and no rows change. It is safe to run again and the worker needs no pause.
+
+**Behaviour tests:** they apply the migration to a disposable database and run in the opt-in suite only (`bun run test:samtal-proposals`, `docs/samtal/tests/samtal-matching-e2e.test.ts`). The default suite tests committed behaviour.
+
+**Order:** apply it before or together with the app code. Until it is applied, a new customer without an address waits for confirmation, as before.
+
+Lovable prompt (only after approval):
+
+```
+Create one new migration with exactly the SQL in docs/samtal/samtal-matching.sql from main. Run it unchanged and change nothing else (no table, policy, grant, edge function, n8n flow or app code). Before applying, confirm that public.samtal_a9_candidates and public.samtal_a10_handoff still match their definitions in supabase/migrations/20261130075251_188a4ea9-071d-4891-ad81-e614f0b1e3c1.sql, and report any difference instead of applying. Afterwards report the migration file name and that the EXECUTE grants on both functions are unchanged.
 ```
