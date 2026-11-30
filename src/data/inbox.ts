@@ -66,6 +66,7 @@ export interface Thread {
   lastSent?: string;
   deliveryError?: string | undefined;
   waSent?: boolean;
+  emailSent?: boolean;
   pendingSender?: PendingSender | null;
   suggestedMergeThreadId?: string | null;
 }

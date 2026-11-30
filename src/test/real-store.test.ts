@@ -125,4 +125,16 @@ describe('R1 real-mode rules',()=>{
   store.hydrate(snapshot(false));
   expect(store.getSnapshot().threads[0]?.autopilot).toBe(false);
  });
+ it('marks a reply sent by e-mail only when the mailbox returned a provider id',()=>{
+  const store=createRealStore();
+  const row={id:'t1',company_id:'c1',customer_id:'k1',channel:'email',status:'skickad',read:true,autopilot:false,whatsapp_auto_override:null,job:'Jobb',place:'',why:'',asks:[],facts:[],pending_sender:null,last_customer_wa_at:null,last_message_at:'2026-11-27T08:00:00Z',created_at:'2026-11-27T08:00:00Z',updated_at:'2026-11-27T08:00:00Z'};
+  const msg=(provider:string|null,channel='email')=>({id:'m1',thread_id:'t1',company_id:'c1',from:'vv',channel,text:'Hej',attachments:[],attachment_files:[],delivery_status:'sent',provider_message_id:provider,sent_at:'2026-11-27T08:00:00Z'});
+  const snapshot=(m:ReturnType<typeof msg>)=>({platform:false,role:'ägare',company:{id:'c1',name:'Test AB',whatsapp_auto_reply:false,active:true},profile:null,threads:[row],customers:[],messages:[m],quotes:[],drafts:[],moments:[],audit:[],channels:[],deliveries:[]}) as never;
+  store.hydrate(snapshot(msg('<abc@mail>')));
+  expect(store.getSnapshot().threads[0]).toMatchObject({emailSent:true,waSent:false});
+  store.hydrate(snapshot(msg(null)));
+  expect(store.getSnapshot().threads[0]?.emailSent).toBe(false);
+  store.hydrate(snapshot(msg('<abc@mail>','sms')));
+  expect(store.getSnapshot().threads[0]?.emailSent).toBe(false);
+ });
 });

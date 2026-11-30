@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Icon } from './icon';
 import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
-import { realSentStatus } from '@/lib/real-presentation';
+import { realSentStatus, telHref } from '@/lib/real-presentation';
 import { ConfirmDialog } from './confirm-dialog';
 
 // Thread identity and actions live at the top of the info column so they stay reachable
@@ -23,6 +23,7 @@ export function ThreadHeader({
 }) {
   const { actions } = useEstim();
   const real = useWorkspace().mode === 'real';
+  const tel = real ? telHref(t.phone) : null;
   const status = real && t.status === 'skickad' ? realSentStatus(t) : threadStatus(t);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const isWon = t.status === 'vunnen';
@@ -50,13 +51,22 @@ export function ThreadHeader({
               <Icon name="back" /><Icon name="chatt" />Alla ({customerThreadsCount})
             </Button>
           )}
-          <Button
-            variant="prototype"
-            className="btn btn-ghost btn-sm"
-            onClick={() => actions.toast(real ? 'Telefoni är inte ansluten.' : `Ringer ${t.phone !== '—' ? t.phone : '(inget nummer)'} (demo)`)}
-          >
-            <Icon name="phone" />Ring
-          </Button>
+          {real ? (
+            // Real mode opens the device's dialer; without a usable number there is no Ring button.
+            tel && (
+              <Button asChild variant="prototype" className="btn btn-ghost btn-sm">
+                <a href={tel}><Icon name="phone" />Ring</a>
+              </Button>
+            )
+          ) : (
+            <Button
+              variant="prototype"
+              className="btn btn-ghost btn-sm"
+              onClick={() => actions.toast(`Ringer ${t.phone !== '—' ? t.phone : '(inget nummer)'} (demo)`)}
+            >
+              <Icon name="phone" />Ring
+            </Button>
+          )}
           <Button
             variant="prototype"
             className="apt"

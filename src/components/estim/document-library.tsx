@@ -11,7 +11,7 @@ const docs = () => supabase.from('company_documents');
 const bucket = () => supabase.storage.from('company-documents');
 
 // Company document library (real mode only). Files live in a private bucket under
-// <company_id>/; nothing here is used by the AI or sending yet.
+// <company_id>/. With "Skicka dokument ur biblioteket" on, the AI may attach them to WhatsApp replies.
 export function DocumentLibrary({ enabled = true }: { enabled?: boolean }) {
   const ws = useWorkspace();
   const cid = ws.data?.company?.id;

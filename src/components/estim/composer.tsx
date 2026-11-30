@@ -54,6 +54,6 @@ export function Composer({ thread: t }: { thread: Thread }) {
       <Button variant="prototype" className="btn btn-primary btn-sm" disabled={real&&(d.busy||needsSenderApproval||(d.review&&!d.edited))} onClick={() => actions.send(t.id)}><Icon name="send" />{d.sending ? 'Skickar…' : t.autopilot&&!real ? 'Skicka nu' : 'Godkänn och skicka'}</Button></div>
     {(!real&&note) && <div className="xs muted channel-note"><Icon name="info" />{note}</div>}
     {needsSenderApproval && <div className="xs muted channel-note"><Icon name="info" />Godkänn avsändaren till höger innan du skickar.</div>}
-    {real&&d.ch==='wa'&&!t.waWin&&<div className="xs muted channel-note"><Icon name="info" />Utanför 24 h: skickas som godkänd mall</div>}
+    {real&&d.ch==='wa'&&!t.waWin&&<div className="xs muted channel-note"><Icon name="info" />Utanför 24 h: WhatsApp kan inte skickas förrän kunden skriver igen.</div>}
   </div>;
 }
