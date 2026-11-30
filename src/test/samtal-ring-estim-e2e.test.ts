@@ -15,6 +15,7 @@ import { runSamtalJobs } from '../lib/samtal/process.server';
 import { transcriptSegments } from '../lib/samtal/test-mode';
 import { buildQuoteLines } from '../../supabase/functions/_shared/build-quote';
 import { assertRingQuoteApprovable } from '../lib/samtal/ring/quote-approval.server';
+import { reconcileRingScope } from '../lib/samtal/ring/scope.server';
 
 const dispatched: string[] = [];
 vi.mock('@/lib/channel.server', () => ({ dispatchAiJob: vi.fn(async (id: string) => { dispatched.push(id); }) }));
@@ -108,7 +109,9 @@ const ANSWER_6 = voice({ customer: { name: f('Karin Lund'), address: f(null), pl
   work_items: [{ text: 'Ny utebelysning', quantity: null, unit: null, quantity_kind: null, change: 'ny', source: at(0) }] });
 
 let pg: Awaited<ReturnType<typeof a10Database>>, service: LocalSession, db: SupabaseClient<Database>;
-const ringAi = { id: 'synthetic-fixture', interpretVoiceNote: vi.fn() };
+// reconcileScope answers only when an answer is queued; otherwise it returns nothing, the answer is unusable, and the
+// follow-up is handed off with its own changes (the fallback), as the earlier follow-up tests expect.
+const ringAi = { id: 'synthetic-fixture', interpretVoiceNote: vi.fn(), reconcileScope: vi.fn() };
 const assignmentAi = vi.fn();
 const stt = { id: 'disabled', transcribe: vi.fn(async () => { throw new Error('stt_must_not_run'); }) };
 const ai = { id: 'disabled', interpret: vi.fn(async () => { throw new Error('call_ai_must_not_run'); }) };
@@ -146,7 +149,7 @@ describe('Ring estim through ingestRingNote, the worker and Inkorg', () => {
     const thread = await threadOf(id);
     expect(await scalar<string>(pg.admin, 'SELECT channel AS v FROM threads WHERE id=$1', [thread])).toBe('samtal');
     const text = await scalar<string>(pg.admin, "SELECT text AS v FROM messages WHERE thread_id=$1 AND channel='samtal'", [thread]);
-    for (const part of ['- Dubbla uttag i köket (3 st, angivet)', '- Ny taklampa i hallen (1 st, angivet)', '- kabel (15 m, angivet)', '- Arbetsstart: Arbetet börjar, måndag 7 december kl. 08:00 (bokad)', 'Offert ska tas fram, senast fredag 4 december.'])
+    for (const part of ['- Arbete: Dubbla uttag i köket (3 st, angivet)', '- Arbete: Ny taklampa i hallen (1 st, angivet)', '- kabel (15 m, angivet)', '- Arbetsstart: Arbetet börjar, måndag 7 december kl. 08:00 (bokad)', 'Offert ska tas fram, senast fredag 4 december.'])
       expect(text).toContain(part);
     const tasks = (await pg.admin.query<{ kind: string; due_date: string | null; booking: string | null }>("SELECT kind, due_date::text, booking FROM samtal_tasks WHERE call_id=(SELECT id FROM samtal_calls WHERE provider_call_id=$1) ORDER BY kind", [id])).rows;
     expect(tasks).toEqual([{ kind: 'arbetsstart', due_date: '2026-12-07', booking: 'bokad' }, { kind: 'offert', due_date: '2026-12-04', booking: null }, { kind: 'paminnelse', due_date: null, booking: null }]);
@@ -168,8 +171,8 @@ describe('Ring estim through ingestRingNote, the worker and Inkorg', () => {
     expect(await count("customers WHERE company_id=$1 AND name='Karin Lund'", [A])).toBe(1);
     expect(await count('threads WHERE company_id=$1', [A])).toBe(1);
     const latest = await scalar<string>(pg.admin, "SELECT text AS v FROM messages WHERE thread_id=$1 AND provider_message_id LIKE 'samtal-a10:%' ORDER BY sent_at DESC, created_at DESC LIMIT 1", [thread]);
-    expect(latest).toContain('Ändringar av tidigare arbeten (ersätter tidigare antal):\n- Dubbla uttag i köket (4 st, angivet)');
-    expect(latest).toContain('Tas bort ur offerten:\n- Taklampan i hallen');
+    expect(latest).toContain('Ändringar av tidigare arbeten (ersätter tidigare antal):\n- Arbete: Dubbla uttag i köket (4 st, angivet)');
+    expect(latest).toContain('Tas bort ur offerten:\n- Arbete: Taklampan i hallen');
     expect(latest.startsWith('Tillägg till pågående uppdrag: tidigare arbeten, antal och tider i tråden gäller om de inte ändras eller tas bort nedan.')).toBe(true);
     const starts = (await pg.admin.query<{ due_date: string; booking: string }>("SELECT t.due_date::text, t.booking FROM samtal_tasks t JOIN samtal_calls c ON c.id=t.call_id WHERE c.thread_id=$1 AND t.kind='arbetsstart'", [thread])).rows;
     expect(starts).toEqual([{ due_date: '2026-12-09', booking: 'preliminar' }]);
@@ -272,5 +275,107 @@ describe('Ring estim through ingestRingNote, the worker and Inkorg', () => {
     const { run } = await send(NOTE_PRIVATE, voice({ classification: 'privat', customer: { name: f(null), address: f(null), place: f(null), phone: f(null) } }));
     expect(run?.results).toEqual(['privat']);
     expect(await Promise.all(['customers', 'threads', 'samtal_tasks'].map(t => count(t)))).toEqual(before);
+  });
+
+  // Three consecutive notes for one assignment of a new fictional customer: replacement and new installation of the
+  // same product, an addition that keeps earlier work, a reduction, a removal, an unsupported change, a repair, an
+  // estimated material, a timed work start said again without its time, a second appointment and a repeated reminder.
+  describe('three consecutive notes for the same assignment', () => {
+    const L1 = ['Var hos Lena Nordin på Sjövägen 12 i Tyresö idag.', 'Fyra befintliga uttag i köket byts till jordade dubbeluttag och vi sätter upp en ny taklampa i hallen.',
+      'Vi drar ungefär tjugo meter kabel.', 'Arbetsstart måndag den 7 december klockan nio, det är bokat.', 'Påminn mig att kontrollera elcentralen. Offert senast fredag.'];
+    const L2 = ['Ringde Lena Nordin på Sjövägen 12 igen.', 'De fyra bytena i köket står kvar.', 'Hon vill också ha två nya jordade dubbeluttag i sovrummet.', 'Arbetsstarten är fortfarande den 7 december.'];
+    const L3 = ['Lena Nordin på Sjövägen 12 igen.', 'Det blir bara tre av bytena i köket i stället för fyra.', 'De två nya uttagen i sovrummet stryker vi.',
+      'Lägg till reparation av en trasig strömbrytare i hallen.', 'Platsbesök preliminärt onsdag klockan halv tio för att titta på elcentralen.', 'Påminn mig att kontrollera elcentralen.'];
+    const lena = (place: string | null) => ({ name: f('Lena Nordin'), address: f('Sjövägen 12'), place: f(place), phone: f(null) });
+    const BYTE = 'Byte av befintliga uttag i köket till jordade dubbeluttag', LAMPA = 'Ny taklampa i hallen', NYA = 'Nya jordade dubbeluttag i sovrummet', REP = 'Reparation av trasig strömbrytare i hallen';
+    const item = (text: string, quantity: number | null, change: string, work_type: string, i: number) => ({ text, quantity, unit: quantity === null ? null : 'st', quantity_kind: quantity === null ? null : 'angiven', change, work_type, source: at(i) });
+    const prev = (id: string, status: string, quantity: number | null, i: number | null) => ({ id, status, quantity, unit: quantity === null ? null : 'st', quantity_kind: quantity === null ? null : 'angiven', source: i === null ? null : at(i) });
+    const latestText = (thread: string) => scalar<string>(pg.admin, "SELECT text AS v FROM messages WHERE thread_id=$1 AND provider_message_id LIKE 'samtal-a10:%' ORDER BY sent_at DESC, created_at DESC LIMIT 1", [thread]);
+    const openTasks = async (thread: string) => (await pg.admin.query<{ kind: string; title: string; due_date: string | null; due: string | null; booking: string | null }>(
+      "SELECT t.kind, t.title, t.due_date::text, to_char(t.due_at AT TIME ZONE 'UTC','YYYY-MM-DD\"T\"HH24:MI') AS due, t.booking FROM samtal_tasks t JOIN samtal_calls c ON c.id=t.call_id WHERE c.thread_id=$1 AND t.state IN ('forslag','bekraftad') ORDER BY t.kind", [thread])).rows;
+    const scopeOf = async (call: string) => (await scalar<{ items: { id: string; work_type: string; quantity: number | null }[] }>(pg.admin, "SELECT extraction->'scope' AS v FROM samtal_calls WHERE provider_call_id=$1", [call])).items.map(i => [i.id, i.work_type, i.quantity]);
+    let thread = '', first = '', third: { id: string } = { id: '' };
+
+    it('note 1 starts the assignment: types of work, an estimated material, a timed booked work start, a reminder and the quote deadline', async () => {
+      const { run, id } = await send(L1, voice({ customer: lena('Tyresö'),
+        work_items: [item(BYTE, 4, 'ny', 'byte', 1), item(LAMPA, 1, 'ny', 'nyinstallation', 1)],
+        materials: [{ item: 'kabel', quantity: 20, unit: 'm', quantity_kind: 'uppskattad', source: at(2) }],
+        appointments: [{ title: 'Arbetsstart', type: 'arbetsstart', when: 'måndag den 7 december klockan nio', status: 'bokad', source: at(3) }],
+        reminders: [{ title: 'Kontrollera elcentralen', when: null, source: at(4) }], quote: { needed: true, deadline: 'senast fredag', source: at(4) } }));
+      expect(run?.results).toEqual(['done']);
+      thread = await threadOf(id); first = id;
+      const text = await latestText(thread);
+      for (const part of [`- Byte: ${BYTE} (4 st, angivet)`, `- Nyinstallation: ${LAMPA} (1 st, angivet)`, '- kabel (20 m, uppskattat – kontrollera)', '- Arbetsstart: Arbetsstart, måndag 7 december kl. 09:00 (bokad)'])
+        expect(text).toContain(part);
+      expect(await scopeOf(id)).toEqual([['S1', 'byte', 4], ['S2', 'nyinstallation', 1]]);
+      expect(await openTasks(thread)).toEqual([{ kind: 'arbetsstart', title: 'Arbetsstart', due_date: '2026-12-07', due: '2026-12-07T08:00', booking: 'bokad' },
+        { kind: 'offert', title: 'Skapa offert', due_date: '2026-12-04', due: null, booking: null }, { kind: 'paminnelse', title: 'Kontrollera elcentralen', due_date: null, due: null, booking: null }]);
+    });
+
+    it('note 2 keeps the four replacements and adds two new installations; the work start said again without its time keeps 09:00', async () => {
+      assignmentAi.mockImplementationOnce(async () => ({ intent: 'follow_up', assignment_id: thread, quote_id: null, source: { start: 6, end: 12, text: L2[1] } }));
+      ringAi.reconcileScope.mockResolvedValueOnce({ previous: [prev('S1', 'oforandrad', null, 1), prev('S2', 'oforandrad', null, null)],
+        added: [{ text: NYA, work_type: 'nyinstallation', quantity: 2, unit: 'st', quantity_kind: 'angiven', source: at(2) }], uncertain: [] });
+      const calls = ringAi.reconcileScope.mock.calls.length;
+      const { run, id } = await send(L2, voice({ customer: lena(null), work_items: [item(NYA, 2, 'ny', 'nyinstallation', 2)],
+        appointments: [{ title: 'Arbetsstart', type: 'arbetsstart', when: 'den 7 december', status: 'bokad', source: at(3) }] }));
+      expect(run?.results).toEqual(['done']);
+      expect(await threadOf(id)).toBe(thread);
+      expect(ringAi.reconcileScope.mock.calls.length).toBe(calls + 1);
+      expect((ringAi.reconcileScope.mock.calls.at(-1)![0] as { items: { id: string }[] }).items.map(i => i.id)).toEqual(['S1', 'S2']);
+      const text = await latestText(thread);
+      expect(text.startsWith('Tillägg till pågående uppdrag:')).toBe(true);
+      expect(text).toContain('Gällande arbeten för uppdraget efter denna anteckning (hela listan, ersätter tidigare listor):\n'
+        + `- Byte: ${BYTE} (4 st, angivet; oförändrat)\n- Nyinstallation: ${LAMPA} (1 st, angivet; oförändrat)\n- Nyinstallation: ${NYA} (2 st, angivet; nytt i denna anteckning)`);
+      expect(await scopeOf(id)).toEqual([['S1', 'byte', 4], ['S2', 'nyinstallation', 1], ['S3', 'nyinstallation', 2]]);
+      expect(await openTasks(thread)).toEqual([{ kind: 'arbetsstart', title: 'Arbetsstart', due_date: '2026-12-07', due: '2026-12-07T08:00', booking: 'bokad' },
+        { kind: 'offert', title: 'Skapa offert', due_date: '2026-12-04', due: null, booking: null }, { kind: 'paminnelse', title: 'Kontrollera elcentralen', due_date: null, due: null, booking: null }]);
+      expect(await count('customers WHERE company_id=$1 AND name=$2', [A, 'Lena Nordin'])).toBe(1);
+    });
+
+    it('note 3 reduces, removes and adds a repair; an unsupported change is kept and flagged; a second appointment and no duplicate reminder', async () => {
+      assignmentAi.mockImplementationOnce(async () => ({ intent: 'follow_up', assignment_id: thread, quote_id: null, source: { start: 6, end: 12, text: L3[1] } }));
+      ringAi.reconcileScope.mockResolvedValueOnce({ previous: [prev('S1', 'andrad', 3, 1), prev('S2', 'andrad', 2, 3), prev('S3', 'borttagen', null, 2)],
+        added: [{ text: REP, work_type: 'reparation', quantity: 1, unit: 'st', quantity_kind: 'angiven', source: at(3) }], uncertain: [] });
+      const sent = await send(L3, voice({ customer: lena(null),
+        work_items: [item('Byten i köket', 3, 'andrad', 'byte', 1), item('Nya uttag i sovrummet', null, 'borttagen', 'nyinstallation', 2), item(REP, 1, 'ny', 'reparation', 3)],
+        appointments: [{ title: 'Titta på elcentralen', type: 'platsbesok', when: 'onsdag klockan halv tio', status: 'preliminar', source: at(4) }],
+        reminders: [{ title: 'Kontrollera elcentralen', when: null, source: at(5) }] }));
+      third = sent;
+      const { run, id } = sent;
+      expect(run?.results).toEqual(['done']);
+      expect(await threadOf(id)).toBe(thread);
+      const text = await latestText(thread);
+      expect(text).toContain('Gällande arbeten för uppdraget efter denna anteckning (hela listan, ersätter tidigare listor):\n'
+        + `- Byte: ${BYTE} (3 st, angivet; ändrat från 4 st)\n- Nyinstallation: ${LAMPA} (1 st, angivet; oförändrat)\n- Reparation: ${REP} (1 st, angivet; nytt i denna anteckning)`);
+      expect(text).toContain(`Tas bort ur offerten:\n- Nyinstallation: ${NYA}`);
+      expect(text).toContain(`Nytt antal för "${LAMPA}" sägs inte i anteckningen – gäller oförändrat, kontrollera`);
+      expect(await scopeOf(id)).toEqual([['S1', 'byte', 3], ['S2', 'nyinstallation', 1], ['S4', 'reparation', 1]]);
+      expect(await openTasks(thread)).toEqual([{ kind: 'arbetsstart', title: 'Arbetsstart', due_date: '2026-12-07', due: '2026-12-07T08:00', booking: 'bokad' },
+        { kind: 'offert', title: 'Skapa offert', due_date: '2026-12-04', due: null, booking: null }, { kind: 'paminnelse', title: 'Kontrollera elcentralen', due_date: null, due: null, booking: null },
+        { kind: 'platsbesok', title: 'Titta på elcentralen', due_date: '2026-12-02', due: '2026-12-02T08:30', booking: 'preliminar' }]);
+      // The first note's scope is unchanged history; each note keeps its own.
+      expect(await scopeOf(first)).toEqual([['S1', 'byte', 4], ['S2', 'nyinstallation', 1]]);
+      expect(await count('threads WHERE company_id=$1 AND customer_id=(SELECT id FROM customers WHERE name=$2)', [A, 'Lena Nordin'])).toBe(1);
+    });
+
+    it('a retried handoff does not reconcile again; a work type missing from the catalogue stays unpriced and blocks final approval', async () => {
+      // The note is already reconciled for this assignment: a retry changes nothing and asks the AI nothing.
+      const call = await scalar<string>(pg.admin, 'SELECT id::text AS v FROM samtal_calls WHERE provider_call_id=$1', [third.id]);
+      const asked = ringAi.reconcileScope.mock.calls.length;
+      expect(await reconcileRingScope(db, { call, company: A, job: randomUUID(), token: randomUUID() }, { assignment: thread, note: {} as never, transcript: { segments: [] } as never, startedAt: STARTED, ai: ringAi }))
+        .toBe('unchanged');
+      expect(ringAi.reconcileScope.mock.calls.length).toBe(asked);
+      // The deterministic part of interpret-request on the current scope: the repair has no catalogue item.
+      const catalog = [{ id: 'm-byte', name: 'Byte till jordat uttag', unit: 'st', hours_per_unit: 0.5, material_per_unit_ex_vat: 120, rot_eligible: true },
+        { id: 'm-lampa', name: 'Montering taklampa', unit: 'st', hours_per_unit: 0.7, material_per_unit_ex_vat: 0, rot_eligible: true }];
+      const q = buildQuoteLines([{ moment_id: 'm-byte', moment_name: 'Byte till jordat uttag', quantity: 3, unit: 'st' }, { moment_id: 'm-lampa', moment_name: 'Montering taklampa', quantity: 1, unit: 'st' },
+        { moment_id: null, moment_name: 'Reparation av trasig strömbrytare', quantity: 1, unit: 'st' }], catalog, { hourly_rate_ex_vat: 650, travel_fee: 450 });
+      expect(q.unpriced).toEqual(['Reparation av trasig strömbrytare']);
+      const auth = await pg.connect();
+      await auth.exec(`SET request.jwt.claim.sub='${staff}'`);
+      await auth.query('SELECT public.estim_quote($1, $2)', [thread, { by: 'ai', nr: 'auto', owners: 1, addOn: false, prisform: 'ungefar', lines: q.lines }]);
+      await expect(assertRingQuoteApprovable(db as never, db as never, A, thread)).rejects.toThrow('Reparation av trasig strömbrytare');
+    });
   });
 });

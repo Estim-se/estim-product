@@ -10,6 +10,7 @@ import { CALL_KIND } from '@/lib/samtal/ring/labels';
 import { SamtalRingSection } from './samtal-ring';
 import { SamtalTestCall } from './samtal-test-call';
 import { CALL_PROGRESS, CALL_STATUS, CLASSIFICATION, errorLabel, RETENTION_CHOICES, TASK_KIND, TASK_STATE } from '@/lib/samtal/labels';
+import { taskBooking, taskDue } from '@/lib/samtal/task-display';
 import { Icon } from './icon';
 import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
@@ -118,7 +119,7 @@ export function SamtalPage() {
     <div className="card mt16"><h3>Uppgifter</h3>
       {openTasks.length === 0 && <p className="muted mt8">Inga öppna uppgifter.</p>}
       {openTasks.map(t => <div key={t.id} className="row between mt8">
-        <span><b>{TASK_KIND[t.kind] ?? t.kind}</b>: {t.title}{t.due_at ? ` · ${when(t.due_at)}` : ''}{t.address ? ` · ${t.address}` : ''}{d.owner ? ` · ${name(t.user_id)}` : ''} <span className="xs muted">({TASK_STATE[t.state]})</span></span>
+        <span><b>{TASK_KIND[t.kind] ?? t.kind}</b>: {t.title}{taskDue(t) ? ` · ${taskDue(t)}` : ''}{taskBooking(t) ? ` · ${taskBooking(t)}` : ''}{t.address ? ` · ${t.address}` : ''}{d.owner ? ` · ${name(t.user_id)}` : ''} <span className="xs muted">({TASK_STATE[t.state]})</span></span>
         <span className="row">{t.state === 'forslag' ? <>
           <Button variant="prototype" className="btn btn-sm" disabled={busy} onClick={() => void run(() => decide({ data: { id: t.id, decision: 'bekraftad' } }))}>Bekräfta</Button>
           <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void run(() => decide({ data: { id: t.id, decision: 'avvisad' } }))}>Avvisa</Button>

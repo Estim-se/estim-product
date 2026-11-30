@@ -15,6 +15,8 @@ import type { Interpretation } from './interpretation';
 import type { Alert, Snapshot } from './monitor/status';
 
 type Db = SupabaseClient<Database>;
+export type PageTask = { id: string; call_id: string; user_id: string | null; kind: string; title: string; due_at: string | null; due_date: string | null; due_hint: string | null;
+  booking: 'bokad' | 'preliminar' | null; address: string | null; state: string };
 export const SAMTAL_LINK_SECONDS = 60;
 export class SamtalPageError extends Error {}
 
@@ -30,7 +32,8 @@ export async function loadSamtalPage(user: Db, admin: Db, userId: string, keys: 
     user.from('samtal_settings').select('auto_process, retention_days, provider, provider_status, provider_error').maybeSingle(),
     user.from('samtal_numbers').select('id, user_id, phone_e164, active').order('created_at'),
     user.from('samtal_calls').select('id, user_id, caller_phone, started_at, duration_seconds, status, classification, error_code, thread_id, extraction, audio_path, kind').order('started_at', { ascending: false }).limit(100),
-    user.from('samtal_tasks').select('id, call_id, user_id, kind, title, due_at, address, state').order('created_at', { ascending: false }).limit(200),
+    // due_date, due_hint and booking: a date-only task shows its day, an appointment whether it is booked.
+    (user as unknown as SupabaseClient).from('samtal_tasks').select('id, call_id, user_id, kind, title, due_at, due_date, due_hint, booking, address, state').order('created_at', { ascending: false }).limit(200),
     admin.from('company_members').select('user_id, role').eq('company_id', companyId),
   ]);
   if ([settings, numbers, calls, tasks, members].some(r => r.error)) throw new SamtalPageError('Samtal kunde inte läsas.');
@@ -80,7 +83,7 @@ export async function loadSamtalPage(user: Db, admin: Db, userId: string, keys: 
         classification: c.classification, error_code: c.error_code, thread_id: c.thread_id, title: i && !pending.has(c.id) ? requestTitle(i) : null, has_audio: !!c.audio_path && c.status !== 'privat',
         needs_review: pending.has(c.id), kind: c.kind, progress: progress(c.id, c.status) };
     }),
-    tasks: tasks.data ?? [],
+    tasks: (tasks.data ?? []) as PageTask[],
   };
 }
 

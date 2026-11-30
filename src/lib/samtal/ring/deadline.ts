@@ -3,6 +3,10 @@
 const WEEKDAYS = ['söndag', 'måndag', 'tisdag', 'onsdag', 'torsdag', 'fredag', 'lördag'] as const;
 const MONTHS = ['januari', 'februari', 'mars', 'april', 'maj', 'juni', 'juli', 'augusti', 'september', 'oktober', 'november', 'december'] as const;
 const NUMBERS: Record<string, number> = { en: 1, ett: 1, två: 2, tre: 3, fyra: 4, fem: 5, sex: 6, sju: 7, åtta: 8, nio: 9, tio: 10, fjorton: 14 };
+// Spoken day ordinals ("den åttonde december").
+const ORDINALS: Record<string, number> = Object.fromEntries(['första', 'andra', 'tredje', 'fjärde', 'femte', 'sjätte', 'sjunde', 'åttonde', 'nionde', 'tionde', 'elfte', 'tolfte',
+  'trettonde', 'fjortonde', 'femtonde', 'sextonde', 'sjuttonde', 'artonde', 'nittonde', 'tjugonde', 'tjugoförsta', 'tjugoandra', 'tjugotredje', 'tjugofjärde', 'tjugofemte', 'tjugosjätte',
+  'tjugosjunde', 'tjugoåttonde', 'tjugonionde', 'trettionde', 'trettioförsta'].map((w, i) => [w, i + 1]));
 
 // A5: a deadline is a calendar date. due_at (an instant) exists only when a time was actually spoken ("klockan 14");
 // "senast på fredag" stays date-only. A configured default time is applied separately (withDefaultTime) and marked
@@ -23,13 +27,28 @@ export function stockholmInstant(date: string, time: string) {
 const addDays = (date: string, days: number) => { const d = new Date(`${date}T12:00:00Z`); d.setUTCDate(d.getUTCDate() + days); return d.toISOString().slice(0, 10); };
 const weekday = (date: string) => new Date(`${date}T12:00:00Z`).getUTCDay();
 
-// A spoken clock time: "klockan 14", "kl. 9", "kl 14:30", "klockan 7.15". Hours 0-23 only; anything else is no time.
+// Swedish hour words, as said in a clock time ("klockan nio", "halv tio").
+const HOUR_WORDS: Record<string, number> = { ett: 1, en: 1, två: 2, tre: 3, fyra: 4, fem: 5, sex: 6, sju: 7, åtta: 8, nio: 9, tio: 10, elva: 11, tolv: 12, tretton: 13, fjorton: 14,
+  femton: 15, sexton: 16, sjutton: 17, arton: 18, nitton: 19, tjugo: 20, tjugoett: 21, tjugoen: 21, tjugotvå: 22, tjugotre: 23 };
+const HOUR = `(\\d{1,2}|${Object.keys(HOUR_WORDS).sort((a, b) => b.length - a.length).join('|')})`;
+const hourOf = (s: string) => /^\d+$/.test(s) ? Number(s) : HOUR_WORDS[s] ?? NaN;
+const clock = (h: number, min: number) => h >= 0 && h <= 23 && min >= 0 && min <= 59 ? `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}` : null;
+
+// A spoken clock time: "klockan 14", "kl. 9", "kl 14:30", "klockan 7.15", "klockan nio", "09:00", "halv tio" (09:30),
+// "kvart över åtta" (08:15), "kvart i nio" (08:45). Hours 0-23 only; anything else is no time.
 export function spokenTime(p: string): string | null {
-  const m = p.toLocaleLowerCase('sv').match(/\b(?:klockan|kl)\.?\s*(\d{1,2})(?:[:.](\d{2}))?\b/);
-  if (!m) return null;
-  const h = Number(m[1]), min = m[2] === undefined ? 0 : Number(m[2]);
-  if (h > 23 || min > 59) return null;
-  return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+  const s = p.toLocaleLowerCase('sv');
+  const relative = s.match(new RegExp(`(?:^|[^\\p{L}])(?:(?:klockan|kl)\\.?\\s*)?(halv|kvart över|kvart i)\\s+${HOUR}(?![\\p{L}\\d])`, 'u'));
+  if (relative) {
+    const h = hourOf(relative[2]!);
+    if (relative[1] === 'halv') return clock(h - 1, 30);
+    return relative[1] === 'kvart över' ? clock(h, 15) : clock(h - 1, 45);
+  }
+  const said = s.match(new RegExp(`(?:^|[^\\p{L}])(?:klockan|kl)\\.?\\s*${HOUR}(?:[:.](\\d{2}))?(?![\\p{L}\\d])`, 'u'));
+  if (said) return clock(hourOf(said[1]!), said[2] === undefined ? 0 : Number(said[2]));
+  // A written time without "klockan" needs the colon form ("09:00"), so dates such as 8.12 are never read as times.
+  const written = s.match(/(?:^|[^\d])(\d{1,2}):(\d{2})(?!\d)/);
+  return written ? clock(Number(written[1]), Number(written[2])) : null;
 }
 
 // Applies a company's configured default time to a date-only deadline. The result is marked 'standard'.
@@ -50,9 +69,9 @@ export function resolveSwedishDeadline(phrase: string | null | undefined, callIn
   if (/\bi dag\b|\bidag\b/.test(p)) return done(today);
   const inN = p.match(/\bom (\d{1,2}|[a-zåäö]+) (dag|dagar|vecka|veckor)\b/);
   if (inN) { const n = /^\d+$/.test(inN[1]!) ? Number(inN[1]) : NUMBERS[inN[1]!]; if (n) return done(addDays(today, inN[2]!.startsWith('veck') ? 7 * n : n)); }
-  const explicit = p.match(/\b(?:den )?(\d{1,2})(?:e|a)? (januari|februari|mars|april|maj|juni|juli|augusti|september|oktober|november|december)\b/);
+  const explicit = p.match(new RegExp(`(?:^|[^\\p{L}\\d])(?:den )?(\\d{1,2}(?:e|a)?|${Object.keys(ORDINALS).sort((a, b) => b.length - a.length).join('|')}) (januari|februari|mars|april|maj|juni|juli|augusti|september|oktober|november|december)(?![\\p{L}])`, 'u'));
   if (explicit) {
-    const day = Number(explicit[1]), month = MONTHS.indexOf(explicit[2] as typeof MONTHS[number]) + 1, year = Number(today.slice(0, 4));
+    const day = ORDINALS[explicit[1]!] ?? parseInt(explicit[1]!, 10), month = MONTHS.indexOf(explicit[2] as typeof MONTHS[number]) + 1, year = Number(today.slice(0, 4));
     let date = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
     if (Number.isNaN(Date.parse(`${date}T12:00:00Z`)) || new Date(`${date}T12:00:00Z`).getUTCDate() !== day) return null;
     if (date < today) date = `${year + 1}${date.slice(4)}`;

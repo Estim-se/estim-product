@@ -58,13 +58,48 @@ A customer without an open assignment gets a new one, never a quote change. *New
 
 ### Appointments and follow-ups
 
+**Times:** the AI quotes the whole time phrase, day and clock time. Code reads the clock time from:
+- digits ("kl 9", "09:00");
+- Swedish number words ("klockan nio");
+- half and quarter hours ("halv tio", "kvart över åtta");
+- ordinal days ("den åttonde december").
+
+A follow-up that says the same day again without a time keeps the saved time.
+
+**Display:** Inkorg shows the open tasks of every call on the assignment, each once, soonest first. The Samtal page also shows date-only tasks and whether an appointment is booked.
+
 The note separates the appointment types `platsbesok`, `arbetsstart`, `aterkoppling` (callback) and `annat`; the quote deadline and reminders are their own tasks (`offert`, `paminnelse`). A work start is never turned into a site visit. Each appointment keeps *bokad* or *preliminär* (`samtal_tasks.booking`).
 
 A follow-up note moves the open task of the **same** type: the work start moves the work start, and a site visit is not created. The quote deadline is updated. Tasks and reminders with the same title are not duplicated (`a10/follow-up-tasks.ts`).
 
+### Scope across consecutive notes
+
+Every work item has a **type of work**, chosen by the AI: *nyinstallation*, *byte*, *reparation*, *demontering* or *annat*. A replacement and a new installation of the same product are therefore different items.
+
+The first note of an assignment stores its items as the assignment's scope (`extraction.scope`, ids S1, S2 …).
+
+A later note that joins the same assignment is **reconciled** before the handoff (`ring/scope.ts`, `ring/scope.server.ts`):
+- **The AI** gets the earlier scope and the new note. For every earlier item it says *unchanged*, *changed* (the new total) or *removed*, and it lists added items with their type. Each change cites the new note.
+- **Code** decides:
+  - an earlier item stays unchanged unless the cited passage names it;
+  - a new quantity must be said there;
+  - an addition needs the same evidence;
+  - anything without evidence stays as it was and is listed under *Oklart – kontrollera*.
+- **The Inkorg message** carries the complete current list ("Gällande arbeten för uppdraget efter denna anteckning"). Each line has its status (*oförändrat*, *ändrat från …*, *nytt i denna anteckning*), followed by *Tas bort ur offerten*. The existing quote engine reads one authoritative list instead of combining messages.
+
+The reconciliation uses only existing database functions: it re-stages the extraction under the worker's lease with `samtal_a9_ring_stage`. It is idempotent per assignment (`scope_for`).
+
+If the AI answer is unusable, the note's own changes are handed off as before, with a check note. A transient error makes the job retry.
+
+A note handed off manually after review, and a thread started before this change, use the note's own changes.
+
 ### Quote changes
 
-A note that joins an existing assignment reaches Inkorg prefixed *"Tillägg till pågående uppdrag: tidigare arbeten, antal och tider i tråden gäller om de inte ändras eller tas bort nedan."*. Its sections *Ändringar av tidigare arbeten* and *Tas bort ur offerten* tell the existing quote engine what changes.
+A note that joins an existing assignment reaches Inkorg prefixed *"Tillägg till pågående uppdrag: tidigare arbeten, antal och tider i tråden gäller om de inte ändras eller tas bort nedan."*. The complete current list follows (see above).
+
+The message also states that a catalogue item for another type of work does not cover a line. Such a line stays without an item, as *(Ej i prislista)*, and blocks final approval until it is priced or removed.
+
+Estimated quantities, of work and of materials, are marked *uppskattat – kontrollera*.
 
 The existing engine (`interpret-request` → `estim_job_quote`) then:
 - writes a new immutable quote version; earlier versions are kept;

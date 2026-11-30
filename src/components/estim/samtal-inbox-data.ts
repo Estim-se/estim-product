@@ -4,6 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
 import type { Thread } from '@/data/inbox';
 import { getSamtalA10Review, type CallTask } from '@/lib/samtal/a10/review.functions';
+import { openTasksOf } from '@/lib/samtal/task-display';
 import { useWorkspace } from './workspace-provider';
 
 export const SAMTAL_ITEM = 'samtal:';
@@ -18,6 +19,13 @@ export function useSamtalCalls() {
 
 export const samtalTime = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm', dateStyle: 'short', timeStyle: 'short' }) : '';
 const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]!.toUpperCase()).join('') || '?';
+
+// The open tasks shown beside an Inbox item: a call awaiting confirmation shows its own; a conversation shows those of
+// every call handed off to it (a follow-up may move a task that belongs to an earlier call), each task once.
+export function assignmentTasks(calls: ReviewCall[], id: string): CallTask[] {
+  const own = calls.filter(c => SAMTAL_ITEM + c.call === id);
+  return openTasksOf((own.length ? own : calls.filter(c => c.thread_id === id)).map(c => c.tasks));
+}
 
 // Unconfirmed calls as Inbox list items; the shape is the existing Thread so the existing list card renders them.
 export function pendingCallThreads(calls: ReviewCall[]): Thread[] {
