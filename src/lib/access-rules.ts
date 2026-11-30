@@ -42,6 +42,16 @@ export function accessErrorMessage(error: { message?: string } | null | undefine
   return known ?? fallback;
 }
 
+export const PROVIDER_CALL_REMOVAL_MESSAGE = 'Personen har samtal som kommit in via telefonileverantören och kan inte tas bort just nu. Kontakta estim på support@estim.se.';
+/**
+ * Removing a member with calls from a webhook telephony provider is stopped by Samtal's binding trigger
+ * (provider_call_tenant_mismatch, issue #120) and nothing changes; the owner is told why instead of a generic error.
+ */
+export function memberChangeErrorMessage(error: { message?: string } | null | undefined, removing: boolean): string {
+  if (removing && (error?.message ?? '').trim() === 'provider_call_tenant_mismatch') return PROVIDER_CALL_REMOVAL_MESSAGE;
+  return accessErrorMessage(error, 'Ändringen kunde inte sparas.');
+}
+
 export const NO_ACCESS_MESSAGE = 'Kontot saknar åtkomst. Öppna din inbjudan eller kontakta din administratör.';
 /**
  * The lockout counts a correct password as a success even without a company, so a removed person can still reach

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canManageCompany, invitationStatus, parseLogin, parseAccept, INVITATION_DAYS, sessionAlreadyEnded, accessErrorMessage, ALREADY_MEMBER_MESSAGE, loginOutcome, linkError, parseInspect } from '@/lib/access-rules';
+import { canManageCompany, invitationStatus, parseLogin, parseAccept, INVITATION_DAYS, sessionAlreadyEnded, accessErrorMessage, ALREADY_MEMBER_MESSAGE, loginOutcome, linkError, parseInspect, memberChangeErrorMessage, PROVIDER_CALL_REMOVAL_MESSAGE } from '@/lib/access-rules';
 describe('R1b access rules', () => {
   it('binds owners to their own company', () => { expect(canManageCompany(false, { company_id: 'a', role: 'ägare' }, 'b')).toBe(false); expect(canManageCompany(false, { company_id: 'a', role: 'ägare' }, 'a')).toBe(true); });
   it('denies administration to company users', () => { expect(canManageCompany(false, { company_id: 'a', role: 'användare' }, 'a')).toBe(false); });
@@ -23,6 +23,14 @@ describe('access error texts', () => {
     expect(accessErrorMessage({ message: 'Last owner' }, 'x')).toBe('Företaget måste ha minst en ägare.');
     expect(accessErrorMessage({ message: 'Not allowed' }, 'x')).toBe('Du saknar behörighet.');
     expect(accessErrorMessage({ message: 'Invalid member' }, 'x')).toBe('Personen är inte längre medlem.');
+  });
+  it('explains a removal stopped by a provider-bound Samtal call (#120), and only for a removal', () => {
+    const stopped = { message: 'provider_call_tenant_mismatch' };
+    expect(memberChangeErrorMessage(stopped, true)).toBe(PROVIDER_CALL_REMOVAL_MESSAGE);
+    expect(PROVIDER_CALL_REMOVAL_MESSAGE).toContain('kan inte tas bort just nu');
+    expect(memberChangeErrorMessage(stopped, false)).toBe('Ändringen kunde inte sparas.');
+    expect(memberChangeErrorMessage({ message: 'Last owner' }, true)).toBe('Företaget måste ha minst en ägare.');
+    expect(memberChangeErrorMessage({ message: 'boom' }, true)).toBe('Ändringen kunde inte sparas.');
   });
   it('never claims the last-owner rule for an unknown error', () => {
     for (const error of [{ message: 'duplicate key value' }, { message: '' }, {}, null, undefined]) {

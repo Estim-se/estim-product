@@ -72,6 +72,17 @@ describe('manageAccess: remove a member with MEMBER_REMOVAL_V2', () => {
     expect(fx.calls).toEqual(['facts', 'estim_manage_member']);
   });
 
+  it('tells the owner why a member with provider-bound Samtal calls cannot be removed, with or without the flag', async () => {
+    const { manageAccess } = await import('@/lib/access.functions');
+    const { PROVIDER_CALL_REMOVAL_MESSAGE } = await import('@/lib/access-rules');
+    fx.rpc.mockResolvedValue({ data: null, error: { message: 'provider_call_tenant_mismatch' } });
+    await expect(manageAccess({ data: remove, context } as never)).rejects.toThrow(PROVIDER_CALL_REMOVAL_MESSAGE);
+    expect(fx.calls).toEqual(['facts', 'estim_manage_member']);
+    delete process.env['MEMBER_REMOVAL_V2'];
+    await expect(manageAccess({ data: remove, context } as never)).rejects.toThrow(PROVIDER_CALL_REMOVAL_MESSAGE);
+    await expect(manageAccess({ data: { ...remove, role: 'ägare' }, context } as never)).rejects.toThrow('Ändringen kunde inte sparas.');
+  });
+
   it('leaves role changes and the flag-off removal exactly as before', async () => {
     const { manageAccess } = await import('@/lib/access.functions');
     await manageAccess({ data: { ...remove, role: 'ägare' }, context } as never);
