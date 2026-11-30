@@ -9,6 +9,7 @@ export function parseLogin(input: unknown) { assertBoundedInput(input); return l
 export const managementSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('company'), name: z.string().trim().min(1).max(200), email: z.string().trim().max(254).email() }),
   z.object({ kind: z.literal('active'), companyId: z.string().uuid(), active: z.boolean() }),
+  z.object({ kind: z.literal('disconnect-email'), companyId: z.string().uuid() }),
   z.object({ kind: z.literal('invite'), companyId: z.string().uuid(), email: z.string().trim().max(254).email(), role: roleSchema }),
   z.object({ kind: z.literal('revoke'), companyId: z.string().uuid(), id: z.string().uuid() }),
   z.object({ kind: z.literal('resend'), companyId: z.string().uuid(), id: z.string().uuid() }),
@@ -39,6 +40,16 @@ const ACCESS_ERRORS: Record<string, string> = {
 export function accessErrorMessage(error: { message?: string } | null | undefined, fallback: string): string {
   const known = ACCESS_ERRORS[(error?.message ?? '').trim()];
   return known ?? fallback;
+}
+
+export const PROVIDER_CALL_REMOVAL_MESSAGE = 'Personen har samtal som kommit in via telefonileverantören och kan inte tas bort just nu. Kontakta estim på support@estim.se.';
+/**
+ * Removing a member with calls from a webhook telephony provider is stopped by Samtal's binding trigger
+ * (provider_call_tenant_mismatch, issue #120) and nothing changes; the owner is told why instead of a generic error.
+ */
+export function memberChangeErrorMessage(error: { message?: string } | null | undefined, removing: boolean): string {
+  if (removing && (error?.message ?? '').trim() === 'provider_call_tenant_mismatch') return PROVIDER_CALL_REMOVAL_MESSAGE;
+  return accessErrorMessage(error, 'Ändringen kunde inte sparas.');
 }
 
 export const NO_ACCESS_MESSAGE = 'Kontot saknar åtkomst. Öppna din inbjudan eller kontakta din administratör.';

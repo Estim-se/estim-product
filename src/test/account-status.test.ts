@@ -46,6 +46,21 @@ describe('accountStatus', () => {
     expect(await accountStatus({ context } as never)).toEqual({ state: 'platform' });
   });
 
+  it('tells an account without a company when it is deleted, only with ACCOUNT_RETENTION and the admin switch on', async () => {
+    const { accountStatus } = await import('@/lib/account-status.functions');
+    const settings = { account_days: 90, company_days: 90, account_warning_days: [14, 9, 4, 3, 2, 1], company_warning_days: [14, 7], account_deletion_enabled: false, company_deletion_enabled: false };
+    fake.rows['retention_settings'] = { data: settings, error: null };
+    fake.rows['account_retention'] = { data: { without_company_since: '2027-01-01T00:00:00Z', first_warned_at: '2027-03-18T00:00:00Z' }, error: null };
+    expect(await accountStatus({ context } as never)).toEqual({ state: 'none' });
+    vi.stubEnv('ACCOUNT_RETENTION', 'true');
+    expect(await accountStatus({ context } as never)).toEqual({ state: 'none' });
+    fake.rows['retention_settings'] = { data: { ...settings, account_deletion_enabled: true }, error: null };
+    expect(await accountStatus({ context } as never)).toEqual({ state: 'none', deletion: { date: '2027-04-01T00:00:00.000Z', days: 90 } });
+    expect(fake.filters).toContain('account_retention.user_id=u1');
+    fake.rows['retention_settings'] = { data: null, error: { message: 'missing table' } };
+    expect(await accountStatus({ context } as never)).toEqual({ state: 'none' });
+  });
+
   it('fails instead of guessing when a read fails', async () => {
     const { accountStatus } = await import('@/lib/account-status.functions');
     fake.rows['company_members'] = { data: null, error: { message: 'boom' } };

@@ -9,6 +9,9 @@
 //                                     /epost-klar asks until that has happened
 //  disconnect {}                   -> { ok: true } | 502 when the provider did not confirm the revoke (nothing changed)
 //
+// System mode (header x-internal-key, the app's server only): { action: "disconnect", company_id, actor } disconnects
+// a company's mailbox when a platform admin deactivates it; see _shared/system-disconnect.ts.
+//
 // Rules: only an owner ("ägare") of an ACTIVE company; the OAuth state is random (256 bit), stored only as a hash,
 // single use and bound to user + company; the mailbox address and the account come from the provider, never from the
 // browser; grant_id / account id is never returned to the browser.
@@ -20,12 +23,18 @@ import { buildAuthUrl, env, exchangeCode, getGrant, newState, sha256Hex } from "
 import { activeProvider } from "../_shared/mail-provider.ts";
 import { bindConnection, disconnectConnection, revokeIfUnreferenced, unipileFinishStatus } from "../_shared/connection-binding.ts";
 import { createAuthLink, isUnipileAccount } from "../_shared/unipile.ts";
+import { handleSystemDisconnect } from "../_shared/system-disconnect.ts";
 
 const NYLAS_STATE_MINUTES = 10;
 const UNIPILE_STATE_MINUTES = 30; // the user may take a while at Google/Microsoft; the link expires at the same time
 
 Deno.serve(async (req) => {
   const pre = handleOptions(req); if (pre) return pre;
+  // System mode: only the app's server, only disconnect, for a platform admin deactivating a company
+  // (_shared/system-disconnect.ts). Every other request takes the owner path below, unchanged.
+  if (req.headers.has("x-internal-key")) {
+    return handleSystemDisconnect(req, () => createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), { auth: { persistSession: false, autoRefreshToken: false } }));
+  }
   const auth = await requireCompany(req); if (auth instanceof Response) return auth;
   if (!auth.userId || auth.jobId) return json({ error: "Du saknar behörighet." }, 403); // user action only
   const { db: userDb, userId, companyId } = auth;

@@ -14,6 +14,36 @@ export type Database = {
   }
   public: {
     Tables: {
+      account_retention: {
+        Row: {
+          created_at: string
+          first_warned_at: string | null
+          last_warned_at: string | null
+          last_warning_day: number | null
+          updated_at: string
+          user_id: string
+          without_company_since: string
+        }
+        Insert: {
+          created_at?: string
+          first_warned_at?: string | null
+          last_warned_at?: string | null
+          last_warning_day?: number | null
+          updated_at?: string
+          user_id: string
+          without_company_since?: string
+        }
+        Update: {
+          created_at?: string
+          first_warned_at?: string | null
+          last_warned_at?: string | null
+          last_warning_day?: number | null
+          updated_at?: string
+          user_id?: string
+          without_company_since?: string
+        }
+        Relationships: []
+      }
       ai_calls: {
         Row: {
           company_id: string | null
@@ -493,6 +523,45 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      company_retention: {
+        Row: {
+          company_id: string
+          created_at: string
+          deactivated_since: string
+          deleted_at: string | null
+          files_removed_at: string | null
+          first_warned_at: string | null
+          last_warned_at: string | null
+          last_warning_day: number | null
+          pending_user_ids: string[]
+          updated_at: string
+        }
+        Insert: {
+          company_id: string
+          created_at?: string
+          deactivated_since?: string
+          deleted_at?: string | null
+          files_removed_at?: string | null
+          first_warned_at?: string | null
+          last_warned_at?: string | null
+          last_warning_day?: number | null
+          pending_user_ids?: string[]
+          updated_at?: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          deactivated_since?: string
+          deleted_at?: string | null
+          files_removed_at?: string | null
+          first_warned_at?: string | null
+          last_warned_at?: string | null
+          last_warning_day?: number | null
+          pending_user_ids?: string[]
+          updated_at?: string
+        }
+        Relationships: []
       }
       customers: {
         Row: {
@@ -983,6 +1052,45 @@ export type Database = {
             referencedColumns: ["company_id", "id"]
           },
         ]
+      }
+      retention_settings: {
+        Row: {
+          account_days: number
+          account_deletion_enabled: boolean
+          account_warning_days: number[]
+          company_days: number
+          company_deletion_enabled: boolean
+          company_warning_days: number[]
+          created_at: string
+          id: boolean
+          updated_at: string
+          updated_by: string | null
+        }
+        Insert: {
+          account_days?: number
+          account_deletion_enabled?: boolean
+          account_warning_days?: number[]
+          company_days?: number
+          company_deletion_enabled?: boolean
+          company_warning_days?: number[]
+          created_at?: string
+          id?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          account_days?: number
+          account_deletion_enabled?: boolean
+          account_warning_days?: number[]
+          company_days?: number
+          company_deletion_enabled?: boolean
+          company_warning_days?: number[]
+          created_at?: string
+          id?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: []
       }
       samtal_a10_handoffs: {
         Row: {
@@ -3526,6 +3634,29 @@ export type Database = {
         }
         Returns: string
       }
+      estim_account_retention_claim: { Args: { uid: string }; Returns: boolean }
+      estim_account_retention_secret_valid: {
+        Args: { p_secret: string }
+        Returns: boolean
+      }
+      estim_account_retention_sync: {
+        Args: { max_rows: number }
+        Returns: {
+          delete_after_days: number
+          email: string
+          first_warned_at: string
+          last_warned_at: string
+          last_warning_day: number
+          user_id: string
+          warning_days: number[]
+          without_company_since: string
+        }[]
+      }
+      estim_account_retention_warned: {
+        Args: { day: number; uid: string }
+        Returns: boolean
+      }
+      estim_account_without_company: { Args: { uid: string }; Returns: boolean }
       estim_approve: { Args: { tid: string }; Returns: string }
       estim_approve_email_sender: {
         Args: {
@@ -3556,6 +3687,40 @@ export type Database = {
         Returns: boolean
       }
       estim_company_active: { Args: { cid: string }; Returns: boolean }
+      estim_company_retention_blocker: {
+        Args: { cid: string }
+        Returns: string
+      }
+      estim_company_retention_delete: { Args: { cid: string }; Returns: string }
+      estim_company_retention_files_removed: {
+        Args: { cid: string }
+        Returns: boolean
+      }
+      estim_company_retention_release: {
+        Args: { cid: string; uid: string }
+        Returns: boolean
+      }
+      estim_company_retention_sync: {
+        Args: { max_rows: number }
+        Returns: {
+          company_id: string
+          company_name: string
+          deactivated_since: string
+          delete_after_days: number
+          deleted: boolean
+          files_removed: boolean
+          first_warned_at: string
+          last_warned_at: string
+          last_warning_day: number
+          pending_user_ids: string[]
+          recipients: string[]
+          warning_days: number[]
+        }[]
+      }
+      estim_company_retention_warned: {
+        Args: { cid: string; day: number }
+        Returns: boolean
+      }
       estim_complete_tender: {
         Args: { files: Json; tid: string }
         Returns: undefined
@@ -3664,6 +3829,7 @@ export type Database = {
         Args: { p_base_url: string; p_company_id: string; tid: string }
         Returns: string
       }
+      estim_retention_notice: { Args: { days: number[] }; Returns: number }
       estim_revoke_invitation: {
         Args: { actor: string; cid: string; iid: string }
         Returns: undefined

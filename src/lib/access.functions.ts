@@ -3,7 +3,7 @@ import { getRequestHeader } from '@tanstack/react-start/server';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import type { Json } from '@/integrations/supabase/types';
 import { assertBoundedInput } from './input-limits';
-import { parseAccept, parseInspect, parseManagement, parseRemovalPreview, INVITATION_DAYS, invitationStatus, sessionAlreadyEnded, accessErrorMessage, ALREADY_MEMBER_MESSAGE } from './access-rules';
+import { parseAccept, parseInspect, parseManagement, parseRemovalPreview, INVITATION_DAYS, invitationStatus, sessionAlreadyEnded, accessErrorMessage, memberChangeErrorMessage, ALREADY_MEMBER_MESSAGE } from './access-rules';
 import { inviteTemplateData } from './invite-metadata';
 import { INVITE_UNCERTAIN_MESSAGE } from './invite-rules';
 import type { RemovalPreview } from './member-removal';
@@ -45,7 +45,14 @@ export const loadManagement = createServerFn({ method: 'POST' }).middleware([req
       if (user.error) throw new Error('Kunde inte läsa användaren.');
       return { ...member, email: user.data.user?.email ?? '', name: names.get(member.user_id) ?? '' };
     }));
-    return { ...company, members: people, invitations: invitations.data ?? [], requests: requests.count ?? 0, activity: audit.data?.[0]?.created_at ?? company.updated_at, audit: audit.data ?? [] };
+    // For a deactivated company in the platform view: its mailbox (DEACTIVATION_DISCONNECTS_EMAIL; "Koppla från e-post"
+    // is offered while it is connected, a failed read counting as connected) and its deletion (COMPANY_RETENTION).
+    let retention: { mailboxConnected?: boolean; mailboxText?: string; deletionText?: string } = {};
+    if (!data.companyId && !company.active) {
+      const { adminCompanyStatus } = await import('./retention.server');
+      retention = await adminCompanyStatus(db, company.id);
+    }
+    return { ...company, members: people, invitations: invitations.data ?? [], requests: requests.count ?? 0, activity: audit.data?.[0]?.created_at ?? company.updated_at, audit: audit.data ?? [], ...retention };
   }));
   return result;
 });
@@ -53,7 +60,7 @@ export const loadManagement = createServerFn({ method: 'POST' }).middleware([req
 export const manageAccess = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(parseManagement).handler(async ({ context, data }) => {
   const { requireManager, hashInvitation } = await import('./access.server');
   const access = await requireManager(context.supabase, context.userId, data.kind === 'company' ? undefined : data.companyId);
-  if (data.kind === 'active' && !access.platform) throw new Error('Du saknar behörighet.');
+  if ((data.kind === 'active' || data.kind === 'disconnect-email') && !access.platform) throw new Error('Du saknar behörighet.');
   const { supabaseAdmin: db } = await import('@/integrations/supabase/client.server');
   const origin = getRequestHeader('origin');
   const request = new URL((await import('@tanstack/react-start/server')).getRequest().url);
@@ -131,17 +138,29 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     const removal = data.role === null && process.env['MEMBER_REMOVAL_V2'] === 'true' ? await import('./member-removal.server') : null;
     const facts = removal ? await removal.readRemovalFacts(db, data.companyId, data.userId) : null;
     const changed = await db.rpc('estim_manage_member', { cid: data.companyId, uid: data.userId, new_role: data.role ?? '', actor: context.userId });
-    if (changed.error) throw new Error(accessErrorMessage(changed.error, 'Ändringen kunde inte sparas.'));
+    if (changed.error) throw new Error(memberChangeErrorMessage(changed.error, data.role === null));
     if (!removal || !facts) return;
     const callerOwnsCompany = access.membership?.company_id === data.companyId && access.membership.role === 'ägare';
     const bearer = getRequestHeader('authorization')?.replace(/^Bearer /i, '') || null;
-    return removal.afterRemoval({ facts, callerOwnsCompany, bearer });
+    return removal.afterRemoval({ facts, callerOwnsCompany, bearer, appUrl: redirectOrigin });
   }
   if (data.kind === 'active') {
     const changed = await db.from('companies').update({ active: data.active }).eq('id', data.companyId);
     if (changed.error) throw new Error('Kunde inte ändra företagets status.');
     await audit(data.companyId, data.active ? 'Företag aktiverat' : 'Företag avaktiverat', { active: data.active });
-    return;
+    // DEACTIVATION_DISCONNECTS_EMAIL: the company is deactivated either way; then its mailbox is disconnected.
+    if (data.active || process.env['DEACTIVATION_DISCONNECTS_EMAIL'] !== 'true') return;
+    const { disconnectAfterDeactivation } = await import('./deactivation-email.server');
+    return disconnectAfterDeactivation(db, data.companyId, context.userId);
+  }
+  if (data.kind === 'disconnect-email') {
+    // Retry from the admin panel for a deactivated company whose mailbox is still connected.
+    if (process.env['DEACTIVATION_DISCONNECTS_EMAIL'] !== 'true') throw new Error('Du saknar behörighet.');
+    const company = await db.from('companies').select('active').eq('id', data.companyId).maybeSingle();
+    if (company.error || !company.data) throw new Error('Kunde inte läsa företaget.');
+    if (company.data.active) throw new Error('Ett aktivt företags ägare kopplar från e-posten under Kanaler.');
+    const { disconnectAfterDeactivation, MAILBOX_DISCONNECTED } = await import('./deactivation-email.server');
+    return (await disconnectAfterDeactivation(db, data.companyId, context.userId, process.env, fetch, false)) ?? { notice: MAILBOX_DISCONNECTED };
   }
   const invitation = await db.from('company_invitations').select('*').eq('id', data.id).eq('company_id', data.companyId).single();
   if (!invitation.data || invitation.data.accepted_at || invitation.data.revoked_at) throw new Error('Inbjudan kan inte ändras.');

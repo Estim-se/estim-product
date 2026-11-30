@@ -13,7 +13,23 @@ export const accountStatus = createServerFn({ method: 'POST' }).middleware([requ
   ]);
   if (member.error || platform.error) throw new Error('Kunde inte läsa kontot.');
   if (platform.data) return { state: 'platform' };
-  if (!member.data) return { state: 'none' };
+  if (!member.data) {
+    // ACCOUNT_RETENTION with the admin switch on: when the account will be deleted, read from its own countdown only.
+    const { accountRetentionEnabled, readSettings } = await import('./retention.server');
+    if (!accountRetentionEnabled()) return { state: 'none' };
+    try {
+      const raw = db as unknown as import('./retention.server').Raw;
+      const settings = await readSettings(raw);
+      if (!settings.accountDeletionEnabled) return { state: 'none' };
+      const row = await raw.from('account_retention').select('without_company_since,first_warned_at').eq('user_id', context.userId).maybeSingle();
+      const r = row.data as { without_company_since: string; first_warned_at: string | null } | null;
+      const { deletionDate } = await import('./retention-rules');
+      const date = r ? deletionDate({ since: r.without_company_since, deleteAfterDays: settings.accountDays, warningDays: settings.accountWarningDays, firstWarnedAt: r.first_warned_at, now: Date.now() }).toISOString() : null;
+      return { state: 'none', deletion: { date, days: settings.accountDays } };
+    } catch {
+      return { state: 'none' };
+    }
+  }
   const company = await db.from('companies').select('name,active').eq('id', member.data.company_id).maybeSingle();
   if (company.error) throw new Error('Kunde inte läsa kontot.');
   return company.data && !company.data.active ? { state: 'inactive', companyName: company.data.name ?? null } : { state: 'member' };

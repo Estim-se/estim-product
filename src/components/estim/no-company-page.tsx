@@ -7,9 +7,10 @@ import { Logo } from './logo';
 import { Icon } from './icon';
 import { AuthDecor } from './auth-decor';
 import { useWorkspace } from './workspace-provider';
-import { SUPPORT, accountInitials, type AccountStatus } from '@/lib/no-company';
+import { SUPPORT, accountDeletionText, accountInitials, type AccountDeletion, type AccountStatus } from '@/lib/no-company';
+import { formatSwedishDate } from '@/lib/retention-rules';
 
-export type NoCompanyVariant = { kind: 'removed' } | { kind: 'inactive'; companyName: string | null };
+export type NoCompanyVariant = { kind: 'removed'; deletion?: AccountDeletion } | { kind: 'inactive'; companyName: string | null };
 
 /**
  * Asks the server why the signed-in person has no company (flag VITE_NO_COMPANY_PAGE) and shows the matching page;
@@ -26,7 +27,7 @@ export function AccountStatusGate({ children }: { children: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   if (status === null) return null;
-  if (status !== 'unknown' && status.state === 'none') return <NoCompanyPage variant={{ kind: 'removed' }} />;
+  if (status !== 'unknown' && status.state === 'none') return <NoCompanyPage variant={status.deletion ? { kind: 'removed', deletion: status.deletion } : { kind: 'removed' }} />;
   if (status !== 'unknown' && status.state === 'inactive') return <NoCompanyPage variant={{ kind: 'inactive', companyName: status.companyName }} />;
   return children;
 }
@@ -75,6 +76,7 @@ export function NoCompanyPage({ variant = { kind: 'removed' } }: { variant?: NoC
         <li><span className="nc-step" aria-hidden="true">1</span><div><b>Vänta på en inbjudan</b><p>När någon bjuder in dig till ett företag får du ett mejl{email ? <> till <b>{email}</b></> : null}.</p></div></li>
         <li><span className="nc-step" aria-hidden="true">2</span><div><b>Klicka på länken i mejlet</b><p>Logga in med det här kontot, så kommer du direkt till företagets inkorg.</p></div></li>
       </ol>}
+      {variant.kind === 'removed' && variant.deletion && <p className="muted small nc-deletion">{accountDeletionText(variant.deletion, iso => formatSwedishDate(new Date(iso)))}</p>}
       {inactive
         ? <Contact>Hör av dig till oss om du har frågor om företagets konto.</Contact>
         : <Contact>Har du startat ett eget företag eller börjat på ett nytt? Hör av dig, så hjälper vi dig att koppla det till estim.</Contact>}

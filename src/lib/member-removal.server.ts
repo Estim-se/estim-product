@@ -3,9 +3,9 @@
 // person, exactly as the "Koppla från" button does; no email code is changed. Never logs addresses.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/integrations/supabase/types';
-import { escapeHtml } from '../../supabase/functions/_shared/mail-format';
+import { brandedEmailHtml } from '../../supabase/functions/_shared/notify-layout';
 import { isResendEnabled, sendResendSystemEmail } from './resend.server';
-import { disconnectFailedNotice, mailboxOnRemoval, removalMailContent, type RemovalPreview } from './member-removal';
+import { disconnectFailedNotice, mailboxOnRemoval, removalMailContent, removalMailText, type RemovalPreview } from './member-removal';
 
 type Db = SupabaseClient<Database>;
 type Env = Record<string, string | undefined>;
@@ -62,9 +62,9 @@ export async function disconnectAsOwner(bearer: string, env: Env = process.env, 
   }
 }
 
-export function removalMailHtml(paragraphs: string[]): string {
-  const body = paragraphs.map(p => `<p style="margin:0 0 12px 0;font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.6;color:#2B2539;">${escapeHtml(p)}</p>`).join('');
-  return `<!DOCTYPE html><html lang="sv"><head><meta charset="utf-8"><meta name="color-scheme" content="light"></head><body style="margin:0;padding:24px;background-color:#F5F4EF;">${body}</body></html>`;
+/** The information mail in estim's layout (logo, white card, footer), with no button and no link. */
+export function removalMailHtml(content: ReturnType<typeof removalMailContent>, appUrl: string): string {
+  return brandedEmailHtml({ preheader: content.preheader, iconEntity: '&#9993;&#65038;', heading: content.heading, paragraphs: content.paragraphs, footer: content.footer, appUrl });
 }
 
 export interface AfterRemovalInput {
@@ -72,6 +72,8 @@ export interface AfterRemovalInput {
   /** True only when the caller is an owner in this very company; nylas-connect acts on the caller's own company. */
   callerOwnsCompany: boolean;
   bearer: string | null;
+  /** App origin for the logo in the information mail. */
+  appUrl: string;
 }
 
 /**
@@ -89,7 +91,7 @@ export async function afterRemoval(input: AfterRemovalInput, env: Env = process.
   if (person.email && isResendEnabled(env)) {
     const content = removalMailContent({ companyName, address: mailbox.address, disconnected });
     try {
-      await deps.send({ to: person.email, subject: content.subject, html: removalMailHtml(content.paragraphs), text: content.paragraphs.join('\n\n') }, env);
+      await deps.send({ to: person.email, subject: content.subject, html: removalMailHtml(content, input.appUrl), text: removalMailText(content.paragraphs) }, env);
     } catch (error) {
       console.error('[removal] information mail failed', error instanceof Error ? error.message.slice(0, 40) : 'unknown');
     }

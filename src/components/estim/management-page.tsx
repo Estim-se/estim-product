@@ -8,6 +8,7 @@ import { removalConfirmText, type RemovalPreview } from '@/lib/member-removal';
 import { invitationStatus, parseManagement, type ManagementInput } from '@/lib/access-rules';
 import { useWorkspace } from './workspace-provider';
 import { Icon } from './icon';
+import { RetentionSettingsCard } from './retention-settings';
 
 export function ManagementPage({ companyId, enabled = true }: { companyId?: string; enabled?: boolean }) {
   const workspace = useWorkspace();
@@ -44,9 +45,12 @@ export function ManagementPage({ companyId, enabled = true }: { companyId?: stri
     <div className="row between wrap">{companyId ? <h3>Team</h3> : <h1>Administration</h1>}{!companyId && <div className="row wrap"><Link to="/" className="link">Till inkorgen</Link><Button variant="prototype" className="btn btn-ghost btn-sm" onClick={() => void workspace.signOut()}>Logga ut</Button></div>}</div>
     {!companyId && <form className="management-create mt24" onSubmit={create}><h2>Skapa företag och bjud in ägare</h2><div className="grid2 mt16"><label className="field">Företagsnamn<input className="input" required maxLength={200} value={name} onChange={e => setName(e.target.value)} /></label><label className="field">Ägarens e-post<input className="input" type="email" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)} /></label></div><Button variant="prototype" className="btn btn-primary mt16" disabled={busy} type="submit"><Icon name="plus" />Skapa och bjud in</Button></form>}
     {message && <p role="status" className="mt16">{message}</p>}
+    {!companyId && <RetentionSettingsCard />}
     {query.data?.map(company => <section key={company.id} className="management-company mt32">
-      <div className="row between wrap">{companyId ? <h3>{company.name}</h3> : <h2>{company.name}</h2>}<div className="row wrap"><span className={`chip ${company.active ? 'chip-sage' : 'chip-pink'}`}>{company.active ? 'Aktivt' : 'Avaktiverat'}</span>{!companyId && <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void act({ kind: 'active', companyId: company.id, active: !company.active })}>{company.active ? 'Avaktivera' : 'Aktivera'}</Button>}</div></div>
+      <div className="row between wrap">{companyId ? <h3>{company.name}</h3> : <h2>{company.name}</h2>}<div className="row wrap"><span className={`chip ${company.active ? 'chip-sage' : 'chip-pink'}`}>{company.active ? 'Aktivt' : 'Avaktiverat'}</span>{!companyId && <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void act({ kind: 'active', companyId: company.id, active: !company.active })}>{company.active ? 'Avaktivera' : 'Aktivera'}</Button>}{!companyId && !company.active && 'mailboxConnected' in company && company.mailboxConnected && <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void act({ kind: 'disconnect-email', companyId: company.id })}>Koppla från e-post</Button>}</div></div>
       <p className="muted small mt8">{company.requests} förfrågningar · Senast aktiv {new Date(company.activity).toLocaleString('sv-SE')}</p>
+      {!companyId && 'mailboxText' in company && company.mailboxText && <p className="price-warn small mt8" role="note">{company.mailboxText}</p>}
+      {!companyId && 'deletionText' in company && company.deletionText && <p className="muted small mt8">{company.deletionText}</p>}
       <h3 className="mt24">Medlemmar</h3>
       {!company.members.length && <p className="muted small mt8">Inga medlemmar ännu.</p>}
       {company.members.map(member => <div className="management-row" key={member.user_id}><div className="grow"><b>{member.name || member.email}</b>{member.name && <div className="muted small">{member.email}</div>}</div><label className="field"><span className="sr-only">Roll för {member.email}</span><select className="input sm" value={member.role} disabled={busy} onChange={e => void act({ kind: 'member', companyId: company.id, userId: member.user_id, role: e.target.value as 'ägare' | 'användare' })}><option value="ägare">Ägare</option><option value="användare">Användare</option></select></label><Button variant="prototype" className="xbtn" title={`Ta bort ${member.email}`} aria-label={`Ta bort ${member.email}`} disabled={busy} onClick={() => void remove(company.id, member)}><Icon name="trash" /></Button></div>)}

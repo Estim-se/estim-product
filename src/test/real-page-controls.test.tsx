@@ -68,6 +68,30 @@ describe('real page actions after presentation changes', () => {
     fireEvent.click(await view.findByRole('button', { name: label }));
     await waitFor(() => expect(fixture.connect).toHaveBeenCalledWith(provider));
   });
+  it('shows that the person is being sent on while the sign-in link is prepared', async () => {
+    fixture.readEmail.mockResolvedValue(null);
+    fixture.connect.mockReturnValue(new Promise(() => {}));
+    const view = render(<EmailChannelCard isOwner />);
+    fireEvent.click(await view.findByRole('button', { name: 'Microsoft 365' }));
+    expect(await view.findByRole('button', { name: 'Öppnar Microsoft…' })).toBeDefined();
+    expect(view.getByRole('status').textContent).toBe('Du skickas vidare till Microsoft. Det kan ta några sekunder.');
+    expect(view.getByRole('button', { name: 'Google' }).hasAttribute('disabled')).toBe(true);
+  });
+  it('enables the buttons again when the browser restores the page after Back', async () => {
+    fixture.readEmail.mockResolvedValue(null);
+    fixture.connect.mockReturnValue(new Promise(() => {}));
+    const view = render(<EmailChannelCard isOwner />);
+    fireEvent.click(await view.findByRole('button', { name: 'Google' }));
+    await view.findByRole('button', { name: 'Öppnar Google…' });
+    const fresh = new Event('pageshow');
+    window.dispatchEvent(fresh);
+    expect(view.getByRole('button', { name: 'Öppnar Google…' })).toBeDefined();
+    const restored = Object.assign(new Event('pageshow'), { persisted: true });
+    window.dispatchEvent(restored);
+    await waitFor(() => expect(view.getByRole('button', { name: 'Google' }).hasAttribute('disabled')).toBe(false));
+    expect(view.getByRole('button', { name: 'Microsoft 365' }).hasAttribute('disabled')).toBe(false);
+    expect(view.queryByRole('status')).toBeNull();
+  });
   it('disconnects only after the existing confirmation', async () => {
     fixture.readEmail.mockResolvedValue({ email: 'office@example.test', provider: 'google', status: 'active' });
     fixture.disconnect.mockResolvedValue({ ok: true });

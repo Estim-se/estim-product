@@ -23,6 +23,7 @@ import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SamtalRouteImport } from './routes/samtal'
 import { Route as AuthCallbackRouteImport } from './routes/auth.callback'
+import { Route as ApiPublicAccountRetentionRouteImport } from './routes/api/public/account-retention'
 import { Route as ApiPublicReceiveMessageRouteImport } from './routes/api/public/receive-message'
 import { Route as ApiPublicSamtalPurgeRouteImport } from './routes/api/public/samtal-purge'
 import { Route as ApiPublicSamtalWorkerRouteImport } from './routes/api/public/samtal-worker'
@@ -98,6 +99,12 @@ const AuthCallbackRoute = AuthCallbackRouteImport.update({
   path: '/callback',
   getParentRoute: () => AuthRoute,
 } as any)
+const ApiPublicAccountRetentionRoute =
+  ApiPublicAccountRetentionRouteImport.update({
+    id: '/api/public/account-retention',
+    path: '/api/public/account-retention',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicReceiveMessageRoute = ApiPublicReceiveMessageRouteImport.update({
   id: '/api/public/receive-message',
   path: '/api/public/receive-message',
@@ -134,6 +141,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/samtal': typeof SamtalRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
   '/api/public/receive-message': typeof ApiPublicReceiveMessageRoute
   '/api/public/samtal-purge': typeof ApiPublicSamtalPurgeRoute
   '/api/public/samtal-worker': typeof ApiPublicSamtalWorkerRoute
@@ -154,6 +162,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/samtal': typeof SamtalRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
   '/api/public/receive-message': typeof ApiPublicReceiveMessageRoute
   '/api/public/samtal-purge': typeof ApiPublicSamtalPurgeRoute
   '/api/public/samtal-worker': typeof ApiPublicSamtalWorkerRoute
@@ -175,6 +184,7 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/samtal': typeof SamtalRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
   '/api/public/receive-message': typeof ApiPublicReceiveMessageRoute
   '/api/public/samtal-purge': typeof ApiPublicSamtalPurgeRoute
   '/api/public/samtal-worker': typeof ApiPublicSamtalWorkerRoute
@@ -197,6 +207,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/samtal'
     | '/auth/callback'
+    | '/api/public/account-retention'
     | '/api/public/receive-message'
     | '/api/public/samtal-purge'
     | '/api/public/samtal-worker'
@@ -217,6 +228,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/samtal'
     | '/auth/callback'
+    | '/api/public/account-retention'
     | '/api/public/receive-message'
     | '/api/public/samtal-purge'
     | '/api/public/samtal-worker'
@@ -237,6 +249,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/samtal'
     | '/auth/callback'
+    | '/api/public/account-retention'
     | '/api/public/receive-message'
     | '/api/public/samtal-purge'
     | '/api/public/samtal-worker'
@@ -257,6 +270,7 @@ export interface RootRouteChildren {
   OnboardingRoute: typeof OnboardingRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SamtalRoute: typeof SamtalRoute
+  ApiPublicAccountRetentionRoute: typeof ApiPublicAccountRetentionRoute
   ApiPublicReceiveMessageRoute: typeof ApiPublicReceiveMessageRoute
   ApiPublicSamtalPurgeRoute: typeof ApiPublicSamtalPurgeRoute
   ApiPublicSamtalWorkerRoute: typeof ApiPublicSamtalWorkerRoute
@@ -363,6 +377,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthCallbackRouteImport
       parentRoute: typeof AuthRoute
     }
+    '/api/public/account-retention': {
+      id: '/api/public/account-retention'
+      path: '/api/public/account-retention'
+      fullPath: '/api/public/account-retention'
+      preLoaderRoute: typeof ApiPublicAccountRetentionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/receive-message': {
       id: '/api/public/receive-message'
       path: '/api/public/receive-message'
@@ -418,6 +439,7 @@ const rootRouteChildren: RootRouteChildren = {
   OnboardingRoute: OnboardingRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SamtalRoute: SamtalRoute,
+  ApiPublicAccountRetentionRoute: ApiPublicAccountRetentionRoute,
   ApiPublicReceiveMessageRoute: ApiPublicReceiveMessageRoute,
   ApiPublicSamtalPurgeRoute: ApiPublicSamtalPurgeRoute,
   ApiPublicSamtalWorkerRoute: ApiPublicSamtalWorkerRoute,

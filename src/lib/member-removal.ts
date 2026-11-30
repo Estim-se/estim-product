@@ -35,12 +35,26 @@ export function removalConfirmText(name: string, preview: RemovalPreview): strin
 
 export const disconnectFailedNotice = (address: string) => `E-posten ${address} kunde inte kopplas från. En ägare kan koppla från den under Kanaler.`;
 
-/** The information mail to the removed person; plain text, escaped by the caller's layout. */
+/**
+ * The information mail to the removed person, in estim's mail layout without any link. Plain text; the layout escapes
+ * it, and **x** marks bold (stripped for the text version). A company name containing ** loses only the bold.
+ */
 export function removalMailContent(input: { companyName: string | null; address: string; disconnected: boolean }) {
-  const company = input.companyName?.trim() || 'företaget';
-  const intro = `Du har tagits bort från ${company} i estim.`;
+  const company = (input.companyName?.trim() || 'företaget').replaceAll('*', '');
+  const intro = `Du har tagits bort från **${company}** i estim.`;
   const paragraphs = input.disconnected
     ? [intro, `E-posten ${input.address} som du kopplade är nu bortkopplad, och estim tar inte längre emot mejl från den.`]
     : [intro, `E-posten ${input.address} som du kopplade ligger kvar hos företaget.`, 'Vill du ta bort estims åtkomst till den kan du göra det i ditt Google- eller Microsoft-konto, under appar och tjänster med åtkomst till kontot.'];
-  return { subject: input.disconnected ? 'Din e-post är bortkopplad från estim' : 'Om e-posten du kopplade till estim', paragraphs };
+  return {
+    subject: input.disconnected ? 'Din e-post är bortkopplad från estim' : 'Om e-posten du kopplade till estim',
+    heading: input.disconnected ? 'Din e-post är bortkopplad' : 'Om e-posten du kopplade',
+    preheader: `Du har tagits bort från ${company} i estim.`,
+    paragraphs,
+    footer: 'Har du frågor? Kontakta estim på support@estim.se.',
+  };
+}
+
+/** The text version of the information mail: the paragraphs without bold markers. */
+export function removalMailText(paragraphs: string[]): string {
+  return paragraphs.map(p => p.replaceAll('**', '')).join('\n\n');
 }

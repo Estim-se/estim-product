@@ -127,6 +127,19 @@ describe('NoCompanyPage', () => {
     expect(screen.getByRole('link', { name: /support@estim\.se/ }).getAttribute('href')).toBe('mailto:support@estim.se');
   });
 
+  it('says when the account is deleted only when deletion is on, and the gate passes it on', async () => {
+    render(<NoCompanyPage />);
+    expect(screen.queryByText(/raderas automatiskt/)).toBeNull();
+    cleanup();
+    render(<NoCompanyPage variant={{ kind: 'removed', deletion: { date: '2027-03-15T10:00:00Z', days: 90 } }} />);
+    expect(screen.getByText(/Kontot raderas automatiskt den 15 mars 2027/)).toBeTruthy();
+    cleanup();
+    vi.stubEnv('VITE_NO_COMPANY_PAGE', 'true');
+    fx.status.mockResolvedValue({ state: 'none', deletion: { date: null, days: 120 } });
+    shell();
+    expect(await screen.findByText(/efter 120 dagar utan företag/)).toBeTruthy();
+  });
+
   it('works without an address', async () => {
     fx.email = null;
     render(<NoCompanyPage />);
