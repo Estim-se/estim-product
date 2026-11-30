@@ -72,7 +72,10 @@ export async function loadSamtalPage(user: Db, admin: Db, userId: string, keys: 
     numbers: numbers.data ?? [],
     // The page gets the title of the request, never the transcript or the extraction itself.
     calls: (calls.data ?? []).map(c => {
-      const i = (c.extraction as { interpretation?: Interpretation } | null)?.interpretation;
+      // Stored JSON, not a validated Interpretation: a Ring estim voice note stores only { classification } here
+      // (its content is in voice_note), so a title is derived only when the interpretation has its fields.
+      const stored = (c.extraction as { interpretation?: Partial<Interpretation> } | null)?.interpretation;
+      const i = stored?.fields ? stored as Interpretation : null;
       return { id: c.id, user_id: c.user_id, caller_phone: c.caller_phone, started_at: c.started_at, duration_seconds: c.duration_seconds, status: c.status,
         classification: c.classification, error_code: c.error_code, thread_id: c.thread_id, title: i && !pending.has(c.id) ? requestTitle(i) : null, has_audio: !!c.audio_path && c.status !== 'privat',
         needs_review: pending.has(c.id), kind: c.kind, progress: progress(c.id, c.status) };

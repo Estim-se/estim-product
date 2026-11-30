@@ -54,6 +54,23 @@ describe('loading the page', () => {
     }
     expect(page).toMatchObject({ owner: true, waiting: 2, keys: { stt: false, ai: true } });
   });
+  it('a Ring estim voice note (interpretation without fields, as the worker stores it) loads; its title comes from the classification', async () => {
+    const note = { customer: { name: 'Karin Lund', address: 'Björkvägen 3', place: 'Bromma', phone: null }, work: ['Dubbla uttag i köket'],
+      work_items: [{ text: 'Dubbla uttag i köket', quantity: 3, unit: 'st', quantity_kind: 'angiven', change: 'ny' }] };
+    const ring = (id: string, status: string, extraction: unknown) => ({ id, kind: 'rostanteckning', user_id: 'u1', caller_phone: null, started_at: '2026-11-30T08:00:00Z', duration_seconds: 30,
+      status, classification: 'jobb', error_code: null, thread_id: null, audio_path: null, extraction });
+    const calls = [
+      ring('c0000000-0000-4000-8000-000000000002', 'klar', { interpretation: { classification: 'jobb' }, voice_note: note, a9: true, handoff_text: 'Arbeten att offerera:' }),
+      ring('c0000000-0000-4000-8000-000000000003', 'klar', { interpretation: { classification: 'jobb' }, voice_note: note, customer_match: { kind: 'ny' } }),
+      ring('c0000000-0000-4000-8000-000000000004', 'osaker', { interpretation: { classification: 'osaker' }, voice_note: note }),
+    ];
+    const user = fake((table, ops) => table === 'samtal_calls' && has(ops, 'limit', 100) ? { data: calls }
+      : table === 'samtal_tasks' ? { data: [{ id: 't1', call_id: calls[0]!.id, user_id: 'u1', kind: 'arbetsstart', title: 'Arbetet börjar', due_at: null, address: null, state: 'forslag' }] }
+      : table === 'samtal_calls' ? { count: 0 } : { data: [] }, owner);
+    const page = await loadSamtalPage(user.client, fake(() => ({ data: [] })).client, 'u0', { stt: false, ai: true });
+    expect(page.calls.map(c => [c.kind, c.title, c.classification])).toEqual([['rostanteckning', null, 'jobb'], ['rostanteckning', null, 'jobb'], ['rostanteckning', null, 'jobb']]);
+    expect(page.tasks).toEqual([expect.objectContaining({ kind: 'arbetsstart' })]);
+  });
   it('a user without an active company gets nothing', async () => {
     const user = fake(() => ({}), { samtal_is_owner: false });
     await expect(loadSamtalPage(user.client, fake(() => ({})).client, 'u0', { stt: false, ai: false })).rejects.toThrow('Du hör inte till något aktivt företag.');
