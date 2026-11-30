@@ -142,7 +142,7 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     if (!removal || !facts) return;
     const callerOwnsCompany = access.membership?.company_id === data.companyId && access.membership.role === 'ägare';
     const bearer = getRequestHeader('authorization')?.replace(/^Bearer /i, '') || null;
-    return removal.afterRemoval({ facts, callerOwnsCompany, bearer });
+    return removal.afterRemoval({ facts, callerOwnsCompany, bearer, appUrl: redirectOrigin });
   }
   if (data.kind === 'active') {
     const changed = await db.from('companies').update({ active: data.active }).eq('id', data.companyId);
