@@ -51,7 +51,7 @@ describe('manageAccess: remove a member with MEMBER_REMOVAL_V2', () => {
     const { manageAccess } = await import('@/lib/access.functions');
     expect(await manageAccess({ data: remove, context } as never)).toEqual({ notice: 'n' });
     expect(fx.calls).toEqual(['facts', 'estim_manage_member', 'after']);
-    expect(fx.after.mock.calls[0]![0]).toEqual({ facts, callerOwnsCompany: true, bearer: 'caller-jwt' });
+    expect(fx.after.mock.calls[0]![0]).toEqual({ facts, callerOwnsCompany: true, bearer: 'caller-jwt', appUrl: 'https://app.test' });
   });
 
   it('never treats a platform admin who belongs to another company as this company\'s owner', async () => {

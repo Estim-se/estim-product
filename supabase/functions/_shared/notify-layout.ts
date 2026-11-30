@@ -11,7 +11,8 @@ export interface BrandedEmail {
   heading: string;
   /** Plain-text paragraphs; a paragraph may mark bold parts with **double asterisks**. */
   paragraphs: string[];
-  button: { label: string; url: string };
+  /** Left out for a mail without any link (the removal information mail); then neither button nor fallback link. */
+  button?: { label: string; url: string };
   footer: string;
   /** App origin (https://app.estim.se) for the logo image. */
   appUrl: string;
@@ -24,8 +25,20 @@ function paragraphHtml(text: string): string {
   return escapeHtml(text).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
 }
 
+function buttonHtml(button: { label: string; url: string }): string {
+  const url = escapeHtml(button.url);
+  return `
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px auto 0 auto;">
+                <tr>
+                  <td align="center" bgcolor="#2B2539" style="border-radius:999px;">
+                    <a href="${url}" style="display:inline-block;padding:14px 32px;${FONT}font-size:15px;font-weight:700;color:#FFFFFF;text-decoration:none;border-radius:999px;">${escapeHtml(button.label)}</a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:28px 0 0 0;padding-top:18px;border-top:1px solid #EBE9E4;${FONT}font-size:12px;line-height:1.6;color:#7B6767;text-align:center;">Fungerar inte knappen? Kopiera länken till webbläsaren:<br><a href="${url}" style="color:#2B2539;text-decoration:underline;word-break:break-all;">${url}</a></p>`;
+}
+
 export function brandedEmailHtml(e: BrandedEmail): string {
-  const url = escapeHtml(e.button.url);
   const logo = escapeHtml(`${e.appUrl.replace(/\/$/, "")}/email/logo.png`);
   const body = e.paragraphs
     .map((p) => `<p style="margin:10px 0 0 0;${FONT}font-size:15px;line-height:1.6;color:#4A4458;text-align:center;">${paragraphHtml(p)}</p>`)
@@ -54,15 +67,7 @@ export function brandedEmailHtml(e: BrandedEmail): string {
               </table>
               <h1 style="margin:20px 0 0 0;${FONT}font-size:28px;line-height:1.2;font-weight:700;color:#2B2539;letter-spacing:-0.5px;text-align:center;">${escapeHtml(e.heading)}</h1>
               <p style="margin:20px 0 0 0;${FONT}font-size:17px;line-height:1.4;font-weight:700;color:#2B2539;text-align:center;">Hej!</p>
-              ${body}
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px auto 0 auto;">
-                <tr>
-                  <td align="center" bgcolor="#2B2539" style="border-radius:999px;">
-                    <a href="${url}" style="display:inline-block;padding:14px 32px;${FONT}font-size:15px;font-weight:700;color:#FFFFFF;text-decoration:none;border-radius:999px;">${escapeHtml(e.button.label)}</a>
-                  </td>
-                </tr>
-              </table>
-              <p style="margin:28px 0 0 0;padding-top:18px;border-top:1px solid #EBE9E4;${FONT}font-size:12px;line-height:1.6;color:#7B6767;text-align:center;">Fungerar inte knappen? Kopiera länken till webbläsaren:<br><a href="${url}" style="color:#2B2539;text-decoration:underline;word-break:break-all;">${url}</a></p>
+              ${body}${e.button ? buttonHtml(e.button) : ""}
             </td>
           </tr>
         </table>
