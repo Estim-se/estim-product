@@ -14,7 +14,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/lib/samtal/db-types';
 import { a10Database } from './helpers/a10-local-db';
 import { localClient } from './helpers/samtal-local-client';
-import { scalar, LOCAL_A as A, LOCAL_B as B, LOCAL_STAFF as staff, LOCAL_OWNER as owner, LOCAL_OTHER as other, type LocalSession } from './helpers/samtal-postgres-local';
+import { docSql, scalar, LOCAL_A as A, LOCAL_B as B, LOCAL_STAFF as staff, LOCAL_OWNER as owner, LOCAL_OTHER as other, type LocalSession } from './helpers/samtal-postgres-local';
 import { receiveProviderWebhookDurable, processProviderCalls } from '../lib/samtal/provider/durable.server';
 import { syntheticNormalize } from '../lib/samtal/provider/reference-provider';
 import type { ProviderIntegration } from '../lib/samtal/provider/framework.server';
@@ -167,6 +167,13 @@ const OVERLAPS: Record<string, Person[]> = {
 describe('Samtal tenant isolation through the whole chain', () => {
   beforeAll(async () => {
     pg = await a10Database();
+    // The Ring estim migration (applied in production) and the real quotes RLS from the committed migrations: the
+    // fixture builds the quotes table from its CREATE TABLE only, without the policy production has.
+    await pg.admin.exec(docSql('ring-estim-demo.sql'));
+    const migrations = readdirSync('supabase/migrations').sort().map(f => readFileSync(path.resolve('supabase/migrations', f), 'utf8')).join('\n');
+    const quotesRls = [/ALTER TABLE public\.quotes ENABLE ROW LEVEL SECURITY;/, /CREATE POLICY quotes_company ON public\.quotes[^;]*;/].map(r => migrations.match(r)?.[0]);
+    if (quotesRls.some(s => !s)) throw new Error('quotes_rls_missing');
+    await pg.admin.exec(quotesRls.join('\n'));
     service = await pg.connect('service_role');
     db = localClient(service);
     for (const [name, user] of [['staffA', staff], ['ownerA', owner], ['ownerB', other]] as const) {
@@ -208,7 +215,10 @@ describe('Samtal tenant isolation through the whole chain', () => {
       const outcome = await scenario(variant, overlap);
       expect(outcome).toEqual(baselines.get(variant));
       // Enough evidence inside A stays automatic: the known customer and assignment, no confirmation.
-      if (VARIANTS[variant]!.automatic) expect(outcome).toMatchObject({ results: ['done'], customer: 'known', assignment: 'known' });
+      if (VARIANTS[variant]!.automatic) {
+        expect(outcome).toMatchObject({ results: ['done'], customer: 'known', assignment: 'known', messages: 1, jobs: 1 });
+        expect(outcome.tasks).toBeGreaterThan(0);
+      }
     }, 120000);
   });
 
@@ -295,13 +305,16 @@ describe('Samtal tenant isolation through the whole chain', () => {
   // From each signed-in person's own view (RLS): only their company's rows, and the owner sees their company's.
   async function expectOwnRows() {
     for (const [name, company] of [['staffA', A], ['ownerA', A], ['ownerB', B]] as const) {
-      const s = sessions[name]!;
+      const s = sessions[name]!, readable: string[] = [];
       for (const t of TABLES) {
         let r: { mine: number; foreign: number };
+        // A table the role may not read at all is isolated too; the core tables must be readable and checked.
         try { r = await scalar(s, `SELECT jsonb_build_object('mine',count(*) FILTER (WHERE company_id=$1),'foreign',count(*) FILTER (WHERE company_id<>$1)) AS v FROM ${t}`, [company]); }
         catch (e) { if (/permission denied/.test(String(e))) continue; throw e; }
+        readable.push(t);
         expect({ table: t, viewer: name, foreign: r.foreign }).toEqual({ table: t, viewer: name, foreign: 0 });
       }
+      expect(readable).toEqual(expect.arrayContaining(['customers', 'threads', 'messages', 'quotes', 'samtal_calls', 'samtal_tasks']));
       if (name !== 'staffA') expect(await scalar<number>(s, 'SELECT count(*)::int AS v FROM samtal_calls', [])).toBe(await q<number>('SELECT count(*)::int AS v FROM samtal_calls WHERE company_id=$1', [company]));
     }
   }
@@ -324,9 +337,13 @@ describe('Samtal tenant isolation through the whole chain', () => {
   it('F4: one company per user; the Samtal scope (my_company) depends on it, so a second membership is refused', async () => {
     await expect(pg.admin.query("INSERT INTO company_members(company_id,user_id,role) VALUES($1,$2,'användare')", [B, staff])).rejects.toThrow(/duplicate key|unique/i);
     expect(await q<number>("SELECT count(*)::int AS v FROM pg_index i JOIN pg_class t ON t.oid=i.indrelid JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=i.indkey[0] WHERE t.relname='company_members' AND i.indisunique AND i.indnatts=1 AND a.attname='user_id'")).toBeGreaterThan(0);
-    for (const f of readdirSync('supabase/migrations')) {
+    // The guarantee is the column constraint from the first migration (user_id ... UNIQUE); the later redundant index
+    // company_members_single_company was dropped on purpose. No migration may drop or weaken the constraint.
+    const files = readdirSync('supabase/migrations').sort();
+    expect(files.map(f => readFileSync(path.resolve('supabase/migrations', f), 'utf8')).some(t => /CREATE TABLE public\.company_members \([^;]*user_id uuid NOT NULL UNIQUE/.test(t))).toBe(true);
+    for (const f of files) {
       const text = readFileSync(path.resolve('supabase/migrations', f), 'utf8');
-      expect({ f, dropped: /DROP INDEX[^;]*company_members_single_company|company_members[^;]*DROP CONSTRAINT[^;]*user_id/i.test(text) }).toEqual({ f, dropped: false });
+      expect({ f, weakened: /company_members[^;]*DROP CONSTRAINT|DROP CONSTRAINT[^;]*company_members_user_id_key|ALTER TABLE[^;]*company_members[^;]*ALTER COLUMN user_id/i.test(text) }).toEqual({ f, weakened: false });
     }
     for (const user of [staff, owner, other]) expect(await q<number>('SELECT count(*)::int AS v FROM company_members WHERE user_id=$1', [user])).toBe(1);
   });
