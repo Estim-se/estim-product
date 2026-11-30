@@ -167,13 +167,15 @@ const OVERLAPS: Record<string, Person[]> = {
 describe('Samtal tenant isolation through the whole chain', () => {
   beforeAll(async () => {
     pg = await a10Database();
-    // The Ring estim migration (applied in production) and the real quotes RLS from the committed migrations: the
-    // fixture builds the quotes table from its CREATE TABLE only, without the policy production has.
+    // The Ring estim migration (applied in production) and the real company policies of the core tables, taken from
+    // the committed migrations: the fixture has these tables without production's read grant and policy.
     await pg.admin.exec(docSql('ring-estim-demo.sql'));
     const migrations = readdirSync('supabase/migrations').sort().map(f => readFileSync(path.resolve('supabase/migrations', f), 'utf8')).join('\n');
-    const quotesRls = [/ALTER TABLE public\.quotes ENABLE ROW LEVEL SECURITY;/, /CREATE POLICY quotes_company ON public\.quotes[^;]*;/].map(r => migrations.match(r)?.[0]);
-    if (quotesRls.some(s => !s)) throw new Error('quotes_rls_missing');
-    await pg.admin.exec(quotesRls.join('\n'));
+    for (const t of ['customers', 'threads', 'messages', 'drafts', 'quotes']) {
+      const policy = migrations.match(new RegExp(`CREATE POLICY ${t}_company ON public\\.${t} [^;]*;`))?.[0];
+      if (!policy || !new RegExp(`ALTER TABLE public\\.${t} ENABLE ROW LEVEL SECURITY`).test(migrations)) throw new Error(`${t}_rls_missing`);
+      await pg.admin.exec(`ALTER TABLE public.${t} ENABLE ROW LEVEL SECURITY; DROP POLICY IF EXISTS ${t}_company ON public.${t}; ${policy} GRANT SELECT ON public.${t} TO authenticated;`);
+    }
     service = await pg.connect('service_role');
     db = localClient(service);
     for (const [name, user] of [['staffA', staff], ['ownerA', owner], ['ownerB', other]] as const) {
@@ -314,7 +316,7 @@ describe('Samtal tenant isolation through the whole chain', () => {
         readable.push(t);
         expect({ table: t, viewer: name, foreign: r.foreign }).toEqual({ table: t, viewer: name, foreign: 0 });
       }
-      expect(readable).toEqual(expect.arrayContaining(['customers', 'threads', 'messages', 'quotes', 'samtal_calls', 'samtal_tasks']));
+      expect(readable).toEqual(expect.arrayContaining(['customers', 'threads', 'messages', 'drafts', 'quotes', 'samtal_calls', 'samtal_tasks']));
       if (name !== 'staffA') expect(await scalar<number>(s, 'SELECT count(*)::int AS v FROM samtal_calls', [])).toBe(await q<number>('SELECT count(*)::int AS v FROM samtal_calls WHERE company_id=$1', [company]));
     }
   }
