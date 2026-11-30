@@ -28,8 +28,18 @@ export function needsAccountCheck(flag: string | undefined, workspace: Workspace
 
 /** What the server says about the signed-in account. */
 export type AccountStatus =
-  | { state: 'disabled' | 'member' | 'platform' | 'none' }
+  | { state: 'disabled' | 'member' | 'platform' }
+  | { state: 'none'; deletion?: AccountDeletion }
   | { state: 'inactive'; companyName: string | null };
+
+/** When deletion of accounts without a company is on: the date (once the daily run has counted the account) and the days. */
+export type AccountDeletion = { date: string | null; days: number };
+
+/** The line on the no-company page about the automatic deletion. */
+export function accountDeletionText(deletion: AccountDeletion, formatDate: (iso: string) => string): string {
+  const when = deletion.date ? `den ${formatDate(deletion.date)}` : `efter ${deletion.days} dagar utan företag`;
+  return `Kontot raderas automatiskt ${when}, om du inte blir inbjuden till ett företag innan dess. Vill du att det raderas tidigare, mejla support@estim.se.`;
+}
 
 /** Up to two initials from the part of the address before @, for the account badge. */
 export function accountInitials(email: string | null): string {
