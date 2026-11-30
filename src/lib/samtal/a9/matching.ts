@@ -3,11 +3,31 @@ import { z } from 'zod';
 import { normalisePhone } from '../call';
 export const MAX_CANDIDATES = 20;
 export const normalText = (s: string | null | undefined) => (s ?? '').normalize('NFC').toLocaleLowerCase('sv').replace(/[^\p{L}\d]+/gu, ' ').trim();
-// Same address when equal, or when one is the other with the town appended ("Tallvägen 32" vs "Tallvägen 32, Borås").
-export const sameAddress = (a: string | null | undefined, b: string | null | undefined) => {
-  const x = normalText(a), y = normalText(b);
-  return !!x && !!y && (x === y || x.startsWith(`${y} `) || y.startsWith(`${x} `));
-};
+// Words in a Swedish street address that describe the flat, floor or entrance, never the town ("lgh 1102", "2 tr").
+const ADDRESS_DETAIL = new Set(['lgh', 'lägenhet', 'lägenhetsnummer', 'tr', 'trappa', 'trappor', 'vån', 'våning', 'uppg', 'uppgång', 'port', 'ingång', 'bv', 'nb', 'ög', 'co']);
+// Standard abbreviations of the street type ("Storg. 5", "Kyrkv. 2") written out, as the stored address usually is.
+const expandStreet = (s: string) => s.replace(/(\p{L})g\.(?=[\s\d,]|$)/gu, '$1gatan').replace(/(\p{L})v\.(?=[\s\d,]|$)/gu, '$1vägen');
+/**
+ * A Swedish address as street (name, house number and letter) and town. Variants of the same address give the same
+ * street: "Storgatan 5 B", "Storgatan 5b", "Storg. 5B, lgh 1102" → "storgatan 5b". The town is the part after a comma,
+ * or words after the house number that are not flat or floor details ("Tallvägen 32 Borås").
+ */
+export function parseAddress(address: string | null | undefined): { street: string; number: string | null; town: string } {
+  const [first = '', ...rest] = expandStreet(address ?? '').split(',');
+  const words = normalText(first).split(' ').filter(Boolean);
+  const at = words.findIndex(w => /^\d/.test(w));
+  // Town words only: no flat or floor details, postcodes or other numbers ("lgh 1102", "222 22 Lund" → "lund").
+  const townWords = (list: string[]) => list.filter(w => !ADDRESS_DETAIL.has(w) && !/\d/.test(w) && w.length >= 2).join(' ');
+  const commaTown = townWords(normalText(rest.join(' ')).split(' '));
+  if (at < 0) return { street: words.join(' '), number: null, town: commaTown };
+  let number = words[at]!.match(/^\d+[\p{L}]?/u)![0], next = at + 1;
+  if (/^\d+$/.test(words[at]!) && /^\p{L}$/u.test(words[next] ?? '')) number += words[next++];
+  return { street: [...words.slice(0, at), number].join(' '), number, town: commaTown || townWords(words.slice(next)) };
+}
+const streetName = (p: { street: string; number: string | null }) => p.number ? p.street.slice(0, -p.number.length).trim() : p.street;
+// Same address when the street names agree, the house numbers agree (or one side gives none) and two known towns do
+// not differ ("Tallvägen 32" vs "Tallvägen 32, Borås" is the same address; "…, Borås" vs "…, Alingsås" is not).
+export const sameAddress = (a: string | null | undefined, b: string | null | undefined) => addressRelation(a, null, b, null) === 'same';
 export type Facts = { kind: 'telefonsamtal' | 'rostanteckning'; name: string | null; phone: string | null; callerPhone: string | null; address: string | null; place?: string | null; text: string; quoteRequested: boolean };
 export type Customer = { id: string; company_id: string; name: string; phone: string | null; address: string | null; place?: string | null };
 export type Assignment = { id: string; company_id: string; customer_id: string; job: string; address: string | null; status: string; channel: string; quotes: { id: string; nr: string; version: number; lines: unknown }[]; history: { id: string; channel: string | null; text: string }[] };
@@ -21,18 +41,20 @@ export function nameCompatible(a: string | null | undefined, b: string | null | 
   const [short, long] = x.length <= y.length ? [x, y] : [y, x];
   return short.every((w, i) => long[i] === w) || short.length >= 2 && short[0] === long[0] && short[short.length - 1] === long[long.length - 1];
 }
-const streetOf = (address: string | null | undefined) => normalText((address ?? '').split(',')[0]);
-const townOf = (address: string | null | undefined, place: string | null | undefined) => normalText(place) || normalText((address ?? '').split(',').slice(1).join(' '));
+const streetOf = (address: string | null | undefined) => parseAddress(address).street;
 // Street addresses with or without the town: "Tallvägen 32" and "Tallvägen 32, Borås" are the same address; two known
 // towns that differ ("…, Borås" and "…, Alingsås") are never merged; different streets or numbers conflict.
 export function addressRelation(aAddress: string | null | undefined, aPlace: string | null | undefined, bAddress: string | null | undefined, bPlace: string | null | undefined): 'same' | 'conflict' | 'unknown' {
-  const a = streetOf(aAddress), b = streetOf(bAddress);
-  if (!a || !b) return 'unknown';
-  const [short, long] = a.length <= b.length ? [a, b] : [b, a];
-  if (short !== long && !long.startsWith(`${short} `)) return 'conflict';
-  // Words after the street on one side (stored without a comma) are that side's town.
-  const extra = long.slice(short.length).trim();
-  const aTown = townOf(aAddress, aPlace) || (a === long ? extra : ''), bTown = townOf(bAddress, bPlace) || (b === long ? extra : '');
+  const a = parseAddress(aAddress), b = parseAddress(bAddress);
+  if (!a.street || !b.street) return 'unknown';
+  if (streetName(a) !== streetName(b)) return 'conflict';
+  // Different house numbers or letters are different addresses; a number or letter said on one side only does not
+  // contradict the other ("Storgatan 5" and "Storgatan 5B").
+  if (a.number && b.number) {
+    const [, an, al] = a.number.match(/^(\d+)(\p{L}?)$/u) ?? [], [, bn, bl] = b.number.match(/^(\d+)(\p{L}?)$/u) ?? [];
+    if (an !== bn || al && bl && al !== bl) return 'conflict';
+  }
+  const aTown = normalText(aPlace) || a.town, bTown = normalText(bPlace) || b.town;
   return aTown && bTown && aTown !== bTown ? 'conflict' : 'same';
 }
 const contentWordsOf = (s: string) => normalText(s).split(' ').filter(w => w.length >= 4);
@@ -76,8 +98,14 @@ export function decideCustomer(company: string, f: Facts, candidates: Customer[]
   // Anything else that could be the same customer (same name with another address, same address with another name, a
   // first name only) is a real question for a person.
   if (relevant.length) return ambiguous('multiple_or_partial');
-  // Never create a nameless customer or one without an address.
-  return { state: hasName && hasAddress ? 'new' : 'insufficient', customer_id: null, alternatives: [], reason: hasName && hasAddress ? 'no_existing_match' : 'identity_missing' };
+  // The caller's number belongs to someone else whose name differs (a relative, a colleague): without an address that
+  // number cannot identify a new customer, so a person decides.
+  if (byCaller.length && !hasAddress) return { state: 'ambiguous', customer_id: null, alternatives: byCaller.map(c => c.id), reason: 'identity_conflict' };
+  // A new customer needs a name and a reliable way to reach or find them: an address, a phone said in the call or note,
+  // or the caller's own number on a customer's call (never the employee's number on a voice note, see `caller`).
+  const reachable = hasAddress || !!spoken || !!caller;
+  return hasName && reachable ? { state: 'new', customer_id: null, alternatives: [], reason: hasAddress ? 'no_existing_match' : 'no_existing_match_phone' }
+    : { state: 'insufficient', customer_id: null, alternatives: [], reason: 'identity_missing' };
 }
 // A name-only customer is corroborated when the note names the work of one of that customer's open assignments
 // (in any inflection). Shared names never merge on the name alone.
@@ -110,16 +138,21 @@ export function decideAssignment(company: string, customer: string, f: Facts, as
   const parsed = selectionSchema.safeParse(raw);
   if (!parsed.success) return hold('invalid_ai_output');
   const s = parsed.data;
-  const passage = segments.filter(t => t.start < s.source.end && t.end > s.source.start).map(t => t.text).join(' ');
+  // The cited words must be said, verbatim, in this call (punctuation and case aside). Where in the call they are is
+  // not evidence in itself, so a citation whose time span is slightly off is not a reason to ask a person; a citation
+  // that is not in the call at all (invented or paraphrased) still is.
   const cited = normalText(s.source.text);
-  if (s.source.end <= s.source.start || s.source.start < Math.min(...segments.map(t => t.start)) || s.source.end > Math.max(...segments.map(t => t.end)) || !cited || !normalText(passage).includes(cited)) return hold('unsupported_evidence');
+  const outside = s.source.start < Math.min(...segments.map(t => t.start)) || s.source.end > Math.max(...segments.map(t => t.end));
+  if (s.source.end <= s.source.start || outside || !cited || !normalText(segments.map(t => t.text).join(' ')).includes(cited)) return hold('unsupported_evidence');
   if (/(ändra|justera|lägg till|ta bort)\s+inte|inte\s+(ändra|justera|lägga till|ta bort)/iu.test(s.source.text)) return hold('negated_intent');
   if (truncated) return hold('candidate_limit', s.intent);
   if (s.intent === 'ambiguous') return hold('model_ambiguous');
   if (s.intent === 'new_assignment' || s.intent === 'general') {
     if (s.assignment_id || s.quote_id) return hold('unexpected_identifier');
-    // A new assignment is not plausible when the cited words name the work of an open one: a person decides.
-    if (s.intent === 'new_assignment' && valid.some(a => namesWork(a.job, contentWords(s.source.text)))) return hold('existing_assignment_named', s.intent);
+    // A new assignment is not plausible when the cited words name the work of an open one at the same place: a person
+    // decides. The same kind of work at another address the call gives is a new assignment.
+    const elsewhere = (a: Assignment) => addressRelation(f.address, f.place ?? null, a.address, null) === 'conflict';
+    if (s.intent === 'new_assignment' && valid.some(a => namesWork(a.job, contentWords(s.source.text)) && !elsewhere(a))) return hold('existing_assignment_named', s.intent);
     return { state: s.intent === 'general' ? 'general' : 'new', assignment_id: null, quote_id: null, intent: s.intent, alternatives: [], quoteRequested: s.intent !== 'general' && f.quoteRequested, reason: 'explicit_intent' };
   }
   const a = valid.find(a => a.id === s.assignment_id);
@@ -139,10 +172,17 @@ export function decideAssignment(company: string, customer: string, f: Facts, as
   if (s.intent === 'quote_change' && new Set(a.quotes.map(q => q.nr)).size > 1 && !quoteAnchor) return hold('quote_not_unique', s.intent);
   const jobWords = contentWords(a.job), sourceWords = contentWords(s.source.text);
   const jobAnchor = jobWords.length > 0 && jobWords.every(w => sourceWords.includes(w));
-  // A stored address often carries the town ("Ekbacken 4, Alingsås") while the call names only the street.
-  const addressAnchor = [a.address, (a.address ?? '').split(',')[0]].some(x => !!normalText(x) && ` ${cited} `.includes(` ${normalText(x)} `));
-  // Another open assignment competes when the cited words name its work or its own (different) address.
-  const namesAddress = (x: string | null) => [x, (x ?? '').split(',')[0]].some(v => !!normalText(v) && ` ${cited} `.includes(` ${normalText(v)} `));
+  // Whether the cited words name an assignment's street address (street and house number, in any of its written
+  // variants; the stored address often carries the town, "Ekbacken 4, Alingsås", while the call names only the street).
+  const spoken = ` ${normalText(expandStreet(s.source.text)).replace(/(\d) (\p{L})(?= |$)/gu, '$1$2')} `;
+  const namesAddress = (x: string | null) => {
+    const p = parseAddress(x);
+    if (!p.street) return false;
+    if (!p.number) return spoken.includes(` ${p.street} `);
+    const digits = p.number.match(/^\d+/)![0];
+    return new RegExp(` ${streetName(p).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} ${digits}(${p.number.slice(digits.length)})? `, 'u').test(spoken);
+  };
+  const addressAnchor = namesAddress(a.address);
   const competitors = valid.filter(b => b.id !== a.id && (contentWords(b.job).length && contentWords(b.job).every(w => sourceWords.includes(w)) && (!addressAnchor || sameAddress(b.address, a.address))
     || !sameAddress(b.address, a.address) && namesAddress(b.address)));
   // With several open assignments the AI's authorized choice stands when the cited words tell it apart (its work, its own
