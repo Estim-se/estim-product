@@ -45,14 +45,14 @@ export const loadManagement = createServerFn({ method: 'POST' }).middleware([req
       if (user.error) throw new Error('Kunde inte läsa användaren.');
       return { ...member, email: user.data.user?.email ?? '', name: names.get(member.user_id) ?? '' };
     }));
-    // DEACTIVATION_DISCONNECTS_EMAIL: the admin panel offers "Koppla från e-post" for a deactivated company whose
-    // mailbox is still connected (a failed read counts as connected, so the button is offered rather than hidden).
-    let mailboxConnected: boolean | undefined;
-    if (!data.companyId && !company.active && process.env['DEACTIVATION_DISCONNECTS_EMAIL'] === 'true') {
-      const { mailboxConnected: connected } = await import('./deactivation-email.server');
-      mailboxConnected = await connected(db, company.id);
+    // For a deactivated company in the platform view: its mailbox (DEACTIVATION_DISCONNECTS_EMAIL; "Koppla från e-post"
+    // is offered while it is connected, a failed read counting as connected) and its deletion (COMPANY_RETENTION).
+    let retention: { mailboxConnected?: boolean; mailboxText?: string; deletionText?: string } = {};
+    if (!data.companyId && !company.active) {
+      const { adminCompanyStatus } = await import('./retention.server');
+      retention = await adminCompanyStatus(db, company.id);
     }
-    return { ...company, members: people, invitations: invitations.data ?? [], requests: requests.count ?? 0, activity: audit.data?.[0]?.created_at ?? company.updated_at, audit: audit.data ?? [], ...(mailboxConnected === undefined ? {} : { mailboxConnected }) };
+    return { ...company, members: people, invitations: invitations.data ?? [], requests: requests.count ?? 0, activity: audit.data?.[0]?.created_at ?? company.updated_at, audit: audit.data ?? [], ...retention };
   }));
   return result;
 });
@@ -160,7 +160,7 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     if (company.error || !company.data) throw new Error('Kunde inte läsa företaget.');
     if (company.data.active) throw new Error('Ett aktivt företags ägare kopplar från e-posten under Kanaler.');
     const { disconnectAfterDeactivation, MAILBOX_DISCONNECTED } = await import('./deactivation-email.server');
-    return (await disconnectAfterDeactivation(db, data.companyId, context.userId)) ?? { notice: MAILBOX_DISCONNECTED };
+    return (await disconnectAfterDeactivation(db, data.companyId, context.userId, process.env, fetch, false)) ?? { notice: MAILBOX_DISCONNECTED };
   }
   const invitation = await db.from('company_invitations').select('*').eq('id', data.id).eq('company_id', data.companyId).single();
   if (!invitation.data || invitation.data.accepted_at || invitation.data.revoked_at) throw new Error('Inbjudan kan inte ändras.');

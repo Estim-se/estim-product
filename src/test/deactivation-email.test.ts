@@ -26,6 +26,7 @@ const fx = vi.hoisted(() => ({
   mailbox: null as null | { status: string },
   mailboxError: false,
   calls: [] as string[],
+  inserted: [] as unknown[],
 }));
 vi.mock('@/lib/access.server', async importOriginal => ({ ...(await importOriginal<object>()), requireManager: async () => fx.access }));
 vi.mock('@/integrations/supabase/client.server', () => {
@@ -34,7 +35,7 @@ vi.mock('@/integrations/supabase/client.server', () => {
     const q = {
       select: () => q,
       update: (patch: { active?: boolean }) => { op = 'update'; if (table === 'companies' && typeof patch.active === 'boolean') fx.company.active = patch.active; fx.calls.push(`${table}.update`); return q; },
-      insert: async () => { fx.calls.push(`${table}.insert`); return { error: null }; },
+      insert: async (row: { event?: string; after?: unknown }) => { fx.calls.push(`${table}.insert`); fx.inserted.push(row); return { error: null }; },
       eq: () => (op === 'update' ? Promise.resolve({ error: null }) : q),
       maybeSingle: async () => {
         if (table === 'email_connections') return fx.mailboxError ? { data: null, error: { code: 'x' } } : { data: fx.mailbox, error: null };
@@ -62,6 +63,7 @@ beforeEach(() => {
   fx.mailbox = { status: 'active' };
   fx.mailboxError = false;
   fx.calls = [];
+  fx.inserted = [];
   fetchSpy.mockResolvedValue(new Response(JSON.stringify({ ok: true }), { status: 200 }));
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
@@ -82,7 +84,8 @@ describe('deactivating a company with DEACTIVATION_DISCONNECTS_EMAIL', () => {
   it('keeps the company deactivated and says so when the provider does not confirm', async () => {
     const { manageAccess } = await import('@/lib/access.functions');
     fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'x' }), { status: 502 }));
-    expect(await manageAccess({ data: deactivate, context } as never)).toEqual({ notice: 'E-posten kunde inte kopplas från hos leverantören. Försök igen med Koppla från e-post.' });
+    expect(await manageAccess({ data: deactivate, context } as never)).toEqual({ notice: 'E-posten kunde inte kopplas från. Orsak: Leverantören (Nylas eller Unipile) bekräftade inte frånkopplingen. Försök igen med Koppla från e-post.' });
+    expect(fx.inserted.at(-1)).toEqual({ company_id: C, user_id: ADMIN, event: 'E-post kunde inte kopplas från', after: { reason: 'provider', automatic: true } });
     expect(fx.company.active).toBe(false);
     fetchSpy.mockRejectedValueOnce(new Error('network'));
     expect(await manageAccess({ data: deactivate, context } as never)).toMatchObject({ notice: expect.stringContaining('kunde inte kopplas från') });
