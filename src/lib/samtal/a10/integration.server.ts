@@ -24,7 +24,8 @@ export async function handoffAutomatic(db:SupabaseClient<Database>,lease:Lease,t
   // 'new': no existing customer (or no existing assignment for a confidently matched customer). A new customer needs
   // both a name and an address; nothing is invented.
   const create=found.data.state==='new';
-  if(create?(!found.data.customer_id&&(!identity?.name||!identity.address)):(found.data.state!=='resolved'||!found.data.customer_id||!found.data.assignment_id))return false;
+  // A new customer needs a name and an address or phone (see decideCustomer); the database checks the same.
+  if(create?(!found.data.customer_id&&(!identity?.name||!identity.address&&!identity.phone)):(found.data.state!=='resolved'||!found.data.customer_id||!found.data.assignment_id))return false;
   if(!create&&beforeExisting)await beforeExisting(found.data.assignment_id as string);
   const r=await proposalRpc(db)('samtal_a10_handoff',{p_call:lease.call,p_company:lease.company,p_version:found.data.version,p_request:lease.call,p_customer:found.data.customer_id,p_assignment:create?null:found.data.assignment_id,p_create:create,p_identity:create&&!found.data.customer_id?identity:null,p_title:shortTitle(title)||'Arbete',p_actor:null,p_job:lease.job,p_token:lease.token});
   if(r.error)throw new Error('a10_handoff_failed');
