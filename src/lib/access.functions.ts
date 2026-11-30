@@ -3,7 +3,7 @@ import { getRequestHeader } from '@tanstack/react-start/server';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import type { Json } from '@/integrations/supabase/types';
 import { assertBoundedInput } from './input-limits';
-import { parseAccept, parseInspect, parseManagement, parseRemovalPreview, INVITATION_DAYS, invitationStatus, sessionAlreadyEnded, accessErrorMessage, ALREADY_MEMBER_MESSAGE } from './access-rules';
+import { parseAccept, parseInspect, parseManagement, parseRemovalPreview, INVITATION_DAYS, invitationStatus, sessionAlreadyEnded, accessErrorMessage, memberChangeErrorMessage, ALREADY_MEMBER_MESSAGE } from './access-rules';
 import { inviteTemplateData } from './invite-metadata';
 import { INVITE_UNCERTAIN_MESSAGE } from './invite-rules';
 import type { RemovalPreview } from './member-removal';
@@ -138,7 +138,7 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     const removal = data.role === null && process.env['MEMBER_REMOVAL_V2'] === 'true' ? await import('./member-removal.server') : null;
     const facts = removal ? await removal.readRemovalFacts(db, data.companyId, data.userId) : null;
     const changed = await db.rpc('estim_manage_member', { cid: data.companyId, uid: data.userId, new_role: data.role ?? '', actor: context.userId });
-    if (changed.error) throw new Error(accessErrorMessage(changed.error, 'Ändringen kunde inte sparas.'));
+    if (changed.error) throw new Error(memberChangeErrorMessage(changed.error, data.role === null));
     if (!removal || !facts) return;
     const callerOwnsCompany = access.membership?.company_id === data.companyId && access.membership.role === 'ägare';
     const bearer = getRequestHeader('authorization')?.replace(/^Bearer /i, '') || null;
