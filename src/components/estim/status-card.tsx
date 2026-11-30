@@ -4,15 +4,17 @@ import { Icon } from './icon';
 import { Brief } from './brief';
 import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
+import { realDelivery } from '@/lib/real-presentation';
 
 export function StatusCard({ thread: t }: { thread: Thread }) {
   const { actions } = useEstim();
   const workspace=useWorkspace();
   if(workspace.mode==='real'&&t.status==='analys')return <div className="statuscard"><div className="row"><span className="spin" /><div><b>AI läser och skriver…</b><div className="small muted">Inget skickas utan ditt godkännande</div></div></div></div>;
   if(workspace.mode==='real'&&t.deliveryError)return <div className="statuscard" role="alert"><b>{t.deliveryError}</b></div>;
-  if(workspace.mode==='real'&&t.status==='vunnen')return t.q ? <Brief thread={t} /> : <div className="statuscard"><div><b>Vunnet jobb</b><div className="small muted">Detta jobb är markerat som vunnet. Nya meddelanden från kunden startar en ny förfrågan.</div></div></div>;
-  if(workspace.mode==='real'&&t.status==='skickad'&&t.waSent)return <div className="statuscard"><div><b>Svar skickat</b><div className="small muted">Svaret har skickats via WhatsApp.</div></div></div>;
-  if(workspace.mode==='real')return <div className="statuscard"><div><b>{t.status==='skickad'?'Sparat som skickat':'Ingen aktivitet'}</b><div className="small muted">{t.status==='skickad'?'Svaret är sparat. Ingen leverans har gjorts.':'Inga automatiska svar är aktiverade.'}</div></div></div>;
+  // The handover brief is demo-only; real won threads get the plain card.
+  if(workspace.mode==='real'&&t.status==='vunnen')return <div className="statuscard"><div><b>Vunnet jobb</b><div className="small muted">Detta jobb är markerat som vunnet. Nya meddelanden från kunden startar en ny förfrågan.</div></div></div>;
+  if(workspace.mode==='real'&&t.status==='skickad'){const [title,sub]=realDelivery(t);return <div className="statuscard"><div><b>{title}</b><div className="small muted">{sub}</div></div></div>;}
+  if(workspace.mode==='real')return <div className="statuscard"><div><b>Ingen aktivitet</b><div className="small muted">Inget väntar på dig i den här tråden.</div></div></div>;
   const first = t.name.split(' ')[0];
   if (t.status === 'vunnen') return <Brief thread={t} />;
   if (t.status === 'analys') return <div className="statuscard"><div className="row"><span className="spin" /><div><b>AI läser och skriver…</b><div className="small muted">Autopilot: följdfrågor skickas direkt</div></div></div></div>;

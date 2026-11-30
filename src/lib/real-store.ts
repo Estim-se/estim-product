@@ -156,6 +156,11 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
         outgoing?.channel === "wa" &&
         outgoing.delivery_status === "sent" &&
         Boolean(outgoing.provider_message_id),
+      // A reply delivered through the connected mailbox carries the provider id; a saved-only reply has none.
+      emailSent:
+        outgoing?.channel === "email" &&
+        outgoing.delivery_status === "sent" &&
+        Boolean(outgoing.provider_message_id),
       id: t.id,
       customerId: t.customer_id,
       name: c?.name ?? "",
@@ -747,7 +752,13 @@ export function createRealStore() {
           const result = await delivery(id);
           await reload?.();
           if (result.sent) {
-            toast(d.ch === "wa" ? "Svar skickat via WhatsApp." : "Svaret är sparat som skickat.");
+            toast(
+              d.ch === "wa"
+                ? "Svar skickat via WhatsApp."
+                : state.threads.find((t) => t.id === id)?.emailSent
+                  ? "Svar skickat via e-post."
+                  : "Svaret är sparat som skickat.",
+            );
             if (state.m.scr === "thread" && state.m.id === id) actions.mobileGo("done", id);
           } else {
             const error = result.error ?? "WhatsApp-svaret kunde inte skickas. Försök igen.";

@@ -138,7 +138,12 @@ describe('real page actions after presentation changes', () => {
   it('retains the form checkbox change and explicit settings save', async () => {
     fixture.mutate.mockResolvedValue({}); fixture.refresh.mockResolvedValue(undefined);
     const view = render(<CompanyForm />);
-    const checkbox = view.getAllByRole('checkbox')[0];
+    // Only the documents setting (index 3) is read by the server, so it is the only one shown.
+    const checkboxes = view.getAllByRole('checkbox').filter(box => box.closest('#settings-panel-AI'));
+    expect(checkboxes).toHaveLength(1);
+    expect(view.getByText('Skicka dokument ur biblioteket')).toBeDefined();
+    expect(view.queryByText('Boka platsbesök i kalendern')).toBeNull();
+    const checkbox = checkboxes[0];
     if (!checkbox) throw new Error('Expected a company setting checkbox');
     fireEvent.click(checkbox);
     expect(fixture.mutate).not.toHaveBeenCalled();
@@ -146,6 +151,6 @@ describe('real page actions after presentation changes', () => {
     fireEvent.click(view.getByRole('button', { name: 'Spara inställningar' }));
     await waitFor(() => expect(fixture.refresh).toHaveBeenCalledTimes(1));
     expect(fixture.mutate).toHaveBeenCalledWith({ kind: 'profile', display_name: 'Abdikarim' });
-    expect(fixture.mutate).toHaveBeenCalledWith({ kind: 'company', company: expect.objectContaining({ name: 'farax', hourly_rate_ex_vat: 720, settings: [false, true, false, true, true, true, false] }) });
+    expect(fixture.mutate).toHaveBeenCalledWith({ kind: 'company', company: expect.objectContaining({ name: 'farax', hourly_rate_ex_vat: 720, settings: [true, true, false, false, true, true, false] }) });
   });
 });
