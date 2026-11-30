@@ -11,7 +11,8 @@
 -- already deactivated when the flag is switched on get the full period from that day. Activating the company again
 -- removes the row and stops the countdown.
 --
--- The app warns every member on each warning day. Nothing is deleted before the first warning is at least as many
+-- While retention_settings.company_deletion_enabled is off (the default), nothing is deleted and the blocker answers
+-- 'paused'; the countdown is still kept. The app warns every member on each warning day. Nothing is deleted before the first warning is at least as many
 -- days old as the earliest warning day (14 with the defaults). When the time has come:
 --   1. estim_company_retention_delete deletes all the company's rows in one transaction. If anything fails, nothing
 --      is deleted and the company stays exactly as it was, files included; the next day's run tries again.
@@ -55,16 +56,17 @@ GRANT ALL ON public.company_retention TO service_role;
 CREATE TRIGGER touch_updated_at BEFORE UPDATE ON public.company_retention FOR EACH ROW EXECUTE FUNCTION public.estim_touch();
 
 -- 2. Why a company cannot be deleted right now --------------------------------------------------------------------
--- 'ok', or the first reason: gone, active, not_due, unwarned, samtal, email.
+-- 'ok', or the first reason: gone, active, paused (the admin panel switch is off), not_due, unwarned, samtal, email.
 CREATE FUNCTION public.estim_company_retention_blocker(cid uuid) RETURNS text
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
-DECLARE r public.company_retention; t text; found boolean; n_days integer; notice integer;
+DECLARE r public.company_retention; t text; found boolean; n_days integer; notice integer; enabled boolean;
 BEGIN
-  SELECT s.company_days, public.estim_retention_notice(s.company_warning_days) INTO n_days, notice
+  SELECT s.company_days, public.estim_retention_notice(s.company_warning_days), s.company_deletion_enabled INTO n_days, notice, enabled
     FROM public.retention_settings s WHERE s.id;
   SELECT * INTO r FROM public.company_retention WHERE company_id = cid;
   IF r.company_id IS NULL OR r.deleted_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM public.companies WHERE id = cid) THEN RETURN 'gone'; END IF;
   IF (SELECT active FROM public.companies WHERE id = cid) THEN RETURN 'active'; END IF;
+  IF NOT coalesce(enabled, false) THEN RETURN 'paused'; END IF;
   IF n_days IS NULL OR r.deactivated_since > now() - make_interval(days => n_days) THEN RETURN 'not_due'; END IF;
   IF r.first_warned_at IS NULL OR r.first_warned_at > now() - make_interval(days => notice)
      OR r.last_warned_at IS NULL OR r.last_warned_at > now() - interval '20 hours' THEN RETURN 'unwarned'; END IF;
