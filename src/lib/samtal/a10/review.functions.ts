@@ -18,14 +18,17 @@ const transcriptLines=(v:unknown)=>{const seg=object(v)['segments'];return Array
 export const getSamtalA10Review=createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).handler(async({context})=>{
  if(process.env['SAMTAL_A10']!=='1')return {enabled:false as const,calls:[],catalog:[]};ready();
  const member=await membership(asSamtal(context.supabase),context.userId),company=member.company_id;
- const [matches,calls,catalog,receipts,ringDrafts,tasks]=await Promise.all([
+ const [matches,calls,catalog,receipts,ringDrafts]=await Promise.all([
   asSamtal(context.supabase).from('samtal_a9_matches').select('call_id,version,state,customer_id,assignment_id,quote_requested,intent').eq('company_id',company).neq('state','deleted').order('updated_at',{ascending:false}).limit(100),
   asSamtal(context.supabase).from('samtal_calls').select('id,extraction,caller_phone,transcript,thread_id,started_at').eq('company_id',company).eq('classification','jobb').is('content_deleted_at',null).gt('delete_after',new Date().toISOString()).order('started_at',{ascending:false}).limit(100),
   asSamtal(context.supabase).from('moments').select('id,name,unit,hours_per_unit,material_per_unit_ex_vat,rot_eligible').eq('company_id',company).eq('active',true).order('name').limit(1000),
   asSamtal(context.supabase).from('samtal_a9_quote_receipts').select('call_id').eq('company_id',company).limit(1000),
   asSamtal(context.supabase).from('samtal_ring_drafts').select('call_id,body').eq('company_id',company).eq('kind','offertutkast').eq('state','godkand').limit(1000),
-  (context.supabase as unknown as SupabaseClient).from('samtal_tasks').select('*').eq('company_id',company).order('created_at').limit(500)
- ]);if(matches.error||calls.error||catalog.error||receipts.error||ringDrafts.error||tasks.error)throw new Error('Samtalsunderlaget kunde inte läsas.');
+ ]);if(matches.error||calls.error||catalog.error||receipts.error||ringDrafts.error)throw new Error('Samtalsunderlaget kunde inte läsas.');
+ // Tasks of the calls shown (at most 100 calls, at most 20 tasks each), never the company's oldest tasks.
+ const shown=(calls.data??[]).map(c=>c.id);
+ const tasks=shown.length?await (context.supabase as unknown as SupabaseClient).from('samtal_tasks').select('*').eq('company_id',company).in('call_id',shown).order('created_at').limit(2000):{data:[],error:null};
+ if(tasks.error)throw new Error('Samtalsunderlaget kunde inte läsas.');
  const savedQuotes=new Set((receipts.data??[]).map(r=>r.call_id));
  const visible=new Map((calls.data??[]).map(c=>[c.id,c]));
  return {enabled:true as const,catalog:catalog.data??[],calls:(matches.data??[]).flatMap(m=>{

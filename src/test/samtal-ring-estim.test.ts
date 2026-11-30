@@ -71,22 +71,23 @@ describe('Ring estim voice note', () => {
 describe('Ring estim Inkorg message and tasks', () => {
   it('the message carries every work item (said or estimated), materials, appointments and the quote deadline, never prices', () => {
     const text = ringRequestText(note({ work_items: [...raw().work_items as object[], { text: 'Rör för kabel', quantity: 20, unit: 'm', quantity_kind: 'uppskattad', change: 'ny', source: src(2) }] }), '2026-11-29T10:00:00+01:00');
-    expect(text).toContain('- Dubbla uttag i köket (3 st, angivet)');
-    expect(text).toContain('- Ny taklampa i hallen (1 st, angivet)');
-    expect(text).toContain('- Rör för kabel (20 m, uppskattat – kontrollera)');
+    expect(text).toContain('- Arbete: Dubbla uttag i köket (3 st, angivet)');
+    expect(text).toContain('- Arbete: Ny taklampa i hallen (1 st, angivet)');
+    expect(text).toContain('- Arbete: Rör för kabel (20 m, uppskattat – kontrollera)');
     expect(text).toContain('Materialbehov (beställs inte automatiskt):');
     expect(text).toContain('- kabel (15 m, angivet)');
     expect(text).toContain('- Arbetsstart: Arbetet börjar, måndag 7 december kl. 08:00 (bokad)');
     expect(text).toContain('Offert ska tas fram, senast fredag 4 december.');
     expect(text).toContain('Kundens telefon: +46701740631');
-    expect(text).not.toMatch(/kr\b|pris/i);
+    // No amounts or prices; the catalogue note may name the price list ("Ej i prislista").
+    expect(text).not.toMatch(/\d\s*kr\b|\bkronor\b|\bpris\b|á-pris/i);
   });
   it('a follow-up note lists changed and removed work for the quote engine', () => {
     const text = ringRequestText(note({ work_items: [
       { text: 'Dubbla uttag i köket', quantity: 3, unit: 'st', quantity_kind: 'angiven', change: 'andrad', source: src(1) },
       { text: 'Ny taklampa i hallen', quantity: null, unit: null, quantity_kind: null, change: 'borttagen', source: src(1) }] }), '2026-11-29T10:00:00+01:00');
-    expect(text).toContain('Ändringar av tidigare arbeten (ersätter tidigare antal):\n- Dubbla uttag i köket (3 st, angivet)');
-    expect(text).toContain('Tas bort ur offerten:\n- Ny taklampa i hallen');
+    expect(text).toContain('Ändringar av tidigare arbeten (ersätter tidigare antal):\n- Arbete: Dubbla uttag i köket (3 st, angivet)');
+    expect(text).toContain('Tas bort ur offerten:\n- Arbete: Ny taklampa i hallen');
   });
   it('tasks: the booked work start (never a site visit), reminders and the quote deadline', () => {
     expect(ringTasks(note()).map(t => [t.kind, t.title, t.due_date, t.booking])).toEqual([

@@ -21,7 +21,7 @@ export function spokenRingPhone(t: Transcript): string | null {
 }
 // `handoff` carries the short assignment title and the full address (street and town) used only when the
 // assignment or customer is created; matching itself uses the facts as heard.
-export async function runA9Matching(db: SupabaseClient<Database>, lease: Lease, f: Facts, t: Transcript, ai: AssignmentAi, handoff?: { title: string; address: string | null; place?: string | null }) {
+export async function runA9Matching(db: SupabaseClient<Database>, lease: Lease, f: Facts, t: Transcript, ai: AssignmentAi, handoff?: { title: string; address: string | null; place?: string | null; beforeExisting?: (assignment: string) => Promise<unknown> }) {
   // Restrict the generic dependency-injected orchestration to the four A9 SQL interfaces.
   const rpc:Rpc=async(fn,args)=>{
     switch(fn){
@@ -40,7 +40,7 @@ export async function runA9Matching(db: SupabaseClient<Database>, lease: Lease, 
   if(!['resolved','new','general','repeat'].includes(result.status)) return 'stopped';
   const { a10Enabled, handoffAutomatic } = await import('../a10/integration.server');
   const title = handoff?.title || shortTitle(f.text) || 'Arbete';
-  if (a10Enabled() && result.status === 'resolved') return await handoffAutomatic(db,lease,title) ? 'done' : 'stopped';
+  if (a10Enabled() && result.status === 'resolved') return await handoffAutomatic(db,lease,title,undefined,handoff?.beforeExisting) ? 'done' : 'stopped';
   // A clearly new customer or assignment is created automatically; a possible duplicate stops in the database and
   // the call waits for confirmation in Inkorg instead.
   if (a10Enabled() && result.status === 'new') {

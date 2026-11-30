@@ -3,24 +3,17 @@
 // conversation column. An uncertain call is never attached to a customer here; it stays its own item until confirmed.
 import type { CallTask } from '@/lib/samtal/a10/review.functions';
 import { TASK_KIND, TASK_STATE } from '@/lib/samtal/labels';
+import { taskBooking, taskDue } from '@/lib/samtal/task-display';
 import { SamtalA10ReviewPanel } from './samtal-a10-review';
-import { SAMTAL_ITEM, samtalTime as time, useSamtalCalls, type ReviewCall } from './samtal-inbox-data';
+import { SAMTAL_ITEM, assignmentTasks, useSamtalCalls, type ReviewCall } from './samtal-inbox-data';
 
-function due(t: CallTask) {
-  if (t.due_at) return time(t.due_at);
-  if (!t.due_date) return '';
-  const day = new Date(`${t.due_date}T12:00:00Z`).toLocaleDateString('sv-SE', { weekday: 'long', day: 'numeric', month: 'short' });
-  return t.due_hint ? `${day} ${t.due_hint}` : day;
-}
-
-// A site visit with a stated day and clock time is booked; a day without a time is preliminary; no day means a visit
-// is still needed. Derived from what was said, never assumed.
-// A stated booking state (Ring estim) wins; otherwise a day with a clock time counts as booked.
-const visit = (t: CallTask) => t.booking === 'bokad' ? 'Bokat' : t.booking === 'preliminar' ? 'Preliminärt' : t.due_at ? 'Bokat' : t.due_date ? 'Preliminärt' : 'Kräver besök, ej bokat';
-function Tasks({ c }: { c: ReviewCall }) {
-  if (!c.tasks?.length) return null;
-  return <div className="card"><h3>Uppgifter och påminnelser</h3><div className="kv">{c.tasks.map(t =>
-    <div key={t.id}><span>{TASK_KIND[t.kind] ?? t.kind}</span><span>{t.title}{due(t) ? ` · ${due(t)}` : ''}{t.kind === 'platsbesok' || t.kind === 'arbetsstart' ? ` · ${visit(t)}` : ''} <span className="xs muted">({TASK_STATE[t.state] ?? t.state})</span></span></div>)}</div></div>;
+// Open tasks, reminders and appointments, each once, soonest first; a booked or preliminary state for appointments.
+function Tasks({ tasks }: { tasks: CallTask[] }) {
+  if (!tasks.length) return null;
+  return <div className="card"><h3>Uppgifter och påminnelser</h3><div className="kv">{tasks.map(t => {
+    const due = taskDue(t), booking = taskBooking(t);
+    return <div key={t.id}><span>{TASK_KIND[t.kind] ?? t.kind}</span><span>{t.title}{due ? ` · ${due}` : ''}{booking ? ` · ${booking}` : ''} <span className="xs muted">({TASK_STATE[t.state] ?? t.state})</span></span></div>;
+  })}</div></div>;
 }
 function Transcript({ c }: { c: ReviewCall }) {
   if (!c.transcript?.length) return null;
@@ -36,9 +29,9 @@ export function SamtalCallPane({ id, onDone }: { id: string; onDone: (threadId: 
     <div className="small"><b>Sammanfattning:</b> {call.summary || call.title}</div><Transcript c={call} />
     <SamtalA10ReviewPanel only={call.call} onDone={onDone} /></div>;
 }
+// For a call awaiting confirmation: its own tasks. For a conversation: the tasks of every call on that assignment.
 export function SamtalCallTasks({ id }: { id: string }) {
-  const call = useSamtalCalls().find(c => SAMTAL_ITEM + c.call === id || c.thread_id === id);
-  return call ? <Tasks c={call} /> : null;
+  return <Tasks tasks={assignmentTasks(useSamtalCalls(), id)} />;
 }
 
 // A confirmed call inside its ordinary conversation: the original transcript (the summary is the call's message).

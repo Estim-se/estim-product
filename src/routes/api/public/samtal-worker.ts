@@ -20,7 +20,10 @@ export const Route = createFileRoute('/api/public/samtal-worker')({
       const { claimed, results } = await runSamtalJobs(db, { stt: selectSpeechToText(), ai: gatewaySamtalAi(), inbox: samtalInboxStep(), ringAi: gatewayRingAi(), assignmentAi: gatewayAssignmentAi(), companyAllowed: samtalCompanyAllowed });
       // Test mode: shared AI jobs (drafts, auto-replies) are never started from Samtal unless SAMTAL_DISPATCH=1.
       const dispatch = process.env['SAMTAL_DISPATCH'] === '1' ? await drainSamtalDispatch(db, dispatchAiJob) : null;
-      return Response.json({ ok: true, claimed, results, dispatch });
+      // A Samtal handoff's quote job whose first start failed is started again (only those; see stalled-jobs.server).
+      const { restartStalledHandoffJobs } = await import('@/lib/samtal/a10/stalled-jobs.server');
+      const restarted = process.env['SAMTAL_A10'] === '1' ? await restartStalledHandoffJobs(db, dispatchAiJob) : null;
+      return Response.json({ ok: true, claimed, results, dispatch, restarted });
     }
     catch { console.error('[samtal-worker]', JSON.stringify({ code: 'worker_error' })); return Response.json({ error: 'Bearbetningen misslyckades.' }, { status: 500 }); }
   } } },

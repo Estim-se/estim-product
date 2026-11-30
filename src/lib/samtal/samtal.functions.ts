@@ -13,7 +13,13 @@ const parse = <T,>(schema: z.ZodType<T>) => (input: unknown) => { assertBoundedI
 const ready = () => { if (!samtalEnabled()) throw new Error('estim Samtal är inte aktiverat.'); };
 const safe = async <T,>(work: () => Promise<T>) => {
   try { return await work(); }
-  catch (e) { const { SamtalPageError } = await import('./page.server'); throw new Error(e instanceof SamtalPageError ? e.message : 'Något gick fel i Samtal.'); }
+  catch (e) {
+    const { SamtalPageError } = await import('./page.server');
+    if (e instanceof SamtalPageError) throw new Error(e.message);
+    // An unexpected failure is logged with its kind only (never its message, which may hold data), so it is traceable.
+    console.error('[samtal-page]', JSON.stringify({ code: 'unexpected_error', kind: e instanceof Error ? e.name : typeof e }));
+    throw new Error('Något gick fel i Samtal.');
+  }
 };
 
 export const getSamtal = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
