@@ -5,9 +5,12 @@
 -- "disabled" and does nothing until the app flag ACCOUNT_RETENTION=true (off by default), so applying this changes no
 -- behaviour by itself.
 --
--- How many days: retention_settings holds one row with the days for accounts and for deactivated companies (both 90
--- to begin with, allowed 30 to 3650). Platform admins change them in the admin panel; the app checks that the caller
--- is a platform admin and writes with the server key. A change applies to running countdowns too.
+-- Settings: retention_settings holds one row with, for accounts and for deactivated companies separately, the number
+-- of days before deletion (90 to begin with, allowed 30 to 3650) and the warning days, counted as days before the
+-- deletion (14, 9, 4, 3, 2 and 1 to begin with). Platform admins change them in the admin panel; the app checks that
+-- the caller is a platform admin and writes with the server key. A change applies to running countdowns too.
+-- The database refuses warning days that are empty, more than ten, outside 1-365, without one of at least 7 days, or
+-- not all before the deletion day, so a person is always warned at least a week ahead.
 --
 -- What counts as "without a company": an account with no company_members row, that is not a platform admin and has
 -- no open invitation (not accepted, not revoked, not expired). Members of a deactivated company still have their
@@ -16,12 +19,12 @@
 -- the full period from that day. Joining a company, becoming a platform admin or receiving an invitation removes
 -- the row, which stops the countdown; if the account is later without a company again, a new countdown starts.
 --
--- Warnings: the app mails 14, 9 and 4 days before, then 3, 2 and 1 day before (day 76, 81, 86, 87, 88 and 89 with
--- 90 days). The account is deleted through Supabase Auth's own API, which cascades to profiles, company_members and
--- platform_admins as today. The database is the last check: estim_account_retention_claim answers true only when the
--- account is still without a company, the set number of days has passed, the first warning went out at least 14
--- days earlier and the latest at least 20 hours earlier. Lowering the days therefore never deletes anyone without
--- 14 days' notice.
+-- Warnings: the app mails on each warning day (with the defaults day 76, 81, 86, 87, 88 and 89 of 90). The account
+-- is deleted through Supabase Auth's own API, which cascades to profiles, company_members and platform_admins as
+-- today. The database is the last check: estim_account_retention_claim answers true only when the account is still
+-- without a company, the set number of days has passed, the first warning went out at least as many days earlier as
+-- the earliest warning day (14 with the defaults) and the latest at least 20 hours earlier. Changing the settings
+-- therefore never deletes anyone with less notice than the settings promise.
 --
 -- Before applying, add two Vault secrets (Project Settings -> Vault), never in this file or the repository:
 --   account_retention_secret   a random value of at least 32 characters
@@ -36,10 +39,23 @@ CREATE TABLE public.retention_settings (
   id boolean PRIMARY KEY DEFAULT true CHECK (id),
   account_days integer NOT NULL DEFAULT 90 CHECK (account_days BETWEEN 30 AND 3650),
   company_days integer NOT NULL DEFAULT 90 CHECK (company_days BETWEEN 30 AND 3650),
+  account_warning_days integer[] NOT NULL DEFAULT '{14,9,4,3,2,1}',
+  company_warning_days integer[] NOT NULL DEFAULT '{14,9,4,3,2,1}',
   updated_by uuid,
   created_at timestamptz NOT NULL DEFAULT now(),
-  updated_at timestamptz NOT NULL DEFAULT now()
+  updated_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (cardinality(account_warning_days) BETWEEN 1 AND 10 AND array_position(account_warning_days, NULL) IS NULL
+         AND 1 <= ALL (account_warning_days) AND account_days > ALL (account_warning_days) AND 7 <= ANY (account_warning_days)),
+  CHECK (cardinality(company_warning_days) BETWEEN 1 AND 10 AND array_position(company_warning_days, NULL) IS NULL
+         AND 1 <= ALL (company_warning_days) AND company_days > ALL (company_warning_days) AND 7 <= ANY (company_warning_days)),
+  CHECK (365 >= ALL (account_warning_days) AND 365 >= ALL (company_warning_days))
 );
+
+-- The earliest warning, in days before the deletion (the largest warning day). Shared by both files.
+CREATE FUNCTION public.estim_retention_notice(days integer[]) RETURNS integer
+LANGUAGE sql IMMUTABLE AS $$ SELECT max(d) FROM unnest(days) d $$;
+REVOKE ALL ON FUNCTION public.estim_retention_notice(integer[]) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.estim_retention_notice(integer[]) TO service_role;
 INSERT INTO public.retention_settings (id) VALUES (true);
 ALTER TABLE public.retention_settings ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.retention_settings FROM PUBLIC, anon, authenticated;
@@ -79,13 +95,14 @@ GRANT EXECUTE ON FUNCTION public.estim_account_without_company(uuid) TO service_
 
 -- 4. Daily sync ---------------------------------------------------------------------------------------------------
 -- Stops the countdown for accounts that have a company again, starts it for new ones, and returns the accounts that
--- are within 14 days of deletion or past it, oldest first, with the current number of days.
+-- have reached the earliest warning day or are past the deletion, oldest first, with the current settings.
 CREATE FUNCTION public.estim_account_retention_sync(max_rows integer)
-RETURNS TABLE (user_id uuid, email text, without_company_since timestamptz, delete_after_days integer,
+RETURNS TABLE (user_id uuid, email text, without_company_since timestamptz, delete_after_days integer, warning_days integer[],
                last_warning_day integer, first_warned_at timestamptz, last_warned_at timestamptz)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE n_days integer := (SELECT account_days FROM public.retention_settings WHERE id);
+DECLARE n_days integer; warn integer[];
 BEGIN
+  SELECT s.account_days, s.account_warning_days INTO n_days, warn FROM public.retention_settings s WHERE s.id;
   DELETE FROM public.account_retention r WHERE NOT public.estim_account_without_company(r.user_id);
   INSERT INTO public.account_retention (user_id)
     SELECT u.id FROM auth.users u
@@ -94,9 +111,9 @@ BEGIN
   ON CONFLICT DO NOTHING;
   IF n_days IS NULL THEN RETURN; END IF;
   RETURN QUERY
-    SELECT r.user_id, lower(u.email)::text, r.without_company_since, n_days, r.last_warning_day, r.first_warned_at, r.last_warned_at
+    SELECT r.user_id, lower(u.email)::text, r.without_company_since, n_days, warn, r.last_warning_day, r.first_warned_at, r.last_warned_at
       FROM public.account_retention r JOIN auth.users u ON u.id = r.user_id
-     WHERE r.without_company_since <= now() - make_interval(days => n_days - 14)
+     WHERE r.without_company_since <= now() - make_interval(days => n_days - public.estim_retention_notice(warn))
      ORDER BY r.without_company_since
      LIMIT least(greatest(max_rows, 1), 500);
 END $$;
@@ -118,12 +135,14 @@ GRANT EXECUTE ON FUNCTION public.estim_account_retention_warned(uuid, integer) T
 
 -- 6. Final check before deletion ----------------------------------------------------------------------------------
 -- True only for an account that is still without a company, has been for the set number of days, got its first
--- warning at least 14 days ago and its latest at least 20 hours ago. The app deletes the account only after true.
--- The row is locked so two runs cannot both claim it.
+-- warning at least as many days ago as the earliest warning day and its latest at least 20 hours ago. The app
+-- deletes the account only after true. The row is locked so two runs cannot both claim it.
 CREATE FUNCTION public.estim_account_retention_claim(uid uuid) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE r public.account_retention; n_days integer := (SELECT account_days FROM public.retention_settings WHERE id);
+DECLARE r public.account_retention; n_days integer; notice integer;
 BEGIN
+  SELECT s.account_days, public.estim_retention_notice(s.account_warning_days) INTO n_days, notice
+    FROM public.retention_settings s WHERE s.id;
   SELECT * INTO r FROM public.account_retention WHERE user_id = uid FOR UPDATE SKIP LOCKED;
   IF r.user_id IS NULL OR n_days IS NULL THEN RETURN false; END IF;
   IF NOT public.estim_account_without_company(uid) THEN
@@ -131,7 +150,7 @@ BEGIN
     RETURN false;
   END IF;
   RETURN r.without_company_since <= now() - make_interval(days => n_days)
-     AND r.first_warned_at IS NOT NULL AND r.first_warned_at <= now() - interval '14 days'
+     AND r.first_warned_at IS NOT NULL AND r.first_warned_at <= now() - make_interval(days => notice)
      AND r.last_warned_at IS NOT NULL AND r.last_warned_at <= now() - interval '20 hours';
 END $$;
 REVOKE ALL ON FUNCTION public.estim_account_retention_claim(uuid) FROM PUBLIC, anon, authenticated;

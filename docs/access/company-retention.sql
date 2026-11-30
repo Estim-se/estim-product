@@ -5,12 +5,14 @@
 -- only the server (service_role) may run. The daily account-retention call also runs the company part, and the app
 -- does nothing with companies until COMPANY_RETENTION=true (off by default, separate from ACCOUNT_RETENTION).
 --
--- The number of days is retention_settings.company_days (90 to begin with), set by platform admins in the admin
+-- The number of days is retention_settings.company_days (90 to begin with) and the warning days
+-- retention_settings.company_warning_days (14, 9, 4, 3, 2 and 1 day before), both set by platform admins in the admin
 -- panel. The countdown starts the first time the daily run sees a company deactivated, so companies that are
 -- already deactivated when the flag is switched on get the full period from that day. Activating the company again
 -- removes the row and stops the countdown.
 --
--- The app warns every member 14, 9 and 4 days before, then 3, 2 and 1 day before. When the time has come:
+-- The app warns every member on each warning day. Nothing is deleted before the first warning is at least as many
+-- days old as the earliest warning day (14 with the defaults). When the time has come:
 --   1. estim_company_retention_delete deletes all the company's rows in one transaction. If anything fails, nothing
 --      is deleted and the company stays exactly as it was, files included; the next day's run tries again.
 --   2. Only then the app removes the company's files from Storage (price-files, company-documents, company-logos,
@@ -56,14 +58,15 @@ CREATE TRIGGER touch_updated_at BEFORE UPDATE ON public.company_retention FOR EA
 -- 'ok', or the first reason: gone, active, not_due, unwarned, samtal, email.
 CREATE FUNCTION public.estim_company_retention_blocker(cid uuid) RETURNS text
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = public AS $$
-DECLARE r public.company_retention; t text; found boolean;
-        n_days integer := (SELECT company_days FROM public.retention_settings WHERE id);
+DECLARE r public.company_retention; t text; found boolean; n_days integer; notice integer;
 BEGIN
+  SELECT s.company_days, public.estim_retention_notice(s.company_warning_days) INTO n_days, notice
+    FROM public.retention_settings s WHERE s.id;
   SELECT * INTO r FROM public.company_retention WHERE company_id = cid;
   IF r.company_id IS NULL OR r.deleted_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM public.companies WHERE id = cid) THEN RETURN 'gone'; END IF;
   IF (SELECT active FROM public.companies WHERE id = cid) THEN RETURN 'active'; END IF;
   IF n_days IS NULL OR r.deactivated_since > now() - make_interval(days => n_days) THEN RETURN 'not_due'; END IF;
-  IF r.first_warned_at IS NULL OR r.first_warned_at > now() - interval '14 days'
+  IF r.first_warned_at IS NULL OR r.first_warned_at > now() - make_interval(days => notice)
      OR r.last_warned_at IS NULL OR r.last_warned_at > now() - interval '20 hours' THEN RETURN 'unwarned'; END IF;
   FOR t IN SELECT c.table_name FROM information_schema.columns c JOIN information_schema.tables b
              ON b.table_schema = c.table_schema AND b.table_name = c.table_name AND b.table_type = 'BASE TABLE'
@@ -79,28 +82,29 @@ GRANT EXECUTE ON FUNCTION public.estim_company_retention_blocker(uuid) TO servic
 
 -- 3. Daily sync ---------------------------------------------------------------------------------------------------
 -- Stops the countdown for companies that are active again, starts it for newly deactivated ones, and returns the
--- deactivated companies within 14 days of deletion or past it, with every member's address for the warning mail.
--- Deleted companies whose files or former members are not done yet are returned too (deleted = true).
+-- deactivated companies from the earliest warning day on, with the current settings and every member's address for
+-- the warning mail. Deleted companies whose files or former members are not done yet are returned too (deleted = true).
 CREATE FUNCTION public.estim_company_retention_sync(max_rows integer)
-RETURNS TABLE (company_id uuid, company_name text, deactivated_since timestamptz, delete_after_days integer,
+RETURNS TABLE (company_id uuid, company_name text, deactivated_since timestamptz, delete_after_days integer, warning_days integer[],
                last_warning_day integer, first_warned_at timestamptz, last_warned_at timestamptz,
                deleted boolean, files_removed boolean, recipients text[], pending_user_ids uuid[])
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE n_days integer := (SELECT company_days FROM public.retention_settings WHERE id);
+DECLARE n_days integer; warn integer[];
 BEGIN
+  SELECT s.company_days, s.company_warning_days INTO n_days, warn FROM public.retention_settings s WHERE s.id;
   DELETE FROM public.company_retention r
    WHERE r.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM public.companies c WHERE c.id = r.company_id AND NOT c.active);
   INSERT INTO public.company_retention (company_id)
     SELECT c.id FROM public.companies c WHERE NOT c.active ON CONFLICT DO NOTHING;
   IF n_days IS NULL THEN RETURN; END IF;
   RETURN QUERY
-    SELECT r.company_id, c.name::text, r.deactivated_since, n_days, r.last_warning_day, r.first_warned_at, r.last_warned_at,
+    SELECT r.company_id, c.name::text, r.deactivated_since, n_days, warn, r.last_warning_day, r.first_warned_at, r.last_warned_at,
            r.deleted_at IS NOT NULL, r.files_removed_at IS NOT NULL,
            coalesce((SELECT array_agg(lower(u.email) ORDER BY u.email) FROM public.company_members m
                       JOIN auth.users u ON u.id = m.user_id WHERE m.company_id = r.company_id AND u.email IS NOT NULL), '{}'),
            r.pending_user_ids
       FROM public.company_retention r LEFT JOIN public.companies c ON c.id = r.company_id
-     WHERE (r.deleted_at IS NULL AND r.deactivated_since <= now() - make_interval(days => n_days - 14))
+     WHERE (r.deleted_at IS NULL AND r.deactivated_since <= now() - make_interval(days => n_days - public.estim_retention_notice(warn)))
         OR (r.deleted_at IS NOT NULL AND (r.files_removed_at IS NULL OR cardinality(r.pending_user_ids) > 0))
      ORDER BY r.deactivated_since
      LIMIT least(greatest(max_rows, 1), 100);
