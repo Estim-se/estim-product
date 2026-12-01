@@ -61,7 +61,7 @@ describe('WhatsApp commitments: grounded in the conversation, never invented', (
   it('flags an invented time, start date or availability, declared or not', () => {
     const history = talk.slice(0, 1);
     expect(whatsappCommitmentProblems('Vi kan börja nästa vecka.', history, [])).toEqual(['Åtagenderegel: ange underlaget för varje tid, datum eller åtagande i commitments']);
-    expect(whatsappCommitmentProblems('Vi kan komma på fredag kl 9.', history, [{ quote: 'fredag kl 9', kind: 'forslag', evidence: 'fredag kl 9' }]))
+    expect(whatsappCommitmentProblems('Vi kan komma på fredag kl 9.', history, [{ quote: 'fredag kl 9', kind: 'forslag', evidence: 'Vi kan komma på fredag kl 9' }]))
       .toContain('Åtagenderegel: lova inga tider, bokningar eller åtaganden som firman inte redan har skrivit i samtalet');
     expect(whatsappCommitmentProblems('Vi har bokat dig onsdag kl 8.', history, [{ quote: 'onsdag kl 8', kind: 'bekraftat', evidence: 'kl 8' }])).not.toEqual([]);
   });
@@ -79,6 +79,62 @@ describe('WhatsApp commitments: grounded in the conversation, never invented', (
 type WriteReplySystem = (o: { companyName: string; signature: string; channel: 'email' | 'sms' | 'wa'; variant: 'std' | 'kort' | 'formell'; fixedPrice: boolean; firstReply?: boolean }) => string;
 const promptsModule = '../../supabase/functions/_shared/prompts.ts';
 const loadPrompt = async () => ((await import(/* @vite-ignore */ promptsModule)) as { writeReplySystem: WriteReplySystem }).writeReplySystem;
+// The evidence must mean what the reply claims, not merely contain the same words.
+const MENTIONED = 'Åtagenderegel: en nämnd eller föreslagen tid är ingen bekräftelse; bekräfta bara det firman uttryckligen har bekräftat';
+const SHORT = 'Åtagenderegel: underlaget är för kort eller saknas; citera hela meningen ur samtalet';
+const confirmed = (reply: string, quote: string, evidence: string, history: { from: string; text: string }[]) =>
+  whatsappCommitmentProblems(reply, history, [{ quote, kind: 'bekraftat', evidence }]);
+describe('WhatsApp commitments: the source message must mean what the reply claims', () => {
+  it('a time the customer asked for is not a confirmed appointment', () => {
+    const history = [{ from: 'kund', text: 'Kan ni komma på tisdag kl 10?' }];
+    // Claimed as confirmed: the only source is the customer's question.
+    expect(confirmed('Tisdag kl 10 är bokat.', 'Tisdag kl 10', 'Kan ni komma på tisdag kl 10', history)).not.toEqual([]);
+    // Labelled a wish but worded as a booking.
+    expect(whatsappCommitmentProblems('Tisdag kl 10 är bokat.', history, [{ quote: 'Tisdag kl 10 är bokat', kind: 'kundens_onskemal', evidence: 'Kan ni komma på tisdag kl 10' }])).not.toEqual([]);
+    // Restated as the customer's wish: fine.
+    expect(whatsappCommitmentProblems('Jag kollar om tisdag kl 10 fungerar och återkommer.', history, [{ quote: 'tisdag kl 10', kind: 'kundens_onskemal', evidence: 'Kan ni komma på tisdag kl 10' }])).toEqual([]);
+  });
+  it('a firm proposal, even accepted by the customer, is not a confirmation; it may be mentioned as a proposal', () => {
+    const history = [
+      { from: 'kund', text: 'Kan ni byta fyra uttag?' },
+      { from: 'vv', text: 'Vi kan komma onsdag kl 8 om det passar dig.' },
+      { from: 'kund', text: 'Ja, onsdag kl 8 passar bra.' },
+    ];
+    expect(confirmed('Då ses vi onsdag kl 8.', 'onsdag kl 8', 'Vi kan komma onsdag kl 8 om det passar dig', history)).toEqual([MENTIONED]);
+    expect(confirmed('Då ses vi onsdag kl 8.', 'onsdag kl 8', 'Ja, onsdag kl 8 passar bra', history)).not.toEqual([]);
+    expect(whatsappCommitmentProblems('Vi föreslog onsdag kl 8, jag stämmer av och återkommer med en bekräftelse.', history,
+      [{ quote: 'onsdag kl 8', kind: 'forslag', evidence: 'Vi kan komma onsdag kl 8 om det passar dig' }])).toEqual([]);
+  });
+  it('a firm merely mentioning a time, asking about it or negating it is not a confirmation', () => {
+    for (const firm of ['Elektrikern är på ett annat jobb onsdag kl 8 till lunch.', 'Ska vi boka onsdag kl 8?', 'Onsdag kl 8 är tyvärr inte bokat än.', 'Vi har avbokat onsdag kl 8 som var bokat.']) {
+      const history = [{ from: 'kund', text: 'När kommer ni?' }, { from: 'vv', text: firm }];
+      expect(confirmed('Vi ses onsdag kl 8.', 'onsdag kl 8', firm.replace(/[.?]$/, ''), history)).not.toEqual([]);
+    }
+    // A proposal claim needs proposal wording too: a mention is not a proposal.
+    const mention = [{ from: 'vv', text: 'Elektrikern är på ett annat jobb onsdag kl 8 till lunch.' }];
+    expect(whatsappCommitmentProblems('Vi föreslår onsdag kl 8.', mention, [{ quote: 'onsdag kl 8', kind: 'forslag', evidence: 'Elektrikern är på ett annat jobb onsdag kl 8' }])).not.toEqual([]);
+  });
+  it('very short or unrelated evidence never grounds a time', () => {
+    const history = [{ from: 'vv', text: 'Tack för ditt meddelande idag. Då är det bokat onsdag 10 december kl 8.' }];
+    expect(confirmed('Vi ses onsdag kl 8.', 'onsdag kl 8', 'kl 8', history)).toEqual([SHORT]);
+    expect(confirmed('Vi ses onsdag kl 8.', 'onsdag kl 8', '', history)).toEqual([SHORT]);
+    // A real firm sentence, but not the one with this time.
+    expect(confirmed('Vi ses onsdag kl 8.', 'onsdag kl 8', 'Tack för ditt meddelande idag', history)).not.toEqual([]);
+    // The confirmed sentence has another time than the reply claims.
+    expect(confirmed('Vi ses torsdag kl 9.', 'torsdag kl 9', 'Då är det bokat onsdag 10 december kl 8', history)).not.toEqual([]);
+    // Words that begin like a month ("marken", "separat") are not months.
+    expect(confirmed('Vi ses onsdag kl 8, kabeln i marken dras separat.', 'onsdag kl 8, kabeln i marken dras separat', 'Då är det bokat onsdag 10 december kl 8', history)).toEqual([]);
+  });
+  it('an appointment the firm explicitly confirmed is acknowledged, in any of its written forms', () => {
+    const history = [
+      { from: 'kund', text: 'Passar onsdag morgon?' },
+      { from: 'vv', text: 'Då är det bokat: vi kommer onsdag 10 december kl 08:00.' },
+    ];
+    expect(confirmed('Vi ses onsdag kl 8.', 'onsdag kl 8', 'Då är det bokat: vi kommer onsdag 10 december kl 08:00', history)).toEqual([]);
+    expect(confirmed('Vi kommer onsdagen den 10 december kl 8.', 'onsdagen den 10 december kl 8', 'vi kommer onsdag 10 december kl 08:00', history)).toEqual([]);
+  });
+});
+
 describe('WhatsApp review, names and prompt', () => {
   it('any problem left after the retry needs review; none does not', () => {
     expect(whatsappNeedsReview(['För långt: 95 ord före signaturen, max 80'])).toBe(true);
