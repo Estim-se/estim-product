@@ -49,6 +49,9 @@
   --color-foreground: var(--ink);
   --color-card: var(--card);
   --color-card-foreground: var(--ink);
+  /* Menus and popovers (bg-popover) sit on the card surface; without these they were transparent. */
+  --color-popover: var(--card);
+  --color-popover-foreground: var(--ink);
   --color-primary: var(--ink);
   --color-primary-foreground: var(--bg);
   --color-muted: var(--bg);
