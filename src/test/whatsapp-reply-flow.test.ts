@@ -9,6 +9,7 @@ const state = vi.hoisted(() => ({
   library: [] as { id: string; name: string; doc_type: string; description: string; file_path: string; file_name: string }[],
   deliveries: [] as { document_id: string; message_id: string; created_at: string }[],
   latest: 'har ni försäkring?',
+  unverified: null as null | string[],
   customerName: 'Erik',
   versions: null as null | { version: number; created_at: string; lines: { t: string; typ: string; q: number }[] }[],
   history: [
@@ -20,7 +21,7 @@ const state = vi.hoisted(() => ({
 vi.mock('../../supabase/functions/_shared/auth.ts', () => ({ requireCompany: async () => ({ companyId: 'test-company', db: {
   from: (table: string) => {
     const rows: Record<string, unknown> = {
-      threads: { id: 'test-thread', customer_id: 'test-customer', interpretation: { customer_questions: [{ question: 'Vad kostar spotlights?' }], follow_up_questions: ['Gäller det byte av alla 23 uttag?'], recommended_action: 'offert' } },
+      threads: { id: 'test-thread', customer_id: 'test-customer', interpretation: { customer_questions: [{ question: 'Vad kostar spotlights?' }], follow_up_questions: ['Gäller det byte av alla 23 uttag?'], recommended_action: 'offert', ...(state.unverified ? { unverified_items: state.unverified } : {}) } },
       companies: { name: 'Testfirma', signature: 'Mohamed ali', settings: state.settings }, customers: { name: state.customerName },
       quotes: { nr: '1001', owners: 1, add_on: false, prisform: 'uppskattning', lines: [{ id: 'work', t: 'Byte av uttag', typ: 'arbete', q: 1, p: 700, rot: true }] },
       drafts: { channel: 'wa', variant: 'std', attachments: [] }, company_documents: state.library, company_document_deliveries: state.deliveries,
@@ -52,7 +53,7 @@ const defaultHistory = structuredClone(state.history);
 const response = (text: string) => ({ text, why: 'Test', answered_questions: ['har ni försäkring?'], document_ids: [], material_product_reference: null });
 beforeEach(async () => {
   state.calls = []; state.replies = []; state.saved = null; state.settings = []; state.library = [];
-  state.deliveries = []; state.latest = 'har ni försäkring?'; state.customerName = 'Erik'; state.versions = null; state.history = structuredClone(defaultHistory);
+  state.deliveries = []; state.latest = 'har ni försäkring?'; state.customerName = 'Erik'; state.versions = null; state.unverified = null; state.history = structuredClone(defaultHistory);
   vi.stubGlobal('Deno', { serve: (handler: (req: Request) => Promise<Response>) => { state.handler = handler; } });
   vi.resetModules();
   // Keep Deno-only modules out of the application's TypeScript graph while exercising the real handler in Vitest.
@@ -193,4 +194,15 @@ describe('WhatsApp draft generation and persisted review rules', () => {
     expect(result.warnings.some((w: string) => w.startsWith('Faktaregel'))).toBe(true);
     expect(result.needs_review).toBe(true);
   });
+
+  it('work left out of a new job as unverified holds the draft for review (no automatic sending)', async () => {
+    state.unverified = ['Dimmer'];
+    state.replies = [response('Jag behöver kontrollera våra försäkringsuppgifter först.')];
+    const result = await (await draft()).json();
+    expect(state.calls).toHaveLength(1);
+    expect(result.warnings).toEqual(['Underlag saknas: Dimmer är inte prissatt eftersom kunden inte har bett om det. Kontrollera innan svaret skickas.']);
+    expect(result.needs_review).toBe(true);
+    expect(state.saved?.['needs_review']).toBe(true);
+  });
 });
+

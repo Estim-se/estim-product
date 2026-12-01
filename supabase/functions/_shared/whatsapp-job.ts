@@ -23,21 +23,24 @@ const siblings = (m: CatalogMoment, catalog: CatalogMoment[]) => catalog.filter(
 // A moment is supported against its sibling when every qualifier it adds was written by the customer.
 const supported = (a: CatalogMoment, b: CatalogMoment, customerText: string) => extra(a, b).every(w => mentioned(w, customerText));
 export function scopeToActiveJob(items: JobItem[], messages: JobMessage[], relation: JobRelation | string | null | undefined) {
-  if (relation !== 'ny_forfragan') return { items, dropped: [] as string[] };
+  // A follow-up or a change keeps the job as it is; only a new job is scoped.
+  if (relation !== 'ny_forfragan') return { items, dropped: [] as string[], unverified: [] as string[] };
   const lastFirm = messages.map(m => m.from !== 'kund').lastIndexOf(true);
   const customer = messages.map((m, i) => ({ ...m, i })).filter(m => m.from === 'kund');
   const recent = customer.filter(m => m.i > lastFirm);
   const active = recent.length ? recent : customer.slice(-1);
   const older = customer.filter(m => !active.includes(m));
-  const kept: JobItem[] = [], dropped: string[] = [];
+  // Fail closed: a new job prices only items grounded in the active request. An item from an earlier job is left out;
+  // an item without the customer's words is not priced but reported for a person to check. Assumptions (quantities,
+  // travel) are not work lines and are not affected.
+  const kept: JobItem[] = [], dropped: string[] = [], unverified: string[] = [];
   for (const item of items) {
     const e = norm(item.evidence ?? '');
     const inActive = e.length >= 4 && active.some(m => norm(m.text).includes(e));
     const inOlder = e.length >= 4 && older.some(m => norm(m.text).includes(e));
-    // Only an item grounded solely in an earlier job is left out; an inferred item without evidence stays.
-    if (inOlder && !inActive) dropped.push(item.moment_name); else kept.push(item);
+    if (inActive) kept.push(item); else if (inOlder) dropped.push(item.moment_name); else unverified.push(item.moment_name);
   }
-  return { items: kept, dropped };
+  return { items: kept, dropped, unverified };
 }
 
 export function stabiliseMoments(items: JobItem[], catalog: CatalogMoment[], previous: JobItem[], customerText: string, latestCustomerText: string, relation?: JobRelation | string | null) {

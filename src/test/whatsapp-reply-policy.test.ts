@@ -230,3 +230,34 @@ describe('WhatsApp ROT sentence', () => {
     expect(email).not.toContain('Källor: kundens egna meddelanden');
   });
 });
+
+describe('WhatsApp claims: the evidence must make the same specific claim', () => {
+  const supply = 'Faktaregel: lova inte vem som köper eller ordnar material utan att firman själv har sagt just det';
+  const coverage = 'Faktaregel: påstå inte vad försäkringen täcker utan att firman själv har sagt just det; hänvisa till försäkringsbeviset eller säg att du kontrollerar';
+  const asked = [{ from: 'kund', text: 'Ska jag köpa materialet själv?' }];
+  it('an indirect material commitment is caught, also when the material is only in the customer\'s question', () => {
+    expect(whatsappClaimProblems('Nej, ni behöver inte köpa material, vi ordnar det.', asked)).toEqual([supply]);
+    expect(whatsappClaimProblems('Nej, det ordnar vi.', asked)).toEqual([supply]);
+    expect(whatsappClaimProblems('Det slipper du, vi tar med materialet.', asked)).toEqual([supply]);
+  });
+  it('the firm\'s own statement about the same party supports it; the opposite party or an automatic AI reply does not', () => {
+    const claim = 'Nej, ni behöver inte köpa material, vi ordnar det.';
+    expect(whatsappClaimProblems(claim, [...asked, { from: 'vv', text: 'Vi står för materialet.' }])).toEqual([]);
+    expect(whatsappClaimProblems(claim, [...asked, { from: 'vv', text: 'Ni köper materialet själv, vi monterar.' }])).toEqual([supply]);
+    expect(whatsappClaimProblems(claim, [...asked, { from: 'ai', text: 'Vi står för materialet.' }])).toEqual([supply]);
+    // Words about material without saying who supplies it are not evidence either.
+    expect(whatsappClaimProblems(claim, [...asked, { from: 'vv', text: 'Materialet kostar ca 400 kr.' }])).toEqual([supply]);
+  });
+  it('insurance coverage needs the firm to have stated coverage of the same things', () => {
+    const claim = 'Ja, vår försäkring täcker skador på ledningar.';
+    expect(whatsappClaimProblems(claim, [{ from: 'vv', text: 'Vår försäkring täcker vattenskador.' }])).toEqual([coverage]);
+    expect(whatsappClaimProblems(claim, [{ from: 'vv', text: 'Vi har en ansvarsförsäkring hos ett stort bolag och skador på ledningar har hänt förr.' }])).toEqual([coverage]);
+    expect(whatsappClaimProblems(claim, [{ from: 'vv', text: 'Vår ansvarsförsäkring omfattar skador på ledningar.' }])).toEqual([]);
+    expect(whatsappClaimProblems('Ni är försäkrade om något går sönder.', [{ from: 'ai', text: 'Ni är försäkrade om något går sönder.' }])).toEqual([coverage]);
+  });
+  it('approved company information and ordinary wording are unaffected', () => {
+    expect(whatsappClaimProblems('Ja, vi har försäkring. Här är vårt försäkringsbevis.', asked)).toEqual([]);
+    expect(whatsappClaimProblems('Priset bygger på standardmaterial från vår prislista; dyrare produkter tillkommer.', asked)).toEqual([]);
+    expect(whatsappClaimProblems('Behöver ni hjälp med något mer?', asked)).toEqual([]);
+  });
+});

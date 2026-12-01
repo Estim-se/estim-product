@@ -130,16 +130,45 @@ export function whatsappContentProblems(text: string, messages: ReplyMessage[], 
   return problems;
 }
 
-// Claims that need a person's word: what an insurance covers, and who supplies or buys the material. Allowed only when
-// the firm itself (a manual or approved message, never an automatic AI reply) has said the same kind of thing.
-const COVERAGE = /försäkring\p{L}*[^.!?\n]{0,80}(?:täcker|omfattar|gäller för|ersätter|inkluderar)|(?:täcker|omfattar|ersätter)[^.!?\n]{0,60}försäkring/iu;
-const SUPPLY = /(?:vi|firman|jag|ni|du)\s+(?:köper|beställer|tar med|står för|levererar|skaffar|ordnar)[^.!?\n]{0,40}material|material\p{L}*[^.!?\n]{0,40}(?:köper|beställer|tar med|står för|levererar|skaffar|ordnar)\s+(?:vi|firman|jag|ni|du)/iu;
+// Claims that need a person's word: what an insurance covers, and who supplies the material. Each sentence of the reply
+// is classified by the specific claim it makes; it is allowed only when a sentence the firm itself sent (manual or
+// approved, never an automatic AI reply) makes the same claim: the same party supplying the material, or coverage of
+// the same things. Similar keywords alone are not evidence.
+const split = (t: string) => t.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(Boolean);
+const B = '(?<![\\p{L}])', E = '(?![\\p{L}])';
+const MATERIAL = new RegExp(`${B}(?:material\\p{L}*|\\p{L}*material\\p{L}*|grejer(?:na)?|produkt(?:en|er|erna)?|artiklar(?:na)?)${E}`, 'iu');
+// Who supplies: "ni behöver inte köpa material", "det slipper du" = the firm; "ni köper materialet själv" = the customer.
+const CUSTOMER_SPARED = new RegExp(`${B}(?:ni|du|kunden)${E}[^.!?\\n]{0,30}${B}(?:behöver inte|slipper)${E}|${B}(?:behöver (?:ni|du) inte|slipper (?:ni|du))${E}`, 'iu');
+const CUSTOMER_SUPPLIES = new RegExp(`${B}(?:ni|du|kunden)\\s+(?:köper|står för|skaffar|handlar|tar med|beställer|ordnar|fixar)${E}`, 'iu');
+const FIRM_SUPPLIES = new RegExp(`${B}(?:vi|firman|jag)\\s+(?:köper|står för|skaffar|tar med|beställer|ordnar|fixar|levererar|tar hand om)${E}|${B}(?:ordnar|fixar|köper|skaffar|beställer|tar hand om|står)\\s+(?:vi|firman|jag)${E}`, 'iu');
+function supplyParty(sentence: string, materialContext: boolean): 'firma' | 'kund' | null {
+  if (!MATERIAL.test(sentence) && !materialContext) return null;
+  if (CUSTOMER_SPARED.test(sentence)) return 'firma';
+  if (CUSTOMER_SUPPLIES.test(sentence)) return 'kund';
+  return FIRM_SUPPLIES.test(sentence) ? 'firma' : null;
+}
+// What is covered: a sentence about insurance with a coverage verb ("täcker", "ingår", "ni är försäkrade").
+const INSURANCE = /försäkr\p{L}*/iu;
+const COVERS = new RegExp(`${B}(?:täcker|täcks|omfattar|omfattas|ersätter|ersätts|inkluderar|ingår|gäller för|står för|försäkrade? för)${E}|${B}(?:ni|du) (?:är|blir) försäkrad`, 'iu');
+const COVER_STOP = new Set(['vår', 'våra', 'vårt', 'vi', 'ni', 'du', 'det', 'den', 'som', 'och', 'att', 'är', 'har', 'för', 'på', 'av', 'med', 'om', 'alla', 'allt', 'också', 'självklart', 'ja', 'nej', 'så', 'en', 'ett', 'i', 'till', 'eventuella', 'eventuell', 'era', 'ert', 'er', 'dig', 'er', 'oss', 'hos']);
+const coverageClaim = (s: string) => INSURANCE.test(s) && COVERS.test(s);
+const coveredThings = (s: string) => (s.toLocaleLowerCase('sv').match(/[\p{L}\d]+/gu) ?? [])
+  .filter(w => w.length >= 3 && !COVER_STOP.has(w) && !INSURANCE.test(w) && !COVERS.test(w)).map(w => w.slice(0, 5));
 export function whatsappClaimProblems(text: string, messages: ReplyMessage[]): string[] {
-  const human = messages.filter(m => m.from === 'vv').map(m => m.text);
+  const human = messages.filter(m => m.from === 'vv').flatMap(m => split(m.text));
+  const latest = messages.filter(m => m.from === 'kund').at(-1)?.text ?? '';
   const problems: string[] = [];
-  if (COVERAGE.test(text) && !human.some(t => COVERAGE.test(t))) problems.push('Faktaregel: påstå inte vad försäkringen täcker utan att firman själv har sagt det; hänvisa till försäkringsbeviset eller säg att du kontrollerar');
-  if (SUPPLY.test(text) && !human.some(t => SUPPLY.test(t))) problems.push('Faktaregel: lova inte vem som köper eller levererar material utan att firman själv har sagt det');
-  return problems;
+  for (const s of split(text)) {
+    if (coverageClaim(s)) {
+      const things = coveredThings(s);
+      const supported = human.some(h => coverageClaim(h) && things.every(t => h.toLocaleLowerCase('sv').includes(t)));
+      if (!supported) problems.push('Faktaregel: påstå inte vad försäkringen täcker utan att firman själv har sagt just det; hänvisa till försäkringsbeviset eller säg att du kontrollerar');
+    }
+    const party = supplyParty(s, MATERIAL.test(latest));
+    if (party && !human.some(h => supplyParty(h, false) === party))
+      problems.push('Faktaregel: lova inte vem som köper eller ordnar material utan att firman själv har sagt just det');
+  }
+  return [...new Set(problems)];
 }
 
 // A genuine change of the job since the last price the firm sent: the quote's work lines (not travel) differ from the

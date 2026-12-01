@@ -24,10 +24,19 @@ describe('the active job: items from an earlier job never leak into a new reques
     expect(r.items.map(i => i.moment_id)).toEqual(['spot-in']);
     expect(r.dropped).toEqual(['Dimmer']);
   });
-  it('a follow-up or change keeps the whole job, and an inferred item without evidence is kept', () => {
+  it('a genuine follow-up or change keeps the whole job as it is', () => {
     const items = [item('plain', 4, { evidence: 'byta 4 uttag' }), item('dimmer', 1, { evidence: null })];
-    expect(scopeToActiveJob(items, messages, 'andring').items).toHaveLength(2);
-    expect(scopeToActiveJob(items, messages, 'ny_forfragan').items.map(i => i.moment_id)).toEqual(['dimmer']);
+    expect(scopeToActiveJob(items, messages, 'andring')).toEqual({ items, dropped: [], unverified: [] });
+    expect(scopeToActiveJob(items, messages, 'foljdfraga').items).toHaveLength(2);
+  });
+  it('a new job fails closed: an item without the customer\'s words is not priced but reported', () => {
+    const items = [item('plain', 4, { evidence: 'byta 4 uttag' }), item('dimmer', 1, { evidence: null })];
+    expect(scopeToActiveJob(items, messages, 'ny_forfragan')).toEqual({ items: [], dropped: ['Byte av uttag'], unverified: ['Dimmer'] });
+  });
+  it('a first request prices only what the customer wrote; inferred or paraphrased work is reported, not priced', () => {
+    const first = [{ from: 'kund', text: 'Hej! Jag vill byta 4 uttag i köket.' }];
+    const items = [item('plain', 4, { evidence: 'byta 4 uttag i köket' }), item('dimmer', 1, { evidence: null }), item('spot-in', 2, { evidence: 'ny belysning i köket' })];
+    expect(scopeToActiveJob(items, first, 'ny_forfragan')).toEqual({ items: [items[0]], dropped: [], unverified: ['Dimmer', 'Spotlight infälld'] });
   });
 });
 

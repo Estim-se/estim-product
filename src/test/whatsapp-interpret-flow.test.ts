@@ -99,6 +99,29 @@ describe('interpret-request on WhatsApp: active job, stable mapping, safe addres
   });
 });
 
+describe('interpret-request on WhatsApp: a new job fails closed', () => {
+  it('a first request prices only work the customer wrote; inferred work is reported for review and the interpretation is low confidence', async () => {
+    state.messages = [{ from: 'kund', text: 'Hej! Jag vill byta 4 uttag i köket.', sent_at: '2026-12-01T09:00:00Z' }];
+    state.answer = interpretation({ job_relation: 'foljdfraga', assumptions: ['Vanliga infällda uttag'],
+      items: [{ moment_id: 'plain', moment_name: 'Byte av uttag', quantity: 4, unit: 'st', note: null, evidence: 'byta 4 uttag i köket' },
+        { moment_id: 'dimmer', moment_name: 'Dimmer', quantity: 1, unit: 'st', note: null, evidence: null }] });
+    await run();
+    expect(savedLines()).toEqual(['Byte av uttag: 2', 'Byte av uttag · material: 4']);
+    const thread = savedThread();
+    expect(thread.facts).toContainEqual(['warn', 'Inte prissatt, kunden har inte bett om det: Dimmer. Kontrollera innan svaret skickas.']);
+    expect(thread.interpretation).toMatchObject({ unverified_items: ['Dimmer'], confidence: 'låg', auto_send_allowed: false, assumptions: ['Vanliga infällda uttag'] });
+  });
+  it('a genuine follow-up keeps the existing job unchanged', async () => {
+    state.previous = [{ moment_id: 'plain', moment_name: 'Byte av uttag', quantity: 4, unit: 'st', note: null }, { moment_id: 'dimmer', moment_name: 'Dimmer', quantity: 1, unit: 'st', note: null }];
+    state.messages[2] = { from: 'kund', text: 'Hur lång tid tar det?', sent_at: '2026-12-01T10:00:00Z' };
+    state.answer = interpretation({ job_relation: 'foljdfraga',
+      items: [{ moment_id: 'plain', moment_name: 'Byte av uttag', quantity: 4, unit: 'st', note: null, evidence: null }, { moment_id: 'dimmer', moment_name: 'Dimmer', quantity: 1, unit: 'st', note: null, evidence: null }] });
+    await run();
+    expect(savedLines()).toEqual(['Byte av uttag: 2', 'Byte av uttag · material: 4', 'Dimmer: 0.5', 'Dimmer · material: 1']);
+    expect(savedThread().interpretation['unverified_items']).toEqual([]);
+  });
+});
+
 describe('interpret-request on email: unchanged', () => {
   it('gets neither the WhatsApp rules nor the extended tool, and its items are used as interpreted', async () => {
     state.channel = 'email';

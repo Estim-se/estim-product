@@ -31,6 +31,7 @@ interface StoredInterpretation {
   risks?: { type: string; text: string }[];
   assumptions?: string[];
   recommended_action?: string;
+  unverified_items?: string[];
 }
 
 interface Reply { text: string; why: string; answered_questions: string[]; document_ids?: string[]; material_product_reference?: string | null; commitments?: unknown }
@@ -177,6 +178,9 @@ Deno.serve(async (req) => {
     }
 
     if (!last) throw new Error('No AI response');
+    // WhatsApp: work the customer has not asked for was left out of the quote; a person checks before anything is sent.
+    const unverified = channel === 'wa' && Array.isArray(body.interpretation?.unverified_items) ? body.interpretation.unverified_items.filter(n => typeof n === 'string') : [];
+    if (unverified.length) problems.push(`Underlag saknas: ${unverified.join(', ')} är inte prissatt eftersom kunden inte har bett om det. Kontrollera innan svaret skickas.`);
     if (auth.jobId) { const job = await db.from('ai_jobs').select('state').eq('id', auth.jobId).single(); if (job.data?.state !== 'running') throw new Error('Job expired'); }
     const result = {
       text: last.data.text,

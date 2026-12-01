@@ -91,9 +91,11 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
       const own = out as typeof out & { job_relation?: string; customer_address?: AddressClaim; job_address?: AddressClaim };
       const customerText = body.messages.filter((m) => m.from === 'kund').map((m) => m.text).join('\n');
       const latest = body.messages.filter((m) => m.from === 'kund').at(-1)?.text ?? '';
-      const scoped = scopeToActiveJob(out.items as JobItem[], body.messages, own.job_relation);
+      // A thread's first request is a new job too: nothing earlier to follow up on.
+      const scoped = scopeToActiveJob(out.items as JobItem[], body.messages, previousItems.length ? own.job_relation : 'ny_forfragan');
       const stable = stabiliseMoments(scoped.items, moments.data.map((m) => ({ id: m.id, name: m.name, unit: m.unit })), previousItems, customerText, latest, own.job_relation);
       scoped.dropped.forEach((n) => facts.push(['warn', `Utelämnat från ett tidigare jobb: ${n}`]));
+      scoped.unverified.forEach((n) => facts.push(['warn', `Inte prissatt, kunden har inte bett om det: ${n}. Kontrollera innan svaret skickas.`]));
       stable.changes.forEach((c) => facts.push(['info', c]));
       const address = addressUpdate(own.customer_address, own.job_address, customer.data?.address, body.messages);
       if (address.save) {
@@ -101,7 +103,9 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
         if (updated.error) facts.push(['warn', 'Kundens adress kunde inte sparas']);
       }
       if (address.conflict) facts.push(['warn', `Kunden angav adressen ${address.conflict}, men kortet har ${customer.data?.address}. Kontrollera innan något ändras.`]);
-      out = { ...out, items: stable.items as typeof out.items, job_address: address.site, customer_address: address.own } as typeof out;
+      out = { ...out, items: stable.items as typeof out.items, job_address: address.site, customer_address: address.own,
+        // Unverified work is for a person: the draft needs review (write-reply) and the interpretation is low confidence.
+        unverified_items: scoped.unverified, ...(scoped.unverified.length ? { confidence: 'låg', auto_send_allowed: false } : {}) } as typeof out;
     }
     // A quote is created whenever at least one item matches the catalog,
     // also for "fragor" and "platsbesok"; the reply then gives an approximate price.
