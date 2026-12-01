@@ -30,6 +30,16 @@ export function canManageCompany(platform: boolean, membership: { company_id: st
 }
 
 export const ALREADY_MEMBER_MESSAGE = 'Adressen tillhör redan ett företag i estim.';
+// A new sender lands in junk folders (Outlook especially) until it has a reputation; the inviter can tell the person.
+export const INVITE_JUNK_HINT = 'Hittar personen den inte inom några minuter, be dem kolla skräpposten.';
+/** What the team and admin views say after a saved change; an invitation mail gets the junk-folder hint. */
+export function savedChangeMessage(input: ManagementInput, notice = ''): string {
+  const extra = notice ? ` ${notice}` : '';
+  if (input.kind === 'invite') return `Inbjudan är skickad till ${input.email.trim().toLowerCase()}. ${INVITE_JUNK_HINT}${extra}`;
+  if (input.kind === 'resend') return `Inbjudan är skickad igen. ${INVITE_JUNK_HINT}${extra}`;
+  if (input.kind === 'company') return `Företaget är skapat och inbjudan är skickad till ${input.email.trim().toLowerCase()}. ${INVITE_JUNK_HINT}${extra}`;
+  return `Ändringen är sparad.${extra}`;
+}
 /** Swedish text for the exceptions raised by the access SQL functions. Unknown errors get the caller's fallback. */
 const ACCESS_ERRORS: Record<string, string> = {
   'Already a member': ALREADY_MEMBER_MESSAGE,

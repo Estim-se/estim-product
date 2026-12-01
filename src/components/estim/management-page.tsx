@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { loadManagement, manageAccess, previewMemberRemoval } from '@/lib/access.functions';
 import { removalConfirmText, type RemovalPreview } from '@/lib/member-removal';
-import { invitationStatus, parseManagement, type ManagementInput } from '@/lib/access-rules';
+import { invitationStatus, parseManagement, savedChangeMessage, type ManagementInput } from '@/lib/access-rules';
 import { useWorkspace } from './workspace-provider';
 import { Icon } from './icon';
 import { Logo } from './logo';
@@ -30,9 +30,10 @@ function useManagement(companyId: string | undefined, enabled: boolean) {
     setBusy(true); setMessage('');
     let ok = false;
     try {
-      const result = await write({ data: parseManagement(input) });
-      const notice = result && typeof result === 'object' && 'notice' in result && typeof result.notice === 'string' ? ` ${result.notice}` : '';
-      setMessage(`Ändringen är sparad.${notice}`);
+      const parsed = parseManagement(input);
+      const result = await write({ data: parsed });
+      const notice = result && typeof result === 'object' && 'notice' in result && typeof result.notice === 'string' ? result.notice : '';
+      setMessage(savedChangeMessage(parsed, notice));
       ok = true;
     }
     catch (error) { setMessage(error instanceof Error ? error.message : 'Ändringen kunde inte sparas.'); }
