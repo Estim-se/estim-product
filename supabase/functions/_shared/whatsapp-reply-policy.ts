@@ -20,6 +20,90 @@ function questionWords(text: string): Set<string> {
     .filter(word => (word.length > 2 || /^\d+$/.test(word)) && !['kan', 'det', 'den', 'ska', 'som', 'och', 'att', 'har', 'hur', 'vilka', 'vilken', 'vill', 'alla', 'ett', 'med', 'för'].includes(word)));
 }
 
+// After the retry, any WhatsApp rule still broken needs a person: the draft is flagged for review, which also stops
+// automatic sending (estim_prepare_auto_send refuses a draft that needs review and has warnings).
+export function whatsappNeedsReview(problems: string[]): boolean {
+  return problems.length > 0;
+}
+
+// A WhatsApp profile name is set by the customer and often is not a usable name ("Okänd kund", nicknames, emoji,
+// company or family labels). Only a plain first name is used for the greeting; otherwise the reply greets without one.
+const NOT_A_NAME = new Set(['okänd', 'kund', 'hej', 'info', 'admin', 'kontakt', 'privat', 'mamma', 'pappa', 'familjen', 'familj', 'whatsapp', 'user', 'test']);
+export function reliableFirstName(name: string | null | undefined): string {
+  const first = (name ?? '').trim().split(/\s+/)[0] ?? '';
+  if (!/^\p{Lu}[\p{Ll}]+(?:-\p{Lu}[\p{Ll}]+)?$/u.test(first) || first.length < 2 || first.length > 20) return '';
+  return NOT_A_NAME.has(first.toLocaleLowerCase('sv')) ? '' : first;
+}
+
+// Times, dates, availability and commitments. The reply declares each one with its basis; code checks the basis word
+// for word against the conversation. Detecting a time phrase never rejects it by itself: it only requires a declaration.
+export type Commitment = { quote: string; kind: 'kundens_onskemal' | 'forslag' | 'bekraftat'; evidence: string | null };
+const TIME_OR_COMMITMENT = new RegExp([
+  String.raw`\b(?:måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag)(?:en|ar)?\b`,
+  String.raw`\b(?:i\s?morgon|i\s?övermorgon|nästa vecka|i helgen|ikväll|i kväll|i eftermiddag|i förmiddag)\b`,
+  String.raw`\bv(?:ecka|\.)\s?\d{1,2}\b`,
+  String.raw`\b\d{1,2}\s(?:jan|feb|mar|apr|maj|jun|jul|aug|sep|okt|nov|dec)\p{L}*`,
+  String.raw`\b\d{1,2}/\d{1,2}\b`,
+  String.raw`\bkl(?:ockan|\.)?\s?\d{1,2}(?:[:.]\d{2})?\b`,
+  String.raw`\b\d{1,2}:\d{2}\b`,
+  String.raw`\b(?:kan (?:komma|börja|vara på plats|ta jobbet)|har (?:tid|en lucka)|ledig(?:a|t)? tid|bokat|bokar|bekräftar|leveranstid|startdatum)\b`,
+].join('|'), 'iu');
+const norm = (s: string) => s.toLocaleLowerCase('sv').replace(/\s+/g, ' ').trim();
+const sentences = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(Boolean);
+
+// The evidence must MEAN what the reply claims, read in its own sentence of the source message:
+//   - a customer's wish: a sentence of the customer's;
+//   - a proposal: a firm sentence that proposes (or confirms);
+//   - a confirmation: a firm sentence that explicitly confirms, is not negated and is not a question. A time the firm
+//     merely mentions, a firm proposal, or the customer accepting a proposal is never a confirmation.
+// Every time in the reply's quote (weekday, date, clock time, relative day) must appear in that same sentence, and the
+// evidence must be a real excerpt (at least 12 characters and three words), not a fragment such as "kl 8".
+const CONFIRMED = /(?:^|[^\p{L}])(?:bokat|bokad|bokade|bekräftar|bekräftat|bekräftad|det är klart|då ses vi|vi ses|då kommer vi|vi kommer (?:då|på|kl))(?![\p{L}])/iu;
+const PROPOSED = /(?:^|[^\p{L}])(?:förslag|föreslår|föreslog|passar det|om det passar|skulle det|går det|kan vi komma|vi kan komma|kan komma|har tid|ledig)(?![\p{L}])/iu;
+const NEGATED = /(?:^|[^\p{L}])(?:inte|ej|ingen|inget|avbokat|avbokad|inställt|ställa in|flyttat|flytta)(?![\p{L}])/iu;
+const TIME_TOKEN = /(?<![\p{L}\d])(?:(?:måndag|tisdag|onsdag|torsdag|fredag|lördag|söndag)(?:en)?|i\s?övermorgon|i\s?morgon|nästa vecka|i helgen|i\s?kväll|förmiddag(?:en)?|eftermiddag(?:en)?|januari|februari|mars|april|maj|juni|juli|augusti|september|oktober|november|december|jan|feb|mar|apr|jun|jul|aug|sep|sept|okt|nov|dec|\d{1,2}(?:[:.]\d{2})?)(?![\p{L}\d])/giu;
+function timeTokens(s: string): Set<string> {
+  return new Set([...norm(s).matchAll(TIME_TOKEN)].map(([t]) => {
+    if (/^\d/.test(t)) { const [h, m] = t.split(/[:.]/); return m && m !== '00' ? `${Number(h)}:${m}` : String(Number(h)); }
+    if (/^(?:jan|feb|mar|apr|maj|jun|jul|aug|sep|okt|nov|dec)/.test(t)) return t.slice(0, 3);
+    return t.replace(/\s/g, '').replace(/(dag|middag)en$/, '$1');
+  }));
+}
+function grounding(c: Commitment, messages: ReplyMessage[]): string | null {
+  const e = norm(c.evidence ?? '');
+  if (e.length < 12 || e.split(' ').length < 3) return 'Åtagenderegel: underlaget är för kort eller saknas; citera hela meningen ur samtalet';
+  const customer = c.kind === 'kundens_onskemal';
+  const contexts = messages.filter(m => customer ? m.from === 'kund' : m.from !== 'kund')
+    .flatMap(m => { const all = norm(m.text); if (!all.includes(e)) return []; const own = sentences(m.text).map(norm).filter(s => s.includes(e)); return own.length ? own : [all]; });
+  const wanted = timeTokens(c.quote);
+  const timed = contexts.filter(s => { const have = timeTokens(s); return [...wanted].every(t => have.has(t)); });
+  if (!timed.length) return customer ? 'Åtagenderegel: kundens önskade tid måste finnas i kundens meddelanden'
+    : 'Åtagenderegel: lova inga tider, bokningar eller åtaganden som firman inte redan har skrivit i samtalet';
+  if (c.kind === 'bekraftat' && !timed.some(s => CONFIRMED.test(s) && !NEGATED.test(s) && !s.trim().endsWith('?')))
+    return 'Åtagenderegel: en nämnd eller föreslagen tid är ingen bekräftelse; bekräfta bara det firman uttryckligen har bekräftat';
+  if (c.kind === 'forslag' && !timed.some(s => PROPOSED.test(s) || CONFIRMED.test(s)))
+    return 'Åtagenderegel: firman har inte föreslagit den tiden; säg att du stämmer av och återkommer';
+  return null;
+}
+
+export function whatsappCommitmentProblems(text: string, messages: ReplyMessage[], declared: unknown): string[] {
+  const problems: string[] = [];
+  const commitments = (Array.isArray(declared) ? declared : []).filter((c): c is Commitment =>
+    !!c && typeof c === 'object' && typeof (c as Commitment).quote === 'string' && ['kundens_onskemal', 'forslag', 'bekraftat'].includes((c as Commitment).kind));
+  const reply = norm(text);
+  for (const c of commitments) {
+    if (!c.quote.trim() || !reply.includes(norm(c.quote))) { problems.push('Åtagenderegel: varje angiven tid eller överenskommelse ska citera svaret ordagrant'); continue; }
+    if (c.kind === 'kundens_onskemal' && CONFIRMED.test(c.quote)) problems.push('Åtagenderegel: bekräfta inte kundens önskade tid; säg att du återkommer');
+    const ground = grounding(c, messages);
+    if (ground) problems.push(ground);
+  }
+  for (const s of sentences(text)) {
+    if (TIME_OR_COMMITMENT.test(s) && !commitments.some(c => c.quote.trim() && norm(s).includes(norm(c.quote))))
+      problems.push('Åtagenderegel: ange underlaget för varje tid, datum eller åtagande i commitments');
+  }
+  return [...new Set(problems)];
+}
+
 export function whatsappContentProblems(text: string, messages: ReplyMessage[], materialProductReference: unknown): string[] {
   const problems: string[] = [];
   const { previousQuestions } = whatsappReplyFocus(messages);

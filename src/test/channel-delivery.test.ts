@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
-import { deliverChannel } from '@/lib/channel-delivery';
+import { deliverChannel, SMS_NOT_CONNECTED } from '@/lib/channel-delivery';
 
 const input = { channel: 'wa', text: 'Hej', lastCustomerWaAt: new Date().toISOString(), target: 'https://n8n.example.test/send', secret: 'test-only', phoneNumberId: '123', to: '+46700000000' };
 describe('outgoing channel adapters', () => {
@@ -39,9 +39,14 @@ describe('outgoing channel adapters', () => {
   it('does not mark provider failures as sent', async () => {
     expect((await deliverChannel(input, async () => new Response('', { status: 500 }))).sent).toBe(false);
   });
-  for (const channel of ['email', 'sms']) it(`keeps ${channel} save-only without external delivery`, async () => {
+  it('keeps email save-only without external delivery when no mailbox target is configured', async () => {
     const request = vi.fn();
-    expect((await deliverChannel({ ...input, channel }, request)).sent).toBe(true);
+    expect((await deliverChannel({ ...input, channel: 'email' }, request)).sent).toBe(true);
+    expect(request).not.toHaveBeenCalled();
+  });
+  it('never reports an SMS as sent: no SMS provider is connected', async () => {
+    const request = vi.fn();
+    expect(await deliverChannel({ ...input, channel: 'sms' }, request)).toEqual({ sent: false, error: SMS_NOT_CONNECTED, providerId: null });
     expect(request).not.toHaveBeenCalled();
   });
 });
