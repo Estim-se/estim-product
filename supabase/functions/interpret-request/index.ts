@@ -14,7 +14,8 @@ import { AiError, callClaudeTool, type ContentBlock } from "../_shared/anthropic
 import { logAiCall } from "../_shared/log.ts";
 import { requireCompany } from "../_shared/auth.ts";
 import { buildQuoteLines } from "../_shared/build-quote.ts";
-import { INTERPRET_SYSTEM, INTERPRET_TOOL, INTERPRET_VERSION } from "../_shared/prompts.ts";
+import { INTERPRET_SYSTEM, INTERPRET_TOOL, INTERPRET_VERSION, WHATSAPP_INTERPRET_RULES, whatsappInterpretTool } from "../_shared/prompts.ts";
+import { scopeToActiveJob, stabiliseMoments, addressUpdate, type JobItem, type AddressClaim } from "../_shared/whatsapp-job.ts";
 import { normaliseInterpretation } from "../_shared/interpretation-shape.ts";
 import { startMessageJob } from '../_shared/message-job.ts';
 import { loadConversation, formatConversation } from '../_shared/conversation.ts';
@@ -41,12 +42,12 @@ Deno.serve(async (req) => {
   const { db, companyId } = auth;
   const input = await req.json().catch(() => null);
   const threadId = typeof input?.thread_id === "string" ? input.thread_id : "";
-  const thread = await db.from("threads").select("id,customer_id,place").eq("id", threadId).eq("company_id", companyId).maybeSingle();
+  const thread = await db.from("threads").select("id,customer_id,place,channel,interpretation").eq("id", threadId).eq("company_id", companyId).maybeSingle();
   if (!thread.data) return json({ error: "Tråden finns inte" }, 404);
   const [company, moments, customer, msgs] = await Promise.all([
     db.from("companies").select("hourly_rate_ex_vat,travel_fee").eq("id", companyId).single(),
     db.from("moments").select("id,name,unit,role,hours_per_unit,material_per_unit_ex_vat,rot_eligible").eq("company_id", companyId).eq("active", true),
-    db.from("customers").select("name,place").eq("id", thread.data.customer_id).maybeSingle(),
+    db.from("customers").select("name,place,address").eq("id", thread.data.customer_id).maybeSingle(),
     loadConversation(db, threadId, companyId).then(data => ({ data, error: null })).catch(() => ({ data: null, error: true })),
   ]);
   if (company.error || moments.error || msgs.error || !msgs.data?.length) return json({ error: "Kunde inte läsa tråden" }, 400);
@@ -68,16 +69,44 @@ Deno.serve(async (req) => {
     type: "text",
     text: `MOMENTKATALOG (id | namn | enhet | roll):\n${catalogText}\n\nKUND: ${body.customer?.name ?? "okänd"}${body.customer?.housing ? ", " + body.customer.housing : ""}\n\nHELA KONVERSATIONEN I TIDSORDNING:\n${threadText}\n\nBehåll tidigare bekräftade kunduppgifter om kunden inte korrigerat dem. Kundens senaste besked gäller vid ändringar. Ta aldrig med följdfrågor som kunden redan har besvarat någonstans i konversationen. Firmans antaganden är inte kundbekräftelser.`,
   });
+  // WhatsApp only: the earlier mapping and the WhatsApp interpretation rules. Other channels are unchanged.
+  const wa = thread.data.channel === 'wa';
+  const previousItems = ((thread.data.interpretation as { items?: JobItem[] } | null)?.items ?? []).filter(i => i && typeof i === 'object');
+  if (wa) content.push({ type: 'text', text: `${WHATSAPP_INTERPRET_RULES}
+
+AKTUELLA MOMENT (föregående tolkning):
+${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalog'} | ${i.moment_name} | ${i.quantity} ${i.unit}`).join('\n') : '- inga'}` });
 
   try {
     const r = await callClaudeTool<Interpretation>({
-      system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: INTERPRET_TOOL, maxTokens: 3000,
+      system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: wa ? whatsappInterpretTool() : INTERPRET_TOOL, maxTokens: 3000,
     });
-    const out = validate(normaliseInterpretation(r.data as unknown as Record<string, unknown>) as unknown as Interpretation, new Set(body.catalog.map((m: { id: string }) => m.id)));
+    let out = validate(normaliseInterpretation(r.data as unknown as Record<string, unknown>) as unknown as Interpretation, new Set(body.catalog.map((m: { id: string }) => m.id)));
 
     // Quote is built in code from the catalog, never by the AI.
     let quoteNr: string | null = null;
     const facts: string[][] = out.facts.map((f) => [f.kind, f.text]);
+    if (wa) {
+      // The active job only, with the earlier catalog mapping kept; the address is saved only into an empty field.
+      const own = out as typeof out & { job_relation?: string; customer_address?: AddressClaim; job_address?: AddressClaim };
+      const customerText = body.messages.filter((m) => m.from === 'kund').map((m) => m.text).join('\n');
+      const latest = body.messages.filter((m) => m.from === 'kund').at(-1)?.text ?? '';
+      // A thread's first request is a new job too: nothing earlier to follow up on.
+      const scoped = scopeToActiveJob(out.items as JobItem[], body.messages, previousItems.length ? own.job_relation : 'ny_forfragan');
+      const stable = stabiliseMoments(scoped.items, moments.data.map((m) => ({ id: m.id, name: m.name, unit: m.unit })), previousItems, customerText, latest, own.job_relation);
+      scoped.dropped.forEach((n) => facts.push(['warn', `Utelämnat från ett tidigare jobb: ${n}`]));
+      scoped.unverified.forEach((n) => facts.push(['warn', `Inte prissatt, kunden har inte bett om det: ${n}. Kontrollera innan svaret skickas.`]));
+      stable.changes.forEach((c) => facts.push(['info', c]));
+      const address = addressUpdate(own.customer_address, own.job_address, customer.data?.address, body.messages);
+      if (address.save) {
+        const updated = await db.from('customers').update({ address: address.save }).eq('id', thread.data.customer_id).eq('company_id', companyId).or('address.is.null,address.eq.');
+        if (updated.error) facts.push(['warn', 'Kundens adress kunde inte sparas']);
+      }
+      if (address.conflict) facts.push(['warn', `Kunden angav adressen ${address.conflict}, men kortet har ${customer.data?.address}. Kontrollera innan något ändras.`]);
+      out = { ...out, items: stable.items as typeof out.items, job_address: address.site, customer_address: address.own,
+        // Unverified work is for a person: the draft needs review (write-reply) and the interpretation is low confidence.
+        unverified_items: scoped.unverified, ...(scoped.unverified.length ? { confidence: 'låg', auto_send_allowed: false } : {}) } as typeof out;
+    }
     // A quote is created whenever at least one item matches the catalog,
     // also for "fragor" and "platsbesok"; the reply then gives an approximate price.
     {

@@ -1,10 +1,16 @@
 // WhatsApp-only content guards; calculation and channel delivery remain separate.
 export type ReplyMessage = { from: string; text: string };
 
+// A request is a question or a sentence asking the customer for something ("Skicka gärna modellnamnet."), with or
+// without a question mark.
+const REQUEST = /(?:^|[^\p{L}])(?:skicka gärna|skicka|berätta|meddela|ange|uppge|bifoga|ta (?:en )?bild|fota|kontrollera|kolla|jag behöver (?:veta|få)|vi behöver (?:veta|få)|hör av dig med|vill du|kan du|har du|vet du)(?![\p{L}])/iu;
+export function requestSentences(text: string): string[] {
+  return text.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(s => s && (s.endsWith('?') || REQUEST.test(s)));
+}
+
 export function whatsappReplyFocus(messages: ReplyMessage[]) {
   const latest = messages.filter(message => message.from === 'kund').at(-1)?.text.trim() ?? '';
-  const pending = messages.filter(message => message.from !== 'kund')
-    .flatMap(message => message.text.match(/[^.!?\n]*\?/g) ?? []).map(question => question.trim());
+  const pending = messages.filter(message => message.from !== 'kund').flatMap(message => requestSentences(message.text));
   return { latest, previousQuestions: [...new Set(pending)] };
 }
 
@@ -73,7 +79,8 @@ function grounding(c: Commitment, messages: ReplyMessage[]): string | null {
   const e = norm(c.evidence ?? '');
   if (e.length < 12 || e.split(' ').length < 3) return 'Åtagenderegel: underlaget är för kort eller saknas; citera hela meningen ur samtalet';
   const customer = c.kind === 'kundens_onskemal';
-  const contexts = messages.filter(m => customer ? m.from === 'kund' : m.from !== 'kund')
+  // Firm evidence is what a person at the firm sent (vv: manual or approved). An automatic AI reply is never evidence.
+  const contexts = messages.filter(m => customer ? m.from === 'kund' : m.from === 'vv')
     .flatMap(m => { const all = norm(m.text); if (!all.includes(e)) return []; const own = sentences(m.text).map(norm).filter(s => s.includes(e)); return own.length ? own : [all]; });
   const wanted = timeTokens(c.quote);
   const timed = contexts.filter(s => { const have = timeTokens(s); return [...wanted].every(t => have.has(t)); });
@@ -107,7 +114,7 @@ export function whatsappCommitmentProblems(text: string, messages: ReplyMessage[
 export function whatsappContentProblems(text: string, messages: ReplyMessage[], materialProductReference: unknown): string[] {
   const problems: string[] = [];
   const { previousQuestions } = whatsappReplyFocus(messages);
-  for (const question of text.match(/[^.!?\n]*\?/g) ?? []) {
+  for (const question of requestSentences(text)) {
     const words = questionWords(question);
     if (previousQuestions.some(previous => {
       const oldWords = questionWords(previous);
@@ -121,4 +128,58 @@ export function whatsappContentProblems(text: string, messages: ReplyMessage[], 
   const claimsIncluded = /(?:\bmaterial(?:et)?\b[^.!?\n]{0,100}(?:ingår|inkluder|inkl\.|omfattas)|(?:ingår|inkluder|inkl\.|omfattar)[^.!?\n]{0,100}\bmaterial(?:et)?\b)/i.test(text);
   if (claimsIncluded && !exactProduct) problems.push('Materialregel: säg inte att material ingår utan exakt produkt angiven av kunden; priset bygger på standardmaterial från firmans prislista och dyrare produkter tillkommer');
   return problems;
+}
+
+// Claims that need a person's word: what an insurance covers, and who supplies the material. Each sentence of the reply
+// is classified by the specific claim it makes; it is allowed only when a sentence the firm itself sent (manual or
+// approved, never an automatic AI reply) makes the same claim: the same party supplying the material, or coverage of
+// the same things. Similar keywords alone are not evidence.
+const split = (t: string) => t.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(Boolean);
+const B = '(?<![\\p{L}])', E = '(?![\\p{L}])';
+const MATERIAL = new RegExp(`${B}(?:material\\p{L}*|\\p{L}*material\\p{L}*|grejer(?:na)?|produkt(?:en|er|erna)?|artiklar(?:na)?)${E}`, 'iu');
+// Who supplies: "ni behöver inte köpa material", "det slipper du" = the firm; "ni köper materialet själv" = the customer.
+const CUSTOMER_SPARED = new RegExp(`${B}(?:ni|du|kunden)${E}[^.!?\\n]{0,30}${B}(?:behöver inte|slipper)${E}|${B}(?:behöver (?:ni|du) inte|slipper (?:ni|du))${E}`, 'iu');
+const CUSTOMER_SUPPLIES = new RegExp(`${B}(?:ni|du|kunden)\\s+(?:köper|står för|skaffar|handlar|tar med|beställer|ordnar|fixar)${E}`, 'iu');
+const FIRM_SUPPLIES = new RegExp(`${B}(?:vi|firman|jag)\\s+(?:köper|står för|skaffar|tar med|beställer|ordnar|fixar|levererar|tar hand om)${E}|${B}(?:ordnar|fixar|köper|skaffar|beställer|tar hand om|står)\\s+(?:vi|firman|jag)${E}`, 'iu');
+function supplyParty(sentence: string, materialContext: boolean): 'firma' | 'kund' | null {
+  if (!MATERIAL.test(sentence) && !materialContext) return null;
+  if (CUSTOMER_SPARED.test(sentence)) return 'firma';
+  if (CUSTOMER_SUPPLIES.test(sentence)) return 'kund';
+  return FIRM_SUPPLIES.test(sentence) ? 'firma' : null;
+}
+// What is covered: a sentence about insurance with a coverage verb ("täcker", "ingår", "ni är försäkrade").
+const INSURANCE = /försäkr\p{L}*/iu;
+const COVERS = new RegExp(`${B}(?:täcker|täcks|omfattar|omfattas|ersätter|ersätts|inkluderar|ingår|gäller för|står för|försäkrade? för)${E}|${B}(?:ni|du) (?:är|blir) försäkrad`, 'iu');
+const COVER_STOP = new Set(['vår', 'våra', 'vårt', 'vi', 'ni', 'du', 'det', 'den', 'som', 'och', 'att', 'är', 'har', 'för', 'på', 'av', 'med', 'om', 'alla', 'allt', 'också', 'självklart', 'ja', 'nej', 'så', 'en', 'ett', 'i', 'till', 'eventuella', 'eventuell', 'era', 'ert', 'er', 'dig', 'er', 'oss', 'hos']);
+const coverageClaim = (s: string) => INSURANCE.test(s) && COVERS.test(s);
+const coveredThings = (s: string) => (s.toLocaleLowerCase('sv').match(/[\p{L}\d]+/gu) ?? [])
+  .filter(w => w.length >= 3 && !COVER_STOP.has(w) && !INSURANCE.test(w) && !COVERS.test(w)).map(w => w.slice(0, 5));
+export function whatsappClaimProblems(text: string, messages: ReplyMessage[]): string[] {
+  const human = messages.filter(m => m.from === 'vv').flatMap(m => split(m.text));
+  const latest = messages.filter(m => m.from === 'kund').at(-1)?.text ?? '';
+  const problems: string[] = [];
+  for (const s of split(text)) {
+    if (coverageClaim(s)) {
+      const things = coveredThings(s);
+      const supported = human.some(h => coverageClaim(h) && things.every(t => h.toLocaleLowerCase('sv').includes(t)));
+      if (!supported) problems.push('Faktaregel: påstå inte vad försäkringen täcker utan att firman själv har sagt just det; hänvisa till försäkringsbeviset eller säg att du kontrollerar');
+    }
+    const party = supplyParty(s, MATERIAL.test(latest));
+    if (party && !human.some(h => supplyParty(h, false) === party))
+      problems.push('Faktaregel: lova inte vem som köper eller ordnar material utan att firman själv har sagt just det');
+  }
+  return [...new Set(problems)];
+}
+
+// A genuine change of the job since the last price the firm sent: the quote's work lines (not travel) differ from the
+// version that was current when that price was sent. A recalculated total alone is not a change of the job.
+export type QuoteVersion = { version: number; created_at: string; lines: { t: string; typ?: string; q: number; opt?: boolean }[] };
+const workSignature = (lines: QuoteVersion['lines']) => lines.filter(l => l.typ !== 'resa').map(l => `${l.t}|${l.typ ?? ''}|${l.q}|${l.opt ? 1 : 0}`).sort().join('\n');
+export function whatsappJobChanged(versions: QuoteVersion[], messages: (ReplyMessage & { time?: string | null })[]): boolean {
+  const priced = messages.filter(m => m.from !== 'kund' && m.time && /\d\s*(?:kr\b|kronor|:-)/i.test(m.text)).at(-1);
+  if (!priced?.time || !versions.length) return false;
+  const at = new Date(priced.time).getTime();
+  const sorted = [...versions].sort((a, b) => b.version - a.version);
+  const before = sorted.find(v => new Date(v.created_at).getTime() <= at);
+  return !!before && workSignature(sorted[0]!.lines) !== workSignature(before.lines);
 }
