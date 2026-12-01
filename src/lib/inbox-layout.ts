@@ -22,6 +22,13 @@ export function customerKeyOf(t: { name: string; email?: string; phone?: string;
   return email || phone || t.name.trim().toLowerCase();
 }
 
+// A customer opens on the overview (conversation cards) when they have several conversations, the way
+// email customers do, and always when any conversation is on WhatsApp: WhatsApp continues one thread,
+// so a single card would otherwise skip the overview.
+export function opensCustomerOverview(threads: ReadonlyArray<{ ch: string }>): boolean {
+  return threads.length > 1 || threads.some(t => t.ch === 'wa');
+}
+
 export function latestActivityOrder<T extends { id: string }>(threads: T[], activity: ReadonlyMap<string, number>) {
   return [...threads].sort((a, b) => (activity.get(b.id) ?? 0) - (activity.get(a.id) ?? 0));
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { latestActivityOrder, nearConversationBottom } from '@/lib/inbox-layout';
+import { latestActivityOrder, nearConversationBottom, opensCustomerOverview } from '@/lib/inbox-layout';
 
 describe('inbox presentation helpers', () => {
   it('follows new content only within 80 pixels of the bottom', () => {
@@ -13,5 +13,11 @@ describe('inbox presentation helpers', () => {
     activity.set('first', 300);
     expect(latestActivityOrder(threads, activity).map(t => t.id)).toEqual(['first', 'second']);
     expect(threads.map(t => t.id)).toEqual(['first', 'second']);
+  });
+  it('opens the customer overview for several conversations or any WhatsApp conversation', () => {
+    expect(opensCustomerOverview([{ ch: 'email' }])).toBe(false);
+    expect(opensCustomerOverview([{ ch: 'email' }, { ch: 'email' }])).toBe(true);
+    expect(opensCustomerOverview([{ ch: 'wa' }])).toBe(true);
+    expect(opensCustomerOverview([{ ch: 'email' }, { ch: 'wa' }])).toBe(true);
   });
 });

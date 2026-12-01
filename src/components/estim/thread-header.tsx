@@ -27,7 +27,7 @@ export function ThreadHeader({
   const status = real && t.status === 'skickad' ? realSentStatus(t) : threadStatus(t);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const isWon = t.status === 'vunnen';
-  const hasMultiple = customerThreadsCount > 1 && Boolean(onOpenHub);
+  const hasMultiple = customerThreadsCount >= 1 && Boolean(onOpenHub);
 
   return (
     <>
