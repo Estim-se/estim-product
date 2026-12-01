@@ -106,8 +106,10 @@ describe('WhatsApp review, names and prompt', () => {
   });
   it('automatic sending refuses a draft that needs review and has warnings (latest committed estim_prepare_auto_send)', () => {
     const files = readdirSync(resolve(__dirname, '../../supabase/migrations')).sort().map(f => readFileSync(resolve(__dirname, '../../supabase/migrations', f), 'utf8'));
-    const latest = files.filter(t => t.includes('FUNCTION public.estim_prepare_auto_send(')).at(-1) ?? '';
-    const body = latest.slice(latest.lastIndexOf('FUNCTION public.estim_prepare_auto_send('));
+    // Only definitions count; grants and revokes also name the function.
+    const define = /CREATE (?:OR REPLACE )?FUNCTION public\.estim_prepare_auto_send\(/;
+    const latest = files.filter(t => define.test(t)).at(-1) ?? '';
+    const body = latest.slice([...latest.matchAll(new RegExp(define.source, 'g'))].at(-1)?.index ?? 0);
     expect(body.slice(0, body.indexOf('END $$'))).toContain('(d.needs_review AND jsonb_array_length(d.warnings)>0) THEN RETURN NULL');
   });
 });
