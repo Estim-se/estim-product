@@ -21,4 +21,9 @@ describe('return from the mailbox login', () => {
     expect(readConnectReturn(`?error_detail=acc_1&error_title=Account+already+exists&error_type=api%2Falready_exists&state=${STATE}`))
       .toEqual({ kind: 'error', alreadyConnected: true });
   });
+  it('recognises a mailbox that Unipile has restricted', () => {
+    // as Unipile really redirects (2026-12-01), address replaced
+    expect(readConnectReturn(`?error_detail=This+account+is+not+allowed+to+be+linked.+Reason%3A+free_trial_used+-+Provider+ID%3A+someone%40example.com&error_title=Account+is+restricted&error_type=api%2Faccount_restricted&state=${STATE}`))
+      .toEqual({ kind: 'error', restricted: true });
+  });
 });

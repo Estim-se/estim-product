@@ -31,7 +31,9 @@ function EmailDone() {
     if (back.kind === 'error') {
       setMessage(back.alreadyConnected
         ? 'Den här brevlådan är redan kopplad till estim. Syns den inte under Kanaler, koppla från den där eller kontakta support.'
-        : 'Anslutningen avbröts. Försök igen från Kanaler.');
+        : back.restricted
+          ? 'Den här brevlådan kunde inte anslutas. Kontakta support@estim.se så hjälper vi dig.'
+          : 'Anslutningen avbröts. Försök igen från Kanaler.');
       return;
     }
     let alive = true;
