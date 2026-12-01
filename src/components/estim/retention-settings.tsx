@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useServerFn } from '@tanstack/react-start';
 import { Button } from '@/components/ui/button';
 import { loadRetention, saveRetention, type RetentionPanel } from '@/lib/retention.functions';
@@ -7,7 +7,7 @@ import { GDPR_WARNING, formSettings, notice, settingsForm, type RetentionForm as
 const toForm = settingsForm;
 
 /** Platform admins: days before deletion, warning days and the on/off switches (ACCOUNT_RETENTION / COMPANY_RETENTION). */
-export function RetentionSettingsCard() {
+export function RetentionSettingsCard({ fallback = null }: { fallback?: ReactNode } = {}) {
   const load = useServerFn(loadRetention), save = useServerFn(saveRetention);
   const [panel, setPanel] = useState<RetentionPanel | null>(null);
   const [form, setForm] = useState<Form | null>(null);
@@ -18,7 +18,9 @@ export function RetentionSettingsCard() {
   }
   useEffect(() => { void refresh(); /* once per mount */ // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  if (!panel?.enabled || !form) return null;
+  if (!panel) return <p className="small muted" role="status">Läser inställningarna…</p>;
+  if (!panel.enabled) return <>{fallback}</>;
+  if (!form) return null;
   const current = panel;
 
   async function submit(event: FormEvent) {
@@ -39,8 +41,8 @@ export function RetentionSettingsCard() {
   const set = (patch: Partial<Form>) => setForm({ ...form, ...patch });
   const off = (panel.accounts && !form.accountOn) || (panel.companies && !form.companyOn);
 
-  return <form className="management-create mt24" onSubmit={submit} aria-label="Radering av konton och företag">
-    <h2>Radering av konton och företag</h2>
+  return <form className="admin-retention" onSubmit={submit} aria-label="Radering av konton och företag">
+    <h1>Radering av konton och företag</h1>
     <p className="muted small mt8">Varningsdagar räknas som dagar före raderingen. Den första varningen kommer alltid minst en vecka innan.</p>
     {off && <p className="price-warn small mt12" role="note">{GDPR_WARNING}</p>}
     {panel.accounts && <fieldset className="mt16"><legend><b>Konton utan företag</b></legend>

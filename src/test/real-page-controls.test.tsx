@@ -23,6 +23,11 @@ vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({
 afterEach(() => { cleanup(); vi.resetAllMocks(); fixture.role = 'ägare'; fixture.channels = []; fixture.sendingConnected = true; });
 
 describe('real page actions after presentation changes', () => {
+  it.each([['Företag', false], ['Priser', false], ['AI', false], ['Dokument', true], ['Team', true], ['Händelser', true]] as const)('shows the save action on %s only when the form owns that section (hidden: %s)', (section, hidden) => {
+    const view = render(<CompanyForm activeSection={section} />);
+    const bar = view.getByRole('button', { name: 'Spara inställningar', hidden: true }).parentElement;
+    expect(bar?.hidden).toBe(hidden);
+  });
   it('submits the same company changes from the save action outside the form', async () => {
     fixture.mutate.mockResolvedValue({}); fixture.refresh.mockResolvedValue(undefined);
     const target = document.createElement('div');
