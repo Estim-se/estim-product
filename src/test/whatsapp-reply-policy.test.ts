@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName } from '../../supabase/functions/_shared/whatsapp-reply-policy';
+import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, requestSentences } from '../../supabase/functions/_shared/whatsapp-reply-policy';
 
 const history = [
   { from: 'kund', text: 'Jag vill ha en offert på spotlights och 23 uttag.' },
@@ -167,5 +167,66 @@ describe('WhatsApp review, names and prompt', () => {
     const latest = files.filter(t => define.test(t)).at(-1) ?? '';
     const body = latest.slice([...latest.matchAll(new RegExp(define.source, 'g'))].at(-1)?.index ?? 0);
     expect(body.slice(0, body.indexOf('END $$'))).toContain('(d.needs_review AND jsonb_array_length(d.warnings)>0) THEN RETURN NULL');
+  });
+});
+
+// Reliability (2026-12-02): provenance, claims, repeated requests, price relevance and the ROT sentence.
+describe('WhatsApp provenance: an automatic AI reply is never evidence', () => {
+  it('a "confirmation" the AI sent automatically does not ground a booking; the same words from a person do', () => {
+    const ai = [{ from: 'kund', text: 'Kan ni komma?' }, { from: 'ai', text: 'Då är det bokat onsdag 10 december kl 8.' }];
+    const vv = [{ from: 'kund', text: 'Kan ni komma?' }, { from: 'vv', text: 'Då är det bokat onsdag 10 december kl 8.' }];
+    const claim = [{ quote: 'onsdag kl 8', kind: 'bekraftat', evidence: 'Då är det bokat onsdag 10 december kl 8' }];
+    expect(whatsappCommitmentProblems('Vi ses onsdag kl 8.', ai, claim)).not.toEqual([]);
+    expect(whatsappCommitmentProblems('Vi ses onsdag kl 8.', vv, claim)).toEqual([]);
+  });
+  it('insurance coverage and material supply are claimed only when a person at the firm has said so', () => {
+    const coverage = 'Vår försäkring täcker skador på ledningar.', supply = 'Vi köper in allt material till jobbet.';
+    const history = [{ from: 'kund', text: 'Har ni försäkring?' }, { from: 'ai', text: 'Ja, vår försäkring täcker skador på ledningar.' }];
+    expect(whatsappClaimProblems(coverage, history)).toHaveLength(1);
+    expect(whatsappClaimProblems(supply, history)).toHaveLength(1);
+    expect(whatsappClaimProblems(coverage, [...history, { from: 'vv', text: 'Vår ansvarsförsäkring omfattar skador på ledningar.' }])).toEqual([]);
+    expect(whatsappClaimProblems(supply, [{ from: 'vv', text: 'Vi står för materialet.' }])).toEqual([]);
+    // Saying that the firm has insurance, or that the price builds on standard material, is not such a claim.
+    expect(whatsappClaimProblems('Ja, vi har försäkring. Priset bygger på standardmaterial från vår prislista.', history)).toEqual([]);
+  });
+});
+
+describe('WhatsApp repeated requests, with or without a question mark', () => {
+  it('a request written as an instruction counts as a request', () => {
+    expect(requestSentences('Tack! Skicka gärna modellnamnet på uttaget. Vi hörs.')).toEqual(['Skicka gärna modellnamnet på uttaget.']);
+  });
+  it('asking again for the same product model is caught, also when the earlier request had no question mark', () => {
+    const history = [{ from: 'kund', text: 'Jag vill byta uttag.' }, { from: 'vv', text: 'Skicka gärna modellnamnet på uttaget.' }, { from: 'kund', text: 'Hur lång tid tar det?' }];
+    expect(whatsappContentProblems('Det tar ungefär en dag. Kan du skicka modellnamnet på uttaget?', history, null)).toContain('Samtalsregel: upprepa inte en fråga som firman redan ställt; låt den ligga');
+    expect(whatsappContentProblems('Det tar ungefär en dag.', history, null)).toEqual([]);
+  });
+});
+
+describe('WhatsApp price relevance: a genuine change of the job since the last price', () => {
+  const lines = (q: number, extra = false) => [{ t: 'Byte av uttag', typ: 'arbete', q }, { t: 'Framkörning', typ: 'resa', q: 1 }, ...(extra ? [{ t: 'Dimmer', typ: 'arbete', q: 1 }] : [])];
+  const priced = [{ from: 'kund', text: 'Vad kostar 4 uttag?', time: '2026-12-01T09:00:00Z' }, { from: 'vv', text: 'Ca 3 000–3 600 kr.', time: '2026-12-01T09:10:00Z' }];
+  it('an addition, removal or quantity change after the last price is a change of the job', () => {
+    const base = { version: 1, created_at: '2026-12-01T09:05:00Z', lines: lines(4) };
+    expect(whatsappJobChanged([base, { version: 2, created_at: '2026-12-01T10:00:00Z', lines: lines(6) }], priced)).toBe(true);
+    expect(whatsappJobChanged([base, { version: 2, created_at: '2026-12-01T10:00:00Z', lines: lines(4, true) }], priced)).toBe(true);
+  });
+  it('a new version with the same work, a travel-only change, or no earlier price is not a change of the job', () => {
+    const base = { version: 1, created_at: '2026-12-01T09:05:00Z', lines: lines(4) };
+    expect(whatsappJobChanged([base, { version: 2, created_at: '2026-12-01T10:00:00Z', lines: lines(4) }], priced)).toBe(false);
+    expect(whatsappJobChanged([base, { version: 2, created_at: '2026-12-01T10:00:00Z', lines: [{ t: 'Byte av uttag', typ: 'arbete', q: 4 }, { t: 'Framkörning', typ: 'resa', q: 2 }] }], priced)).toBe(false);
+    expect(whatsappJobChanged([base, { version: 2, created_at: '2026-12-01T10:00:00Z', lines: lines(6) }], priced.slice(0, 1))).toBe(false);
+  });
+});
+
+describe('WhatsApp ROT sentence', () => {
+  it('WhatsApp uses the complete ROT sentence; email keeps its own wording', async () => {
+    const writeReplySystem = await loadPrompt();
+    const wa = writeReplySystem({ companyName: 'Testfirma', signature: 'Erik', channel: 'wa', variant: 'std', fixedPrice: false, firstReply: false });
+    expect(wa).toContain('"Efter ROT blir det ca X–Y kr om du har rätt till avdraget."');
+    expect(wa).not.toContain('blir det ca X kr efter ROT om du har rätt till det');
+    const email = writeReplySystem({ companyName: 'Testfirma', signature: 'Erik', channel: 'email', variant: 'std', fixedPrice: false, firstReply: true });
+    expect(email).toContain('"blir det ca X kr efter ROT om du har rätt till det"');
+    expect(email).toContain('"om du har rätt till ROT"');
+    expect(email).not.toContain('Källor: kundens egna meddelanden');
   });
 });

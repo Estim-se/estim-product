@@ -10,6 +10,7 @@ const state = vi.hoisted(() => ({
   deliveries: [] as { document_id: string; message_id: string; created_at: string }[],
   latest: 'har ni försäkring?',
   customerName: 'Erik',
+  versions: null as null | { version: number; created_at: string; lines: { t: string; typ: string; q: number }[] }[],
   history: [
     { from: 'kund', text: 'Jag behöver spotlights och 23 uttag.', sent_at: '2026-11-20T10:00:00Z' },
     { from: 'ai', text: 'Ca 20 000–24 000 kr. Gäller det byte av alla 23 uttag?', sent_at: '2026-11-20T10:01:00Z' },
@@ -28,7 +29,7 @@ vi.mock('../../supabase/functions/_shared/auth.ts', () => ({ requireCompany: asy
       select: () => builder, eq: () => builder, order: () => builder, limit: () => builder, range: () => builder,
       update: (data: Record<string, unknown>) => { if (table === 'drafts') state.saved = data; return builder; },
       maybeSingle: async () => ({ data: rows[table], error: null }), single: async () => ({ data: rows[table], error: null }),
-      then: (resolve: (data: unknown) => unknown) => Promise.resolve({ data: rows[table], error: null }).then(resolve),
+      then: (resolve: (data: unknown) => unknown) => Promise.resolve({ data: table === 'quotes' && state.versions ? state.versions : rows[table], error: null }).then(resolve),
     };
     return builder;
   },
@@ -51,7 +52,7 @@ const defaultHistory = structuredClone(state.history);
 const response = (text: string) => ({ text, why: 'Test', answered_questions: ['har ni försäkring?'], document_ids: [], material_product_reference: null });
 beforeEach(async () => {
   state.calls = []; state.replies = []; state.saved = null; state.settings = []; state.library = [];
-  state.deliveries = []; state.latest = 'har ni försäkring?'; state.customerName = 'Erik'; state.history = structuredClone(defaultHistory);
+  state.deliveries = []; state.latest = 'har ni försäkring?'; state.customerName = 'Erik'; state.versions = null; state.history = structuredClone(defaultHistory);
   vi.stubGlobal('Deno', { serve: (handler: (req: Request) => Promise<Response>) => { state.handler = handler; } });
   vi.resetModules();
   // Keep Deno-only modules out of the application's TypeScript graph while exercising the real handler in Vitest.
@@ -167,5 +168,29 @@ describe('WhatsApp draft generation and persisted review rules', () => {
     await draft();
     expect(state.calls[0]?.messages[0]?.content).toContain('PRIS NU: Ge första eller ändrade priset');
     expect(state.calls[0]?.system).toContain('Tider och åtaganden: lova eller hitta aldrig på');
+  });
+
+  // Reliability (2026-12-02): a genuine change of the job is priced even on a side question; facts need a person.
+  const versionLines = (q: number) => [{ t: 'Byte av uttag', typ: 'arbete', q }, { t: 'Framkörning', typ: 'resa', q: 1 }];
+  it('an insurance question after a genuine change of the job still gets the updated price', async () => {
+    state.versions = [{ version: 2, created_at: '2026-11-20T10:01:30Z', lines: versionLines(30) }, { version: 1, created_at: '2026-11-20T10:00:30Z', lines: versionLines(23) }];
+    state.replies = [response('Ja, vi har försäkring.'), response('Ja, vi har försäkring.')];
+    await draft();
+    const context = state.calls[0]?.messages[0]?.content ?? '';
+    expect(context).toContain('PRIS NU: Jobbet har ändrats sedan förra priset');
+  });
+  it('an insurance question with an unchanged job gets no price', async () => {
+    state.versions = [{ version: 2, created_at: '2026-11-20T10:01:30Z', lines: versionLines(23) }, { version: 1, created_at: '2026-11-20T10:00:30Z', lines: versionLines(23) }];
+    state.replies = [response('Jag behöver kontrollera våra försäkringsuppgifter först.')];
+    const result = await (await draft()).json();
+    expect(state.calls[0]?.messages[0]?.content).toContain('PRIS NU: Ge inga belopp');
+    expect(result.warnings).toEqual([]);
+  });
+  it('an invented insurance coverage claim is retried and, if it remains, needs review', async () => {
+    state.replies = [response('Ja, vår försäkring täcker skador på ledningar.'), response('Ja, vår försäkring täcker skador på ledningar.')];
+    const result = await (await draft()).json();
+    expect(state.calls).toHaveLength(2);
+    expect(result.warnings.some((w: string) => w.startsWith('Faktaregel'))).toBe(true);
+    expect(result.needs_review).toBe(true);
   });
 });

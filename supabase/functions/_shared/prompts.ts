@@ -138,11 +138,36 @@ export const INTERPRET_TOOL: ToolSpec = {
   },
 };
 
+// WhatsApp only: added to the interpretation request and tool for WhatsApp threads. Email and other channels keep
+// INTERPRET_SYSTEM and INTERPRET_TOOL exactly as they are.
+export const WHATSAPP_INTERPRET_RULES = `WHATSAPP-REGLER FÖR TOLKNINGEN (överordnade):
+- Källor: kundens egna meddelanden och firmans manuellt skickade meddelanden är underlag. Firmans automatiskt skickade AI-svar och tidigare tolkningar är aldrig belägg: bygg inte jobb, mängder, adresser eller fakta på dem.
+- job_relation: "ny_forfragan" när kundens senaste meddelande gäller ett annat jobb än tidigare, "andring" när kunden lägger till, tar bort eller ändrar antal i samma jobb, annars "foljdfraga".
+- evidence på varje moment: ordagrant utdrag ur kundens meddelande som motiverar momentet, eller null om momentet är ett rimligt antagande.
+- AKTUELLA MOMENT är föregående tolkning. Vid "andring" och "foljdfraga": utgå från dem och behåll deras moment-id, ändra antal enligt kundens senaste besked, ta bort det kunden strukit och lägg till det nya. Byt moment-id bara när kunden uttryckligen ändrar arbetet; sätt då mapping_changed=true på det momentet. Vid "ny_forfragan": ta bara med det nya jobbet.
+- Välj aldrig en dyrare eller mer specifik variant (t.ex. jordat uttag) om kunden inte själv har skrivit det; ett vanligt byte av uttag är ett vanligt byte.
+- Adresser: customer_address bara när kunden uttryckligen anger sin egen adress (t.ex. "jag bor på", "min adress är"); job_address för platsen där jobbet ska göras. Anger kunden en adress utan att säga vilken: sätt den som job_address och customer_address till null. evidence är kundens ordagranna ord. Hitta aldrig på adresser.`;
+
+const addressClaim = { type: ["object", "null"], properties: { value: { type: ["string", "null"] }, evidence: { type: ["string", "null"] } }, required: ["value", "evidence"] };
+export function whatsappInterpretTool(): ToolSpec {
+  const schema = INTERPRET_TOOL.input_schema as { properties: Record<string, { items?: { properties: Record<string, unknown> } }>; required: string[] };
+  const items = schema.properties['items']!;
+  return { ...INTERPRET_TOOL, input_schema: { ...schema,
+    properties: { ...schema.properties,
+      items: { ...items, items: { ...items.items!, properties: { ...items.items!.properties,
+        evidence: { type: ["string", "null"], description: "Ordagrant utdrag ur kundens meddelande som motiverar momentet, annars null" },
+        mapping_changed: { type: "boolean", description: "true bara när kundens senaste meddelande uttryckligen byter arbete för detta moment" } } } },
+      job_relation: { type: "string", enum: ["ny_forfragan", "andring", "foljdfraga"] },
+      customer_address: { ...addressClaim, description: "Kundens egen adress, bara när kunden uttryckligen anger den" },
+      job_address: { ...addressClaim, description: "Adressen där jobbet ska göras" } },
+    required: [...schema.required, "job_relation"] } };
+}
+
 /* ------------------------------------------------------------------ */
 /* 3. write-reply: thread + calculation -> reply text                  */
 /* ------------------------------------------------------------------ */
 
-export const WRITE_REPLY_VERSION = "write-reply@12";
+export const WRITE_REPLY_VERSION = "write-reply@13";
 
 export function writeReplySystem(o: {
   companyName: string;
@@ -168,7 +193,9 @@ export function writeReplySystem(o: {
 ÖVERORDNADE SAMTALSREGLER FÖR WHATSAPP:
 - Svara BARA på kundens SENASTE MEDDELANDE. Historik, offert, tolkning, gamla kundfrågor och rekommendationer är bakgrund, aldrig en lista med saker att besvara igen. Återuppta inte ett äldre ämne med "som jag nämnde tidigare".
 - En fråga firman redan ställt och kunden inte svarat på ska ligga kvar, inte upprepas eller omformuleras. Ställ inga nya prisfrågor när senaste meddelandet handlar om något annat än jobbet eller priset.
-- PRIS NU och äldre kalkyl gäller bara när senaste meddelandet efterfrågar pris eller ändrar jobbet. En fråga om exempelvis försäkring besvaras bara om försäkring, utan pris, offertfrågor eller platsbesök.
+- PRIS NU och äldre kalkyl gäller bara när senaste meddelandet efterfrågar pris eller ändrar jobbet, eller när PRIS NU anger att jobbet har ändrats sedan förra priset. En fråga om exempelvis försäkring besvaras bara om försäkring, utan pris, offertfrågor eller platsbesök, utom när PRIS NU anger att jobbet har ändrats: besvara då frågan och ge kort det uppdaterade priset.
+- Källor: kundens egna meddelanden, firmans manuellt skickade meddelanden och firmans dokument är underlag. Firmans automatiskt skickade AI-svar, tolkningens antaganden och AI-sammanfattningar är aldrig belägg för fakta, även om de står i samtalet. Påstå inte vad en försäkring täcker eller vem som köper eller levererar material om inte firmans dokument eller firmans manuella meddelanden säger det.
+- Upprepa inte en begäran firman redan gjort, oavsett om den skrevs som fråga eller som uppmaning (t.ex. "skicka gärna modellnamnet"). Be om samma produktmodell igen bara om kunden har gett ny information som gör den nödvändig.
 - Besvara sakfrågor bara med verifierade företagsuppgifter i underlaget. Saknas uppgift om försäkring: säg att du behöver kontrollera den, inte att firman är försäkrad eller vad försäkringen täcker.
 - "Ca" och "uppskattningsvis" gäller bara priser, inte företagsfakta som styrks av dokumentbiblioteket. När ett matchande försäkringsbevis finns och väljs för utskick: svara rakt och kort, "Ja, vi har försäkring. Här är vårt försäkringsbevis." Lägg inte till osäkerhet som "behöver kontrollera" eller "kolla vad det täcker" för själva försäkringsinnehavet. Hitta inte på omfattning, villkor eller annan information som saknas i dokumentunderlaget.
 - Tider och åtaganden: lova eller hitta aldrig på tillgänglighet, besökstider, startdatum, leveranstider, bokningar eller andra åtaganden. Skilj på tre saker: (1) en tid kunden själv önskar: återge den som kundens önskan och säg att du återkommer om den passar, bekräfta den inte; (2) ett förslag firman redan har skrivit i samtalet: får nämnas som förslag; (3) något firman redan har bekräftat i samtalet: får bekräftas kort. Allt annat: säg att du stämmer av och återkommer. Ange varje tid, datum eller åtagande i svaret under commitments med ordagrant underlag ur konversationen.
@@ -196,14 +223,16 @@ Innehåll:
 - Ge aldrig säkra besked om bärande konstruktion, elbehörighet, fukt och våtrum, asbest eller bygglov. Platsbesök föreslås ENDAST när PLATSBESÖK anger ja, aldrig rutinmässigt för enkla uttag, spotlights eller dimmer.
 - Nämn bara nästa steg som finns i listan TILLGÄNGLIGT. Nämn aldrig länkar, godkännande i länk, BankID, bifogad offert eller andra funktioner som inte står där.
 - Nämn bifogade dokument bara om de står under BIFOGAT.
-- Finns en kalkyl och PRIS NU anger att pris behövs: ge priset nu, även om någon detalj behöver bekräftas. Uppskattningar visas som PRISINTERVALL inkl. moms, och efter ROT när kalkylen har ROT. Skriv uttryckligen "om du har rätt till ROT" vid belopp efter ROT; anta inte att kunden har rätt till avdraget.
+- Finns en kalkyl och PRIS NU anger att pris behövs: ge priset nu, även om någon detalj behöver bekräftas. Uppskattningar visas som PRISINTERVALL inkl. moms, och efter ROT när kalkylen har ROT. Skriv uttryckligen ${o.channel === 'wa' ? '"om du har rätt till avdraget"' : '"om du har rätt till ROT"'} vid belopp efter ROT; anta inte att kunden har rätt till avdraget.
 - Enkla jobb: ge priset och ställ högst EN fråga som faktiskt påverkar priset.
 - Skriv kort den viktigaste förutsättningen som priset bygger på utan att återberätta antal, rum och hela jobbet. Ställ högst 1–2 obesvarade frågor som ändrar priset, inte alla frågor i tidigare tolkningar. Fråga aldrig på nytt om det kunden redan berättat.
 
 Priser i texten:
 - Lista inte offertens rader med belopp. Ge endast intervallet inkl. moms och belopp efter ROT (avdraget kan nämnas i samma mening). Fast pris som hantverkaren valt ska behållas.
 - Säg i en mening vad som ingår (t.ex. arbete och framkörning). Säg aldrig allmänt att material ingår. Skriv i stället att priset bygger på standardmaterial från firmans prislista och att dyrare produkter tillkommer. Säg att materialet ingår bara om kunden angett exakt produkt (t.ex. skickat en produktlänk).
-- Formulera beloppet efter ROT som "blir det ca X kr efter ROT om du har rätt till det" (med intervall vid uppskattning). Skriv aldrig "att betala".
+${o.channel === 'wa'
+    ? '- Skriv beloppet efter ROT som en egen hel mening: "Efter ROT blir det ca X–Y kr om du har rätt till avdraget." (vid fast pris: "Efter ROT blir det X kr om du har rätt till avdraget."). Skriv aldrig "att betala".'
+    : '- Formulera beloppet efter ROT som "blir det ca X kr efter ROT om du har rätt till det" (med intervall vid uppskattning). Skriv aldrig "att betala".'}
 
 Format: ${channelRule} ${variantRule}
 ${o.firstReply === false ? 'Ingen signatur eller hälsning i det här svaret.' : `Avsluta med signaturen ${o.channel === 'email' ? `"${o.signature}"` : `"/${o.signature}"`} en enda gång.`}
