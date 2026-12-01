@@ -73,7 +73,7 @@ describe('administration: companies list and one company at a time', () => {
     fireEvent.click(view.getByRole('button', { name: 'Bjud in' }));
     await waitFor(() => expect(fixture.write).toHaveBeenCalledWith({ data: { kind: 'invite', companyId: '11111111-1111-4111-8111-111111111111', email: 'ny@volt.test', role: 'användare' } }));
     await waitFor(() => expect((input as HTMLInputElement).value).toBe(''));
-    expect(view.getByText('Ändringen är sparad.')).toBeDefined();
+    expect(view.getByText('Inbjudan är skickad till ny@volt.test. Hittar personen den inte inom några minuter, be dem kolla skräpposten.')).toBeDefined();
   });
 
   it.each([

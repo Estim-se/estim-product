@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canManageCompany, invitationStatus, parseLogin, parseAccept, INVITATION_DAYS, sessionAlreadyEnded, accessErrorMessage, ALREADY_MEMBER_MESSAGE, loginOutcome, linkError, parseInspect, memberChangeErrorMessage, PROVIDER_CALL_REMOVAL_MESSAGE } from '@/lib/access-rules';
+import { canManageCompany, invitationStatus, parseLogin, parseAccept, INVITATION_DAYS, sessionAlreadyEnded, accessErrorMessage, ALREADY_MEMBER_MESSAGE, loginOutcome, linkError, parseInspect, memberChangeErrorMessage, PROVIDER_CALL_REMOVAL_MESSAGE, savedChangeMessage, INVITE_JUNK_HINT } from '@/lib/access-rules';
 describe('R1b access rules', () => {
   it('binds owners to their own company', () => { expect(canManageCompany(false, { company_id: 'a', role: 'ägare' }, 'b')).toBe(false); expect(canManageCompany(false, { company_id: 'a', role: 'ägare' }, 'a')).toBe(true); });
   it('denies administration to company users', () => { expect(canManageCompany(false, { company_id: 'a', role: 'användare' }, 'a')).toBe(false); });
@@ -61,5 +61,13 @@ describe('email link errors', () => {
     expect(parseInspect({ token: 'ab'.repeat(32) }).token).toHaveLength(64);
     expect(() => parseInspect({ token: 'g'.repeat(64) })).toThrow();
     expect(() => parseInspect({ token: 'a'.repeat(63) })).toThrow();
+  });
+  it('reminds the inviter about the junk folder after an invitation mail, and only then', () => {
+    const cid = '11111111-1111-4111-8111-111111111111', id = '22222222-2222-4222-8222-222222222222';
+    expect(savedChangeMessage({ kind: 'invite', companyId: cid, email: 'Ny@Volt.test', role: 'användare' })).toBe(`Inbjudan är skickad till ny@volt.test. ${INVITE_JUNK_HINT}`);
+    expect(savedChangeMessage({ kind: 'resend', companyId: cid, id })).toBe(`Inbjudan är skickad igen. ${INVITE_JUNK_HINT}`);
+    expect(savedChangeMessage({ kind: 'company', name: 'Volt El', email: 'agare@volt.test' })).toBe(`Företaget är skapat och inbjudan är skickad till agare@volt.test. ${INVITE_JUNK_HINT}`);
+    expect(savedChangeMessage({ kind: 'revoke', companyId: cid, id })).toBe('Ändringen är sparad.');
+    expect(savedChangeMessage({ kind: 'active', companyId: cid, active: false }, 'E-posten är frånkopplad.')).toBe('Ändringen är sparad. E-posten är frånkopplad.');
   });
 });
