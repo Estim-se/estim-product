@@ -22,7 +22,7 @@ import { continueReply, firstCompanyReply, visitNeeded, priceNeeded } from '../_
 import { loadConversation, formatConversation } from '../_shared/conversation.ts';
 import { normaliseInterpretation } from '../_shared/interpretation-shape.ts';
 import { documentsEnabled, selectDocuments, requestedDocuments, documentPromiseWithoutAttachment, type LibraryDocument } from '../_shared/document-policy.ts';
-import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems } from '../_shared/whatsapp-reply-policy.ts';
+import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName } from '../_shared/whatsapp-reply-policy.ts';
 
 // Saved on the thread by interpret-request (save_interpretation); only the fields this reply reads.
 interface StoredInterpretation {
@@ -33,7 +33,7 @@ interface StoredInterpretation {
   recommended_action?: string;
 }
 
-interface Reply { text: string; why: string; answered_questions: string[]; document_ids?: string[]; material_product_reference?: string | null }
+interface Reply { text: string; why: string; answered_questions: string[]; document_ids?: string[]; material_product_reference?: string | null; commitments?: unknown }
 
 Deno.serve(async (req) => {
   const pre = handleOptions(req); if (pre) return pre;
@@ -55,7 +55,8 @@ Deno.serve(async (req) => {
   const body = {
     company_id: companyId, request_id: threadId,
     company: { name: company.data.name, signature: company.data.signature || company.data.name },
-    customer: { first_name: (customer.data?.name ?? "").split(" ")[0] },
+    // WhatsApp profile names are set by the customer and may be unusable ("Okänd kund", nicknames): only a plain first name.
+    customer: { first_name: pick(input?.channel ?? draft.data?.channel, ["email", "sms", "wa"] as const, "email") === "wa" ? reliableFirstName(customer.data?.name) : (customer.data?.name ?? "").split(" ")[0] },
     channel: pick(input?.channel ?? draft.data?.channel, ["email", "sms", "wa"] as const, "email"),
     variant: pick(input?.variant ?? draft.data?.variant, ["std", "kort", "formell"] as const, "std"),
     messages: msgs.data.map((m) => ({ from: m.from, text: m.text, time: m.sent_at })),
@@ -138,11 +139,11 @@ Deno.serve(async (req) => {
     // Attempt 1, and one retry with feedback if the guard rails fail.
     while (attempts < 2) {
       attempts++;
-      const tool = channel === 'wa' ? { ...WRITE_REPLY_TOOL, input_schema: { ...WRITE_REPLY_TOOL.input_schema, properties: { ...(WRITE_REPLY_TOOL.input_schema['properties'] as Record<string, unknown>), document_ids: { type: 'array', items: { type: 'string' } }, material_product_reference: { type: ['string', 'null'], description: 'Exakt produktlänk eller modell ordagrant från kundens egna meddelanden, bara om svaret säger att det materialet ingår; annars null.' } }, required: [...(WRITE_REPLY_TOOL.input_schema['required'] as string[]), 'document_ids', 'material_product_reference'] } } : WRITE_REPLY_TOOL;
+      const tool = channel === 'wa' ? { ...WRITE_REPLY_TOOL, input_schema: { ...WRITE_REPLY_TOOL.input_schema, properties: { ...(WRITE_REPLY_TOOL.input_schema['properties'] as Record<string, unknown>), document_ids: { type: 'array', items: { type: 'string' } }, material_product_reference: { type: ['string', 'null'], description: 'Exakt produktlänk eller modell ordagrant från kundens egna meddelanden, bara om svaret säger att det materialet ingår; annars null.' }, commitments: { type: 'array', description: 'Varje tid, datum, tillgänglighet eller överenskommelse som svaret nämner, med underlag. Tom lista om svaret inte nämner någon.', items: { type: 'object', properties: { quote: { type: 'string', description: 'Ordagrann del av svaret som nämner tiden eller överenskommelsen' }, kind: { type: 'string', enum: ['kundens_onskemal', 'forslag', 'bekraftat'], description: 'kundens_onskemal: kundens egen önskan, återges som önskan; forslag: ett förslag firman redan har skrivit; bekraftat: något firman redan har bekräftat' }, evidence: { type: ['string', 'null'], description: 'Ordagrant utdrag ur konversationen som visar underlaget' } }, required: ['quote', 'kind', 'evidence'] } } }, required: [...(WRITE_REPLY_TOOL.input_schema['required'] as string[]), 'document_ids', 'material_product_reference'] } } : WRITE_REPLY_TOOL;
       last = await callClaudeTool<Reply>({ system: system + documentRule, messages, tool, maxTokens: 1500 });
       last.data.text = continueReply(last.data.text, body.company.signature, firstReply);
       problems = check(last.data.text, quote, fixedPrice, channel);
-      if (channel === 'wa') problems.push(...whatsappContentProblems(last.data.text, body.messages, last.data.material_product_reference));
+      if (channel === 'wa') problems.push(...whatsappContentProblems(last.data.text, body.messages, last.data.material_product_reference), ...whatsappCommitmentProblems(last.data.text, body.messages, last.data.commitments));
       if (channel === 'wa') {
         const selected = selectDocuments(last.data.document_ids, library, used, enabled, requested);
         if (!Array.isArray(last.data.document_ids) || selected.length !== new Set(last.data.document_ids).size) problems.push('Dokumentvalet är inte tillåtet');
@@ -177,7 +178,8 @@ Deno.serve(async (req) => {
       calc: quote ? calc(quote) : null,
       warnings: problems,
       // If the guard still fails after the retry the draft is kept, but blocked from sending.
-      needs_review: problems.some((p) => p.startsWith("Belopp") || p.startsWith("'Fast pris'") || p.includes('okument') || p.startsWith('Materialregel:') || p.startsWith('Samtalsregel:')),
+      // WhatsApp: every rule still broken after the retry needs a person, which also blocks automatic sending.
+      needs_review: channel === 'wa' ? whatsappNeedsReview(problems) : problems.some((p) => p.startsWith("Belopp") || p.startsWith("'Fast pris'") || p.includes('okument') || p.startsWith('Materialregel:') || p.startsWith('Samtalsregel:')),
       ...(channel === 'wa' ? { document_ids: selectDocuments(last.data.document_ids, library, used, enabled, requested).map(d => d.id) } : {}),
       attempts,
     };

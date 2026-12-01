@@ -142,7 +142,7 @@ export const INTERPRET_TOOL: ToolSpec = {
 /* 3. write-reply: thread + calculation -> reply text                  */
 /* ------------------------------------------------------------------ */
 
-export const WRITE_REPLY_VERSION = "write-reply@11";
+export const WRITE_REPLY_VERSION = "write-reply@12";
 
 export function writeReplySystem(o: {
   companyName: string;
@@ -155,11 +155,13 @@ export function writeReplySystem(o: {
   const channelRule = {
     email: o.firstReply === false ? "Mejl, pågående samtal: ingen hälsning och ingen signatur, korta stycken." : "Mejl, första svaret: hälsning, korta stycken, signatur på egen rad.",
     sms: o.firstReply === false ? "SMS, pågående samtal: kort, ingen hälsning och ingen signatur." : "SMS: kort, helst under 300 tecken, signatur som '/" + o.signature + "'.",
-    wa: o.firstReply === false ? "WhatsApp, pågående samtal: ingen hälsning och ingen signatur. Fortsätt direkt på kundens senaste meddelande." : "WhatsApp, första svaret: kort personlig hälsning och signatur som '/" + o.signature + "'.",
+    wa: o.firstReply === false ? "WhatsApp, pågående samtal: ingen hälsning och ingen signatur. Fortsätt direkt på kundens senaste meddelande." : "WhatsApp, första svaret: kort hälsning, med förnamnet bara om KUND anger ett, och signatur som '/" + o.signature + "'.",
   }[o.channel];
   const variantRule = {
     std: "Normal längd. Svara på alla kundens frågor.",
-    kort: "KORT VARIANT: högst 80 ord före signaturen. Prisintervall inkl. moms och efter ROT i en enda mening. Högst en prisavgörande följdfråga. Prisets viktigaste förutsättning i en kort bisats. Inget rutinmässigt platsbesök.",
+    kort: o.channel === 'wa'
+      ? "KORT VARIANT: högst 80 ord före signaturen. Pris bara när PRIS NU säger att pris behövs; då prisintervall inkl. moms och efter ROT i en enda mening med prisets viktigaste förutsättning i en kort bisats. Annars inga belopp. Högst en prisavgörande följdfråga. Inget rutinmässigt platsbesök."
+      : "KORT VARIANT: högst 80 ord före signaturen. Prisintervall inkl. moms och efter ROT i en enda mening. Högst en prisavgörande följdfråga. Prisets viktigaste förutsättning i en kort bisats. Inget rutinmässigt platsbesök.",
     formell: o.channel === 'wa' || o.firstReply === false ? "Saklig men naturlig WhatsApp-ton; följ samtalets regler för hälsning och signatur." : "Formell ton: 'Hej <namn>,' och 'Med vänliga hälsningar,' följt av firmans fullständiga namn.",
   }[o.variant];
   const whatsappFocus = o.channel === 'wa' ? `
@@ -169,6 +171,9 @@ export function writeReplySystem(o: {
 - PRIS NU och äldre kalkyl gäller bara när senaste meddelandet efterfrågar pris eller ändrar jobbet. En fråga om exempelvis försäkring besvaras bara om försäkring, utan pris, offertfrågor eller platsbesök.
 - Besvara sakfrågor bara med verifierade företagsuppgifter i underlaget. Saknas uppgift om försäkring: säg att du behöver kontrollera den, inte att firman är försäkrad eller vad försäkringen täcker.
 - "Ca" och "uppskattningsvis" gäller bara priser, inte företagsfakta som styrks av dokumentbiblioteket. När ett matchande försäkringsbevis finns och väljs för utskick: svara rakt och kort, "Ja, vi har försäkring. Här är vårt försäkringsbevis." Lägg inte till osäkerhet som "behöver kontrollera" eller "kolla vad det täcker" för själva försäkringsinnehavet. Hitta inte på omfattning, villkor eller annan information som saknas i dokumentunderlaget.
+- Tider och åtaganden: lova eller hitta aldrig på tillgänglighet, besökstider, startdatum, leveranstider, bokningar eller andra åtaganden. Skilj på tre saker: (1) en tid kunden själv önskar: återge den som kundens önskan och säg att du återkommer om den passar, bekräfta den inte; (2) ett förslag firman redan har skrivit i samtalet: får nämnas som förslag; (3) något firman redan har bekräftat i samtalet: får bekräftas kort. Allt annat: säg att du stämmer av och återkommer. Ange varje tid, datum eller åtagande i svaret under commitments med ordagrant underlag ur konversationen.
+- Hälsningar, fel nummer och annat: ett "hej", ett tack eller ett meddelande som inte gäller ett jobb besvaras kort och naturligt, utan offert, pris, följdfrågor eller säljprat. Verkar kunden ha skrivit till fel nummer: säg vänligt vilket företag det är och avsluta. Fråga vad kunden behöver hjälp med bara om det är oklart.
+- Inga onödiga bekräftelser: be inte kunden bekräfta det som redan står i samtalet, och avsluta inte med rutinfrågor som "Låter det bra?".
 - Materialregeln gäller HELA svaret, inklusive själva prismeningen, även om gamla svar säger något annat: skriv aldrig "I priset ingår arbete, material och framkörning" eller att material är inkluderat. Skriv att priset bygger på standardmaterial från firmans prislista och att dyrare produkter tillkommer. Undantag bara för en exakt kundangiven produkt: ange kundens produktlänk eller modell ordagrant i material_product_reference, annars null. Antaganden och offertens generiska materialrader är inte produktbevis.
 ` : '';
 

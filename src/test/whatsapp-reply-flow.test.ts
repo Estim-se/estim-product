@@ -3,12 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const state = vi.hoisted(() => ({
   handler: null as null | ((req: Request) => Promise<Response>),
   calls: [] as { system: string; messages: { content: string }[] }[],
-  replies: [] as { text: string; why: string; answered_questions: string[]; document_ids: string[]; material_product_reference: string | null }[],
+  replies: [] as { text: string; why: string; answered_questions: string[]; document_ids: string[]; material_product_reference: string | null; commitments?: unknown }[],
   saved: null as null | Record<string, unknown>,
   settings: [] as boolean[],
   library: [] as { id: string; name: string; doc_type: string; description: string; file_path: string; file_name: string }[],
   deliveries: [] as { document_id: string; message_id: string; created_at: string }[],
   latest: 'har ni försäkring?',
+  customerName: 'Erik',
   history: [
     { from: 'kund', text: 'Jag behöver spotlights och 23 uttag.', sent_at: '2026-11-20T10:00:00Z' },
     { from: 'ai', text: 'Ca 20 000–24 000 kr. Gäller det byte av alla 23 uttag?', sent_at: '2026-11-20T10:01:00Z' },
@@ -19,7 +20,7 @@ vi.mock('../../supabase/functions/_shared/auth.ts', () => ({ requireCompany: asy
   from: (table: string) => {
     const rows: Record<string, unknown> = {
       threads: { id: 'test-thread', customer_id: 'test-customer', interpretation: { customer_questions: [{ question: 'Vad kostar spotlights?' }], follow_up_questions: ['Gäller det byte av alla 23 uttag?'], recommended_action: 'offert' } },
-      companies: { name: 'Testfirma', signature: 'Mohamed ali', settings: state.settings }, customers: { name: 'Erik' },
+      companies: { name: 'Testfirma', signature: 'Mohamed ali', settings: state.settings }, customers: { name: state.customerName },
       quotes: { nr: '1001', owners: 1, add_on: false, prisform: 'uppskattning', lines: [{ id: 'work', t: 'Byte av uttag', typ: 'arbete', q: 1, p: 700, rot: true }] },
       drafts: { channel: 'wa', variant: 'std', attachments: [] }, company_documents: state.library, company_document_deliveries: state.deliveries,
     };
@@ -46,10 +47,11 @@ vi.mock('../../supabase/functions/_shared/anthropic.ts', () => ({
   },
 }));
 
+const defaultHistory = structuredClone(state.history);
 const response = (text: string) => ({ text, why: 'Test', answered_questions: ['har ni försäkring?'], document_ids: [], material_product_reference: null });
 beforeEach(async () => {
   state.calls = []; state.replies = []; state.saved = null; state.settings = []; state.library = [];
-  state.deliveries = []; state.latest = 'har ni försäkring?';
+  state.deliveries = []; state.latest = 'har ni försäkring?'; state.customerName = 'Erik'; state.history = structuredClone(defaultHistory);
   vi.stubGlobal('Deno', { serve: (handler: (req: Request) => Promise<Response>) => { state.handler = handler; } });
   vi.resetModules();
   // Keep Deno-only modules out of the application's TypeScript graph while exercising the real handler in Vitest.
@@ -118,5 +120,52 @@ describe('WhatsApp draft generation and persisted review rules', () => {
     expect(state.calls).toHaveLength(2);
     expect(result.warnings).toEqual([]);
     expect(state.saved?.['text']).toBe('Jag behöver kontrollera våra försäkringsuppgifter först.');
+  });
+
+  // Demo safety (2026-12-01): every unresolved WhatsApp problem needs review, which blocks automatic sending.
+  it('a reply still breaking a rule after the retry is saved as needing review, with its warnings', async () => {
+    state.replies = [response('Vi föreslår ett platsbesök.'), response('Vi föreslår ett platsbesök.')];
+    const result = await (await draft()).json();
+    expect(state.calls).toHaveLength(2);
+    expect(result.warnings).toContain('Inget platsbesök för det här jobbet');
+    expect(result.needs_review).toBe(true);
+    expect(state.saved?.['needs_review']).toBe(true);
+    expect(state.saved?.['warnings']).toEqual(result.warnings);
+  });
+  it('an invented time is retried, and still invented it needs review', async () => {
+    state.replies = [{ ...response('Vi kan komma på fredag kl 9.'), commitments: [] }, { ...response('Vi kan komma på fredag kl 9.'), commitments: [{ quote: 'fredag kl 9', kind: 'forslag', evidence: 'fredag kl 9' }] }];
+    const result = await (await draft()).json();
+    expect(state.calls).toHaveLength(2);
+    expect(state.calls[1]?.messages.at(-1)?.content).toContain('Åtagenderegel');
+    expect(result.needs_review).toBe(true);
+  });
+  it('a booking the firm already confirmed in the conversation is acknowledged without warnings', async () => {
+    state.history = [
+      { from: 'kund', text: 'Kan ni byta fyra uttag i köket?', sent_at: '2026-11-20T10:00:00Z' },
+      { from: 'vv', text: 'Toppen, då är det bokat onsdag 10 december kl 8.', sent_at: '2026-11-20T10:05:00Z' },
+      { from: 'kund', text: 'Ska jag flytta något innan ni kommer?', sent_at: '2026-11-20T10:06:00Z' },
+    ];
+    state.latest = 'Ska jag flytta något innan ni kommer?';
+    state.replies = [{ ...response('Töm gärna bänken närmast uttagen innan vi kommer onsdag kl 8.'), commitments: [{ quote: 'onsdag kl 8', kind: 'bekraftat', evidence: 'bokat onsdag 10 december kl 8' }] }];
+    const result = await (await draft()).json();
+    expect(result.warnings).toEqual([]);
+    expect(result.needs_review).toBe(false);
+    expect(state.calls).toHaveLength(1);
+    expect(state.calls[0]?.messages[0]?.content).toContain('vv: Toppen, då är det bokat onsdag 10 december kl 8.');
+  });
+  it('never greets with "Okänd kund"; a plain first name is used', async () => {
+    state.customerName = 'Okänd kund';
+    state.replies = [response('Jag behöver kontrollera våra försäkringsuppgifter först.')];
+    await draft();
+    const context = state.calls[0]?.messages[0]?.content ?? '';
+    expect(context.startsWith('KUND: \n')).toBe(true);
+    expect(context).not.toContain('Okänd');
+  });
+  it('a price question gets the price instruction; the prompt is the WhatsApp one with the commitment rule', async () => {
+    state.latest = 'Vad kostar det ungefär?';
+    state.replies = [response('Jag återkommer med pris.'), response('Jag återkommer med pris.')];
+    await draft();
+    expect(state.calls[0]?.messages[0]?.content).toContain('PRIS NU: Ge första eller ändrade priset');
+    expect(state.calls[0]?.system).toContain('Tider och åtaganden: lova eller hitta aldrig på');
   });
 });

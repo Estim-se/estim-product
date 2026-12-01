@@ -6,9 +6,13 @@ interface DeliveryInput {
   messageId?: string; emailTarget?: string; internalKey?: string;
 }
 
+export const SMS_NOT_CONNECTED = 'SMS-utskick är inte kopplat. Svara via WhatsApp eller e-post.';
+
 // Environment values are passed only by the authenticated server handler.
 export async function deliverChannel(input: DeliveryInput, request: typeof fetch = fetch) {
   if (input.channel === 'email' && input.emailTarget && input.internalKey && input.messageId) return deliverEmail(input, request);
+  // No SMS provider is connected: never report an SMS as sent. The reply stays in the thread as not sent.
+  if (input.channel === 'sms') return { sent: false, error: SMS_NOT_CONNECTED, providerId: null };
   if (input.channel !== 'wa') return { sent: true, error: null, providerId: null };
   return deliverWhatsApp(input, request);
 }
