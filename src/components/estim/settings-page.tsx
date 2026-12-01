@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { PriceImport } from './price-import';
 import { DOCS, settings } from '@/data/prototype-pages';
@@ -8,23 +9,78 @@ import { TopHeader } from './top-header';
 import { useEstimActions } from './store-provider';
 import { useWorkspace } from './workspace-provider';
 import { CompanyForm } from './company-form';
+import { SECTIONS, type SettingsSection } from './settings-sections';
 import { AuditHistory } from './audit-history';
-import { ManagementPage } from './management-page';
+import { TeamSettings } from './management-page';
 import { DocumentLibrary } from './document-library';
+import demo from '@/data/demo.json';
+
+/** The section index on the left (a row of chips on narrow screens) and the open section's heading. */
+function SectionLayout({ visible, section, onSelect, children }: { visible: SettingsSection[]; section: SettingsSection; onSelect: (key: SettingsSection) => void; children: ReactNode }) {
+  const list = SECTIONS.filter(s => visible.includes(s.key));
+  const current = list.find(s => s.key === section) ?? list[0];
+  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const next = list[(list.findIndex(s => s.key === section) + step + list.length) % list.length];
+    if (!next) return;
+    onSelect(next.key);
+    document.getElementById(`settings-tab-${next.key}`)?.focus();
+  }
+  return <div className="org">
+    <div className="org-index" role="tablist" aria-label="Företagets inställningar" aria-orientation="vertical" onKeyDown={onKeyDown}>
+      {list.map(s => <Button key={s.key} type="button" variant="prototype" role="tab" id={`settings-tab-${s.key}`} aria-controls={`settings-panel-${s.key}`} aria-selected={s.key === section} tabIndex={s.key === section ? 0 : -1} className="org-tab" onClick={() => onSelect(s.key)}><Icon name={s.icon} /><b>{s.label}</b><small>{s.about}</small></Button>)}
+    </div>
+    <div className="org-content">
+      {current && <div className="org-head"><h2>{current.label}</h2><p>{current.about}.</p></div>}
+      {children}
+    </div>
+  </div>;
+}
 
 export function SettingsPage() {
   const actions = useEstimActions();
-  const workspace=useWorkspace();
-  const [section, setSection] = useState<'AI' | 'Priser' | 'Företag' | 'Dokument' | 'Händelser'>('AI');
+  const workspace = useWorkspace();
+  const navigate = useNavigate();
+  const { del } = useSearch({ from: '/installningar' });
   const [saveTarget, setSaveTarget] = useState<HTMLDivElement | null>(null);
-  const tabs = <div className="row wrap settings-tabs" role="tablist" aria-label="Inställningar">{(['AI', 'Priser', 'Företag', ...(workspace.mode==='real'?['Dokument' as const]:[]), 'Händelser'] as const).map(tab => <Button key={tab} variant="prototype" className={`fchip ${section === tab ? 'on' : ''}`} role="tab" id={`settings-tab-${tab}`} aria-selected={section === tab} aria-controls={`settings-panel-${tab}`} disabled={tab === 'Händelser' && workspace.mode !== 'real'} onClick={() => setSection(tab)}>{tab}</Button>)}</div>;
-  if(workspace.mode==='real')return <><TopHeader title={`Inställningar · ${workspace.data?.company?.name ?? ''}`} subtitle="Företagsuppgifter, priser och arbetsmoment."/>{tabs}<div className="col settings-column settings-content fadein"><CompanyForm activeSection={section} onSectionChange={setSection} saveTarget={saveTarget} key={`${workspace.data?.company?.id}:${workspace.data?.moments.map(m=>m.updated_at).join()}`}/><div hidden={section !== 'Priser'}><PriceImport/></div><div hidden={section !== 'Företag'}>{workspace.data?.role==='ägare'&&workspace.data.company&&<ManagementPage companyId={workspace.data.company.id} enabled={section === 'Företag'}/>}</div><div hidden={section !== 'Dokument'}><DocumentLibrary enabled={section === 'Dokument'}/></div><div hidden={section !== 'Händelser'} role="tabpanel" id="settings-panel-Händelser" aria-labelledby="settings-tab-Händelser"><AuditHistory/></div><div ref={setSaveTarget}/></div></>;
-  return <><TopHeader title="Inställningar" subtitle="Bestäm vad AI:n får göra själv och hur den låter." />{tabs}<div className="grid2 fadein settings-grid"><div hidden={section === 'Priser'} className="col settings-column">
-    <div hidden={section !== 'AI'} className="card"><h3>Det här får AI:n göra själv</h3><div className="sub">Allt annat blir ett utkast som du godkänner.</div><div className="mt8">{settings.map((s, i) => <SettingToggle key={s.label} index={i} />)}</div></div>
-    <div hidden={section !== 'Företag'} className="card"><h3>Ton och avsändare</h3><div className="kv"><div><span>Tilltal</span><span>Du, kort och personligt</span></div><div><span>Signatur</span><span>Volt Vision</span></div><div><span>Svarar från</span><span>info@voltvision.se · 08-123 45 67</span></div></div><div className="flag ok"><Icon name="spark" /><span>AI:n har lärt sig er ton från 120 tidigare mejl och SMS.</span></div></div>
-  </div><div className="col settings-column">
-    <div hidden={section !== 'AI'} className="card"><h3>Dokument AI:n får bifoga</h3><div className="sub">Föreningar och kunder frågar ofta efter samma papper.</div><div className="col mt12 settings-docs">{DOCS.map(d => <div key={d} className="row between settings-doc"><span className="row small"><Icon name="doc" />{d}</span><span className="xs muted">Uppdaterad okt</span></div>)}</div><Button variant="prototype" className="btn btn-ghost btn-sm mt12" onClick={() => actions.toast('Ladda upp dokument (demo)')}><Icon name="plus" />Lägg till dokument</Button></div>
-    <div hidden={section !== 'Priser'} className="card"><h3>Priser AI:n räknar med</h3><div className="kv"><div><span>Timpris</span><span>650 kr exkl. moms</span></div><div><span>Framkörning</span><span>450 kr</span></div><div><span>Underlag</span><span>38 gamla offerter och fakturor</span></div></div><Button variant="prototype" className="btn btn-ghost btn-sm mt12" onClick={() => actions.toast('Ladda upp fler offerter (demo)')}><Icon name="plus" />Ladda upp fler offerter</Button></div>
-    <div hidden={section !== 'Företag'} className="card"><h3>När kunden säger ja</h3><div className="kv"><div><span>Brief till</span><span>Ansvarig elektriker (SMS)</span></div><div><span>PDF till</span><span>order@voltvision.se</span></div></div><div className="xs muted mt8">Mejla till ert affärssystem, er bokföring eller bara er egen inkorg.</div></div>
-  </div></div></>;
+  const real = workspace.mode === 'real';
+  const owner = real && workspace.data?.role === 'ägare' && Boolean(workspace.data.company);
+  const visible: SettingsSection[] = real ? ['Företag', 'Priser', 'AI', 'Dokument', ...(owner ? ['Team' as const] : []), 'Händelser'] : ['Företag', 'Priser', 'AI', 'Dokument'];
+  const asked = SECTIONS.find(s => s.slug === del)?.key;
+  const section: SettingsSection = asked && visible.includes(asked) ? asked : 'Företag';
+  // The open section lives in the address (?del=priser), so a reload or a link from elsewhere lands on it.
+  const select = (key: SettingsSection) => void navigate({ to: '/installningar', search: { del: SECTIONS.find(s => s.key === key)?.slug ?? 'foretag' }, replace: true });
+
+  if (real) {
+    const company = workspace.data?.company;
+    return <><TopHeader title={company?.name || 'Företaget'} subtitle="Det här gäller för hela företaget: uppgifter, priser, AI:ns regler och team." />
+      <SectionLayout visible={visible} section={section} onSelect={select}>
+        <div className="col settings-column settings-content">
+          {/* Keep editable fields mounted across sections so unsaved values survive switching. */}
+          <CompanyForm activeSection={section} onSectionChange={select} saveTarget={saveTarget} key={`${company?.id}:${workspace.data?.moments.map(m => m.updated_at).join()}`} />
+          <div hidden={section !== 'Priser'}><PriceImport /></div>
+          <div hidden={section !== 'Dokument'} role="tabpanel" id="settings-panel-Dokument" aria-labelledby="settings-tab-Dokument"><DocumentLibrary enabled={section === 'Dokument'} /></div>
+          {owner && company && <div hidden={section !== 'Team'} role="tabpanel" id="settings-panel-Team" aria-labelledby="settings-tab-Team"><TeamSettings companyId={company.id} enabled={section === 'Team'} /></div>}
+          <div hidden={section !== 'Händelser'} role="tabpanel" id="settings-panel-Händelser" aria-labelledby="settings-tab-Händelser"><AuditHistory /></div>
+          <div ref={setSaveTarget} className="settings-save-slot" />
+        </div>
+      </SectionLayout>
+    </>;
+  }
+
+  return <><TopHeader title={demo.company.name} subtitle="Det här gäller för hela företaget: uppgifter, priser, AI:ns regler och dokument." />
+    <SectionLayout visible={visible} section={section} onSelect={select}>
+      <div className="col settings-column settings-content">
+        <div hidden={section !== 'Företag'} role="tabpanel" id="settings-panel-Företag" aria-labelledby="settings-tab-Företag" className="col settings-column">
+          <div className="card"><h3>Ton och avsändare</h3><div className="kv"><div><span>Tilltal</span><span>Du, kort och personligt</span></div><div><span>Signatur</span><span>Volt Vision</span></div><div><span>Svarar från</span><span>info@voltvision.se, 08-123 45 67</span></div></div><div className="flag ok"><Icon name="spark" /><span>AI:n har lärt sig er ton från 120 tidigare mejl och SMS.</span></div></div>
+          <div className="card"><h3>När kunden säger ja</h3><div className="kv"><div><span>Brief till</span><span>Ansvarig elektriker (SMS)</span></div><div><span>PDF till</span><span>order@voltvision.se</span></div></div><div className="xs muted mt8">Mejla till ert affärssystem, er bokföring eller bara er egen inkorg.</div></div>
+        </div>
+        <div hidden={section !== 'Priser'} role="tabpanel" id="settings-panel-Priser" aria-labelledby="settings-tab-Priser" className="card"><h3>Priser AI:n räknar med</h3><div className="kv"><div><span>Timpris</span><span>650 kr exkl. moms</span></div><div><span>Framkörning</span><span>450 kr</span></div><div><span>Underlag</span><span>38 gamla offerter och fakturor</span></div></div><Button variant="prototype" className="btn btn-ghost btn-sm mt12" onClick={() => actions.toast('Ladda upp fler offerter (demo)')}><Icon name="plus" />Ladda upp fler offerter</Button></div>
+        <div hidden={section !== 'AI'} role="tabpanel" id="settings-panel-AI" aria-labelledby="settings-tab-AI" className="card"><h3>Det här får AI:n göra själv</h3><div className="sub">Allt annat blir ett utkast som du godkänner.</div><div className="mt8">{settings.map((s, i) => <SettingToggle key={s.label} index={i} />)}</div></div>
+        <div hidden={section !== 'Dokument'} role="tabpanel" id="settings-panel-Dokument" aria-labelledby="settings-tab-Dokument" className="card"><h3>Dokument AI:n får bifoga</h3><div className="sub">Föreningar och kunder frågar ofta efter samma papper.</div><div className="col mt12 settings-docs">{DOCS.map(d => <div key={d} className="row between settings-doc"><span className="row small"><Icon name="doc" />{d}</span><span className="xs muted">Uppdaterad okt</span></div>)}</div><Button variant="prototype" className="btn btn-ghost btn-sm mt12" onClick={() => actions.toast('Ladda upp dokument (demo)')}><Icon name="plus" />Lägg till dokument</Button></div>
+      </div>
+    </SectionLayout>
+  </>;
 }
