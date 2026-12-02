@@ -1,4 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
+import { markOpenFromHem } from './open-from-hem';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useServerFn } from '@tanstack/react-start';
 import { deadlineText } from '@/lib/tender-review';
@@ -33,7 +34,7 @@ export function HemPage() {
   const tenders = useQuery({ queryKey: ['tenders', company], queryFn: () => list(), enabled: real && !!company });
   const tenderRows = real ? tenders.data ?? [] : [];
   const firstName = real ? workspace.data?.profile?.display_name?.trim().split(/\s+/)[0] : undefined;
-  const open = (id: string) => { actions.select(id); void navigate({ to: '/inkorg' }); };
+  const open = (id: string) => { actions.select(id); markOpenFromHem(); void navigate({ to: '/inkorg' }); };
   const empty = !pending.length && !unread.length && !quotes.length && !tenderRows.length;
   const summary = [pending.length ? `${pending.length} väntar på ditt ja` : '', unread.length ? `${unread.length} ${unread.length === 1 ? 'ny förfrågan' : 'nya förfrågningar'}` : ''].filter(Boolean).join(', ');
 

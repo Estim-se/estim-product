@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { consumeOpenFromHem } from './open-from-hem';
 import demo from '@/data/demo.json';
 import { channelIcon, filterThreads, waitingThreads, type Thread } from '@/data/inbox';
 import { customerKeyOf, latestActivityOrder } from '@/lib/inbox-layout';
@@ -37,7 +38,7 @@ export function InboxV2() {
   const waiting = waitingThreads(threads).length;
   const current = threads.find(t => t.id === selected);
   const [newRequest, setNewRequest] = useState<false | { prefill?: RequestPrefill }>(false);
-  const [mobileThread, setMobileThread] = useState(false);
+  const [mobileThread, setMobileThread] = useState(() => consumeOpenFromHem() && Boolean(current));
   const [viewingHubKey, setViewingHubKey] = useState<string | null>(null);
   const [callsOnly, setCallsOnly] = useState(false);
   const [callSel, setCallSel] = useState<string | null>(null);

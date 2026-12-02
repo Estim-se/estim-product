@@ -8,7 +8,10 @@ const fx = vi.hoisted(() => ({
   store: null as unknown as ReturnType<typeof import('@/lib/estim-store').createEstimStore>,
   spies: {} as Record<string, ReturnType<typeof vi.fn>>,
   mode: 'demo' as 'demo' | 'real',
+  newUi: false,
 }));
+
+vi.mock('@/lib/new-ui', async orig => ({ ...(await orig<typeof import('@/lib/new-ui')>()), useNewUi: () => fx.newUi }));
 
 vi.mock('@/components/estim/store-provider', () => ({
   useEstim: () => {
@@ -38,8 +41,9 @@ vi.mock('@/components/estim/samtal-inbox-data', () => ({ SAMTAL_ITEM: 'samtal:',
 
 import { InboxV2 } from '@/components/estim/v2/inbox-v2';
 import { InboxScreen } from '@/components/estim/inbox-screen';
+import { markOpenFromHem } from '@/components/estim/v2/open-from-hem';
 
-beforeEach(() => { fx.store = createEstimStore(); fx.spies = {}; fx.mode = 'demo'; });
+beforeEach(() => { fx.store = createEstimStore(); fx.spies = {}; fx.mode = 'demo'; fx.newUi = false; });
 afterEach(() => cleanup());
 
 const snap = () => fx.store.getSnapshot();
@@ -176,6 +180,38 @@ describe('Inkorg v2', () => {
     expect(await screen.findByTestId('context-panel')).toBeTruthy();
     act(() => { fx.store.actions.openDrawer(t.id); });
     expect(screen.queryByTestId('context-panel')).toBeNull();
+  });
+
+  it.each([
+    ['AI busy', { busy: true }],
+    ['review needs an edit', { review: true, edited: false, warn: ['Kontrollera pris'] }],
+    ['ready', {}],
+  ])("send label follows the flag and is disabled in the same cases (%s)", (_label, patch) => {
+    fx.mode = 'real';
+    const t = snap().threads.find(x => snap().drafts[x.id] && x.status === 'svar')!;
+    act(() => { fx.store.actions.update(s => { s.sel = t.id; Object.assign(s.drafts[t.id]!, { ch: 'email', text: 'Hej', ...patch }); }); });
+    const states: boolean[] = [];
+    for (const [flag, name] of [[true, 'Skicka'], [false, 'Godkänn och skicka']] as const) {
+      fx.newUi = flag;
+      const { unmount } = render(<InboxV2 />);
+      const panel = within(document.querySelector('.v2-ib-reply-dark') as HTMLElement);
+      states.push((panel.getByRole('button', { name }) as HTMLButtonElement).disabled);
+      unmount();
+    }
+    expect(states[0]).toBe(states[1]);
+  });
+
+  it('opening a conversation from Hem shows it full screen and marks only that one read', () => {
+    window.innerWidth = 390;
+    const unread = snap().threads.filter(t => !t.read);
+    const target = unread[0]!;
+    act(() => { fx.store.actions.select(target.id); markOpenFromHem(); });
+    const { container } = render(<InboxV2 />);
+    expect(container.querySelector('.v2-ib-open')).toBeTruthy();
+    expect(snap().threads.filter(t => !t.read).map(t => t.id)).toEqual(unread.filter(t => t.id !== target.id).map(t => t.id));
+    cleanup();
+    render(<InboxV2 />);
+    expect(document.querySelector('.v2-ib-open')).toBeNull();
   });
 
   it('with the flag off the current inbox renders', () => {
