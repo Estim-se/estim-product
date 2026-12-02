@@ -407,7 +407,7 @@
 .ui-v2 .v2-ib-tick svg { width: 14px; height: 14px; }
 .ui-v2 .v2-ib-more { display: block; margin: 0 auto 12px; min-height: 44px; padding: 0 16px; border: 0; background: transparent; color: var(--v2-muted); font: 600 16px/1 var(--v2-font-body); cursor: pointer; }
 .ui-v2 .v2-ib-reply { position: fixed; left: 0; right: 0; bottom: var(--v2-kb, 0px); z-index: 20; }
-.ui-v2 .v2-ib-reply-dark { background: var(--v2-ink); color: #fff; border-radius: 22px 22px 0 0; padding: 8px 16px calc(16px + env(safe-area-inset-bottom)); max-height: 70dvh; overflow: auto; }
+.ui-v2 .v2-ib-reply-dark { background: var(--v2-ink); color: #fff; border-radius: 22px 22px 0 0; padding: 8px 16px calc(16px + env(safe-area-inset-bottom)); max-height: 70dvh; overflow: auto; overscroll-behavior-y: contain; }
 .ui-v2 .v2-ib-reply-dark .composer { background: transparent; border: 0; box-shadow: none; color: #fff; padding: 0; margin: 0; border-radius: 0; overflow: visible; }
 .ui-v2 .v2-ib-reply-dark .composer b, .ui-v2 .v2-ib-reply-dark .composer .why, .ui-v2 .v2-ib-reply-dark .composer .muted { color: #fff; }
 .ui-v2 .v2-ib-reply-dark .composer .why, .ui-v2 .v2-ib-reply-dark .composer .muted { opacity: .78; }
@@ -867,8 +867,11 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 }
 .ui-v2 .composer.cmp-folded .cmp-h { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
 .ui-v2 .composer .cmp-peek { margin-top: 4px; font-size: 14px; line-height: 1.4; opacity: .78; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-/* Keep the fold handle visible while the reply panel scrolls */
-.ui-v2 .v2-ib-reply-dark .composer .cmp-grip { position: sticky; top: 0; z-index: 2; background: var(--v2-ink); margin-top: 0; }
+/* Cover the panel's top and side padding so scrolled content cannot peek around the handle. */
+.ui-v2 .v2-ib-reply-dark .composer .cmp-grip { position: sticky; top: -8px; z-index: 2; background: var(--v2-ink); width: calc(100% + 32px); min-height: 52px; margin-top: -8px; margin-left: -16px; margin-right: -16px; padding: 8px 16px 0; box-sizing: border-box; }
+@media (min-width: 768px) {
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-grip { top: -12px; width: calc(100% + 48px); min-height: 56px; margin-top: -12px; margin-left: -24px; margin-right: -24px; padding: 12px 24px 0; }
+}
 /* Phones: header fold arrow sits right-aligned on the name row */
 @media (max-width: 1023px) {
   .ui-v2 .v2-ib-band:has(.v2-ib-band-handle) .v2-ib-band-title { grid-column: 1 / -1; grid-row: 2; padding-right: 44px; }
