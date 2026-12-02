@@ -31,8 +31,8 @@ export function CustomerHub({
         <div className="grow">
           <div className="row wrap customer-hub-title">
             <b>{customerName}</b>
-            <span className="chip chip-line">{threads.length} {threads.length === 1 ? 'konversation' : 'konversationer'}</span>
           </div>
+          <div className="small muted mt4 customer-hub-count"><Icon name="chatt" />{threads.length} {threads.length === 1 ? 'konversation' : 'konversationer'}</div>
           {customerPlace && <div className="small muted mt4">{customerPlace}</div>}
         </div>
         {onNewConversation && (
