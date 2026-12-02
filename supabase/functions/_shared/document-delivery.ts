@@ -1,13 +1,26 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.119.0';
 import { DOCUMENT_URL_SECONDS, documentFilename, documentsEnabled, documentPromiseWithoutAttachment } from './document-policy.ts';
-import { deliverWhatsApp, type WhatsAppInput } from './whatsapp.ts';
+import { deliverWhatsApp, PHONE_NUMBER_ID, WA_SENDER_MISSING, type WhatsAppInput } from './whatsapp.ts';
+
+// Exactly one WhatsApp channel row per company (UNIQUE(company_id,type)); a failed lookup or invalid id blocks delivery.
+export async function resolveWhatsAppSender(db: SupabaseClient, companyId: string): Promise<string | null> {
+  if (!companyId) return null;
+  const row = await db.from('channels').select('company_id,phone_number_id').eq('company_id', companyId).eq('type', 'wa').maybeSingle();
+  if (row.error) throw new Error('WhatsApp sender lookup failed');
+  const id = row.data?.company_id === companyId ? String(row.data.phone_number_id ?? '').trim() : '';
+  return PHONE_NUMBER_ID.test(id) ? id : null;
+}
 
 // Reservations are created atomically with the outgoing message. Never retry an
 // uncertain document delivery: the durable reservation prevents duplicates.
-export async function deliverDocumentReply(db: SupabaseClient, messageId: string, input: WhatsAppInput) {
+export async function deliverDocumentReply(db: SupabaseClient, messageId: string, callerInput: WhatsAppInput) {
   const company = await db.from('messages').select('company_id,thread_id,document_ids').eq('id', messageId).single();
   if (!company.data || company.error) throw new Error('Message missing');
   const cid = company.data.company_id;
+  // The sender is always the message's own company number; any caller-supplied value is discarded.
+  const sender = await resolveWhatsAppSender(db, cid);
+  if (!sender) return { sent: false, error: WA_SENDER_MISSING, providerId: null };
+  const input: WhatsAppInput = { ...callerInput, phoneNumberId: sender };
   const [setting, reservations] = await Promise.all([
     db.from('companies').select('settings').eq('id', cid).single(),
     db.from('company_document_deliveries').select('*').eq('message_id', messageId).eq('company_id', cid).order('created_at').order('id'),

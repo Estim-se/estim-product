@@ -12,7 +12,7 @@ import { TopHeader } from './top-header';
 import { useWorkspace } from './workspace-provider';
 import { NewRequest, type RequestPrefill } from './new-request';
 import { Button } from '@/components/ui/button';
-import { customerKeyOf, latestActivityOrder, SCROLL_JUMP_THRESHOLD, scrollToEdge } from '@/lib/inbox-layout';
+import { customerKeyOf, latestActivityOrder, opensCustomerOverview, SCROLL_JUMP_THRESHOLD, scrollToEdge } from '@/lib/inbox-layout';
 import { CustomerHub } from './customer-hub';
 import { SamtalCallDetails, SamtalCallPane, SamtalCallTasks } from './samtal-inbox';
 import { pendingCallThreads, SAMTAL_ITEM, useSamtalCalls } from './samtal-inbox-data';
@@ -46,7 +46,8 @@ export function InboxScreen() {
     if (!currentCustomerKey) return [];
     return orderedThreads.filter(t => customerKeyOf(t) === currentCustomerKey);
   }, [orderedThreads, currentCustomerKey]);
-  const showingHub = Boolean(viewingHubKey) && currentCustomerThreads.length > 1;
+  const hasOverview = opensCustomerOverview(currentCustomerThreads);
+  const showingHub = Boolean(viewingHubKey) && hasOverview;
   const infoScroll = useRef<HTMLDivElement>(null);
   const [infoScrolled, setInfoScrolled] = useState(false);
   // A different conversation (or the hub) starts its info column from the top.
@@ -208,7 +209,7 @@ export function InboxScreen() {
                     <ThreadHeader
                       thread={current}
                       customerThreadsCount={currentCustomerThreads.length}
-                      onOpenHub={currentCustomerThreads.length > 1 ? () => { setViewingHubKey(currentCustomerKey); setTab('chat'); } : undefined}
+                      onOpenHub={hasOverview ? () => { setViewingHubKey(currentCustomerKey); setTab('chat'); } : undefined}
                       onCreateQuote={real && !current.q ? () => void workspace.realStore.createQuote(current.id) : undefined}
                     />
                     <ContextPanel thread={current} />
