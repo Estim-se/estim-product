@@ -85,7 +85,7 @@ export function InboxV2() {
       <section className="v2-ib-list" aria-label="Inkorg">
         <div className="v2-ib-head">
           <h1>Inkorg</h1>
-          <Btn variant="primary" onClick={() => { if (real) setNewRequest({}); else actions.simNew(); }}>{real ? 'Ny förfrågan' : 'Simulera ny förfrågan'}</Btn>
+          <Btn variant="primary" icon="plus" onClick={() => { if (real) setNewRequest({}); else actions.simNew(); }}>{real ? 'Ny förfrågan' : 'Simulera ny förfrågan'}</Btn>
         </div>
         <div className="v2-ib-filters" aria-label="Filtrera inkorgen">
           {filterBtn(!callsOnly && filter === 'mig', <><span className="v2-count" aria-hidden="true">{waiting}</span><span className="sr-only">{waiting} </span>Väntar på dig</>, () => { setCallsOnly(false); actions.update(s => { s.filter = 'mig'; }); })}
