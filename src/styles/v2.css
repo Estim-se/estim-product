@@ -902,3 +902,6 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .composer .cmp-grip svg { width: 28px; height: 10px; opacity: .7; flex: none; }
 .ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading > .chi, .ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading b { display: none; }
 .ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading .why { margin-top: 0; }
+.ui-v2 .customer-hub > .customer-hub-listhead { margin-top: 4px; }
+.ui-v2 .customer-hub > .customer-hub-listhead + .customer-hub-list { margin-top: -6px; }
+.ui-v2 .customer-hub-listhead .new-request-button { background: var(--v2-tonal); color: var(--v2-ink); border-color: transparent; }

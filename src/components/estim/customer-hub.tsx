@@ -35,14 +35,16 @@ export function CustomerHub({
           </div>
           {customerPlace && <div className="small muted mt4">{customerPlace}</div>}
         </div>
+      </div>
+
+      <div className="customer-hub-listhead mt16">
+        <h3 className="customer-hub-count">{threads.length} {threads.length === 1 ? 'konversation' : 'konversationer'}</h3>
         {onNewConversation && (
           <Button variant="prototype" className="btn btn-ghost btn-sm new-request-button" onClick={onNewConversation}>
             <Icon name="plus" />Ny förfrågan
           </Button>
         )}
       </div>
-
-      <h3 className="customer-hub-count mt16">{threads.length} {threads.length === 1 ? 'konversation' : 'konversationer'}</h3>
       <div className="customer-hub-list mt8" role="region" aria-label={`Konversationer för ${customerName}`}>
         {threads.map(t => {
           const status = real && t.status === 'skickad' ? realSentStatus(t) : threadStatus(t);
