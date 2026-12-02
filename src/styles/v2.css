@@ -795,8 +795,6 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-hem-jump a { flex: none; display: inline-flex; gap: 6px; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 999px; background: var(--v2-card, #fff); color: var(--v2-ink); text-decoration: none; font-size: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
 .ui-v2 .v2-hem [id$="-heading"] { scroll-margin-top: 64px; }
 @media (min-width: 1024px) { .ui-v2 .v2-hem-jump { display: none; } }
-.ui-v2 .composer.cmp-folded .cmp-grip { margin-bottom: 0; }
-.ui-v2 .v2-ib-reply-dark:has(.cmp-folded) { padding-top: 8px; padding-bottom: 10px; }
 /* Thread band on phones: actions get their own row so they never cover 'Inkorg' */
 @media (max-width: 1023px) {
   .ui-v2 .v2-ib-band-actions { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }
@@ -869,8 +867,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .composer.cmp-folded .cmp-h { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
 .ui-v2 .composer .cmp-peek { margin-top: 4px; font-size: 14px; line-height: 1.4; opacity: .78; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* Keep the fold handle visible while the reply panel scrolls */
-.ui-v2 .v2-ib-reply-dark .composer .cmp-grip { position: sticky; top: -16px; z-index: 2; background: var(--v2-ink); margin-top: -16px; padding-top: 8px; }
-@media (min-width: 1024px) { .ui-v2 .v2-ib-reply-dark .composer .cmp-grip { top: -24px; margin-top: -24px; } }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-grip { position: sticky; top: 0; z-index: 2; background: var(--v2-ink); margin-top: 0; }
 /* Phones: header fold arrow sits right-aligned on the name row */
 @media (max-width: 1023px) {
   .ui-v2 .v2-ib-band:has(.v2-ib-band-handle) .v2-ib-band-title { grid-column: 1 / -1; grid-row: 2; padding-right: 44px; }
@@ -900,10 +897,10 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-ib-hubcard .customer-hub-head .avatar, .ui-v2 .customer-hub-head .avatar { width: 30px; height: 30px; font-size: 12px; align-self: flex-start; margin-top: 0; }
 .ui-v2 .customer-hub-title { align-items: center; min-height: 30px; }
 @media (max-width: 1023px) { .ui-v2 .v2-ib-band .v2-ib-band-handle { justify-self: end; margin-left: auto; padding-right: 0; } }
-/* Composer: the "Svarsutkast" title sits left on the fold row, the chevron right */
-.ui-v2 .composer .cmp-grip { justify-content: space-between; gap: 12px; opacity: 1; text-align: left; }
-.ui-v2 .composer .cmp-grip-title { font: 600 16px/1.2 var(--v2-font-body); }
-.ui-v2 .composer .cmp-grip svg { width: 28px; height: 10px; opacity: .7; flex: none; }
+/* Composer: a centred, broad fold arrow above the left-aligned title. */
+.ui-v2 .composer .cmp-grip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-height: 44px; margin: 0 0 12px; opacity: 1; text-align: left; }
+.ui-v2 .composer .cmp-grip-title { grid-row: 2; min-width: 0; font: 600 16px/1.2 var(--v2-font-body); }
+.ui-v2 .composer .cmp-grip svg { grid-row: 1; justify-self: center; width: 64px; height: 20px; stroke-width: 4; opacity: .85; }
 .ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading b { display: none; }
 .ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading { align-items: flex-start; }
 .ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading .why { margin-top: 0; }
@@ -916,5 +913,3 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 /* Same 10px between initials badge and name as in the conversation header */
 .ui-v2 .customer-hub-head { gap: 10px; grid-template-columns: auto minmax(0, 1fr); }
 .ui-v2 .customer-hub-head > .avatar { margin-top: 0; }
-/* Fold row sits at the top edge, not pushed down */
-.ui-v2 .v2-ib-reply-dark .composer .cmp-grip { padding-top: 0; margin-bottom: 4px; min-height: 32px; }
