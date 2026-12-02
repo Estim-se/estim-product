@@ -111,7 +111,7 @@ export function InboxV2() {
 
       <section className="v2-ib-thread" aria-label="Öppen konversation">
         {callSel ? <div className="v2-card"><MobileBack onBack={() => { setMobileThread(false); setCallSel(null); }} /><SamtalCallPane id={callSel} onDone={id => { setCallSel(null); if (id) actions.select(id); }} /></div>
-          : current && showingHub ? <div className="v2-card">
+          : current && showingHub ? <div className="v2-card v2-ib-hubcard">
             <MobileBack onBack={() => { setMobileThread(false); setViewingHubKey(null); }} />
             <CustomerHub customerName={current.name} customerInitials={current.ini} customerPlace={current.place} threads={customerThreads} selectedThreadId={current.id} real={real}
               onSelectThread={id => { actions.select(id); setViewingHubKey(null); }}
@@ -166,7 +166,8 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
     const onScroll = (e: Event) => {
       const el = e.target;
       const top = el instanceof HTMLElement ? el.scrollTop : window.scrollY;
-      setCompact(top > 40);
+      // Hysteresis: the header shrinking moves the page, so one threshold would flicker.
+      setCompact(c => c ? top > 8 : top > 96);
     };
     document.addEventListener('scroll', onScroll, { capture: true, passive: true });
     return () => document.removeEventListener('scroll', onScroll, { capture: true });

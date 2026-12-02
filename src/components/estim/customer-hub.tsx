@@ -33,9 +33,7 @@ export function CustomerHub({
             <b>{customerName}</b>
             <span className="chip chip-line">{threads.length} {threads.length === 1 ? 'konversation' : 'konversationer'}</span>
           </div>
-          <div className="small muted mt4">
-            {customerPlace ? `${customerPlace} · ` : ''}Välj ett ärende nedan för att öppna chatten
-          </div>
+          {customerPlace && <div className="small muted mt4">{customerPlace}</div>}
         </div>
         {onNewConversation && (
           <Button variant="prototype" className="btn btn-ghost btn-sm new-request-button" onClick={onNewConversation}>

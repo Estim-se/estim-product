@@ -829,3 +829,21 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 }
 @media (min-width: 1024px) { .ui-v2 .v2-ib-band-job { color: var(--v2-ink); } }
 .ui-v2 .v2-ib-band-chev { display: inline-flex; transform: rotate(90deg); } .ui-v2 .v2-ib-band-chev.up { transform: rotate(-90deg); }
+/* Phones: thread actions share the 'Inkorg' row at one height; customer overview gets the same dark header */
+@media (max-width: 1023px) {
+  .ui-v2 .v2-ib-band-actions { grid-column: 2; grid-row: 1; width: auto; flex-wrap: nowrap; }
+  .ui-v2 .v2-ib-band-title { grid-row: 2; }
+  .ui-v2 .v2-ib-band-actions .v2-btn { height: 44px; min-height: 44px; }
+  .ui-v2 .v2-ib-band-actions .v2-ib-more { margin-left: 0; width: 44px; padding: 0; }
+  .ui-v2 .v2-ib-band-title h2, .ui-v2 .v2-ib-band-compact .v2-ib-band-title h2 { font-size: 22px; }
+  .ui-v2 .customer-hub-head { background: var(--v2-ink); color: #fff; border: 0; border-radius: 0 0 22px 22px; box-shadow: none; }
+  .ui-v2 .customer-hub-head .muted { color: rgba(255, 255, 255, .78); }
+  .ui-v2 .customer-hub-head .chip { color: #fff; border-color: rgba(255, 255, 255, .3); background: transparent; }
+  .ui-v2 .customer-hub-head .avatar { background: var(--v2-dark-tonal); color: #fff; }
+  .ui-v2 .customer-hub-head .new-request-button { background: var(--v2-dark-tonal); color: #fff; border-color: transparent; }
+}
+@media (max-width: 1023px) {
+  .ui-v2 .v2-ib-hubcard { background: transparent; box-shadow: none; padding: 0; border-radius: 0; }
+  .ui-v2 .v2-ib-hubcard > .v2-ib-back { display: flex; width: calc(100% + 32px); margin: -16px -16px 0; padding: 12px 20px 0; background: var(--v2-ink); color: #fff; }
+  .ui-v2 .v2-ib-hubcard .customer-hub-head { margin: 0 -16px; padding: 12px 20px 20px; }
+}
