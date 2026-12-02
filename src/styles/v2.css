@@ -561,6 +561,7 @@
 .ui-v2 .v2-restyle .page, .ui-v2 .v2-restyle .onboarding-page { max-width: 1240px; margin: 0 auto; }
 @media (min-width: 1024px) {
   .ui-v2 .v2-restyle .grid2, .ui-v2 .v2-restyle .channels-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+  .ui-v2 .v2-restyle .channels-grid { align-items: start; }
 }
 
 /* Företaget: section list as cards, one focus per screen */
@@ -620,3 +621,8 @@
   .ui-v2.v2-standalone .account-page { margin: 0; border-radius: 0; box-shadow: none; min-height: 100vh; max-width: none; }
   .ui-v2.v2-standalone .onboarding-page > h1:first-child, .ui-v2.v2-standalone .account-page > h1 { background: var(--v2-ink); color: #fff; margin: -28px -28px 0; padding: 16px 20px; width: calc(100% + 56px); font-size: 22px; }
 }
+
+/* Kanaler (new look): the e-mail card keeps its own height and matches the WhatsApp card's spacing and status pill. */
+.ui-v2 .v2-restyle .channels-grid .chcard { gap: 14px; }
+.ui-v2 .v2-restyle .channels-grid .chcard p { font-size: 15px; line-height: 1.55; color: var(--v2-muted); margin: 0; }
+.ui-v2 .v2-restyle .channels-grid .chcard .chip-line { min-height: 28px; height: auto; padding: 2px 12px; border: 0; background: var(--v2-tonal); color: var(--v2-ink); font-size: 13px; }
