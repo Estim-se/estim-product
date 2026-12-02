@@ -843,7 +843,8 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 @media (max-width: 1023px) {
   .ui-v2 .v2-ib-hubcard { background: transparent; box-shadow: none; padding: 0; border-radius: 0; }
   .ui-v2 .v2-ib-hubcard > .v2-ib-back { display: flex; width: calc(100% + 32px); margin: -16px -16px 0; padding: 12px 20px 0; background: var(--v2-ink); color: #fff; }
-  .ui-v2 .v2-ib-hubcard .customer-hub-head { margin: 0 -16px; padding: 12px 20px 20px; }
+  .ui-v2 .v2-ib-hubcard .customer-hub-head { margin: 0 -16px; padding: 12px 20px 16px; }
+  .ui-v2 .prototype-control.customer-hub-card { padding: 16px; }
   /* Fixed header while scrolling, like the conversation view */
   .ui-v2 .v2-ib-hubcard > .v2-ib-back { position: sticky; top: 0; z-index: 21; min-height: 44px; align-items: center; width: calc(100% + 32px); box-sizing: border-box; }
   .ui-v2 .v2-ib-hubcard .customer-hub-head { position: sticky; top: 44px; z-index: 20; }
