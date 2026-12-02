@@ -660,3 +660,16 @@
   .ui-v2 .v2-restyle .channels-grid .chcard p { font-size: 14px; }
   .ui-v2 .wa-onb-btn { min-height: 36px; padding: 0 14px; font-size: 14px; border-radius: 10px; }
 }
+/* Pages built on TopHeader (Kanaler): same page frame and heading as v2 Page */
+.ui-v2 .v2-restyle:has(> .topbar) { margin: 0 auto; width: 100%; max-width: 1240px; padding: 0 0 32px; }
+.ui-v2 .v2-restyle > .topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; background: var(--v2-ink); color: #fff; padding: 16px 20px; border-radius: 0 0 22px 22px; margin: 0 0 20px; border: 0; position: static; height: auto; }
+.ui-v2 .v2-restyle > .topbar h1 { font-family: var(--v2-font-head); font-weight: 600; letter-spacing: -.01em; font-size: 24px; line-height: 1.15; margin: 0; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-v2 .v2-restyle > .topbar .muted { margin-top: 4px; color: rgba(255, 255, 255, .78); font-size: 15px; }
+.ui-v2 .v2-restyle > .topbar ~ * { margin-left: 16px; margin-right: 16px; }
+@media (min-width: 768px) {
+  .ui-v2 .v2-restyle:has(> .topbar) { padding: 32px 40px; }
+  .ui-v2 .v2-restyle > .topbar { background: transparent; color: var(--v2-ink); padding: 0; border-radius: 0; margin-bottom: 28px; }
+  .ui-v2 .v2-restyle > .topbar h1 { color: var(--v2-ink); font-size: 36px; }
+  .ui-v2 .v2-restyle > .topbar .muted { color: var(--v2-muted); font-size: 17px; }
+  .ui-v2 .v2-restyle > .topbar ~ * { margin-left: 0; margin-right: 0; }
+}
