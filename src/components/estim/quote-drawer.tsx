@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useNavigate } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { calc, kr } from '@/lib/quote';
 import { Icon } from './icon';
@@ -10,6 +11,7 @@ import { useNewUi } from '@/lib/new-ui';
 export function QuoteDrawer() {
   const { state, actions } = useEstim();
   const [saving, setSaving] = useState(false);
+  const navigate = useNavigate();
   const workspace=useWorkspace(),real=workspace.mode==='real';
   const newUi = useNewUi(), v2 = newUi ? 'ui-v2 v2-drawer ' : '';
   const t = state.threads.find(t => t.id === state.drawer), q = t?.q;
@@ -27,6 +29,6 @@ export function QuoteDrawer() {
       {q.prisform !== 'fast' && <div className="flag mt8"><Icon name="info" /><span>Ungefärligt pris får enligt konsumenttjänstlagen överskridas med högst 15 %.</span></div>}
       <div className="card mt16 mini-q"><div className="r"><span>Kunden betalar utan tillval</span><span>{kr(c0.betala)}</span></div>{hasAdd && <div className="r"><span>Med tillval</span><span>{kr(c.betala)}</span></div>}<div className="r av"><span>ROT-avdrag {hasAdd ? 'med tillval' : ''}</span><span>−{kr(c.av)}</span></div><div className="xs muted mt8">ROT: 30 % av arbetet inkl. moms, max 50 000 kr per ägare och år.</div></div>
       {real&&<section className="mt16"><h3>Versionshistorik</h3>{workspace.data?.quotes.filter(v=>v.thread_id===t.id).map(v=><div key={v.id} className="row between small mt8"><span>Version {v.version}</span><span>{new Date(v.created_at).toLocaleString('sv-SE')}</span></div>)}</section>}
-    </div><div className="dr-f"><span className="small muted">{real?'Äldre versioner sparas.':state.drafts[t.id] ? 'AI-svaret uppdateras med nya siffror' : 'Ändringen syns i kundens länk direkt'}</span><Button variant="prototype" className="btn btn-primary" disabled={saving} onClick={() => { if(real){if(saving)return;setSaving(true);void workspace.realStore.saveQuote().then(()=>{actions.closeDrawer();actions.toast('Offerten är sparad');}).catch(()=>actions.toast('Offerten kunde inte sparas. Försök igen.')).finally(()=>setSaving(false));}else{actions.closeDrawer(); actions.toast('Offerten är sparad');} }}><Icon name="check" />{saving ? 'Sparar…' : 'Spara'}</Button></div>
+    </div><div className="dr-f"><span className="small muted">{real?'Äldre versioner sparas.':state.drafts[t.id] ? 'AI-svaret uppdateras med nya siffror' : 'Ändringen syns i kundens länk direkt'}</span><div className="row"><Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={() => { const id = t.id; actions.closeDrawer(); actions.select(id); void navigate({ to: '/inkorg' }); }}><Icon name="chatt" />Gå till chatten</Button><Button variant="prototype" className="btn btn-primary" disabled={saving} onClick={() => { if(real){if(saving)return;setSaving(true);void workspace.realStore.saveQuote().then(()=>{actions.closeDrawer();actions.toast('Offerten är sparad');}).catch(()=>actions.toast('Offerten kunde inte sparas. Försök igen.')).finally(()=>setSaving(false));}else{actions.closeDrawer(); actions.toast('Offerten är sparad');} }}><Icon name="check" />{saving ? 'Sparar…' : 'Spara'}</Button></div></div>
   </section></>;
 }
