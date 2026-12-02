@@ -31,7 +31,7 @@ describe.skipIf(!configured)('company document delivery persistence', () => {
       expect((await client.from('company_document_deliveries').update({ state: 'sent' }).eq('message_id', prepared.data)).error).not.toBeNull();
       const realFetch = globalThis.fetch, bodies: Record<string, unknown>[] = [];
       vi.stubGlobal('fetch', async (resource: RequestInfo | URL, options?: RequestInit) => {
-        if (String(resource).startsWith('https://n8n.example.test')) { bodies.push(JSON.parse(String(options?.body))); return Response.json({ ok: true, message_id: 'test-wa-id' }); }
+        if (new URL(String(resource)).host === 'n8n.example.test') { bodies.push(JSON.parse(String(options?.body))); return Response.json({ ok: true, phone_number_id: JSON.parse(String(options?.body)).phone_number_id, message_id: 'test-wa-id' }); }
         return realFetch(resource, options);
       });
       try {
@@ -58,7 +58,7 @@ describe.skipIf(!configured)('company document delivery persistence', () => {
       expect((await client.from('company_document_deliveries').select('document_id').eq('message_id', third.data)).data).toEqual([{ document_id: doc.data.id }]);
       const resendBodies: Record<string, unknown>[] = [];
       vi.stubGlobal('fetch', async (resource: RequestInfo | URL, options?: RequestInit) => {
-        if (String(resource).startsWith('https://n8n.example.test')) { resendBodies.push(JSON.parse(String(options?.body))); return Response.json({ ok: true, message_id: 'test-resend-id' }); }
+        if (new URL(String(resource)).host === 'n8n.example.test') { resendBodies.push(JSON.parse(String(options?.body))); return Response.json({ ok: true, phone_number_id: JSON.parse(String(options?.body)).phone_number_id, message_id: 'test-resend-id' }); }
         return realFetch(resource, options);
       });
       try {

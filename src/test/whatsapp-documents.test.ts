@@ -12,7 +12,8 @@ type SentBody = { to: string; text: string; document_url?: string; document_file
 
 const insurance: LibraryDocument = { id: 'insurance', name: 'Försäkringsbevis', doc_type: 'forsakring', description: 'när kunden frågar om försäkring', file_path: 'company/insurance.pdf', file_name: 'original.PDF' };
 const certificate = { ...insurance, id: 'certificate', name: 'Certifikat', file_path: 'company/certificate.png', file_name: 'original.png' };
-const input = { to: '+46 700 000 000', text: 'Här är vårt försäkringsbevis.', target: 'https://example.test/webhook/estim-wa-send', secret: 'test', lastCustomerWaAt: new Date().toISOString() };
+const SENDER = '111222333';
+const input = { phoneNumberId: SENDER, to: '+46 700 000 000', text: 'Här är vårt försäkringsbevis.', target: 'https://example.test/webhook/estim-wa-send', secret: 'test', lastCustomerWaAt: new Date().toISOString() };
 
 function fixture(docs: LibraryDocument[], enabled = true) {
   const states: Record<string, string> = Object.fromEntries(docs.map(d => [d.id, 'reserved']));
@@ -20,6 +21,7 @@ function fixture(docs: LibraryDocument[], enabled = true) {
   const db = { storage: { from: () => ({ createSignedUrl: signed }) }, from: (table: string) => {
     const filters: Record<string, unknown> = {}; let patch: Record<string, unknown> | undefined;
     const result = () => {
+      if (table === 'channels') return { data: { company_id: 'company', phone_number_id: SENDER }, error: null };
       if (table === 'messages') return { data: { company_id: 'company', thread_id: 'thread', document_ids: docs.map(d => d.id) }, error: null };
       if (table === 'companies') return { data: { settings: [false, false, false, enabled] }, error: null };
       if (table === 'drafts') return { data: { document_ids: docs.map(d => d.id) }, error: null };
@@ -64,33 +66,33 @@ describe('WhatsApp document rules', () => {
     try { expect((await deliverDocumentReply(f.db, 'm', { ...input, text })).sent).toBe(false); expect(request).not.toHaveBeenCalled(); } finally { vi.unstubAllGlobals(); }
   });
   it('delivers a repeated factual insurance answer without any attachment', async () => {
-    const f = fixture([]), request = vi.fn(async (_url: unknown, _options?: RequestInit) => Response.json({ ok: true, message_id: 'id' })); vi.stubGlobal('fetch', request);
+    const f = fixture([]), request = vi.fn(async (_url: unknown, _options?: RequestInit) => Response.json({ ok: true, phone_number_id: SENDER, message_id: 'id' })); vi.stubGlobal('fetch', request);
     try { expect((await deliverDocumentReply(f.db, 'm', { ...input, text: 'Ja, vi har försäkring.' })).sent).toBe(true); expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body)).document_url).toBeUndefined(); } finally { vi.unstubAllGlobals(); }
   });
   it('signs links for exactly 24 hours and preserves the correct extension', async () => {
     expect(DOCUMENT_URL_SECONDS).toBe(86400);
     expect(documentFilename(insurance)).toBe('Försäkringsbevis.pdf');
     expect(documentFilename(certificate)).toBe('Certifikat.png');
-    const f = fixture([insurance]); vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, message_id: 'id' })));
+    const f = fixture([insurance]); vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, phone_number_id: SENDER, message_id: 'id' })));
     try { await deliverDocumentReply(f.db, 'm', input); expect(f.signed).toHaveBeenCalledWith(insurance.file_path, 86400); } finally { vi.unstubAllGlobals(); }
   });
   it('sends one document with the answer as caption', async () => {
-    const f = fixture([insurance]); const request = vi.fn(async (_url: unknown, _options?: RequestInit) => Response.json({ ok: true, message_id: 'id' })); vi.stubGlobal('fetch', request);
-    try { expect((await deliverDocumentReply(f.db, 'm', input)).sent).toBe(true); expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ to: '46700000000', text: input.text, document_url: 'https://storage.example.test/signed', document_filename: 'Försäkringsbevis.pdf' }); expect(f.states['insurance']).toBe('sent'); } finally { vi.unstubAllGlobals(); }
+    const f = fixture([insurance]); const request = vi.fn(async (_url: unknown, _options?: RequestInit) => Response.json({ ok: true, phone_number_id: SENDER, message_id: 'id' })); vi.stubGlobal('fetch', request);
+    try { expect((await deliverDocumentReply(f.db, 'm', input)).sent).toBe(true); expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ phone_number_id: SENDER, to: '46700000000', text: input.text, document_url: 'https://storage.example.test/signed', document_filename: 'Försäkringsbevis.pdf' }); expect(f.states['insurance']).toBe('sent'); } finally { vi.unstubAllGlobals(); }
   });
   it('sends text first then every document with its name', async () => {
     const f = fixture([insurance, certificate]); const bodies: SentBody[] = [];
-    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, options: RequestInit) => { bodies.push(JSON.parse(String(options.body))); return Response.json({ ok: true, message_id: `id-${bodies.length}` }); }));
-    try { expect((await deliverDocumentReply(f.db, 'm', input)).sent).toBe(true); expect(bodies.map(b => b.text)).toEqual([input.text, 'Försäkringsbevis', 'Certifikat']); expect(bodies[0]).toEqual({ to: '46700000000', text: input.text }); expect(bodies[2]?.document_filename).toBe('Certifikat.png'); } finally { vi.unstubAllGlobals(); }
+    vi.stubGlobal('fetch', vi.fn(async (_url: unknown, options: RequestInit) => { bodies.push(JSON.parse(String(options.body))); return Response.json({ ok: true, phone_number_id: SENDER, message_id: `id-${bodies.length}` }); }));
+    try { expect((await deliverDocumentReply(f.db, 'm', input)).sent).toBe(true); expect(bodies.map(b => b.text)).toEqual([input.text, 'Försäkringsbevis', 'Certifikat']); expect(bodies[0]).toEqual({ phone_number_id: SENDER, to: '46700000000', text: input.text }); expect(bodies[2]?.document_filename).toBe('Certifikat.png'); } finally { vi.unstubAllGlobals(); }
   });
   it('blocks stale document answers when the setting is off', async () => {
     const f = fixture([insurance], false), request = vi.fn(); vi.stubGlobal('fetch', request);
     try { expect((await deliverDocumentReply(f.db, 'm', input)).sent).toBe(false); expect(request).not.toHaveBeenCalled(); } finally { vi.unstubAllGlobals(); }
   });
-  it('keeps no-document payload as to and text only', async () => {
+  it('keeps no-document payload as sender, to and text only', async () => {
     const bodies: unknown[] = [];
-    await deliverWhatsApp(input, async (_url, options) => { bodies.push(JSON.parse(String(options?.body))); return Response.json({ ok: true, message_id: 'id' }); });
-    expect(bodies).toEqual([{ to: '46700000000', text: input.text }]);
+    await deliverWhatsApp(input, async (_url, options) => { bodies.push(JSON.parse(String(options?.body))); return Response.json({ ok: true, phone_number_id: SENDER, message_id: 'id' }); });
+    expect(bodies).toEqual([{ phone_number_id: SENDER, to: '46700000000', text: input.text }]);
   });
   it('does not retry uncertain document deliveries', async () => {
     const f = fixture([insurance]), request = vi.fn(async () => { throw new Error('timeout'); }); vi.stubGlobal('fetch', request);

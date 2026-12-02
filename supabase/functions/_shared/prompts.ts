@@ -58,7 +58,7 @@ export const EXTRACT_PRICES_TOOL: ToolSpec = {
 /* 2. interpret-request: inquiry thread -> moments, quantities, risks  */
 /* ------------------------------------------------------------------ */
 
-export const INTERPRET_VERSION = "interpret-request@3";
+export const INTERPRET_VERSION = "interpret-request@4";
 
 export const INTERPRET_SYSTEM = `Du är estim och hjälper ett svenskt hantverksföretag att förstå en kundförfrågan.
 Du tolkar, du räknar aldrig pengar. Priser och summor räknas av annan kod.

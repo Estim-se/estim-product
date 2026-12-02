@@ -176,3 +176,10 @@
 - [x] Samtal i Inkorg (signed-in browser check unavailable): unconfirmed calls in the normal list, confirmation inside the selected conversation, remove separate section, tasks shown in conversation, transcript accessible.
 - [x] Samtal tasks/reminders DB fix, due day + time-of-day words, dismiss duplicate calls.
 - [x] Samtal: clearly new customers/assignments handed off automatically; confirmation only on ambiguity; tasks right column, transcript center; separate quote review removed from Inkorg.
+
+## WhatsApp release (draft "WhatsApp customer overview")
+- [x] Tenant-safe sender routing: sender phone_number_id resolved server-side per message company for manual, automatic and document replies; n8n must echo it back. Automatic replies off for Borås Estim.
+- [ ] Isolated tests via CI (sandbox cannot run the isolated launcher).
+- [ ] Sync draft with latest main (PR #173 reliability changes) and resolve conflicts.
+- [ ] n8n send flow update per contract (needs n8n owner's yes).
+- [ ] After n8n + merge: deploy write-reply/interpret-request/auto-send functions, publish, one controlled send per company, then re-enable automatic replies.

@@ -3,7 +3,7 @@ import { Button } from '@/components/ui/button';
 import { channelIcon, filterThreads, threadStatus, type InboxFilter, type Thread } from '@/data/inbox';
 import { Icon } from './icon';
 import { realSentStatus } from '@/lib/real-presentation';
-import { customerKeyOf } from '@/lib/inbox-layout';
+import { customerKeyOf, opensCustomerOverview } from '@/lib/inbox-layout';
 
 const filters: [InboxFilter, string][] = [['alla', 'Alla'], ['mig', 'Väntande']];
 
@@ -57,7 +57,7 @@ export function InboxList({ threads, selected, filter, onFilter, onSelect, onSim
           group={group}
           real={real}
           selected={isSelected}
-          onSelect={() => onSelect(group.primary.id, group.key, group.allThreads.length > 1)}
+          onSelect={() => onSelect(group.primary.id, group.key, opensCustomerOverview(group.allThreads))}
         />
       );
     })}
