@@ -535,6 +535,147 @@ export type Database = {
           },
         ]
       }
+      company_onboarding: {
+        Row: {
+          approved_at: string | null
+          approved_by: string | null
+          company_id: string
+          created_at: string
+          dismissed_at: string | null
+          draft: NonNullable<Json>
+          finish_mode: string | null
+          phone_approval_note: string | null
+          prepared_by: string | null
+          status: string
+          steps: NonNullable<Json>
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          approved_at?: string | null
+          approved_by?: string | null
+          company_id: string
+          created_at?: string
+          dismissed_at?: string | null
+          draft?: NonNullable<Json>
+          finish_mode?: string | null
+          phone_approval_note?: string | null
+          prepared_by?: string | null
+          status?: string
+          steps?: NonNullable<Json>
+          updated_at?: string
+        }
+        Update: {
+          approved_at?: string | null
+          approved_by?: string | null
+          company_id?: string
+          created_at?: string
+          dismissed_at?: string | null
+          draft?: NonNullable<Json>
+          finish_mode?: string | null
+          phone_approval_note?: string | null
+          prepared_by?: string | null
+          status?: string
+          steps?: NonNullable<Json>
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_onboarding_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: true
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      company_onboarding_admin: {
+        Row: {
+          company_id: string
+          contact_name: string | null
+          contact_phone: string | null
+          created_at: string
+          follow_up_at: string | null
+          internal_notes: string
+          preferred_method: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          contact_name?: string | null
+          contact_phone?: string | null
+          created_at?: string
+          follow_up_at?: string | null
+          internal_notes?: string
+          preferred_method?: string | null
+          updated_at?: string
+        }
+        Update: {
+          company_id?: string
+          contact_name?: string | null
+          contact_phone?: string | null
+          created_at?: string
+          follow_up_at?: string | null
+          internal_notes?: string
+          preferred_method?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_onboarding_admin_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: true
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      company_onboarding_files: {
+        Row: {
+          company_id: string
+          created_at: string
+          doc_type: string | null
+          file_name: string
+          id: string
+          kind: string
+          status: string
+          storage_path: string
+          uploaded_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          doc_type?: string | null
+          file_name?: string
+          id?: string
+          kind: string
+          status?: string
+          storage_path: string
+          uploaded_by?: string | null
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          doc_type?: string | null
+          file_name?: string
+          id?: string
+          kind?: string
+          status?: string
+          storage_path?: string
+          uploaded_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_onboarding_files_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       company_retention: {
         Row: {
           company_id: string
@@ -3778,6 +3919,29 @@ export type Database = {
         Returns: boolean
       }
       estim_account_without_company: { Args: { uid: string }; Returns: boolean }
+      estim_apply_onboarding: {
+        Args: { approver: string; company: string; mode: string; note: string }
+        Returns: {
+          approved_at: string | null
+          approved_by: string | null
+          company_id: string
+          created_at: string
+          dismissed_at: string | null
+          draft: NonNullable<Json>
+          finish_mode: string | null
+          phone_approval_note: string | null
+          prepared_by: string | null
+          status: string
+          steps: NonNullable<Json>
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "company_onboarding"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       estim_approve: { Args: { tid: string }; Returns: string }
       estim_approve_email_sender: {
         Args: {
@@ -3849,6 +4013,29 @@ export type Database = {
       estim_complete_tender: {
         Args: { files: Json; tid: string }
         Returns: undefined
+      }
+      estim_dismiss_onboarding: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          approved_at: string | null
+          approved_by: string | null
+          company_id: string
+          created_at: string
+          dismissed_at: string | null
+          draft: NonNullable<Json>
+          finish_mode: string | null
+          phone_approval_note: string | null
+          prepared_by: string | null
+          status: string
+          steps: NonNullable<Json>
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "company_onboarding"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       estim_document_requested: {
         Args: {
@@ -4007,6 +4194,29 @@ export type Database = {
       estim_start_tender_job: {
         Args: { p_base_url: string; p_resume: boolean; tid: string }
         Returns: string
+      }
+      estim_update_onboarding_step: {
+        Args: { step: string; values: Json }
+        Returns: {
+          approved_at: string | null
+          approved_by: string | null
+          company_id: string
+          created_at: string
+          dismissed_at: string | null
+          draft: NonNullable<Json>
+          finish_mode: string | null
+          phone_approval_note: string | null
+          prepared_by: string | null
+          status: string
+          steps: NonNullable<Json>
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "company_onboarding"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       my_company: { Args: Record<PropertyKey, never>; Returns: string }
       samtal_a10_commit_quote: {
