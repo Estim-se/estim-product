@@ -122,7 +122,7 @@ export function InboxV2() {
                 setNewRequest({ prefill: { name: current.name, email: known(current.email), phone: known(current.phone), address: known(current.addr), place: current.place, channel } });
               }} />
           </div>
-          : current ? <ThreadV2 key={current.id} thread={current} onBack={() => { setMobileThread(false); setViewingHubKey(null); }} />
+          : current ? <ThreadV2 key={current.id} thread={current} onBack={() => { if (customerThreads.length > 1) { setViewingHubKey(currentKey); return; } setMobileThread(false); setViewingHubKey(null); }} />
           : null}
       </section>
     </div>
