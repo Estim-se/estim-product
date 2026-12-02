@@ -24,11 +24,10 @@ import { Avatar, Btn, Pill, Sheet } from './index';
 
 const chLabel = (ch: string) => (demo.channels as Record<string, string[]>)[ch]?.[0] ?? ch;
 
-/** Older messages before the newest customer message (as the thread was when opened) start collapsed. */
+/** The last three messages (as the thread was when opened) always show; older ones start collapsed. */
+export const VISIBLE_RECENT = 3;
 export function collapsedCount(msgs: Pick<Thread['msgs'][number], 'from'>[], countAtOpen: number) {
-  const upto = Math.min(countAtOpen, msgs.length);
-  for (let i = upto - 1; i >= 0; i--) if (msgs[i]?.from === 'kund') return i;
-  return Math.max(0, upto - 1);
+  return Math.max(0, Math.min(countAtOpen, msgs.length) - VISIBLE_RECENT);
 }
 
 export function InboxV2() {
@@ -144,6 +143,9 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   const [expanded, setExpanded] = useState(false);
   const [splitKey, setSplitKey] = useState<string | null>(null);
   const showAll = useRef<HTMLButtonElement>(null);
+  // Open at the newest message so the latest exchange and the draft are in view.
+  const convEnd = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { convEnd.current?.lastElementChild?.scrollIntoView({ block: 'end' }); }, []);
   // Remembered once per opened thread (the component is keyed by thread id).
   const [countAtOpen] = useState(t.msgs.length);
   const hidden = expanded ? 0 : collapsedCount(t.msgs, countAtOpen);
@@ -244,8 +246,8 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
       </section>}
 
       <section className="v2-ib-conv" aria-label="Meddelanden">
-        {hidden > 0 && <button type="button" className="v2-ib-more" onClick={() => setExpanded(true)}>Visa hela konversationen ({hidden})</button>}
-        <div className="conv">
+        {hidden > 0 && <button type="button" className="v2-ib-more" onClick={() => setExpanded(true)}>{hidden === 1 ? 'Visa 1 tidigare meddelande' : `Visa ${hidden} tidigare meddelanden`}</button>}
+        <div className="conv" ref={convEnd}>
           {t.msgs.map((m, i) => i < hidden ? null : <Message key={i} message={m} thread={t}
             onSplit={i > 0 && m.from === 'kund' && t.status !== 'analys' ? () => setSplitKey(m.id ?? `i:${i}`) : undefined} />)}
         </div>
