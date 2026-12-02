@@ -29,7 +29,7 @@
 .ui-v2 .v2-page-head h1 { font-size: 24px; line-height: 1.15; margin: 0; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ui-v2 .v2-page-sub { margin: 4px 0 0; color: rgba(255, 255, 255, .78); font-size: 15px; }
 .ui-v2 .v2-page-actions { display: flex; gap: 8px; flex-shrink: 0; }
-.ui-v2 .v2-page-body { padding: 0 16px; display: grid; gap: 20px; }
+.ui-v2 .v2-page-body { padding: 0 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 @media (min-width: 768px) {
   .ui-v2 .v2-page { padding: 32px 40px; }
   .ui-v2 .v2-page-head { background: transparent; color: var(--v2-ink); padding: 0; border-radius: 0; margin-bottom: 28px; }
@@ -39,11 +39,11 @@
 }
 
 /* Card, tile, section */
-.ui-v2 .v2-card { background: var(--v2-card); border-radius: 20px; box-shadow: var(--v2-shadow); padding: 20px; }
+.ui-v2 .v2-card { min-width: 0; background: var(--v2-card); border-radius: 20px; box-shadow: var(--v2-shadow); padding: 20px; }
 @media (min-width: 768px) { .ui-v2 .v2-card { padding: 28px; } }
 .ui-v2 .v2-tile { background: var(--v2-tile); border-radius: 15px; padding: 16px; }
 .ui-v2 .v2-tiles { display: grid; gap: 12px; }
-.ui-v2 .v2-grid { display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.ui-v2 .v2-grid { display: grid; gap: 20px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
 .ui-v2 .v2-section-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; margin-bottom: 16px; }
 .ui-v2 .v2-section-title { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 22px; margin: 0; }
 .ui-v2 .v2-count { display: inline-grid; place-items: center; flex-shrink: 0; min-width: 28px; height: 28px; padding: 0 6px; border-radius: 999px; background: var(--v2-ink); color: #fff; font-size: 14px; font-weight: 600; font-family: var(--v2-font-body); }
@@ -139,12 +139,13 @@
 }
 
 /* Offerter (M8) */
-.ui-v2 .v2-quote-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.ui-v2 .v2-quote-summary { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+@media (min-width: 480px) { .ui-v2 .v2-quote-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .ui-v2 .v2-stat-label { margin: 0; color: var(--v2-muted); font-size: 15px; }
 .ui-v2 .v2-stat { margin: 6px 0 4px; font: 600 28px/1.1 var(--v2-font-head); color: var(--v2-ink); white-space: nowrap; }
 .ui-v2 .v2-stat-sub { margin: 0; color: var(--v2-muted-2); font-size: 15px; }
 @media (min-width: 768px) { .ui-v2 .v2-stat { font-size: 34px; } }
-.ui-v2 .v2-tabs { display: flex; gap: 8px; overflow-x: auto; }
+.ui-v2 .v2-tabs { display: flex; min-width: 0; gap: 8px; overflow-x: auto; }
 .ui-v2 .v2-tab { min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--v2-card); color: var(--v2-ink); font: 600 16px/1 var(--v2-font-body); box-shadow: var(--v2-shadow); cursor: pointer; white-space: nowrap; }
 .ui-v2 .v2-tab[aria-selected="true"] { background: var(--v2-ink); color: #fff; }
 .ui-v2 .v2-tab:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
@@ -169,12 +170,12 @@
 .ui-v2 .v2-quote-top > .v2-avatar { grid-area: avatar; }
 .ui-v2 .v2-quote-top > div { grid-area: text; }
 .ui-v2 .v2-quote-top > .v2-quote-total { grid-area: total; justify-self: end; }
-.ui-v2 .v2-quote-job { margin: 0; font-size: 19px; line-height: 1.3; }
-.ui-v2 .v2-quote-who { margin: 2px 0 0; color: var(--v2-muted-2); }
+.ui-v2 .v2-quote-job { margin: 0; font-size: 19px; line-height: 1.3; overflow-wrap: anywhere; }
+.ui-v2 .v2-quote-who { margin: 2px 0 0; color: var(--v2-muted-2); overflow-wrap: anywhere; }
 .ui-v2 .v2-quote-total { margin: 0; font: 600 22px/1.2 var(--v2-font-head); white-space: nowrap; }
 .ui-v2 .v2-quote-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--v2-muted); font-size: 15px; }
 .ui-v2 .v2-quote-meta .v2-pill:not(.v2-pill-wait):not(.v2-pill-ok) { background: var(--v2-tonal); }
-.ui-v2 .v2-quote-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; }
+.ui-v2 .v2-quote-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 100px), 1fr)); gap: 10px; }
 @media (max-width: 767px) { .ui-v2 .v2-quote-top .v2-avatar { display: none; } .ui-v2 .v2-quote-top { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "text total"; align-items: start; } .ui-v2 .v2-new-quote { background: var(--v2-card); color: var(--v2-ink); } }
 
 /* Quote drawer in the new look: the drawer markup is unchanged, only restyled */
