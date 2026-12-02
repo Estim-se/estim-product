@@ -864,3 +864,5 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .v2-ib-hubcard .customer-hub-head .avatar { width: 48px; height: 48px; }
   .ui-v2 .v2-ib-hubcard .customer-hub-title b { font-size: 22px; line-height: 1.1; }
 }
+.ui-v2 .composer.cmp-folded .cmp-h { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; }
+.ui-v2 .composer .cmp-peek { margin-top: 4px; font-size: 14px; line-height: 1.4; opacity: .78; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
