@@ -69,7 +69,7 @@ describe('WhatsApp onboarding card', () => {
   it('connected: shows Ansluten with the masked number', () => {
     const view = card({ ...req('connected'), connected: true });
     expect(view.getByText('Ansluten')).toBeDefined();
-    expect(view.getByText('Kunder som skriver till numret hamnar i Inkorg.')).toBeDefined();
+    expect(view.getByText('Kunderna skriver som vanligt via WhatsApp, och estim förbereder svaren i Inkorg. Ni behöver inte göra något extra.')).toBeDefined();
   });
   it('failed: shows the reason and Försök igen opens the form', () => {
     const view = card(req('failed', 'number_in_whatsapp_app'));

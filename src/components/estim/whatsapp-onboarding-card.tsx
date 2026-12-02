@@ -55,18 +55,18 @@ export function WhatsAppOnboardingCard({ status, isOwner, onChanged }: { status:
     </>;
   } else if (state === 'pending' && r) {
     body = <>
-      <p>Tack! Vi hör av oss inom kort, oftast samma dag, för att slutföra anslutningen. Ha telefonen nära till hands: Meta skickar en kod via SMS som vi behöver av dig.</p>
+      <p>Tack! Vi kontaktar dig inom kort, oftast samma dag, för att slutföra anslutningen. Ha telefonen nära till hands: Meta skickar en verifieringskod via SMS som vi behöver av dig. Det behövs bara den här första gången.</p>
       {details}
       {isOwner && <div className="wa-onb-actions"><button type="button" className="wa-onb-btn" disabled={busy} onClick={() => void run(() => cancel({ data: { id: r.id } }))}>{busy ? 'Avbryter…' : 'Avbryt förfrågan'}</button></div>}
       <div className="wa-onb-tile">
         <h4>Så fungerar anslutningen</h4>
-        <ol><li>Du skickar nummer och visningsnamn.</li><li>Vi ringer dig och lägger upp numret, du läser upp koden från SMS:et.</li><li>Kortet visar Ansluten, och WhatsApp-meddelanden hamnar i Inkorg.</li></ol>
+        <ol><li>Du skickar nummer och visningsnamn.</li><li>Vi kontaktar dig och lägger upp numret. Du ger oss koden från SMS:et.</li><li>Kortet visar Ansluten. Kunderna skriver som vanligt via WhatsApp, och estim förbereder svaren i Inkorg.</li></ol>
       </div>
     </>;
   } else if (state === 'connected') {
     body = <>
       {details}
-      <p>Kunder som skriver till numret hamnar i Inkorg.</p>
+      <p>Kunderna skriver som vanligt via WhatsApp, och estim förbereder svaren i Inkorg. Ni behöver inte göra något extra.</p>
       <p className="wa-onb-muted">Vill du byta nummer eller koppla från? <a href={`mailto:${SUPPORT.email}`}>Kontakta oss.</a></p>
     </>;
   } else if (state === 'failed') {
@@ -81,7 +81,7 @@ export function WhatsAppOnboardingCard({ status, isOwner, onChanged }: { status:
     </>;
   } else {
     body = <>
-      <p>Kunder kan skriva till er på WhatsApp. estim förbereder svaren och du godkänner innan något skickas.</p>
+      <p>Kunder kan skriva till er på WhatsApp precis som vanligt. estim förbereder svaren och du godkänner innan något skickas. Numret verifieras via Meta bara när det ansluts första gången.</p>
       <div className="wa-onb-tile">
         <h4>Det här behövs</h4>
         <ol><li>Ett nummer som kan ta emot SMS eller samtal.</li><li>Numret används inte i WhatsApp-appen. Annars måste det tas bort där först, och chatthistoriken följer inte med.</li><li>Ett visningsnamn, det kunderna ser.</li></ol>
