@@ -79,7 +79,7 @@ function TenderCardV2({ tender, company, real, onOpen }: { tender: Tender; compa
 }
 
 function TenderList({ w, onNavigate }: { w: TenderWorkspace; onNavigate: (s: TenderSearch) => void }) {
-  const newBtn = <Btn variant="light" icon="plus" onClick={() => w.setDialogOpen(true)}>Nytt anbud</Btn>;
+  const newBtn = <Btn variant="primary" className="v2-new-quote" icon="plus" onClick={() => w.setDialogOpen(true)}>Nytt anbud</Btn>;
   return <Page title="Anbud" actions={newBtn}>
     <NewTenderDialog w={w} />
     <div role="tablist" aria-label="Anbud" className="v2-tabs">
