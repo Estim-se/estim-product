@@ -84,7 +84,7 @@ export function WhatsAppOnboardingCard({ status, isOwner, onChanged }: { status:
       <p>Kunder kan skriva till er på WhatsApp precis som vanligt. estim förbereder svaren och du godkänner innan något skickas. Numret behöver verifieras via Meta bara när det ansluts första gången. Då kontaktar vi dig och hjälper till med verifieringen.</p>
       <div className="wa-onb-tile">
         <h4>Det här behövs</h4>
-        <ol><li>Ett nummer som kan ta emot SMS eller samtal.</li><li>Numret används inte i WhatsApp-appen. Annars måste det tas bort där först, och chatthistoriken följer inte med.</li><li>Ett visningsnamn, det kunderna ser.</li></ol>
+        <ol><li>Ett nummer som kan ta emot SMS eller samtal.</li><li>Ett visningsnamn, det kunderna ser.</li></ol>
       </div>
       <div className="wa-onb-actions"><button type="button" className="wa-onb-btn wa-onb-btn-primary wa-onb-wide" onClick={() => setForm(true)}>Anslut WhatsApp</button></div>
     </>;
