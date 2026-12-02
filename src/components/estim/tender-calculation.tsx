@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
 import { ScanText, Save } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -7,7 +7,8 @@ import { tenderQuantitiesSchema } from '@/lib/tender-quantities';
 import { quantityReferences } from '@/lib/tender-quantity-display';
 import type { TenderDocument } from '@/lib/tenders';
 import { calculateTenderCost, incompleteCostPosts, incompleteWarning, type CalculationMatches, type CalculationSettings } from '@/lib/tender-calculation';
-import { getTenderCalculationSettings, getTenderCalculationMatches, matchTenderCalculation, saveTenderCalculationMatches } from '@/lib/tender-calculation.functions';
+import { getTenderCalculationSettings, getTenderCalculationMatches } from '@/lib/tender-calculation.functions';
+import { patchCalculationBinding, useTenderCalculationDraft } from './use-tender-calculation-draft';
 import { TenderScopeReview, TenderPostProposals } from './tender-scope-review';
 import { sectionOfPost, TENDER_SECTIONS } from '@/lib/tender-example-catalog';
 import { postMeaning } from '@/lib/tender-post-matching';
@@ -15,7 +16,7 @@ const fmt=(v:number|null,digits=2)=>v===null?'—':v.toLocaleString('sv-SE',{min
 export function TenderCostTable({quantities,settings,matches,onChange,documents=[]}:{quantities:unknown;settings:CalculationSettings;matches:CalculationMatches;documents?:TenderDocument[];onChange?:(value:CalculationMatches)=>void}) {
   const result=calculateTenderCost(quantities,settings,matches);
   const parsed=tenderQuantitiesSchema.parse(quantities);
-  function change(post:string,patch:Partial<CalculationMatches['bindings'][number]>){const bindings=matches.bindings.some(b=>b.post===post)?matches.bindings.map(b=>b.post===post?{...b,...patch}:b):[...matches.bindings,{post,type_id:null,manual_hours:null,manual_list_price:null,...patch}];onChange?.({...matches,bindings});}
+  function change(post:string,patch:Partial<CalculationMatches['bindings'][number]>){onChange?.(patchCalculationBinding(matches,post,patch));}
   const incomplete=incompleteCostPosts(result);
   const [query,setQuery]=useState(''),[closed,setClosed]=useState<Set<number>>(new Set());
   const groups=costGroups(result.rows,settings);
@@ -30,11 +31,7 @@ export function TenderCostTable({quantities,settings,matches,onChange,documents=
     <dl className="mt24 grid grid-cols-1 gap-x-8 gap-y-3 sm:grid-cols-2 lg:grid-cols-3 tender-totals">{[['Timmar totalt',`${fmt(result.total_hours)} h`],['Arbete',`${fmt(result.labor)} kr`],['Material',`${fmt(result.material)} kr`],[`Etablering (${settings.establishment} % av arbete + material)`,`${fmt(result.establishment)} kr`],[`Oförutsett (${settings.contingency} % av arbete + material)`,`${fmt(result.contingency)} kr`],[result.complete?'Totalt exkl. moms':'Delsumma exkl. moms',`${fmt(result.total)} kr`]].map(([label,value])=><div key={label} className="border-b border-border py-3"><dt className="small muted">{label}</dt><dd className="font-semibold mt8 tabular-nums">{value}</dd></div>)}</dl><TenderScopeReview quantities={parsed} cost={result} documents={documents}/></>;
 }
 export function TenderCalculation({id,company,quantities,documents=[]}:{id:string;company:string|undefined;quantities:unknown;documents?:TenderDocument[]}) {
-  const qc=useQueryClient(),load=useServerFn(getTenderCalculationSettings),loadMatches=useServerFn(getTenderCalculationMatches),match=useServerFn(matchTenderCalculation),save=useServerFn(saveTenderCalculationMatches);
-  const settings=useQuery({queryKey:['tender-calculation-settings',company],queryFn:()=>load()}),stored=useQuery({queryKey:['tender-calculation-matches',company,id],queryFn:()=>loadMatches({data:{id}})});
-  const [draft,setDraft]=useState<CalculationMatches|null>(null),[busy,setBusy]=useState(false),[message,setMessage]=useState('');
-  useEffect(()=>{setDraft(stored.data??null);setMessage('');},[stored.data,id]);
-  async function act(kind:'match'|'save'){setBusy(true);setMessage('');try{const value=kind==='match'?await match({data:{id}}):draft?await save({data:{id,result:draft}}):null;if(value){qc.setQueryData(['tender-calculation-matches',company,id],value);setDraft(value);setMessage(kind==='match'?'Posterna är matchade.':'Kalkylposterna är sparade.');}}catch(e){setMessage(e instanceof Error?e.message:'Kalkylen kunde inte sparas.');}finally{setBusy(false);}}
+  const {settings,stored,draft,setDraft,busy,message,act}=useTenderCalculationDraft(id,company);
   return <section className="mt24" aria-labelledby="tender-calculation"><div className="row between wrap"><h2 id="tender-calculation">Kalkyl</h2>{settings.data?.example_values&&<span className="chip">Exempelvärden</span>}<Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy||!settings.data||stored.isFetching} onClick={()=>void act('match')}><ScanText size={16}/>{busy?'Bearbetar…':draft?'Matcha poster igen':'Matcha poster'}</Button></div>
     {(settings.isError||stored.isError)&&<p role="alert" className="mt16">Kalkylen kunde inte hämtas.</p>}
     {draft&&settings.data&&<fieldset disabled={busy}><TenderCostTable quantities={quantities} settings={settings.data} matches={draft} documents={documents} onChange={setDraft}/><Button variant="prototype" className="btn btn-primary mt16" disabled={busy} onClick={()=>void act('save')}><Save size={16}/>Spara kalkylposter</Button></fieldset>}{message&&<p role="status" className="mt16">{message}</p>}
