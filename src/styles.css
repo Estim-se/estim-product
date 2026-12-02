@@ -1207,6 +1207,8 @@ code,kbd,.mono{font-family:'Geist Mono',ui-monospace,monospace}
 @media (min-width:1024px){.wa-onb-btn{flex:0 0 auto}.wa-onb-wide{flex-basis:auto}}
 /* Bevakning on phones: text above, buttons below, so the title and details get the full width */
 @media (max-width: 767px) {
-  .tender-watch-hit { flex-direction: column; align-items: stretch; gap: 12px; }
+  .tender-watch .tender-list { display: flex; flex-direction: column; gap: 12px; }
+  .tender-watch-hit { flex-direction: column; align-items: stretch; gap: 12px; padding: 16px; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+  .tender-watch-hit .col { gap: 4px; }
   .tender-watch-hit > .grow { min-width: 0; width: 100%; }
 }
