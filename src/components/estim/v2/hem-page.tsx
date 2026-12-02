@@ -63,11 +63,12 @@ export function HemPage() {
       {empty ? <EmptyState title="Allt är besvarat. Nya förfrågningar hamnar här." /> : <div className="v2-hem-grid">
         <div className="v2-hem-main">
           {pending.length > 0 && <section className="v2-hem-approve" aria-labelledby="hem-approve-heading">
-            <div className="v2-section-head">
-              <h2 id="hem-approve-heading" className="v2-section-title"><span className="v2-count v2-count-light" aria-hidden="true">{pending.length}</span><span className="truncate"><span className="sr-only">{pending.length} </span>väntar på ditt ja</span></h2>
-              <Link to="/inkorg" className="v2-hem-link">Visa alla utkast</Link>
+            <div className="v2-hem-approve-head">
+              <h2 id="hem-approve-heading" className="v2-hem-approve-title">Väntar på ditt ja <span className="v2-hem-approve-count"><span className="sr-only">: </span>{pending.length}</span></h2>
+              <p className="v2-hem-approve-sub"><span className="v2-hem-approve-mark" aria-hidden="true"><Icon name="spark" /></span>estim har förberett det här. Inget skickas förrän du säger ja.</p>
             </div>
-            <div className="v2-tiles">{pending.map(t => <PendingItem key={t.id} thread={t} real={real} onReview={() => open(t.id)} onSend={() => actions.send(t.id)} />)}</div>
+            <div className="v2-hem-approve-list">{pending.map(t => <PendingItem key={t.id} thread={t} real={real} onReview={() => open(t.id)} onSend={() => actions.send(t.id)} />)}</div>
+            <Link to="/inkorg" className="v2-hem-approve-foot"><Icon name="edit" />Visa alla utkast<Icon name="chev" /></Link>
           </section>}
         </div>
         <div className="v2-hem-side">
@@ -102,20 +103,20 @@ function PendingItem({ thread: t, real, onReview, onSend }: { thread: Thread; re
   const gate = canSendDraft(t, d, real);
   const withQuote = Boolean(t.q && d?.att.some(a => a.startsWith('Offert')));
   return <article className="v2-hem-item">
-    <div className="v2-hem-item-head">
-      <Avatar name={t.name || '?'} />
-      <div className="min-w-0">
+    <Avatar name={t.name || '?'} />
+    <div className="v2-hem-item-body">
+      <div className="v2-hem-item-line">
         <h3 className="v2-hem-item-title">{withQuote ? 'Offert' : 'Svar'} till {t.name}</h3>
-        <p className="v2-hem-item-sum">{t.job}</p>
-        <div className="v2-hem-pills"><Pill icon={channelIcon(d?.ch ?? t.ch)}>{channelName(d?.ch ?? t.ch)}</Pill>{withQuote && t.q && <Pill>Offert #{t.q.nr}</Pill>}</div>
+        <Pill icon={channelIcon(d?.ch ?? t.ch)}>{channelName(d?.ch ?? t.ch)}</Pill>{withQuote && t.q && <Pill>Offert #{t.q.nr}</Pill>}
       </div>
+      {t.job && <p className="v2-hem-item-sum">{t.job}</p>}
+    </div>
+    <div className="v2-hem-actions">
+      <Btn variant="tonal" onClick={onReview} aria-label={`Granska ${t.name}`}>Granska</Btn>
+      <Btn variant="primary" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name}`}>{d?.sending ? 'Skickar…' : 'Ja, skicka'}</Btn>
     </div>
     {real && t.deliveryError && <p className="v2-hem-error" role="alert"><Icon name="warn" />{t.deliveryError}</p>}
     {gate.note && <p className="v2-hem-note">{gate.note}</p>}
-    <div className="v2-hem-actions">
-      <Btn variant="dark" onClick={onReview} aria-label={`Granska ${t.name}`}>Granska</Btn>
-      <Btn variant="light" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name}`}>{d?.sending ? 'Skickar…' : 'Skicka'}</Btn>
-    </div>
   </article>;
 }
 
