@@ -14,6 +14,7 @@ import { AuditHistory } from './audit-history';
 import { TeamSettings } from './management-page';
 import { DocumentLibrary } from './document-library';
 import demo from '@/data/demo.json';
+import { useNewUi } from '@/lib/new-ui';
 
 /** The section index on the left (a row of chips on narrow screens) and the open section's heading. */
 function SectionLayout({ visible, section, onSelect, children }: { visible: SettingsSection[]; section: SettingsSection; onSelect: (key: SettingsSection) => void; children: ReactNode }) {
@@ -46,6 +47,7 @@ export function SettingsPage() {
   const { del } = useSearch({ from: '/installningar' });
   const [saveTarget, setSaveTarget] = useState<HTMLDivElement | null>(null);
   const real = workspace.mode === 'real';
+  const newUi = useNewUi();
   const owner = real && workspace.data?.role === 'ägare' && Boolean(workspace.data.company);
   const visible: SettingsSection[] = real ? ['Företag', 'Priser', 'AI', 'Dokument', ...(owner ? ['Team' as const] : []), 'Händelser'] : ['Företag', 'Priser', 'AI', 'Dokument'];
   const asked = SECTIONS.find(s => s.slug === del)?.key;
@@ -59,7 +61,7 @@ export function SettingsPage() {
       <SectionLayout visible={visible} section={section} onSelect={select}>
         <div className="col settings-column settings-content">
           {/* Keep editable fields mounted across sections so unsaved values survive switching. */}
-          <CompanyForm activeSection={section} onSectionChange={select} saveTarget={saveTarget} key={`${company?.id}:${workspace.data?.moments.map(m => m.updated_at).join()}`} />
+          <CompanyForm v2={newUi} activeSection={section} onSectionChange={select} saveTarget={saveTarget} key={`${company?.id}:${workspace.data?.moments.map(m => m.updated_at).join()}`} />
           <div hidden={section !== 'Priser'}><OnboardingPrices /></div>
           <div hidden={section !== 'Dokument'} role="tabpanel" id="settings-panel-Dokument" aria-labelledby="settings-tab-Dokument"><DocumentLibrary enabled={section === 'Dokument'} /></div>
           {owner && company && <div hidden={section !== 'Team'} role="tabpanel" id="settings-panel-Team" aria-labelledby="settings-tab-Team"><TeamSettings companyId={company.id} enabled={section === 'Team'} /></div>}

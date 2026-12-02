@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Skeleton } from './scope';
 import { useServerFn } from '@tanstack/react-start';
 import { tenderExportBlock, tenderJobStepLabel, tenderStatus } from '@/lib/tender-analysis';
 import { tenderInsightsSchema, type TenderInsights } from '@/lib/tender-insights';
@@ -87,7 +88,7 @@ function TenderList({ w, onNavigate }: { w: TenderWorkspace; onNavigate: (s: Ten
     </div>
     {w.tab === 'watch' && w.watchEnabled ? <Card><TenderWatch company={w.company} onStart={w.startFromWatch} /></Card>
       : w.tenders.isError ? <Card><p role="alert">Anbuden kunde inte hämtas.</p><Btn onClick={() => void w.tenders.refetch()}>Försök igen</Btn></Card>
-      : w.real && w.tenders.isPending ? <p className="v2-muted">Hämtar anbud…</p>
+      : w.real && w.tenders.isPending ? <Skeleton label="Hämtar anbud…" />
       : w.rows.length ? <div className="v2-tender-grid">{w.rows.map(t => <TenderCardV2 key={t.id} tender={t} company={w.company} real={w.real} onOpen={() => onNavigate({ anbud: t.id })} />)}</div>
       : <Card><EmptyState title="Inga anbud ännu" text="Ladda upp förfrågningsunderlaget så läser estim det åt dig." action={<Btn variant="primary" icon="plus" onClick={() => w.setDialogOpen(true)}>Nytt anbud</Btn>} /></Card>}
     {!w.show && w.message && <p role="status" className="v2-muted">{w.message}</p>}
@@ -197,6 +198,6 @@ export function TendersPageV2({ anbud, steg, onNavigate }: TenderSearch & { onNa
   useEffect(() => { if (selected && selected.id !== anbud) onNavigate({ anbud: selected.id }); }, [selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const tender = anbud ? rows.find(t => t.id === anbud) : undefined;
   if (anbud && tender && selected?.id === tender.id) return <TenderDetail w={w} tender={tender} steg={steg} onNavigate={onNavigate} />;
-  if (anbud && real && !tenders.isSuccess) return <div className="v2-page"><p className="v2-muted">Hämtar anbud…</p></div>;
+  if (anbud && real && !tenders.isSuccess) return <div className="v2-page"><Skeleton label="Hämtar anbud…" /></div>;
   return <TenderList w={w} onNavigate={onNavigate} />;
 }

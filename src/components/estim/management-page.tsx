@@ -15,6 +15,7 @@ import { CompanyWhatsApp, WhatsAppRequestsPanel, useWhatsAppAdmin } from './what
 import { adminListOnboardings, getOnboardingFlag } from '@/lib/onboarding.functions';
 import { useNewUi } from '@/lib/new-ui';
 import { OnboardingAdminWizard } from './onboarding-admin-wizard';
+import { Loading } from './v2/scope';
 
 type ManagedCompany = Awaited<ReturnType<typeof loadManagement>>[number];
 type Member = ManagedCompany['members'][number];
@@ -94,7 +95,7 @@ function InviteForm({ companyId, busy, onInvite }: { companyId: string; busy: bo
 export function TeamSettings({ companyId, enabled }: { companyId: string; enabled: boolean }) {
   const { query, busy, message, act, remove } = useManagement(companyId, enabled);
   if (!enabled && !query.data) return null;
-  if (query.isPending) return <p className="small muted" role="status">Läser teamet…</p>;
+  if (query.isPending) return <Loading label="Läser teamet…" className="small muted" />;
   if (query.error) return <p className="flag" role="alert">{import.meta.env.DEV ? 'Teamet kunde inte läsas. Lokalt behöver servern SUPABASE_SERVICE_ROLE_KEY i .env.local för teamet.' : 'Teamet kunde inte läsas. Ladda om sidan och försök igen.'}</p>;
   const company = query.data?.[0];
   if (!company) return null;
@@ -141,7 +142,7 @@ export function ManagementPage() {
   const onboarding = useOnboardingAdmin(query.isSuccess);
   if (!workspace.signedIn) return <main className="onboarding-page"><h1>Logga in</h1><Link to="/auth" className="link mt16">Till inloggningen</Link></main>;
   if (workspace.mode !== 'real') return <main className="onboarding-page"><h1>Administration</h1><Button variant="prototype" className="btn btn-primary mt16" onClick={() => workspace.setMode('real')}>Verkligt läge</Button></main>;
-  if (query.isPending) return <p className="mt24" role="status">Läser uppgifter…</p>;
+  if (query.isPending) return <Loading label="Läser uppgifter…" className="mt24" />;
   // Only the permission check's own refusal means no access; any other failure (a server read, missing server
   // configuration in local development) says the page could not be read, so it is not mistaken for a role problem.
   if (query.error) {

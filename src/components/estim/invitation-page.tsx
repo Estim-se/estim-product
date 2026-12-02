@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate } from '@tanstack/react-router';
+import { Loading } from './v2/scope';
 import { useServerFn } from '@tanstack/react-start';
 import { supabase } from '@/integrations/supabase/client';
 import { acceptExistingAccount, acceptNewAccount, acceptSignedIn, inspectInvitationV2, type AcceptResult } from '@/lib/invite.functions';
@@ -104,7 +105,7 @@ export function InvitationPage() {
   const submitButton = (idle: string, working: string) => <Button variant="prototype" className="btn btn-primary" disabled={busy} type="submit">{busy ? working : idle}</Button>;
 
   function body(): ReactNode {
-    if (phase.kind === 'loading') return <p>Läser inbjudan…</p>;
+    if (phase.kind === 'loading') return <Loading label="Läser inbjudan…" className="" />;
     if (phase.kind === 'failed') return <p role="alert">{phase.text}</p>;
     if (phase.kind === 'notice') return <p role="status">{phase.text}</p>;
     if (phase.kind !== 'view') return null;

@@ -507,3 +507,101 @@
   .ui-v2 .v2-co-body { padding: 20px 0; }
   .ui-v2 .v2-co-foot { position: static; padding: 8px 0; border: 0; background: transparent; }
 }
+
+/* Skeletons replace bare loading text */
+.ui-v2 .v2-skeleton { display: grid; gap: 12px; padding: 4px 0; }
+.ui-v2 .v2-skeleton-row { display: block; height: 56px; border-radius: 15px; background: linear-gradient(90deg, var(--v2-tile) 0%, var(--v2-tonal) 50%, var(--v2-tile) 100%); background-size: 200% 100%; animation: v2-shimmer 1.4s ease-in-out infinite; }
+.ui-v2 .v2-skeleton-row:nth-child(3n) { width: 72%; }
+@keyframes v2-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+@media (prefers-reduced-motion: reduce) { .ui-v2 .v2-skeleton-row { animation: none; } }
+
+/* Existing pages restyled with the new look (Företaget, Kanaler, Samtal, Administration, sign-in). Logic unchanged. */
+.ui-v2 .v2-restyle { color: var(--v2-ink); }
+.ui-v2.v2-standalone { min-height: 100vh; }
+.ui-v2 .v2-restyle .card { background: var(--v2-card); border: 0; border-radius: 20px; box-shadow: var(--v2-shadow); padding: 20px; }
+@media (min-width: 768px) { .ui-v2 .v2-restyle .card { padding: 28px; } }
+.ui-v2 .v2-restyle .card h3, .ui-v2 .v2-restyle h2 { font-family: var(--v2-font-head); font-weight: 600; color: var(--v2-ink); }
+.ui-v2 .v2-restyle .muted, .ui-v2 .v2-restyle .sub { color: var(--v2-muted); }
+.ui-v2 .v2-restyle .xs.muted, .ui-v2 .v2-restyle small { color: var(--v2-muted-2); }
+/* Field labels in sentence case ('E-post', not 'E-POST') */
+.ui-v2 .v2-restyle .field, .ui-v2 .v2-restyle .kv > div > span:first-child, .ui-v2 .v2-restyle .eyebrow, .ui-v2 .v2-restyle .sect, .ui-v2 .v2-restyle th { text-transform: none; letter-spacing: 0; }
+.ui-v2 .v2-restyle .field { color: var(--v2-muted); font-size: 14px; font-weight: 500; gap: 6px; }
+.ui-v2 .v2-restyle .input { min-height: 44px; border-radius: 12px; border: 1px solid transparent; background: var(--v2-tile); color: var(--v2-ink); font-size: 16px; }
+.ui-v2 .v2-restyle textarea.input { min-height: 96px; }
+.ui-v2 .v2-restyle .input:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 1px; border-color: transparent; }
+/* Buttons: filled, at least 44px, never outline-only */
+.ui-v2 .v2-restyle .btn { min-height: 44px; border-radius: 999px; border: 0; padding: 0 18px; font-weight: 600; font-size: 15px; }
+.ui-v2 .v2-restyle .btn-primary { background: var(--v2-ink); color: #fff; }
+.ui-v2 .v2-restyle .btn-ghost, .ui-v2 .v2-restyle .btn-sm { background: var(--v2-tonal); color: var(--v2-ink); box-shadow: none; }
+.ui-v2 .v2-restyle .btn-primary.btn-sm { background: var(--v2-ink); color: #fff; }
+.ui-v2 .v2-restyle .btn:focus-visible, .ui-v2 .v2-restyle .link:focus-visible, .ui-v2 .v2-restyle [role="tab"]:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
+.ui-v2 .v2-restyle .link { min-height: 44px; display: inline-flex; align-items: center; color: var(--v2-ink); font-weight: 600; }
+.ui-v2 .v2-restyle .flag { background: var(--v2-tile); color: var(--v2-muted); border: 0; border-radius: 15px; }
+.ui-v2 .v2-restyle [role="alert"] { color: var(--v2-risk); }
+.ui-v2 .v2-restyle .flag[role="alert"] { background: var(--v2-risk-bg); color: var(--v2-risk); }
+/* Rows inside cards become tiles with space instead of divider lines */
+.ui-v2 .v2-restyle .kv > div, .ui-v2 .v2-restyle .team-row, .ui-v2 .v2-restyle .settings-doc, .ui-v2 .v2-restyle .kop { background: var(--v2-tile); border: 0; border-radius: 15px; padding: 12px 16px; margin-bottom: 8px; }
+.ui-v2 .v2-restyle .team-list { display: grid; gap: 8px; }
+.ui-v2 .v2-restyle .audit-table th, .ui-v2 .v2-restyle .audit-table td { background: transparent; border-bottom-color: var(--v2-tonal); }
+.ui-v2 .v2-restyle .page, .ui-v2 .v2-restyle .onboarding-page { max-width: 1240px; margin: 0 auto; }
+@media (min-width: 1024px) {
+  .ui-v2 .v2-restyle .grid2, .ui-v2 .v2-restyle .channels-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+}
+
+/* Företaget: section list as cards, one focus per screen */
+.ui-v2 .v2-restyle .org { max-width: 1240px; margin: 0 auto; gap: 28px; }
+.ui-v2 .v2-restyle .org-index { border-right: 0; padding-right: 0; gap: 8px; background: transparent; }
+.ui-v2 .v2-restyle .org-index .prototype-control.org-tab { min-height: 56px; background: var(--v2-card); border-radius: 15px; box-shadow: var(--v2-shadow); padding: 12px 16px; color: var(--v2-ink); }
+.ui-v2 .v2-restyle .org-index .prototype-control.org-tab[aria-selected="true"] { background: var(--v2-ink); }
+.ui-v2 .v2-restyle .org-tab[aria-selected="true"] b, .ui-v2 .v2-restyle .org-tab[aria-selected="true"] svg { color: #fff; }
+.ui-v2 .v2-restyle .org-tab[aria-selected="true"] small { color: rgba(255, 255, 255, .78); }
+.ui-v2 .v2-restyle .org-tab b { font-size: 15px; font-weight: 600; }
+.ui-v2 .v2-restyle .org-tab small { font-size: 13px; color: var(--v2-muted-2); }
+.ui-v2 .v2-restyle .org-head h2 { font-size: 24px; }
+.ui-v2 .v2-restyle .org-head p { color: var(--v2-muted); }
+@media (max-width: 767px) {
+  .ui-v2 .v2-restyle .org { display: block; }
+  .ui-v2 .v2-restyle .org-index { position: static; flex-direction: row; overflow-x: auto; padding: 0 0 12px; scrollbar-width: none; }
+  .ui-v2 .v2-restyle .org-index .prototype-control.org-tab { flex: 0 0 auto; width: auto; min-height: 44px; display: inline-flex; align-items: center; gap: 8px; box-shadow: none; }
+  .ui-v2 .v2-restyle .org-tab small { display: none; }
+  .ui-v2 .v2-restyle .org-head { display: none; }
+}
+/* Save bar: only rendered visible when something changed; sticks to the bottom */
+.ui-v2 .v2-restyle .settings-save { position: sticky; bottom: 12px; z-index: 5; background: var(--v2-ink); color: #fff; border: 0; border-radius: 20px; padding: 10px 12px 10px 20px; box-shadow: var(--v2-shadow); display: flex; justify-content: space-between; }
+.ui-v2 .v2-restyle .settings-save[hidden] { display: none; }
+.ui-v2 .v2-restyle .settings-save .btn-primary { background: #fff; color: var(--v2-ink); order: 2; }
+.ui-v2 .v2-restyle .settings-save [role="status"] { color: #fff; }
+.ui-v2 .v2-restyle .settings-save:not(:has([role="status"]))::before { content: 'Du har osparade ändringar'; font-weight: 600; }
+
+/* Arbetsmoment as a searchable list */
+.ui-v2 .v2-moment-head, .ui-v2 .v2-moment-row { display: grid; grid-template-columns: minmax(0, 1fr) 56px 72px 96px; gap: 12px; align-items: center; }
+.ui-v2 .v2-moment-head { margin-top: 16px; padding: 0 16px 6px; color: var(--v2-muted-2); font-size: 13px; }
+.ui-v2 .v2-moment-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.ui-v2 .v2-moment[hidden] { display: none; }
+.ui-v2 .v2-moment-row { width: 100%; min-height: 52px; padding: 10px 16px; border: 0; border-radius: 15px; background: var(--v2-tile); color: var(--v2-ink); font: 500 15px/1.3 var(--v2-font-body); text-align: left; cursor: pointer; }
+.ui-v2 .v2-moment-row[aria-expanded="true"] { background: var(--v2-tonal); }
+.ui-v2 .v2-moment-row:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
+.ui-v2 .v2-moment-row > span:not(.v2-moment-name) { color: var(--v2-muted); text-align: right; font-variant-numeric: tabular-nums; }
+.ui-v2 .v2-moment-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.ui-v2 .v2-moment-name small { font-weight: 400; color: var(--v2-muted-2); }
+.ui-v2 .v2-moment-edit .moment-row { margin-top: 8px; border: 0; background: var(--v2-tile); border-radius: 15px; }
+.ui-v2 .v2-moment-edit .moment-row .input { background: var(--v2-card); }
+@media (max-width: 640px) {
+  .ui-v2 .v2-moment-head { display: none; }
+  .ui-v2 .v2-moment-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .ui-v2 .v2-moment-row > span:nth-child(2) { display: none; }
+  .ui-v2 .v2-moment-row > span:nth-child(4) { grid-column: 2; }
+  .ui-v2 .v2-moment-row > span:nth-child(3) { grid-column: 1; grid-row: 2; text-align: left; font-size: 14px; }
+  .ui-v2 .v2-moment-edit .moment-row { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Sign-in pages: calm card on the page ground; mobile gets a compact black title band */
+.ui-v2.v2-standalone .account-page, .ui-v2.v2-standalone .auth-card { background: var(--v2-card); border-radius: 20px; box-shadow: var(--v2-shadow); }
+.ui-v2.v2-standalone .account-page { padding: 28px; }
+.ui-v2.v2-standalone .auth-shell { background: var(--v2-ground); }
+.ui-v2.v2-standalone .auth-card .field { font-size: 14px; letter-spacing: 0; text-transform: none; color: var(--v2-muted); }
+.ui-v2.v2-standalone h1 { font-family: var(--v2-font-head); font-weight: 600; color: var(--v2-ink); }
+@media (max-width: 767px) {
+  .ui-v2.v2-standalone .account-page { margin: 0; border-radius: 0; box-shadow: none; min-height: 100vh; max-width: none; }
+  .ui-v2.v2-standalone .onboarding-page > h1:first-child, .ui-v2.v2-standalone .account-page > h1 { background: var(--v2-ink); color: #fff; margin: -28px -28px 0; padding: 16px 20px; width: calc(100% + 56px); font-size: 22px; }
+}

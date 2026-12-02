@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
+import { Loading } from './v2/scope';
 import { useServerFn } from '@tanstack/react-start';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@/components/ui/button';
@@ -44,7 +45,7 @@ export function SamtalPage() {
     finally { setBusy(false); }
   }
   if (!real) return <section className="page"><h1>Samtal</h1><p className="muted">Samtal finns för riktiga företag, inte i demoläget.</p></section>;
-  if (q.isPending) return <section className="page"><h1>Samtal</h1><p className="muted">Hämtar samtal…</p></section>;
+  if (q.isPending) return <section className="page"><h1>Samtal</h1><Loading label="Hämtar samtal…" /></section>;
   if (q.isError) return <section className="page"><h1>Samtal</h1><div role="alert" className="row"><span>{q.error instanceof Error ? q.error.message : 'Samtal kunde inte hämtas.'}</span><Button variant="prototype" className="btn btn-ghost btn-sm" onClick={() => void q.refetch()}>Försök igen</Button></div></section>;
   if (!q.data?.enabled) return <section className="page"><h1>Samtal</h1><p className="muted">estim Samtal är inte aktiverat.</p></section>;
   const d = q.data, settings = draft ?? { auto_process: d.settings.auto_process, retention_days: d.settings.retention_days };
