@@ -29,7 +29,7 @@ vi.mock('@/lib/tender-insights.functions', () => ({ getTenderInsights: async () 
 vi.mock('@/lib/tender-quantities.functions', () => ({ getTenderQuantities: async () => ({ status: 'analysed', result: fx.quantities }) }));
 vi.mock('@/lib/tender-watch.functions', () => ({ getTenderWatch: async () => ({ enabled: false }), markTenderWatchSeen: vi.fn(), refreshTenderWatch: vi.fn(), saveTenderWatchRegions: vi.fn(), updateTenderWatchHit: vi.fn() }));
 vi.mock('@/lib/tender-calculation.functions', () => ({ getTenderCalculationSettings: async () => fx.settings, getTenderCalculationMatches: async () => fx.matches, saveTenderCalculationSettings: vi.fn(), saveTenderCalculationMatches: fx.save, matchTenderCalculation: vi.fn() }));
-beforeEach(() => fx.save.mockClear());
+beforeEach(() => { fx.save.mockClear(); });
 afterEach(cleanup);
 
 function renderPage(search: { anbud?: string; steg?: number }) {
@@ -58,8 +58,9 @@ it('step 2 without edits moves on without saving', async () => {
 
 it('step 2 saves the same bindings as the calculation table', async () => {
   const onNavigate = renderPage({ anbud: 'tender', steg: 2 });
-  fireEvent.change(await screen.findByLabelText('Mängd för Stigarledningar'), { target: { value: '42' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Stämmer' }));
+  // Entering a quantity already counts the post in (tender-calculation rule), so confirm first, then enter it.
+  fireEvent.click(await screen.findByRole('button', { name: 'Stämmer' }));
+  fireEvent.change(screen.getByLabelText('Mängd för Stigarledningar'), { target: { value: '42' } });
   fireEvent.click(screen.getByRole('button', { name: 'Klart, nästa steg' }));
   await waitFor(() => expect(onNavigate).toHaveBeenCalledWith({ anbud: 'tender', steg: 3 }));
   expect(fx.save).toHaveBeenCalledTimes(1);
@@ -69,9 +70,10 @@ it('step 2 saves the same bindings as the calculation table', async () => {
   // The same two edits in today's table.
   let table: CalculationMatches = fx.matches as CalculationMatches;
   const { rerender } = render(<TenderCostTable quantities={fx.quantities} settings={fx.settings} matches={table} onChange={m => { table = m; }} />);
-  fireEvent.change(screen.getByLabelText('Mängd för Stigarledningar'), { target: { value: '42' } });
-  rerender(<TenderCostTable quantities={fx.quantities} settings={fx.settings} matches={table} onChange={m => { table = m; }} />);
   fireEvent.click(screen.getByRole('checkbox', { name: 'Bekräfta Stigarledningar' }));
+  rerender(<TenderCostTable quantities={fx.quantities} settings={fx.settings} matches={table} onChange={m => { table = m; }} />);
+  fireEvent.change(screen.getByLabelText('Mängd för Stigarledningar'), { target: { value: '42' } });
+  expect(table.bindings.find(b => b.post === 'Stigarledningar')).toMatchObject({ manual_quantity: 42, quantity_confirmed: true });
   expect(saved).toEqual(table);
 });
 

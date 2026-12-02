@@ -8,7 +8,7 @@ const fixture = vi.hoisted(() => ({
   load: vi.fn(), write: vi.fn(), preview: vi.fn(),
   search: {} as { foretag?: string; visa?: 'nytt' | 'radering' },
 }));
-vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
+vi.mock(import('@tanstack/react-start'), async (importOriginal) => ({ ...(await importOriginal()), useServerFn: ((fn: unknown) => fn) as never }));
 vi.mock('@/lib/access.functions', () => ({ loadManagement: fixture.load, manageAccess: fixture.write, previewMemberRemoval: fixture.preview }));
 // WhatsApp onboarding is a server flag, off by default: the admin panel reads { enabled: false } and stays hidden.
 vi.mock('@/lib/whatsapp-admin.functions', () => ({ loadWhatsAppAdmin: vi.fn(async () => ({ enabled: false })), manageWhatsAppRequest: vi.fn() }));
