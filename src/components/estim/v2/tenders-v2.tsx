@@ -108,7 +108,7 @@ function TenderDetail({ w, tender, steg, onNavigate }: { w: TenderWorkspace; ten
   const busy = w.analyzing || w.documents.isFetching;
   const status = w.currentTender?.status ?? tender.status;
   const run = (fn: () => void) => { setMore(false); fn(); };
-  if (steg) return <TenderWalkthrough w={w} tender={tender} steg={steg} insights={r.insights} quantities={r.quantities} onNavigate={onNavigate} />;
+  if (steg) return <TenderWalkthrough w={w} tender={tender} steg={steg} insights={r.insights} quantities={r.quantities} onNavigate={onNavigate} onOpenSettings={() => setView('settings')} />;
   const back = <Btn variant="link" icon="back" onClick={() => view === 'overview' ? onNavigate({}) : setView('overview')}>{view === 'overview' ? 'Alla anbud' : 'Översikt'}</Btn>;
 
   return <div className="v2-page v2-detail">

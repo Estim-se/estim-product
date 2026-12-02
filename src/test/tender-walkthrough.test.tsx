@@ -89,3 +89,57 @@ it('step 5 is blocked exactly like the export on the tender page', async () => {
   expect((download as HTMLButtonElement).disabled).toBe(true);
   expect(download.getAttribute('title')).toBe(reason);
 });
+
+it('step 3 with an empty catalog saves the same manual binding as the table and gives the post a total', async () => {
+  const saved = { types: fx.settings.post_types, bindings: fx.matches.bindings };
+  fx.settings.post_types = [];
+  fx.matches.bindings = fx.matches.bindings.map(b => ({ ...b, type_id: null }));
+  try {
+    const onNavigate = renderPage({ anbud: 'tender', steg: 3 });
+    expect(await screen.findAllByText('Du har inga artiklar i anbudskatalogen än.')).not.toHaveLength(0);
+    expect(screen.getAllByRole('button', { name: 'Öppna kalkylinställningar' })).not.toHaveLength(0);
+    expect(screen.getByRole('combobox', { name: 'Välj artikel för Takuttag' })).toHaveTextContent('Ange manuellt');
+    fireEvent.change(screen.getByLabelText('Tid för Takuttag'), { target: { value: '0.5' } });
+    fireEvent.change(screen.getByLabelText('Listpris för Takuttag'), { target: { value: '80' } });
+    expect(await screen.findByText('Har pris')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Klart, nästa steg' }));
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith({ anbud: 'tender', steg: 4 }));
+    const walk = fx.save.mock.calls[0]![0].data.result as CalculationMatches;
+    expect(walk.bindings.find(b => b.post === 'Takuttag')).toMatchObject({ type_id: null, manual_hours: 0.5, manual_list_price: 80 });
+    cleanup();
+
+    let table: CalculationMatches = fx.matches as CalculationMatches;
+    const view = (m: CalculationMatches) => <TenderCostTable quantities={fx.quantities} settings={fx.settings} matches={m} onChange={n => { table = n; }} />;
+    const { rerender } = render(view(table));
+    fireEvent.change(screen.getByLabelText('Tid för Takuttag'), { target: { value: '0.5' } });
+    rerender(view(table));
+    fireEvent.change(screen.getByLabelText('Listpris för Takuttag'), { target: { value: '80' } });
+    expect(walk).toEqual(table);
+  } finally { fx.settings.post_types = saved.types; fx.matches.bindings = saved.bindings; }
+});
+
+it('step 3 choosing an article clears the manual values like the table', async () => {
+  const saved = fx.matches.bindings;
+  fx.matches.bindings = fx.matches.bindings.map(b => b.post === 'Takuttag' ? { ...b, type_id: null } : b);
+  try {
+    const onNavigate = renderPage({ anbud: 'tender', steg: 3 });
+    fireEvent.change(await screen.findByLabelText('Tid för Takuttag'), { target: { value: '0.5' } });
+    fireEvent.change(screen.getByLabelText('Listpris för Takuttag'), { target: { value: '80' } });
+    fireEvent.change(screen.getByRole('combobox', { name: 'Välj artikel för Takuttag' }), { target: { value: fx.settings.post_types[0]!.id } });
+    fireEvent.click(screen.getByRole('button', { name: 'Klart, nästa steg' }));
+    await waitFor(() => expect(onNavigate).toHaveBeenCalledWith({ anbud: 'tender', steg: 4 }));
+    const walk = fx.save.mock.calls[0]![0].data.result as CalculationMatches;
+    expect(walk.bindings.find(b => b.post === 'Takuttag')).toMatchObject({ type_id: fx.settings.post_types[0]!.id, manual_hours: null, manual_list_price: null });
+    cleanup();
+
+    let table: CalculationMatches = fx.matches as CalculationMatches;
+    const view = (m: CalculationMatches) => <TenderCostTable quantities={fx.quantities} settings={fx.settings} matches={m} onChange={n => { table = n; }} />;
+    const { rerender } = render(view(table));
+    fireEvent.change(screen.getByLabelText('Tid för Takuttag'), { target: { value: '0.5' } });
+    rerender(view(table));
+    fireEvent.change(screen.getByLabelText('Listpris för Takuttag'), { target: { value: '80' } });
+    rerender(view(table));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Posttyp för Takuttag' }), { target: { value: fx.settings.post_types[0]!.id } });
+    expect(walk).toEqual(table);
+  } finally { fx.matches.bindings = saved; }
+});

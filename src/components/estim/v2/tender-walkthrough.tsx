@@ -15,7 +15,7 @@ import { useTenderCalculationDraft, type CalculationBindingPatch } from '../use-
 import type { TenderWorkspace } from '../use-tender-workspace';
 
 type Nav = (s: { anbud?: string; steg?: number }) => void;
-type Props = { w: TenderWorkspace; tender: Tender; steg: number; insights: TenderInsights | null; quantities: unknown; onNavigate: Nav };
+type Props = { w: TenderWorkspace; tender: Tender; steg: number; insights: TenderInsights | null; quantities: unknown; onNavigate: Nav; onOpenSettings?: () => void };
 type Draft = ReturnType<typeof useTenderCalculationDraft>;
 type Calc = { d: Draft; settings: CalculationSettings; cost: TenderCost; saved: TenderCost } | null;
 
@@ -58,7 +58,7 @@ function WithCalculation(props: Props) {
   return <Frame {...props} calc={calc} />;
 }
 
-function Frame({ w, tender, steg, insights, quantities, onNavigate, calc }: Props & { calc: Calc }) {
+function Frame({ w, tender, steg, insights, quantities, onNavigate, onOpenSettings, calc }: Props & { calc: Calc }) {
   const visited = useVisited(tender.id, steg);
   const [risk, setRisk] = useState<TenderInsights['risks'][number] | null>(null);
   const [all, setAll] = useState(false);
@@ -71,6 +71,11 @@ function Frame({ w, tender, steg, insights, quantities, onNavigate, calc }: Prop
   const leave = async (to: { anbud: string; steg?: number }) => {
     if (calc && !(await calc.d.saveIfChanged())) return;
     onNavigate(to);
+  };
+  const openSettings = async () => {
+    if (calc && !(await calc.d.saveIfChanged())) return;
+    onOpenSettings?.();
+    onNavigate({ anbud: tender.id });
   };
   const back = () => void leave(steg > 1 ? { anbud: tender.id, steg: steg - 1 } : { anbud: tender.id });
 
@@ -141,11 +146,13 @@ function Frame({ w, tender, steg, insights, quantities, onNavigate, calc }: Prop
               <p className="v2-muted">Ingen av dina artiklar matchade automatiskt.</p>
               <div className="v2-walk-price">
                 <label className="v2-walk-field"><span>Välj artikel</span><select className="v2-input" aria-label={`Välj artikel för ${r.post}`} value={typed ? r.type_id ?? '' : ''} onChange={e => change(r.post, { type_id: e.target.value || null, manual_hours: null, manual_list_price: null })}>
-                  <option value="">Välj artikel</option>{calc.settings.post_types.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-                {typed && <div className="v2-walk-pair">
+                  <option value="">Ange manuellt</option>{calc.settings.post_types.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+                <div className="v2-walk-pair">
                   <label className="v2-walk-field"><span>Timmar per enhet</span><input className="v2-input" type="number" min="0" max="10000" step="0.000001" aria-label={`Tid för ${r.post}`} value={r.hours_per_unit ?? ''} onChange={e => change(r.post, { manual_hours: e.target.value === '' ? null : Number(e.target.value) })} /></label>
                   <label className="v2-walk-field"><span>Listpris per enhet, kr</span><input className="v2-input" type="number" min="0" max="100000000" step="0.000001" aria-label={`Listpris för ${r.post}`} value={r.list_price ?? ''} onChange={e => change(r.post, { manual_list_price: e.target.value === '' ? null : Number(e.target.value) })} /></label>
-                </div>}
+                </div>
+                {calc.settings.post_types.length === 0 && <div className="v2-walk-empty"><p className="v2-muted">Du har inga artiklar i anbudskatalogen än.</p>
+                  <Btn variant="tonal" onClick={() => void openSettings()}>Öppna kalkylinställningar</Btn></div>}
               </div>
             </Card>; })}
           <Btn variant="tonal" className="w-full" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Dölj alla poster' : 'Visa alla poster'}</Btn>
