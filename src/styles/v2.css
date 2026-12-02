@@ -895,3 +895,4 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-ib-hubcard .customer-hub-head, .ui-v2 .customer-hub-head { align-items: center; }
 .ui-v2 .v2-ib-hubcard .customer-hub-head .avatar, .ui-v2 .customer-hub-head .avatar { width: 30px; height: 30px; font-size: 12px; align-self: flex-start; margin-top: 0; }
 .ui-v2 .customer-hub-title { align-items: center; min-height: 30px; }
+@media (max-width: 1023px) { .ui-v2 .v2-ib-band .v2-ib-band-handle { justify-self: end; margin-left: auto; padding-right: 0; } }
