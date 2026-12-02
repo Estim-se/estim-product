@@ -897,10 +897,10 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-ib-hubcard .customer-hub-head .avatar, .ui-v2 .customer-hub-head .avatar { width: 30px; height: 30px; font-size: 12px; align-self: flex-start; margin-top: 0; }
 .ui-v2 .customer-hub-title { align-items: center; min-height: 30px; }
 @media (max-width: 1023px) { .ui-v2 .v2-ib-band .v2-ib-band-handle { justify-self: end; margin-left: auto; padding-right: 0; } }
-/* Composer: a centred, broad fold arrow above the left-aligned title. */
-.ui-v2 .composer .cmp-grip { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; min-height: 44px; margin: 0 0 12px; opacity: 1; text-align: left; }
-.ui-v2 .composer .cmp-grip-title { grid-row: 2; min-width: 0; font: 600 16px/1.2 var(--v2-font-body); }
-.ui-v2 .composer .cmp-grip svg { grid-row: 1; justify-self: center; width: 64px; height: 20px; stroke-width: 4; opacity: .85; }
+/* Composer: left-aligned title and centred, broad fold arrow on the same row. */
+.ui-v2 .composer .cmp-grip { display: grid; grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr); gap: 8px; min-height: 44px; margin: 0 0 12px; opacity: 1; text-align: left; }
+.ui-v2 .composer .cmp-grip-title { grid-column: 1; grid-row: 1; min-width: 0; font: 600 18px/1.2 var(--v2-font-body); }
+.ui-v2 .composer .cmp-grip svg { grid-column: 2; grid-row: 1; justify-self: center; width: 64px; height: 20px; stroke-width: 4; opacity: .85; }
 .ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading b { display: none; }
 .ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading { align-items: flex-start; }
 .ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading .why { margin-top: 0; }
