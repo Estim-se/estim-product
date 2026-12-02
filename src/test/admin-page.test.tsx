@@ -8,7 +8,7 @@ const fixture = vi.hoisted(() => ({
   load: vi.fn(), write: vi.fn(), preview: vi.fn(),
   search: {} as { foretag?: string; visa?: 'nytt' | 'radering' },
 }));
-vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
+vi.mock(import('@tanstack/react-start'), async (importOriginal) => ({ ...(await importOriginal()), useServerFn: ((fn: unknown) => fn) as never }));
 vi.mock('@/lib/access.functions', () => ({ loadManagement: fixture.load, manageAccess: fixture.write, previewMemberRemoval: fixture.preview }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to, search, className, ...rest }: { children: ReactNode; to: string; search?: Record<string, string>; className?: string }) =>
