@@ -847,3 +847,5 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .v2-ib-hubcard > .v2-ib-back { display: flex; width: calc(100% + 32px); margin: -16px -16px 0; padding: 12px 20px 0; background: var(--v2-ink); color: #fff; }
   .ui-v2 .v2-ib-hubcard .customer-hub-head { margin: 0 -16px; padding: 12px 20px 20px; }
 }
+/* Customer overview cards: latest message capped at three lines with an ellipsis */
+.ui-v2 .customer-hub .snip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; line-clamp: 3; overflow: hidden; white-space: normal; }
