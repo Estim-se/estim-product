@@ -884,3 +884,6 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .composer .attachment-select { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 999px; }
 .ui-v2 .composer .attachment-select .attach-label { display: none; }
 .ui-v2 .composer .attachment-select .attach-plus { font-size: 22px; line-height: 1; font-weight: 500; }
+/* Bifoga stays a perfect square, matching the other chips' height */
+.ui-v2 .v2-ib-reply-dark .composer .tchip.attachment-select { width: 44px; min-width: 44px; max-width: 44px; height: 44px; min-height: 44px; padding: 0; flex: none; aspect-ratio: 1; }
+@media (max-width: 1023px) { .ui-v2 .v2-ib-reply-dark .composer .tchip.attachment-select { width: 34px; min-width: 34px; max-width: 34px; height: 34px; min-height: 34px; } }
