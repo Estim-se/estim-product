@@ -39,6 +39,8 @@ const paths: Record<string, string> = {
   "bolt": "<path d=\"M13 3L5 13h6l-1 8 8-10h-6z\"/>",
   "lock": "<rect x=\"5\" y=\"11\" width=\"14\" height=\"10\" rx=\"3\"/><path d=\"M8 11V8a4 4 0 018 0v3\"/>",
   "search": "<circle cx=\"11\" cy=\"11\" r=\"7\"/><path d=\"M20 20l-4-4\"/>",
+  "home": "<path d=\"M3 11l9-7 9 7\"/><path d=\"M5 10v10h5v-6h4v6h5V10\"/>",
+  "menu": "<path d=\"M4 7h16M4 12h16M4 17h16\"/>",
   "copy": "<rect x=\"8\" y=\"8\" width=\"12\" height=\"12\" rx=\"3\"/><path d=\"M16 8V5a1 1 0 00-1-1H5a1 1 0 00-1 1v10a1 1 0 001 1h3\"/>"
 };
 

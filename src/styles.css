@@ -1,5 +1,6 @@
 @import "tailwindcss" source(none);
 @import "tw-animate-css";
+@import "./styles/v2.css";
 @source "../src";
 
 /* Original prototype palette and geometry; aliases also theme shared controls. */

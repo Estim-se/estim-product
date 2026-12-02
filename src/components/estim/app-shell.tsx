@@ -12,6 +12,7 @@ import { SamtalNavLink } from './samtal-nav';
 import { createUnreadTitleCycler, unreadTitleEnabled } from '@/lib/unread-title';
 import { needsAccountCheck } from '@/lib/no-company';
 import { AccountStatusGate } from './no-company-page';
+import { useNewUi } from '@/lib/new-ui';
 
 // Route-aware links preserve native navigation and the shared prototype state.
 export function AppShell({ children, waiting, onReset }: {
@@ -21,6 +22,8 @@ export function AppShell({ children, waiting, onReset }: {
   const path = useLocation().pathname;
   const workspace = useWorkspace();
   const navigate = useNavigate();
+  // New look (flag VITE_NEW_UI, off by default): only adds the .ui-v2 scope class to the shell root.
+  const newUi = useNewUi();
   // App pages require a session: signed-out visitors are sent to the login page.
   useEffect(() => { if (!workspace.loading && !workspace.signedIn) void navigate({ to: '/auth', replace: true }); }, [workspace.loading, workspace.signedIn, navigate]);
   // Unread count in the tab title (flag VITE_UNREAD_TITLE, real mode only): changed only while the tab is hidden,
@@ -58,7 +61,7 @@ export function AppShell({ children, waiting, onReset }: {
   const real = workspace.mode === 'real';
   const company = real ? workspace.data?.company?.name ?? 'Ditt företag' : demo.company.name;
   // Both modes share the bounded inbox layout and mobile navigation; data stays mode-specific.
-  const shell = <div className={`app real-app${path === '/' ? ' inbox-app' : ''}`}>
+  const shell = <div className={`app real-app${path === '/' ? ' inbox-app' : ''}${newUi ? ' ui-v2' : ''}`}>
     <aside className="side" aria-label="Huvudnavigation">
       <div className="side-logo"><Logo /></div>
       <div className="ws"><div className="ws-badge">{real ? company.split(' ').map(n=>n[0]).slice(0,2).join('') : demo.company.initials}</div><div><b>{company}</b><span>{real ? workspace.data?.profile?.display_name ?? '' : demo.company.users}</span></div></div>
