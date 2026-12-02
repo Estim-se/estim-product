@@ -135,3 +135,36 @@
   .ui-v2 .v2-bnav-item[data-active="true"] { color: var(--v2-ink); font-weight: 600; }
   .ui-v2 .v2-bnav-item[data-active="true"] svg { background: var(--v2-ink); color: #fff; }
 }
+
+/* Offerter (M8) */
+.ui-v2 .v2-quote-summary { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.ui-v2 .v2-stat-label { margin: 0; color: var(--v2-muted); font-size: 15px; }
+.ui-v2 .v2-stat { margin: 6px 0 4px; font: 600 28px/1.1 var(--v2-font-head); color: var(--v2-ink); white-space: nowrap; }
+.ui-v2 .v2-stat-sub { margin: 0; color: var(--v2-muted-2); font-size: 15px; }
+@media (min-width: 768px) { .ui-v2 .v2-stat { font-size: 34px; } }
+.ui-v2 .v2-tabs { display: flex; gap: 8px; overflow-x: auto; }
+.ui-v2 .v2-tab { min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--v2-card); color: var(--v2-ink); font: 600 16px/1 var(--v2-font-body); box-shadow: var(--v2-shadow); cursor: pointer; white-space: nowrap; }
+.ui-v2 .v2-tab[aria-selected="true"] { background: var(--v2-ink); color: #fff; }
+.ui-v2 .v2-tab:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
+.ui-v2 .v2-quote-grid { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1024px) { .ui-v2 .v2-quote-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (min-width: 1280px) { .ui-v2 .v2-quote-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.ui-v2 .v2-quote-card { display: grid; gap: 14px; align-content: start; cursor: pointer; padding: 22px; }
+.ui-v2 .v2-quote-top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 14px; align-items: start; }
+.ui-v2 .v2-quote-job { margin: 0; font-size: 19px; line-height: 1.3; }
+.ui-v2 .v2-quote-who { margin: 2px 0 0; color: var(--v2-muted-2); }
+.ui-v2 .v2-quote-total { margin: 0; font: 600 22px/1.2 var(--v2-font-head); white-space: nowrap; }
+.ui-v2 .v2-quote-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; color: var(--v2-muted); font-size: 15px; }
+.ui-v2 .v2-quote-meta .v2-pill:not(.v2-pill-wait):not(.v2-pill-ok) { background: var(--v2-tonal); }
+.ui-v2 .v2-quote-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 10px; }
+@media (max-width: 767px) { .ui-v2 .v2-quote-top .v2-avatar { display: none; } .ui-v2 .v2-quote-top { grid-template-columns: minmax(0, 1fr) auto; } .ui-v2 .v2-new-quote { background: var(--v2-card); color: var(--v2-ink); } }
+
+/* Quote drawer in the new look: the drawer markup is unchanged, only restyled */
+.ui-v2.v2-drawer.drawer { background: var(--v2-card); color: var(--v2-ink); font-family: var(--v2-font-body); border-radius: 22px 0 0 22px; box-shadow: var(--v2-shadow); }
+.ui-v2.v2-drawer .dr-h h2 { font-family: var(--v2-font-head); font-weight: 600; }
+.ui-v2.v2-drawer .v2-drawer-total { position: sticky; top: 0; z-index: 1; margin: 0 24px 12px; padding: 14px 18px; border-radius: 15px; background: var(--v2-ink); color: #fff; font-size: 16px; }
+.ui-v2.v2-drawer .v2-drawer-total b { font: 600 20px/1 var(--v2-font-head); margin: 0 4px; }
+.ui-v2.v2-drawer .dr-f { background: var(--v2-card); border-top: 0; box-shadow: 0 -1px 0 rgba(24, 24, 27, .06); }
+.ui-v2.v2-drawer .btn-primary { min-height: 44px; border-radius: 12px; background: var(--v2-ink); color: #fff; }
+.ui-v2.v2-drawer .card { background: var(--v2-tile); border: 0; border-radius: 15px; box-shadow: none; }
+@media (max-width: 767px) { .ui-v2.v2-drawer.drawer { border-radius: 0; } }

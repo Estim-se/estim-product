@@ -5,16 +5,19 @@ import { Icon } from './icon';
 import { QuoteLineRow } from './quote-line-row';
 import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
+import { useNewUi } from '@/lib/new-ui';
 
 export function QuoteDrawer() {
   const { state, actions } = useEstim();
   const [saving, setSaving] = useState(false);
   const workspace=useWorkspace(),real=workspace.mode==='real';
+  const newUi = useNewUi(), v2 = newUi ? 'ui-v2 v2-drawer ' : '';
   const t = state.threads.find(t => t.id === state.drawer), q = t?.q;
   if (!t || !q) return null;
   const c = calc(q, true), c0 = calc(q, false), hasAdd = q.lines.some(l => l.opt);
-  return <><div className="dr-ov" onClick={actions.closeDrawer} /><section className="drawer" role="dialog" aria-modal="true" aria-labelledby="quote-heading">
+  return <><div className={`${v2}dr-ov`} onClick={actions.closeDrawer} /><section className={`${v2}drawer`} role="dialog" aria-modal="true" aria-labelledby="quote-heading">
     <div className="dr-h"><div><div className="eyebrow">Offert #{q.nr}</div><h2 id="quote-heading" className="overlay-heading">{t.job} · {t.name}</h2><div className="small muted mt4">{real?'Priser exkl. moms. Varje ändring sparas som en ny version.':'Priser exkl. moms. AI:n räknar om svaret till kunden när du ändrar.'}</div></div><Button variant="prototype" className="xbtn" aria-label="Stäng offert" onClick={actions.closeDrawer}><Icon name="x" /></Button></div>
+    {newUi && <div className="v2-drawer-total" role="status">Kunden betalar <b>{kr(calc(q).betala)}</b> inkl. moms efter ROT</div>}
     <div className="dr-b"><div className="lrow h"><span>Rad</span><span>Antal</span><span className="line-price">À-pris</span><span>ROT</span><span /></div>
       {real&&<label className="field mt12">Lägg till arbetsmoment<select aria-label="Lägg till arbetsmoment" className="input" value="" onChange={e=>workspace.realStore.addMoment(e.target.value)}><option value="">Välj moment</option>{workspace.data?.moments.filter(m=>m.active).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>}
       {q.lines.map((l, i) => !l.opt && <QuoteLineRow key={`${i}-${q.lines.length}`} line={l} index={i} />)}
