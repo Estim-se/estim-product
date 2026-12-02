@@ -698,3 +698,10 @@
 /* Sign-in: room inside the card so fields and buttons do not touch its edges */
 .ui-v2.v2-standalone .auth-card { padding: 40px 24px; box-sizing: border-box; }
 .ui-v2.v2-standalone .auth-shell { padding: 16px; }
+
+/* Wide screens: menu and content stay together as one centred unit; the sides get a calm outer background */
+@media (min-width: 960px) {
+  .ui-v2.v2-shell { --v2-outer: #E6E6E4; grid-template-columns: 280px minmax(0, 1240px); justify-content: center; background: var(--v2-outer); }
+  .ui-v2 .v2-main { background: var(--v2-ground); box-shadow: 1px 0 0 rgba(24, 24, 27, .05); }
+  .ui-v2 .v2-side { box-shadow: -1px 0 0 rgba(24, 24, 27, .05); }
+}
