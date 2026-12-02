@@ -905,3 +905,6 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .customer-hub > .customer-hub-listhead { margin-top: 4px; }
 .ui-v2 .customer-hub > .customer-hub-listhead + .customer-hub-list { margin-top: -6px; }
 .ui-v2 .customer-hub-listhead .new-request-button { background: var(--v2-tonal); color: var(--v2-ink); border-color: transparent; }
+/* Same 10px between initials badge and name as in the conversation header */
+.ui-v2 .customer-hub-head { gap: 10px; grid-template-columns: auto minmax(0, 1fr); }
+.ui-v2 .customer-hub-head > .avatar { margin-top: 0; }
