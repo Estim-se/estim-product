@@ -887,3 +887,10 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 /* Bifoga stays a perfect square, matching the other chips' height */
 .ui-v2 .v2-ib-reply-dark .composer .tchip.attachment-select { width: 44px; min-width: 44px; max-width: 44px; height: 44px; min-height: 44px; padding: 0; flex: none; aspect-ratio: 1; }
 @media (min-width: 1024px) and (pointer: fine) { .ui-v2 .v2-ib-reply-dark .composer .tchip.attachment-select { width: 34px; min-width: 34px; max-width: 34px; height: 34px; min-height: 34px; } }
+/* Initials badge sits on the name row at the name's height */
+.ui-v2 .v2-ib-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ui-v2 .v2-ib-name .v2-avatar { width: 1.3em; height: 1.3em; font-size: .5em; }
+.ui-v2 .v2-ib-name .v2-avatar { font-size: 13px; width: calc(1.3 * var(--v2-name-size, 22px)); height: calc(1.3 * var(--v2-name-size, 22px)); }
+.ui-v2 .v2-ib-hubcard .customer-hub-head, .ui-v2 .customer-hub-head { align-items: center; }
+.ui-v2 .v2-ib-hubcard .customer-hub-head .avatar, .ui-v2 .customer-hub-head .avatar { width: 30px; height: 30px; font-size: 12px; align-self: flex-start; }
+.ui-v2 .customer-hub-title { align-items: center; min-height: 30px; }

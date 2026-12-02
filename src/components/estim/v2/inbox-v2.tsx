@@ -200,7 +200,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
     <header className={`v2-ib-band${compact && !bandOpen ? ' v2-ib-band-compact' : ''}`}>
       <button type="button" className="v2-ib-back" onClick={onBack}><Icon name="back" />Inkorg</button>
       <div className="v2-ib-band-title min-w-0">
-        <h2>{t.name}</h2>
+        <h2 className="v2-ib-name"><Avatar name={t.name || '?'} /><span className="min-w-0 truncate">{t.name}</span></h2>
         <div className="v2-ib-band-more">
           {t.job && <p className="v2-ib-band-job">{t.job}</p>}
           <p className="v2-ib-band-sub"><Icon name={channelIcon(t.ch)} />{chLabel(t.ch)}, {t.time}</p>
