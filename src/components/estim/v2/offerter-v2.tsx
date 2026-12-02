@@ -54,6 +54,7 @@ export function OfferterV2() {
           <div className="v2-quote-meta"><Pill tone={status.tone}>{status.label}</Pill><span>#{t.q.nr}{sent ? `, ${sentLabel(t, meta.get(t.id))}` : ''}</span></div>
           <div className="v2-quote-actions" onClick={e => e.stopPropagation()}>
             <Btn variant="tonal" onClick={() => actions.openDrawer(t.id)}>Öppna</Btn>
+            <Btn variant="tonal" icon="inbox" onClick={() => { actions.select(t.id); void navigate({ to: '/inkorg' }); }}>Inkorg</Btn>
             {quoteTab(t) === 'skickade' && <Btn variant={t.id === firstFollowUp ? 'primary' : 'tonal'} onClick={() => followUp(t.id)}>Följ upp</Btn>}
           </div>
         </article>;
