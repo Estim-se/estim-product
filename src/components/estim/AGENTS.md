@@ -5,3 +5,4 @@
 - Prefer optimistic UI with busy-state and rollback handling for reversible toggles and mutations; use stable keys and memoise only expensive derived values.
 - Keep polling and realtime updates quiet: skip rerenders when the whole workspace snapshot is unchanged (compare all of it, so no change is missed), slow background-tab polling rather than stopping it, and lazy-load hidden settings tabs only when opened.
 - Set staleTime and enabled per query for cached reads that do not change on every interaction, never as global QueryClient defaults (they change tender and Samtal queries); keep mutation invalidation or direct patching targeted.
+- Redesign (flag VITE_NEW_UI, off by default): new styles live only in src/styles/v2.css scoped under .ui-v2, set on the app shell root by useNewUi(); building blocks live in src/components/estim/v2/. This keeps the current look unchanged while the flag is off.
