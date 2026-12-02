@@ -147,10 +147,10 @@ function TenderDetail({ w, tender, steg, onNavigate }: { w: TenderWorkspace; ten
           </ol>
         </Card>
         {todos.length > 0 && <section aria-labelledby="v2-todo"><h2 id="v2-todo" className="v2-sec-title">Att se över</h2><div className="v2-todo-grid">
-          {todos.map((t, i) => <Card as="article" key={`${t.kind}-${i}`} className="v2-todo">
+          {todos.map((t, i) => <Card as="article" key={`${t.kind}-${i}`} className="v2-todo"><button type="button" className="v2-todo-link" onClick={() => onNavigate({ anbud: tender.id, steg: t.kind === 'mangd' ? 2 : t.kind === 'pris' ? 3 : 4 })}>
             {t.kind === 'risk' ? <Pill tone="risk">Hög risk</Pill> : t.kind === 'mangd' ? <Pill tone="warn">Saknar mängd</Pill> : t.kind === 'pris' ? <Pill tone="warn">Saknar pris</Pill> : <Pill grey>Fråga</Pill>}
             <b>{t.title}</b><span className="v2-muted">{t.detail}</span>
-          </Card>)}
+          </button></Card>)}
         </div></section>}
       </div>
       <TenderCalcCard cost={r.cost} settings={r.settings} onOpen={() => setView('calc')} empty={w.real && (r.insights

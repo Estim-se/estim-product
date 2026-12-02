@@ -673,3 +673,12 @@
   .ui-v2 .v2-restyle > .topbar .muted { color: var(--v2-muted); font-size: 17px; }
   .ui-v2 .v2-restyle > .topbar ~ * { margin-left: 0; margin-right: 0; }
 }
+/* Att se över: each card opens the walkthrough step where it is fixed */
+.ui-v2 .v2-todo:has(> .v2-todo-link) { padding: 0; }
+.ui-v2 .v2-todo-link { display: grid; gap: 8px; width: 100%; padding: 18px 20px; border: 0; border-radius: inherit; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.ui-v2 .v2-todo-link:hover { background: var(--v2-tile); }
+.ui-v2 .v2-todo-link:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
+.ui-v2 .v2-todo-link .v2-pill { justify-self: stretch; font-weight: 600; }
+/* Sign-in: room inside the card so fields and buttons do not touch its edges */
+.ui-v2.v2-standalone .auth-card { padding: 40px 24px; box-sizing: border-box; }
+.ui-v2.v2-standalone .auth-shell { padding: 16px; }

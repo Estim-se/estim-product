@@ -1205,3 +1205,8 @@ code,kbd,.mono{font-family:'Geist Mono',ui-monospace,monospace}
 .wa-onb-wide{flex-basis:100%}
 .wa-onb-error{color:#8E2A1E !important}
 @media (min-width:1024px){.wa-onb-btn{flex:0 0 auto}.wa-onb-wide{flex-basis:auto}}
+/* Bevakning on phones: text above, buttons below, so the title and details get the full width */
+@media (max-width: 767px) {
+  .tender-watch-hit { flex-direction: column; align-items: stretch; gap: 12px; }
+  .tender-watch-hit > .grow { min-width: 0; width: 100%; }
+}
