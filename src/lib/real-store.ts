@@ -1,3 +1,4 @@
+import { hideSmsThreads } from "./hide-sms";
 import { initial, type EstimState, type Draft, type DesktopPath } from "./estim-store";
 import type { WorkspaceData } from "./real.functions";
 import type { RealMutation } from "./real.schemas";
@@ -120,7 +121,7 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
   }
 
   const now = Date.now();
-  const threads: Thread[] = data.threads.map((t) => {
+  const allThreads: Thread[] = data.threads.map((t) => {
     const c = customersById.get(t.customer_id);
     const q = quoteByThread.get(t.id);
     const outgoing = outgoingByThread.get(t.id);
@@ -206,6 +207,8 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
       suggestedMergeThreadId: t.suggested_merge_thread_id ?? null,
     };
   });
+  // SMS is not connected: hide SMS conversations (incl. call threads drafted as SMS) everywhere.
+  const threads = hideSmsThreads(allThreads, drafts);
   return {
     ...previous,
     threads,
