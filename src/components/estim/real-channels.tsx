@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { useServerFn } from '@tanstack/react-start';
 import { saveWhatsAppChannel } from '@/lib/channel.functions';
 import { receiveMessageUrl } from '@/lib/channel-rules';
@@ -8,7 +8,8 @@ import { useWorkspace } from './workspace-provider';
 import { EmailChannelCard } from './email-channel-card';
 import { Icon } from './icon';
 
-export function RealChannels() {
+/** whatsAppCard replaces the WhatsApp card only when given (WHATSAPP_ONBOARDING); otherwise the card is unchanged. */
+export function RealChannels({ whatsAppCard }: { whatsAppCard?: ReactNode } = {}) {
   const workspace = useWorkspace();
   const [number, setNumber] = useState(workspace.data?.channels?.find(c => c.type === 'wa')?.phone_number_id ?? '');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
@@ -17,7 +18,7 @@ export function RealChannels() {
   useEffect(() => { setEndpoint(`${window.location.origin}/api/public/receive-message`); }, []);
   const save = useServerFn(saveWhatsAppChannel);
   const connected = Boolean(workspace.data?.whatsAppSendingConnected && workspace.data.channels?.some(c => c.type === 'wa' && c.phone_number_id));
-  return <><TopHeader title={`Kanaler · ${workspace.data?.company?.name ?? ''}`} subtitle="Anslut de kanaler där du vill ha kontakt med dina kunder. Alla meddelanden samlas i samma inkorg." /><div className="grid2 fadein channels-grid"><EmailChannelCard isOwner={workspace.data?.role==='ägare'}/><section className="card chcard">
+  return <><TopHeader title={`Kanaler · ${workspace.data?.company?.name ?? ''}`} subtitle="Anslut de kanaler där du vill ha kontakt med dina kunder. Alla meddelanden samlas i samma inkorg." /><div className="grid2 fadein channels-grid"><EmailChannelCard isOwner={workspace.data?.role==='ägare'}/>{whatsAppCard ?? <section className="card chcard">
     <div className="top"><span className="chi"><Icon name="wa" /></span><div className="grow"><h3>WhatsApp</h3></div><span className={`chip ${connected ? 'chip-sage' : 'chip-line'}`}>{connected && <span className="dot" />}{connected ? 'Ansluten' : 'Inte ansluten'}</span></div>
     <p>Kundens WhatsApp-meddelanden samlas i inkorgen och svar skickas i samma chatt. Fria svar inom 24 timmar från kundens senaste meddelande.</p>
     <div className="row"><Button variant="prototype" className="btn btn-ghost" aria-expanded={advanced} aria-controls="whatsapp-advanced" onClick={() => setAdvanced(!advanced)}>Anslut WhatsApp</Button></div>
@@ -30,5 +31,5 @@ export function RealChannels() {
       <p className="mt8">Ditt WhatsApp-ID hittar du i Meta Business. Det är inte ett telefonnummer.</p>
       <div className="row wrap mt12"><Button variant="prototype" className="btn btn-ghost" type="submit" disabled={busy}>{busy ? 'Sparar…' : 'Spara'}</Button><Button variant="prototype" className="btn btn-ghost" type="button" onClick={() => setAdvanced(false)}>Stäng</Button></div>
     </form></div>}{message && <p className="mt12" role="status">{message}</p>}
-  </section></div></>;
+  </section>}</div></>;
 }

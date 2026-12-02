@@ -11,6 +11,7 @@ import { useWorkspace } from './workspace-provider';
 import { Icon } from './icon';
 import { Logo } from './logo';
 import { RetentionSettingsCard } from './retention-settings';
+import { CompanyWhatsApp, WhatsAppRequestsPanel, useWhatsAppAdmin } from './whatsapp-admin';
 
 type ManagedCompany = Awaited<ReturnType<typeof loadManagement>>[number];
 type Member = ManagedCompany['members'][number];
@@ -111,6 +112,8 @@ export function ManagementPage() {
   const [filter, setFilter] = useState<Filter>('alla'), [term, setTerm] = useState('');
   // A saved-change notice belongs to the view it was made in.
   useEffect(() => { setMessage(''); }, [search.foretag, search.visa, setMessage]);
+  const waCompanyIds = (query.data ?? []).map(c => c.id).sort();
+  const wa = useWhatsAppAdmin(waCompanyIds, query.isSuccess);
   if (!workspace.signedIn) return <main className="onboarding-page"><h1>Logga in</h1><Link to="/auth" className="link mt16">Till inloggningen</Link></main>;
   if (workspace.mode !== 'real') return <main className="onboarding-page"><h1>Administration</h1><Button variant="prototype" className="btn btn-primary mt16" onClick={() => workspace.setMode('real')}>Verkligt läge</Button></main>;
   if (query.isPending) return <p className="mt24" role="status">Läser uppgifter…</p>;
@@ -153,10 +156,11 @@ export function ManagementPage() {
         <Link to="/admin" search={{ visa: 'radering' }} className="admin-foot-link" aria-current={search.visa === 'radering' ? 'page' : undefined}><Icon name="tid" />Radering av konton och företag</Link>
       </aside>
       <section className="admin-detail" aria-live="polite">
+        {!hasDetail && <WhatsAppRequestsPanel admin={wa} />}
         {hasDetail && <Link to="/admin" search={{}} className="admin-back"><Icon name="back" />Alla företag</Link>}
         {search.visa === 'nytt' ? <CreateCompany busy={busy} message={message} act={act} />
           : search.visa === 'radering' ? <RetentionSettingsCard fallback={<div className="admin-empty"><h2>Radering av konton och företag</h2><p>Inställningarna för radering är inte påslagna i den här miljön, eller kunde inte läsas.</p></div>} />
-          : selected ? <CompanyDetail key={selected.id} company={selected} busy={busy} message={message} act={act} remove={remove} />
+          : selected ? <><CompanyDetail key={selected.id} company={selected} busy={busy} message={message} act={act} remove={remove} /><CompanyWhatsApp companyId={selected.id} admin={wa} /></>
           : <div className="admin-empty"><Icon name="building" /><h2>Välj ett företag</h2><p>Där ser du medlemmar, inbjudningar och händelser, och kan aktivera eller avaktivera företaget.</p><p className="small muted">{count(totals.aktiva, 'aktivt företag', 'aktiva företag')} av {totals.alla}.</p></div>}
       </section>
     </div>
