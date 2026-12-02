@@ -86,7 +86,6 @@ export function WhatsAppOnboardingCard({ status, isOwner, onChanged }: { status:
         <h4>Det här behövs</h4>
         <ol><li>Ett nummer som kan ta emot SMS eller samtal.</li><li>Numret används inte i WhatsApp-appen. Annars måste det tas bort där först, och chatthistoriken följer inte med.</li><li>Ett visningsnamn, det kunderna ser.</li></ol>
       </div>
-      <p className="wa-onb-muted">Vill ni fortsätta använda WhatsApp-appen på ert nummer? Använd ett separat nummer för estim.</p>
       <div className="wa-onb-actions"><button type="button" className="wa-onb-btn wa-onb-btn-primary wa-onb-wide" onClick={() => setForm(true)}>Anslut WhatsApp</button></div>
     </>;
   }
