@@ -46,7 +46,7 @@ describe('quoteUiStatus', () => {
   it('uses the derived state for words', () => {
     expect(quoteUiStatus({ status: 'vunnen', msgs: noQuote }).label).toBe('Vunnen');
     expect(quoteUiStatus({ status: 'svar', msgs: noQuote })).toEqual({ label: 'Utkast', tone: 'wait' });
-    expect(quoteUiStatus({ status: 'oppnad', msgs: withQuote }).label).toBe('Öppnad');
+    expect(quoteUiStatus({ status: 'oppnad', msgs: withQuote })).toEqual({ label: 'Öppnad', tone: 'neutral' });
     expect(quoteUiStatus({ status: 'skickad', msgs: withQuote }).label).toBe('Skickad');
   });
 });

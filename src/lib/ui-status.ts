@@ -29,7 +29,7 @@ export function quoteState(t: QuoteThread): QuoteState {
 const quoteStatuses: Record<QuoteState, UiStatus> = {
   draft: { label: 'Utkast', tone: 'wait' },
   sent: { label: 'Skickad', tone: 'neutral' },
-  opened: { label: 'Öppnad', tone: 'ok' },
+  opened: { label: 'Öppnad', tone: 'neutral' },
   won: { label: 'Vunnen', tone: 'ok' },
 };
 
