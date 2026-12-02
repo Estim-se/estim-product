@@ -3692,6 +3692,51 @@ export type Database = {
           },
         ]
       }
+      whatsapp_requests: {
+        Row: {
+          company_id: string
+          created_at: string
+          display_name: string
+          failure_reason: string | null
+          id: string
+          phone_e164: string
+          requested_by: string
+          status: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          display_name: string
+          failure_reason?: string | null
+          id?: string
+          phone_e164: string
+          requested_by: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          display_name?: string
+          failure_reason?: string | null
+          id?: string
+          phone_e164?: string
+          requested_by?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "whatsapp_requests_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
     }
     Views: {
       [_ in never]: never
@@ -3745,6 +3790,10 @@ export type Database = {
         Returns: Json
       }
       estim_begin_tender_analysis: { Args: { tid: string }; Returns: string }
+      estim_cancel_whatsapp_request: {
+        Args: { request_id: string }
+        Returns: undefined
+      }
       estim_claim_job: { Args: { jid: string }; Returns: boolean }
       estim_claim_tender_document: {
         Args: { did: string; rid: string }
@@ -3900,6 +3949,26 @@ export type Database = {
         Returns: Json
       }
       estim_request: { Args: { payload: Json }; Returns: string }
+      estim_request_whatsapp: {
+        Args: { display_name: string; phone: string }
+        Returns: {
+          company_id: string
+          created_at: string
+          display_name: string
+          failure_reason: string | null
+          id: string
+          phone_e164: string
+          requested_by: string
+          status: string
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "whatsapp_requests"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       estim_reread_tender_job: {
         Args: { p_base_url: string; p_company_id: string; tid: string }
         Returns: string
