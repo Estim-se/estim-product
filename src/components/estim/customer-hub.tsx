@@ -9,7 +9,6 @@ import { calc, kr } from '@/lib/quote';
 export function CustomerHub({
   customerName,
   customerInitials,
-  customerPlace,
   threads,
   selectedThreadId,
   onSelectThread,
@@ -33,7 +32,6 @@ export function CustomerHub({
           <div className="row wrap customer-hub-title">
             <b>{customerName}</b>
           </div>
-          {customerPlace && <div className="small muted mt4">{customerPlace}</div>}
         </div>
       </div>
 
