@@ -847,6 +847,10 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   /* Fixed header while scrolling, like the conversation view */
   .ui-v2 .v2-ib-hubcard > .v2-ib-back { position: sticky; top: 0; z-index: 21; min-height: 44px; align-items: center; }
   .ui-v2 .v2-ib-hubcard .customer-hub-head { position: sticky; top: 44px; z-index: 20; }
+  /* Never wider than the screen; clip keeps sticky working (hidden would not) */
+  .ui-v2 .v2-ib-hubcard, .ui-v2 .v2-ib-hubcard .customer-hub { max-width: 100%; min-width: 0; overflow-x: clip; }
+  .ui-v2 .v2-ib-hubcard > .v2-ib-back { width: auto; box-sizing: border-box; }
+  .ui-v2 .customer-hub-list, .ui-v2 .customer-hub-list > * { min-width: 0; max-width: 100%; }
 }
 /* Customer overview cards: latest message capped at three lines with an ellipsis */
 .ui-v2 .customer-hub .snip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; line-clamp: 3; overflow: hidden; white-space: normal; }
