@@ -1,0 +1,95 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { Thread } from '@/data/inbox';
+import type { Draft } from '@/lib/estim-store';
+import { canSendDraft } from '@/lib/can-send-draft';
+import { daysSinceQuoteSent, sentAgoText } from '@/lib/hem';
+
+const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> } }));
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => fx.navigate,
+  Link: ({ to, children, className }: React.PropsWithChildren<{ to: string; className?: string }>) => <a href={to} className={className}>{children}</a>,
+}));
+vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
+vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: [] }) }));
+vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: fx.state, actions: { send: fx.send, select: fx.select } }) }));
+vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [] } }) }));
+
+import { HemPage } from '@/components/estim/v2/hem-page';
+
+const thread = (o: Partial<Thread> = {}): Thread => ({
+  id: 't1', name: 'Anna Berg', ini: 'AB', ch: 'email', chs: ['email'], time: '16:08', place: '', addr: '', phone: '', email: 'a@b.se',
+  job: 'Ny elcentral', status: 'svar', read: true, autopilot: false, waWin: true, msgs: [], asks: [], facts: [], why: '', att: [], events: [], q: null, ...o,
+});
+const draft = (o: Partial<Draft> = {}): Draft => ({ text: 'Hej!', v: 'std', ch: 'email', att: [], edited: false, ...o });
+const show = (t: Thread, d: Draft) => { fx.state = { threads: [t], drafts: { [t.id]: d } }; return render(<HemPage />); };
+
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+describe('Hem: Väntar på ditt ja', () => {
+  it('sends nothing without a click, and exactly once per click on Skicka', () => {
+    show(thread(), draft());
+    expect(fx.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg' }));
+    expect(fx.send).toHaveBeenCalledTimes(1);
+    expect(fx.send).toHaveBeenCalledWith('t1');
+  });
+
+  it('Granska opens the thread in Inkorg without sending', () => {
+    show(thread(), draft());
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    expect(fx.select).toHaveBeenCalledWith('t1');
+    expect(fx.navigate).toHaveBeenCalledWith({ to: '/inkorg' });
+    expect(fx.send).not.toHaveBeenCalled();
+  });
+
+  const blocked: [string, Partial<Thread>, Partial<Draft>][] = [
+    ['busy', {}, { busy: true }],
+    ['pending email sender', { pendingSender: { name: null, email: 'x@y.se', phone: null, source: 'form' } }, {}],
+    ['review without an edit', {}, { review: true, warn: ['Pris saknas'] }],
+    ['empty text', {}, { text: '  ' }],
+    ['SMS', {}, { ch: 'sms' }],
+  ];
+  it.each(blocked)('disables Skicka when %s, like the Composer', (_, t, d) => {
+    expect(canSendDraft(thread(t), draft(d), true).ok).toBe(false);
+    show(thread(t), draft(d));
+    const btn = screen.getByRole('button', { name: 'Skicka till Anna Berg' }) as HTMLButtonElement;
+    expect(btn.disabled).toBe(true);
+    fireEvent.click(btn);
+    expect(fx.send).not.toHaveBeenCalled();
+  });
+
+  it('allows a reviewed draft once edited, and WhatsApp outside 24 h is only a note', () => {
+    expect(canSendDraft(thread(), draft({ review: true, edited: true }), true).ok).toBe(true);
+    const wa = canSendDraft(thread({ waWin: false }), draft({ ch: 'wa' }), true);
+    expect(wa.ok).toBe(true);
+    expect(wa.note).toContain('Utanför 24 h');
+  });
+
+  it('shows Skickar… while sending and the delivery error', () => {
+    show(thread({ deliveryError: 'WhatsApp-svaret kunde inte skickas.' }), draft({ busy: true, sending: true }));
+    expect(screen.getByRole('button', { name: 'Skicka till Anna Berg' }).textContent).toBe('Skickar…');
+    expect(screen.getByRole('alert').textContent).toContain('kunde inte skickas');
+  });
+
+  it('shows the empty state when nothing waits', () => {
+    fx.state = { threads: [thread({ status: 'ai' })], drafts: {} };
+    render(<HemPage />);
+    expect(screen.getByText('Allt är besvarat. Nya förfrågningar hamnar här.')).toBeTruthy();
+  });
+});
+
+describe('Hem: Offerter ute', () => {
+  it('counts whole days since the latest delivered quote message', () => {
+    const now = Date.parse('2026-12-08T12:00:00Z');
+    const rows = [
+      { thread_id: 't1', from: 'user', sent_at: '2026-11-20T10:00:00Z', attachments: ['Offert #1007'], delivery_status: 'sent' },
+      { thread_id: 't1', from: 'user', sent_at: '2026-12-01T10:00:00Z', attachments: ['Offert #1007'], delivery_status: 'sent' },
+      { thread_id: 't1', from: 'user', sent_at: '2026-12-07T10:00:00Z', attachments: ['Offert #1007'], delivery_status: 'not_sent' },
+      { thread_id: 't1', from: 'customer', sent_at: '2026-12-08T10:00:00Z', attachments: ['Offert.pdf'], delivery_status: 'sent' },
+    ];
+    expect(daysSinceQuoteSent('t1', rows, now)).toBe(7);
+    expect(daysSinceQuoteSent('t2', rows, now)).toBeNull();
+    expect(sentAgoText(7)).toBe('Skickad för 7 dagar sedan');
+  });
+});

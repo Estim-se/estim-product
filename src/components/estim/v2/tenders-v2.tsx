@@ -28,7 +28,7 @@ export type TenderSearch = { anbud?: string; steg?: number };
 const STALE = 60_000;
 
 /** Saved results of one tender, read through the same query keys as the current page so the cache is shared. */
-function useTenderReview(tender: Tender, company: string | undefined, real: boolean, exportBlock?: string | null) {
+export function useTenderReview(tender: Tender, company: string | undefined, real: boolean, exportBlock?: string | null) {
   const docs = useServerFn(listTenderDocuments), loadInsights = useServerFn(getTenderInsights), loadQuantities = useServerFn(getTenderQuantities);
   const loadSettings = useServerFn(getTenderCalculationSettings), loadMatches = useServerFn(getTenderCalculationMatches);
   const on = real && !!company, id = tender.id;
