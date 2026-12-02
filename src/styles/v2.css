@@ -903,7 +903,6 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-ib-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .ui-v2 .v2-ib-name .v2-avatar { width: 30px; height: 30px; font-size: 12px; }
 @media (min-width: 1024px) { .ui-v2 .v2-ib-name .v2-avatar { width: 38px; height: 38px; font-size: 14px; } }
-.ui-v2 .v2-ib-band-compact .v2-ib-name .v2-avatar { width: 24px; height: 24px; font-size: 10px; }
 .ui-v2 .v2-ib-hubcard .customer-hub-head, .ui-v2 .customer-hub-head { align-items: center; }
 .ui-v2 .v2-ib-hubcard .customer-hub-head .avatar, .ui-v2 .customer-hub-head .avatar { width: 30px; height: 30px; font-size: 12px; align-self: flex-start; margin-top: 0; }
 .ui-v2 .customer-hub-title { align-items: center; min-height: 30px; }
