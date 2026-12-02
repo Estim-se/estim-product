@@ -900,7 +900,8 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .composer .cmp-grip { justify-content: space-between; gap: 12px; opacity: 1; text-align: left; }
 .ui-v2 .composer .cmp-grip-title { font: 600 16px/1.2 var(--v2-font-body); }
 .ui-v2 .composer .cmp-grip svg { width: 28px; height: 10px; opacity: .7; flex: none; }
-.ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading > .chi, .ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading b { display: none; }
+.ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading b { display: none; }
+.ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading { align-items: flex-start; }
 .ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading .why { margin-top: 0; }
 .ui-v2 .customer-hub > .customer-hub-listhead { margin-top: 4px; }
 .ui-v2 .customer-hub > .customer-hub-listhead + .customer-hub-list { margin-top: -6px; }
@@ -911,3 +912,5 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 /* Same 10px between initials badge and name as in the conversation header */
 .ui-v2 .customer-hub-head { gap: 10px; grid-template-columns: auto minmax(0, 1fr); }
 .ui-v2 .customer-hub-head > .avatar { margin-top: 0; }
+/* Fold row sits at the top edge, not pushed down */
+.ui-v2 .v2-ib-reply-dark .composer .cmp-grip { padding-top: 0; margin-bottom: 4px; min-height: 32px; }
