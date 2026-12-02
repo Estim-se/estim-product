@@ -405,7 +405,7 @@
 .ui-v2 .v2-ib-more { display: block; margin: 0 auto 12px; min-height: 44px; padding: 0 16px; border: 0; background: transparent; color: var(--v2-muted); font: 600 16px/1 var(--v2-font-body); cursor: pointer; }
 .ui-v2 .v2-ib-reply { position: fixed; left: 0; right: 0; bottom: var(--v2-kb, 0px); z-index: 20; }
 .ui-v2 .v2-ib-reply-dark { background: var(--v2-ink); color: #fff; border-radius: 22px 22px 0 0; padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); max-height: 70dvh; overflow: auto; }
-.ui-v2 .v2-ib-reply-dark .composer { background: transparent; border: 0; box-shadow: none; color: #fff; padding: 0; margin: 0; }
+.ui-v2 .v2-ib-reply-dark .composer { background: transparent; border: 0; box-shadow: none; color: #fff; padding: 0; margin: 0; border-radius: 0; overflow: visible; }
 .ui-v2 .v2-ib-reply-dark .composer b, .ui-v2 .v2-ib-reply-dark .composer .why, .ui-v2 .v2-ib-reply-dark .composer .muted { color: #fff; }
 .ui-v2 .v2-ib-reply-dark .composer .why, .ui-v2 .v2-ib-reply-dark .composer .muted { opacity: .78; }
 .ui-v2 .v2-ib-reply-dark .composer textarea { background: var(--v2-dark-tonal); color: #fff; border: 0; border-radius: 14px; padding: 12px 14px; font: 400 17px/1.5 var(--v2-font-body); width: 100%; }
