@@ -767,3 +767,14 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-walk-ref-btn:hover { background: var(--v2-tile); color: var(--v2-ink); }
 .ui-v2 .v2-walk-ref-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
 .ui-v2 .v2-moment-head > span:not(:first-child) { text-align: right; }
+
+/* Hem: Granska expands the draft in place; 'Öppna i inkorgen' leads on. */
+.ui-v2 .v2-hem-review { grid-column: 1 / -1; display: grid; gap: 8px; padding: 14px; border-radius: 12px; background: var(--v2-surface-2, rgba(0,0,0,.03)); }
+.ui-v2 .v2-hem-review-label { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--v2-muted); }
+.ui-v2 .v2-hem-review-text { margin: 0 0 4px; white-space: pre-wrap; font-size: 14px; line-height: 1.5; }
+.ui-v2 .v2-hem-review-att, .ui-v2 .v2-hem-review-warn { margin: 0 0 4px; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 14px; }
+.ui-v2 .v2-hem-review-warn li { display: flex; gap: 6px; align-items: center; color: var(--v2-warn, #b45309); }
+.ui-v2 .v2-hem-review-sum { margin: 0 0 4px; display: grid; gap: 4px; font-size: 14px; }
+.ui-v2 .v2-hem-review-sum div { display: flex; justify-content: space-between; gap: 12px; }
+.ui-v2 .v2-hem-review-sum dd { margin: 0; font-weight: 600; }
+.ui-v2 .v2-hem-review > .v2-btn { justify-self: start; }

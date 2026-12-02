@@ -102,6 +102,9 @@ function PendingItem({ thread: t, real, onReview, onSend }: { thread: Thread; re
   const d = state.drafts[t.id];
   const gate = canSendDraft(t, d, real);
   const withQuote = Boolean(t.q && d?.att.some(a => a.startsWith('Offert')));
+  const [expanded, setExpanded] = useState(false);
+  const panelId = `hem-review-${t.id}`;
+  const totals = withQuote && t.q ? calc(t.q) : null;
   return <article className="v2-hem-item">
     <Avatar name={t.name || '?'} />
     <div className="v2-hem-item-body">
@@ -112,9 +115,20 @@ function PendingItem({ thread: t, real, onReview, onSend }: { thread: Thread; re
       {t.job && <p className="v2-hem-item-sum">{t.job}</p>}
     </div>
     <div className="v2-hem-actions">
-      <Btn variant="tonal" onClick={onReview} aria-label={`Granska ${t.name}`}>Granska</Btn>
+      <Btn variant="tonal" onClick={() => setExpanded(v => !v)} aria-expanded={expanded} aria-controls={panelId} aria-label={`Granska ${t.name}`}>{expanded ? 'Dölj' : 'Granska'}<Icon name="chev" /></Btn>
       <Btn variant="primary" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name}`}>{d?.sending ? 'Skickar…' : 'Ja, skicka'}</Btn>
     </div>
+    {expanded && <div id={panelId} className="v2-hem-review">
+      <p className="v2-hem-review-label">Meddelande som skickas</p>
+      <p className="v2-hem-review-text">{d?.text?.trim() || 'Inget utkast ännu.'}</p>
+      {d?.att.length ? <><p className="v2-hem-review-label">Bilagor</p><ul className="v2-hem-review-att">{d.att.map(a => <li key={a}>{a}</li>)}</ul></> : null}
+      {totals && <dl className="v2-hem-review-sum">
+        <div><dt>Totalt inkl. moms</dt><dd>{kr(totals.inkl)}</dd></div>
+        {totals.av > 0 && <div><dt>ROT-avdrag</dt><dd>−{kr(totals.av)}</dd></div>}<div><dt>Att betala</dt><dd>{kr(totals.betala)}</dd></div>
+      </dl>}
+      {d?.warn?.length ? <ul className="v2-hem-review-warn">{d.warn.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
+      <Btn variant="tonal" onClick={onReview}>Öppna i inkorgen<Icon name="chev" /></Btn>
+    </div>}
     {real && t.deliveryError && <p className="v2-hem-error" role="alert"><Icon name="warn" />{t.deliveryError}</p>}
     {gate.note && <p className="v2-hem-note">{gate.note}</p>}
   </article>;
