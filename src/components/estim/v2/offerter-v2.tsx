@@ -25,8 +25,8 @@ export function OfferterV2() {
   const { cols, button: colsButton } = useCardCols(COLS_KEY, list.length);
   const firstFollowUp = list.find(t => quoteTab(t) === 'skickade')?.id;
 
-  const followUp = (id: string) => { actions.select(id); void navigate({ to: '/' }); };
-  const newQuote = () => { if (real) setNewRequest(true); else { actions.simNew(); void navigate({ to: '/' }); } };
+  const followUp = (id: string) => { actions.select(id); void navigate({ to: '/inkorg' }); };
+  const newQuote = () => { if (real) setNewRequest(true); else { actions.simNew(); void navigate({ to: '/inkorg' }); } };
 
   return <Page title="Offerter" actions={<Btn variant="primary" className="v2-new-quote" icon="plus" onClick={newQuote}>Ny offert</Btn>}>
     <Card className="v2-quote-summary">
