@@ -363,7 +363,8 @@
 .ui-v2 .v2-hem-tender-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: baseline; }
 
 /* Inkorg v2 */
-.ui-v2 .v2-ib { margin: 0 auto; width: 100%; max-width: 1240px; display: grid; gap: 24px; padding: 16px; }
+.ui-v2 .v2-ib { margin: 0 auto; width: 100%; max-width: 1240px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; padding: 16px; }
+.ui-v2 .v2-ib-list, .ui-v2 .v2-ib-thread { min-width: 0; }
 .ui-v2 .v2-ib-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; margin-bottom: 16px; }
 .ui-v2 .v2-ib-head h1 { margin: 0; font-size: 32px; }
 .ui-v2 .v2-ib-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
@@ -849,7 +850,13 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .customer-hub-list, .ui-v2 .customer-hub-list > * { min-width: 0; max-width: 100%; }
 }
 /* Customer overview cards: latest message capped at three lines with an ellipsis */
-.ui-v2 .customer-hub .snip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; line-clamp: 3; overflow: hidden; white-space: normal; }
+.ui-v2 .customer-hub .snip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; line-clamp: 3; overflow: hidden; white-space: normal; overflow-wrap: anywhere; }
+.ui-v2 .customer-hub { min-width: 0; }
+.ui-v2 .customer-hub-card .thread-top { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; }
+.ui-v2 .customer-hub-card .thread-top > .row { min-width: 0; }
+.ui-v2 .customer-hub-card .hub-waiting-dot, .ui-v2 .customer-hub-card .hub-arrow { flex-shrink: 0; }
+.ui-v2 .customer-hub-card .thread-pills .chip { max-width: 100%; height: auto; min-height: 22px; white-space: normal; overflow-wrap: anywhere; }
+.ui-v2 .customer-hub-head .grow { overflow-wrap: anywhere; }
 /* Granska: channel icon before the received date */
 .ui-v2 .v2-hem-review-recv { display: inline-flex; align-items: center; gap: 6px; }
 .ui-v2 .v2-hem-review-recv svg { width: 15px; height: 15px; }
@@ -910,7 +917,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .composer .cmp-grip ~ .cmp-h .suggestion-heading .why { margin-top: 0; }
 .ui-v2 .customer-hub > .customer-hub-listhead { margin-top: 4px; }
 .ui-v2 .customer-hub > .customer-hub-listhead + .customer-hub-list { margin-top: -6px; }
-.ui-v2 .customer-hub-listhead { min-width: 0; max-width: 100%; }
+.ui-v2 .customer-hub-listhead { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; min-width: 0; max-width: 100%; }
 .ui-v2 .customer-hub-listhead .customer-hub-count { min-width: 0; }
 .ui-v2 .customer-hub-listhead .new-request-button.v2-btn { flex: none; width: auto; height: auto; min-height: 44px; padding: 0 20px; border: 0; border-radius: 12px; font: 600 16px/1.2 var(--v2-font-body); background: var(--v2-ink); color: #fff; }
 .ui-v2 .customer-hub-listhead .new-request-button.v2-btn svg { width: 18px; height: 18px; }
