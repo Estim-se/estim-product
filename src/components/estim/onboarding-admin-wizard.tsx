@@ -186,6 +186,10 @@ function PeopleStep({ data, companyId, setCompanyId, register, applied }: StepPr
   const [members, setMembers] = useState<{ email: string; role: Role }[]>(team.filter((m, i) => !(m.role === 'ägare' && i === team.findIndex(o => o.role === 'ägare'))));
   register(async () => {
     const extra = members.filter(m => m.email.trim());
+    const validEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
+    if (!validEmail(owner)) throw new Error('Ange en giltig e-postadress för ägaren.');
+    const bad = members.findIndex(m => m.email.trim() && !validEmail(m.email));
+    if (bad >= 0) throw new Error(`Ange en giltig e-postadress för person ${bad + 1}.`);
     if (!companyId) {
       const created = await start({ data: { companyName: name, owner: { email: owner }, members: extra } });
       setCompanyId(created.companyId);
@@ -199,7 +203,7 @@ function PeopleStep({ data, companyId, setCompanyId, register, applied }: StepPr
     <Field label="Ägarens e-post"><input className="v2-input" type="email" maxLength={254} value={owner} disabled={applied} onChange={e => setOwner(e.target.value)} /></Field>
     <div className="v2-ob-field"><span className="v2-ob-label">Fler i företaget</span>
       <div className="v2-tiles">{members.map((m, i) => <Tile key={i} className="v2-ob-row">
-        <input className="v2-input" type="email" aria-label={`E-post för person ${i + 1}`} value={m.email} disabled={applied} onChange={e => setMembers(ms => ms.map((x, j) => j === i ? { ...x, email: e.target.value } : x))} />
+        <input className="v2-input" type="email" aria-label={`E-post för person ${i + 1}`} placeholder="namn@foretag.se" value={m.email} disabled={applied} onChange={e => setMembers(ms => ms.map((x, j) => j === i ? { ...x, email: e.target.value } : x))} />
         <select className="v2-input v2-ob-role" aria-label={`Roll för person ${i + 1}`} value={m.role} disabled={applied} onChange={e => setMembers(ms => ms.map((x, j) => j === i ? { ...x, role: e.target.value as Role } : x))}><option value="användare">Användare</option><option value="ägare">Ägare</option></select>
         <Btn variant="tonal" icon="x" aria-label={`Ta bort person ${i + 1}`} disabled={applied} onClick={() => setMembers(ms => ms.filter((_, j) => j !== i))} />
       </Tile>)}</div>
