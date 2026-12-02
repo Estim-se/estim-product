@@ -183,3 +183,8 @@
 - [ ] Sync draft with latest main (PR #173 reliability changes) and resolve conflicts.
 - [ ] n8n send flow update per contract (needs n8n owner's yes).
 - [ ] After n8n + merge: deploy write-reply/interpret-request/auto-send functions, publish, one controlled send per company, then re-enable automatic replies.
+
+## Remove Live Demo Mentions
+- [x] Remove visible Live/demo labels and switches; preserve Visa demoföretag and isolated demo functionality.
+- [x] Remove Appen i mobilen navigation links on desktop and mobile.
+- [ ] Verification blocked: isolated runner cannot enable loopback (Operation not permitted); signed-in preview unavailable for user-managed Supabase. Automatic build OK and diff check clean; no publication.

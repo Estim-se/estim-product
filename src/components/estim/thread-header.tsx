@@ -62,7 +62,7 @@ export function ThreadHeader({
             <Button
               variant="prototype"
               className="btn btn-ghost btn-sm"
-              onClick={() => actions.toast(`Ringer ${t.phone !== '—' ? t.phone : '(inget nummer)'} (demo)`)}
+              onClick={() => actions.toast(`Ringer ${t.phone !== '—' ? t.phone : '(inget nummer)'} (simulerat)`)}
             >
               <Icon name="phone" />Ring
             </Button>

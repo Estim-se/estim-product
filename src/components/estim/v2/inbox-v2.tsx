@@ -187,7 +187,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
       </div>
       <div className="v2-ib-band-actions">
         {real ? tel && <a className="v2-btn v2-btn-tonal" href={tel}>Ring</a>
-          : <Btn variant="tonal" onClick={() => actions.toast(`Ringer ${t.phone !== '—' ? t.phone : '(inget nummer)'} (demo)`)}>Ring</Btn>}
+          : <Btn variant="tonal" onClick={() => actions.toast(`Ringer ${t.phone !== '—' ? t.phone : '(inget nummer)'} (simulerat)`)}>Ring</Btn>}
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Btn variant="tonal" icon="more" aria-label="Mer" /></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="ui-v2 v2-menu">

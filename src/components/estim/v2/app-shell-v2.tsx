@@ -5,7 +5,6 @@ import demo from '@/data/demo.json';
 import { newUiMode, saveNewUiChoice } from '@/lib/new-ui';
 import { Icon } from '../icon';
 import { Logo } from '../logo';
-import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
 import { WorkspaceAccess } from '../workspace-access';
 import { SamtalNavLink } from '../samtal-nav';
@@ -16,7 +15,6 @@ type NavItem = { to: '/' | '/inkorg' | '/offerter' | '/anbud'; label: string; ic
 
 /** New app shell (flag VITE_NEW_UI): sidebar on desktop, bottom nav with a "Mer" sheet below 960px. */
 export function AppShellV2({ children, waiting, onReset }: { children: ReactNode; waiting: number; onReset: () => void }) {
-  const { actions } = useEstim();
   const workspace = useWorkspace();
   const path = useLocation().pathname;
   const [moreOpen, setMoreOpen] = useState(false);
@@ -42,11 +40,10 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
   const close = () => setMoreOpen(false);
   // The same choices are used in the desktop account menu and the mobile "Mer" sheet.
   const accountItems = (mobile: boolean) => {
-    const items: Array<{ key: string; label: string; to?: '/kanaler' | '/mobil' | '/admin' | '/installningar' | '/samtal'; onSelect?: () => void }> = [];
+    const items: Array<{ key: string; label: string; to?: '/kanaler' | '/admin' | '/installningar' | '/samtal'; onSelect?: () => void }> = [];
     if (mobile) items.push({ key: 'kanaler', label: 'Kanaler', to: '/kanaler' }, { key: 'settings', label: 'Inställningar', to: '/installningar' });
-    items.push({ key: 'mobil', label: 'Appen i mobilen', to: '/mobil', onSelect: () => actions.openMobile(path) });
     if (real) items.push({ key: 'demo', label: 'Visa demoföretag', onSelect: () => workspace.setMode('demo') });
-    else items.push({ key: 'reset', label: 'Återställ demo', onSelect: onReset });
+    else items.push({ key: 'reset', label: 'Återställ', onSelect: onReset });
     if (platform) items.push({ key: 'admin', label: 'Administration', to: '/admin' });
     if (preview) items.push({ key: 'look', label: 'Tillbaka till gamla utseendet', onSelect: () => saveNewUiChoice(false) });
     items.push({ key: 'out', label: 'Logga ut', onSelect: () => void workspace.signOut() });
@@ -80,7 +77,6 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
     </aside>
     <main className="v2-main">
       {!real && <div className="v2-demo-banner" role="status">
-        <span>Du tittar på demoföretaget.</span>
         <Btn variant="light" onClick={() => workspace.setMode('real')}>Tillbaka till {ownCompany}</Btn>
       </div>}
       <div className="v2-content"><WorkspaceAccess>{children}</WorkspaceAccess></div>

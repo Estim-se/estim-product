@@ -37,7 +37,7 @@ describe('AppShellV2', () => {
   it('lists the account menu items and hides Administration from ordinary members', () => {
     const menu = shell().getByRole('menu');
     expect(menu.querySelector('a[href="/kanaler"]')).toBeNull();
-    expect(menu.querySelector('a[href="/mobil"]')?.textContent).toBe('Appen i mobilen');
+    expect(menu.querySelector('a[href="/mobil"]')).toBeNull();
     expect(menu.querySelector('a[href="/admin"]')).toBeNull();
     expect(menu.textContent).toContain('Visa demoföretag');
     expect(menu.textContent).toContain('Logga ut');
@@ -54,6 +54,7 @@ describe('AppShellV2', () => {
     const dialog = await view.findByRole('dialog');
     const items = [...dialog.querySelectorAll('.v2-more > a, .v2-more > button')].map(el => el.textContent);
     expect(items.slice(0, 2)).toEqual(['Kanaler', 'Inställningar']);
+    expect(dialog.querySelector('a[href="/mobil"]')).toBeNull();
     expect(items).toContain('Logga ut');
     expect(items).not.toContain('Administration');
   });
@@ -67,19 +68,26 @@ describe('AppShellV2', () => {
     fx.platform = true;
     expect(shell().getByRole('menu').querySelector('a[href="/admin"]')).not.toBeNull();
   });
-  it('opens demo from the menu and has no Live/Demo switch', () => {
+  it.each([true, false])('opens the isolated demo through the menu in newUi=%s', newUi => {
+    fx.newUi = newUi;
     const view = shell();
     fireEvent.click(view.getByRole('menuitem', { name: 'Visa demoföretag' }));
     expect(fx.setMode).toHaveBeenCalledWith('demo');
     expect(view.queryByLabelText('Välj läge')).toBeNull();
     expect(view.queryByText('Du tittar på demoföretaget.')).toBeNull();
   });
-  it('shows the demo banner with a way back to the company', () => {
+  it('keeps a way back to the company', () => {
     fx.mode = 'demo';
     const view = shell();
-    expect(view.getByText('Du tittar på demoföretaget.')).toBeTruthy();
     fireEvent.click(view.getByRole('button', { name: 'Tillbaka till Testbolag' }));
     expect(fx.setMode).toHaveBeenCalledWith('real');
+  });
+  it('preserves resetting the isolated demo', () => {
+    fx.mode = 'demo';
+    const view = shell();
+    fireEvent.click(view.getByRole('menuitem', { name: 'Återställ' }));
+    expect(fx.reset).toHaveBeenCalledTimes(1);
+    expect(fx.setMode).not.toHaveBeenCalled();
   });
   it.each(['real', 'demo'])('redirects to /auth when signed out in %s mode', mode => {
     fx.mode = mode; fx.signedIn = false;
