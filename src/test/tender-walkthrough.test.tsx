@@ -93,7 +93,7 @@ it('step 5 is blocked exactly like the export on the tender page', async () => {
 it('step 3 with an empty catalog saves the same manual binding as the table and gives the post a total', async () => {
   const saved = { types: fx.settings.post_types, bindings: fx.matches.bindings };
   fx.settings.post_types = [];
-  fx.matches.bindings = fx.matches.bindings.map(b => ({ ...b, type_id: null }));
+  fx.matches.bindings = fx.matches.bindings.map(b => ({ ...b, type_id: null })) as unknown as typeof saved.bindings;
   try {
     const onNavigate = renderPage({ anbud: 'tender', steg: 3 });
     expect(await screen.findAllByText('Du har inga artiklar i anbudskatalogen än.')).not.toHaveLength(0);
@@ -120,7 +120,7 @@ it('step 3 with an empty catalog saves the same manual binding as the table and 
 
 it('step 3 choosing an article clears the manual values like the table', async () => {
   const saved = fx.matches.bindings;
-  fx.matches.bindings = fx.matches.bindings.map(b => b.post === 'Takuttag' ? { ...b, type_id: null } : b);
+  fx.matches.bindings = fx.matches.bindings.map(b => b.post === 'Takuttag' ? { ...b, type_id: null } : b) as unknown as typeof saved;
   try {
     const onNavigate = renderPage({ anbud: 'tender', steg: 3 });
     fireEvent.change(await screen.findByLabelText('Tid för Takuttag'), { target: { value: '0.5' } });
