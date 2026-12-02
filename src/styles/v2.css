@@ -766,3 +766,4 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-walk-ref-btn { display: inline-flex; align-items: center; gap: 6px; justify-self: start; max-width: 100%; padding: 4px 10px; border: 1px solid color-mix(in oklab, var(--v2-ink) 12%, transparent); border-radius: 999px; background: transparent; text-align: left; cursor: pointer; }
 .ui-v2 .v2-walk-ref-btn:hover { background: var(--v2-tile); color: var(--v2-ink); }
 .ui-v2 .v2-walk-ref-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+.ui-v2 .v2-moment-head > span:not(:first-child) { text-align: right; }

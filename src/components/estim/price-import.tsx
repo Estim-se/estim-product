@@ -29,7 +29,19 @@ export function PriceImport({ preload, onSaved }: { preload?: StoredPriceFile | 
   const [stored, setStored] = useState<StoredPriceFile[]>([]);
 
   const rates = useMemo(() => rateSuggestions(results), [results]);
-  const dupGroups = useMemo(() => existingDuplicates(moments), [moments]);
+  const [keptGroups, setKeptGroups] = useState<string[]>([]);
+  const groupKey = (g: ExistingMoment[]) => g.map((m) => m.id).sort().join('|');
+  const dupGroups = useMemo(() => existingDuplicates(moments.filter((m) => (m as { active?: boolean }).active !== false)).filter((g) => !keptGroups.includes(groupKey(g))), [moments, keptGroups]);
+  /** Keeps one moment of a similar-name group active and deactivates the rest (nothing is deleted). */
+  async function keepOnly(g: ExistingMoment[], keepId: string) {
+    setBusy(true);
+    try {
+      const all = (workspace.data?.moments ?? []) as unknown as ExistingMoment[];
+      for (const m of g) if (m.id !== keepId) { const full = all.find((x) => x.id === m.id); if (full) await workspace.mutate({ kind: 'moment', moment: { id: full.id, name: full.name, unit: full.unit, hours_per_unit: Number(full.hours_per_unit), material_per_unit_ex_vat: Number(full.material_per_unit_ex_vat), role: full.role, rot_eligible: full.rot_eligible, active: false } }); }
+      await workspace.refresh();
+      setMessage('Dubbletterna är inaktiverade. Du kan aktivera dem igen under Arbetsmoment.');
+    } catch { setMessage('Kunde inte uppdatera momenten. Försök igen.'); } finally { setBusy(false); }
+  }
   const clashes = useMemo(() => newRowClashes(rows, moments), [rows, moments]);
   const accepted = rows.filter((r) => r.decision === 'accept').length;
 
@@ -103,7 +115,7 @@ export function PriceImport({ preload, onSaved }: { preload?: StoredPriceFile | 
 
   return <section className="card price-import">
     <h3>Priser från fakturor</h3>
-    <div className="sub">Ladda upp gamla fakturor eller offerter. AI:n läser priserna och föreslår timpris och arbetsmoment. Inget sparas förrän du godkänner.</div>
+    <div className="sub">Ladda upp gamla fakturor eller offerter. AI:n läser priserna och föreslår timpris och arbetsmoment. Det du godkänner blir prislistan AI:n använder när den räknar offerter och svarar kunder på prisfrågor. Inget sparas förrän du godkänner.</div>
     <div className={`price-drop mt12${drag ? ' on' : ''}`} onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
       <span className="small">Dra hit filer eller</span>
       <Button variant="prototype" type="button" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => input.current?.click()}>Välj filer</Button>
@@ -116,7 +128,15 @@ export function PriceImport({ preload, onSaved }: { preload?: StoredPriceFile | 
         {f.status === 'fel' ? `Fel: ${f.error}` : f.status === 'klar' ? `Klar · ${f.count} rader` : f.status === 'laddar upp' ? 'Laddar upp…' : f.status === 'läser' ? 'AI läser…' : 'Väntar'}
       </span></li>)}</ul>}
 
-    {dupGroups.length > 0 && <div className="price-warn mt12 small">Dubbletter i prislistan: {dupGroups.map((g) => g.map((m) => `”${m.name}”`).join(' och ')).join('; ')}. Välj ”Uppdatera befintligt” för att inte skapa fler.</div>}
+    {dupGroups.length > 0 && <details className="price-dups mt12" role="status">
+      <summary className="small"><b>{dupGroups.length === 1 ? 'Ett moment har liknande namn i prislistan' : `${dupGroups.length} moment har liknande namn i prislistan`}</b></summary>
+      <div className="xs muted">Välj vilket du vill behålla – de andra blir inaktiva (inget raderas). Är det olika produkter, välj ”Behåll alla”.</div>
+      <div className="price-dup-cards mt8">{dupGroups.map((g) => <div key={groupKey(g)} className="price-dup-card">
+        <ul>{g.map((m) => <li key={m.id} className="row between small"><span className="price-dup-name">{m.name}<span className="xs muted"> · {kr(Number(m.material_per_unit_ex_vat ?? 0))}/{m.unit}</span></span>
+          <Button variant="prototype" type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={() => void keepOnly(g, m.id)}>Behåll bara denna</Button></li>)}</ul>
+        <Button variant="prototype" type="button" className="btn btn-ghost btn-xs mt8" disabled={busy} onClick={() => setKeptGroups((k) => [...k, groupKey(g)])}>Behåll alla</Button>
+      </div>)}</div>
+    </details>}
 
     {rates.length > 0 && <div className="mt16"><h4>Föreslaget timpris</h4><div className="col mt8">{rates.map((r) => <label key={r.role} className="row small price-rate">
       <input type="radio" name="rate" checked={rateChoice?.role === r.role} disabled={r.value == null} onChange={() => setRateChoice({ role: r.role, value: r.value ?? 0 })} />

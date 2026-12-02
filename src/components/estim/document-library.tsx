@@ -85,7 +85,7 @@ export function DocumentLibrary({ enabled = true }: { enabled?: boolean }) {
   const label = (t: DocType) => DOC_TYPES.find(x => x.id === t)?.label ?? t;
   return <div className="card">
     <h3>Dokument</h3>
-    <div className="sub">Försäkringsbevis, F-skatt och certifikat. Bara ert företag ser filerna.</div>
+    <div className="sub">Filer som kan bifogas i svar till kunder, t.ex. försäkringsbevis, F-skatt och certifikat. Du kan bifoga dem själv, och AI:n föreslår dem i svaren när kunden frågar efter dem (enligt ”När ska AI:n skicka detta?”). Bara ert företag ser filerna.</div>
     {list.length > 0 && <div className="col mt12 settings-docs">{list.map(d => <div key={d.id} className="row between settings-doc">
       <span className="col"><span className="row small"><Icon name="doc" /><button type="button" className="linkbtn" onClick={() => void open(d)}>{d.name}</button><span className="chip">{label(d.doc_type)}</span></span>
         {d.description && <span className="xs muted">När: {d.description}</span>}

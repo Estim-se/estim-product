@@ -57,12 +57,12 @@ export function SettingsPage() {
 
   if (real) {
     const company = workspace.data?.company;
-    return <><TopHeader title={company?.name || 'Företaget'} subtitle="Det här gäller för hela företaget: uppgifter, priser, AI:ns regler och team." />
+    return <><TopHeader title={company?.name || 'Företaget'} subtitle="Det här gäller för hela företaget: uppgifter, priser, AI-inställningar och team." />
       <SectionLayout visible={visible} section={section} onSelect={select}>
         <div className="col settings-column settings-content">
           {/* Keep editable fields mounted across sections so unsaved values survive switching. */}
-          <CompanyForm v2={newUi} activeSection={section} onSectionChange={select} saveTarget={saveTarget} key={`${company?.id}:${workspace.data?.moments.map(m => m.updated_at).join()}`} />
           <div hidden={section !== 'Priser'}><OnboardingPrices /></div>
+          <CompanyForm v2={newUi} activeSection={section} onSectionChange={select} saveTarget={saveTarget} key={`${company?.id}:${workspace.data?.moments.map(m => m.updated_at).join()}`} />
           <div hidden={section !== 'Dokument'} role="tabpanel" id="settings-panel-Dokument" aria-labelledby="settings-tab-Dokument"><DocumentLibrary enabled={section === 'Dokument'} /></div>
           {owner && company && <div hidden={section !== 'Team'} role="tabpanel" id="settings-panel-Team" aria-labelledby="settings-tab-Team"><TeamSettings companyId={company.id} enabled={section === 'Team'} /></div>}
           <div hidden={section !== 'Händelser'} role="tabpanel" id="settings-panel-Händelser" aria-labelledby="settings-tab-Händelser"><AuditHistory /></div>
@@ -72,7 +72,7 @@ export function SettingsPage() {
     </>;
   }
 
-  return <><TopHeader title={demo.company.name} subtitle="Det här gäller för hela företaget: uppgifter, priser, AI:ns regler och dokument." />
+  return <><TopHeader title={demo.company.name} subtitle="Det här gäller för hela företaget: uppgifter, priser, AI-inställningar och dokument." />
     <SectionLayout visible={visible} section={section} onSelect={select}>
       <div className="col settings-column settings-content">
         <div hidden={section !== 'Företag'} role="tabpanel" id="settings-panel-Företag" aria-labelledby="settings-tab-Företag" className="col settings-column">
