@@ -60,6 +60,12 @@ export function HemPage() {
     <header className="v2-page-head">
       <div className="min-w-0"><h1>{firstName ? `Hej ${firstName}!` : 'Hej!'}</h1>{summary && <p className="v2-page-sub">{summary}</p>}</div>
     </header>
+    {!empty && <nav className="v2-hem-jump" aria-label="Hoppa till">
+      {pending.length > 0 && <a href="#hem-approve-heading">Väntar <b>{pending.length}</b></a>}
+      {unread.length > 0 && <a href="#hem-new-heading">Nya <b>{unread.length}</b></a>}
+      {quotes.length > 0 && <a href="#hem-quotes-heading">Offerter <b>{quotes.length}</b></a>}
+      {tenderRows.length > 0 && <a href="#hem-tenders-heading">Anbud <b>{tenderRows.length}</b></a>}
+    </nav>}
     <div className="v2-page-body">
       {openOnboarding && <OnboardingHemCard steps={openOnboarding.steps} busy={resuming} onContinue={() => void continueOnboarding()} />}
       {empty ? <EmptyState title="Allt är besvarat. Nya förfrågningar hamnar här." /> : <div className="v2-hem-grid">
@@ -126,8 +132,8 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       {t.job && <p className="v2-hem-item-sum">{t.job}</p>}
     </div>
     <div className="v2-hem-actions">
-      <Btn variant="tonal" onClick={onToggle} aria-expanded={expanded} aria-controls={panelId} aria-label={`Granska ${t.name}`}>{expanded ? 'Dölj' : 'Granska'}<Icon name="chev" /></Btn>
-      <Btn variant="primary" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name}`}>{d?.sending ? 'Skickar…' : 'Ja, skicka'}</Btn>
+      <Btn variant="tonal" onClick={onToggle} aria-expanded={expanded} aria-controls={panelId} aria-label={`Granska ${t.name}`}>{expanded ? 'Dölj' : 'Granska'}<span className={`v2-hem-chev${expanded ? ' up' : ''}`} aria-hidden="true"><Icon name="chev" /></span></Btn>
+      <Btn variant="primary" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name}`}>{d?.sending ? 'Skickar…' : 'Skicka'}</Btn>
     </div>
     {expanded && <div id={panelId} ref={panel} className="v2-hem-review">
       <div className="v2-hem-review-who">
@@ -136,10 +142,9 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
         {t.addr && t.addr !== '—' && <span>{t.addr}</span>}
         {lastIn && <span>Senast mottaget {lastIn.time} via {channelName(lastIn.ch ?? t.ch).toLowerCase()}</span>}
       </div>
-      {lastIn && <div className="v2-hem-review-tabs" role="group" aria-label="Visa meddelande">
-        <button type="button" aria-pressed={view === 'received'} onClick={() => setView('received')}>Kundens meddelande</button>
-        <button type="button" aria-pressed={view === 'reply'} onClick={() => setView('reply')}>Ditt svar</button>
-      </div>}
+      {lastIn && <button type="button" className="v2-hem-review-tabs" aria-label={view === 'reply' ? 'Visa mottaget' : 'Visa svarsutkast'} onClick={() => setView(v => v === 'reply' ? 'received' : 'reply')}>
+        <span data-on={view === 'received'}>Mottaget</span><span data-on={view === 'reply'}>Svarsutkast</span>
+      </button>}
       {view === 'received' && lastIn ? <>
         <p className="v2-hem-review-label">Senast mottaget från {t.name}</p>
         <p className="v2-hem-review-text">{lastIn.text?.trim() || 'Inget innehåll.'}</p>
@@ -153,7 +158,10 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       </dl>}
       {d?.warn?.length ? <ul className="v2-hem-review-warn">{d.warn.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
       </>}
-      <Btn variant="tonal" onClick={onReview}>Öppna i inkorgen<Icon name="chev" /></Btn>
+      <div className="v2-hem-review-actions">
+        <Btn variant="tonal" onClick={onReview}>Öppna i inkorgen<Icon name="chev" /></Btn>
+        <Btn variant="primary" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name} (granskat)`}>{d?.sending ? 'Skickar…' : 'Skicka'}</Btn>
+      </div>
     </div>}
     {real && t.deliveryError && <p className="v2-hem-error" role="alert"><Icon name="warn" />{t.deliveryError}</p>}
     {gate.note && <p className="v2-hem-note">{gate.note}</p>}

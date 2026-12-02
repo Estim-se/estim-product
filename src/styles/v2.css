@@ -787,10 +787,26 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 @media (min-width: 1024px) {
   .ui-v2 .v2-ib-reply.v2-ib-reply-dark { position: sticky; bottom: 16px; z-index: 5; max-height: 70vh; overflow: auto; box-shadow: 0 -8px 30px rgba(0,0,0,.18); }
 }
+/* Hem: Granska v-arrow, review actions, mobile sticky jump links */
+.ui-v2 .v2-hem-chev { display: inline-flex; transform: rotate(90deg); transition: transform .15s; }
+.ui-v2 .v2-hem-chev.up { transform: rotate(-90deg); }
+.ui-v2 .v2-hem-review > .v2-hem-review-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.ui-v2 .v2-hem-review-actions .v2-btn { border-radius: 999px; min-height: 44px; }
+.ui-v2 .v2-hem-jump { position: sticky; top: 0; z-index: 20; display: flex; gap: 8px; overflow-x: auto; padding: 10px 16px; margin: -12px 0 12px; background: var(--v2-bg, #f6f5f2); }
+.ui-v2 .v2-hem-jump a { flex: none; display: inline-flex; gap: 6px; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 999px; background: var(--v2-card, #fff); color: var(--v2-ink); text-decoration: none; font-size: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
+.ui-v2 .v2-hem [id$="-heading"] { scroll-margin-top: 64px; }
+@media (min-width: 1024px) { .ui-v2 .v2-hem-jump { display: none; } }
+.ui-v2 .composer.cmp-folded .cmp-grip { margin-bottom: 0; }
+.ui-v2 .v2-ib-reply-dark:has(.cmp-folded) { padding-top: 8px; padding-bottom: 10px; }
+/* Thread band on phones: actions get their own row so they never cover 'Inkorg' */
+@media (max-width: 1023px) {
+  .ui-v2 .v2-ib-band-actions { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }
+  .ui-v2 .v2-ib-band-title { grid-row: 3; }
+}
 /* Hem Granska: who the reply is for, and received/reply switch */
 .ui-v2 .v2-hem-review-who { margin: 0 0 4px; display: grid; gap: 2px; font-size: 14px; }
 .ui-v2 .v2-hem-review-who b { font-size: 15px; }
 .ui-v2 .v2-hem-review-who span { color: var(--v2-muted); }
-.ui-v2 .v2-hem-review-tabs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--v2-tonal, rgba(0,0,0,.06)); justify-self: start; }
-.ui-v2 .v2-hem-review-tabs button { min-height: 36px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; font: inherit; font-size: 14px; cursor: pointer; color: inherit; }
-.ui-v2 .v2-hem-review-tabs button[aria-pressed="true"] { background: var(--v2-card, #fff); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.ui-v2 .v2-hem-review-tabs { border: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--v2-tonal, rgba(0,0,0,.06)); justify-self: start; }
+.ui-v2 .v2-hem-review-tabs span { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; font: inherit; font-size: 14px; cursor: pointer; color: inherit; }
+.ui-v2 .v2-hem-review-tabs span[data-on="true"] { background: var(--v2-card, #fff); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
