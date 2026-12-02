@@ -49,6 +49,10 @@ afterEach(() => cleanup());
 const snap = () => fx.store.getSnapshot();
 const cardNames = () => screen.getAllByTestId('inbox-card').map(c => c.getAttribute('aria-label'));
 const firstNames = (filter: 'mig' | 'alla') => [...new Set(filterThreads(snap().threads, filter).map(t => t.name))];
+// Radix opens its menu on pointerdown with PointerEvent fields jsdom lacks; Enter is its supported keyboard path.
+function openMenu(trigger: HTMLElement) {
+  fireEvent.keyDown(trigger, { key: 'Enter' });
+}
 function openThread(id: string) {
   act(() => { fx.store.actions.select(id); });
 }
@@ -84,7 +88,7 @@ describe('Inkorg v2', () => {
     openThread(t.id);
     render(<InboxV2 />);
     const before = snap().threads.find(x => x.id === t.id)!.autopilot;
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Mer' }), { button: 0, ctrlKey: false });
+    openMenu(screen.getByRole('button', { name: 'Mer' }));
     const item = await screen.findByRole('menuitemcheckbox', { name: 'AI svarar själv' });
     expect(item.getAttribute('aria-checked')).toBe(String(before));
     fireEvent.click(item);
@@ -97,7 +101,7 @@ describe('Inkorg v2', () => {
     const t = snap().threads.find(x => x.status !== 'vunnen')!;
     openThread(t.id);
     render(<InboxV2 />);
-    fireEvent.pointerDown(screen.getByRole('button', { name: 'Mer' }), { button: 0, ctrlKey: false });
+    openMenu(screen.getByRole('button', { name: 'Mer' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Markera vunnen' }));
     const dialog = await screen.findByRole('alertdialog');
     expect(fx.spies['markWon']).toBeUndefined();
@@ -156,7 +160,9 @@ describe('Inkorg v2', () => {
     act(() => { fx.store.actions.update(s => { s.threads.find(x => x.id === t.id)!.msgs.push({ from: 'kund', ch: t.ch, time: 'nu', text: 'Helt nytt meddelande' } as never); }); });
     expect(screen.getByText('Helt nytt meddelande')).toBeTruthy();
     const last = [...t.msgs].reverse().find(m => m.from === 'kund');
-    if (last) expect(screen.getAllByText(last.text).length).toBeGreaterThan(0);
+    // Message renders each line as its own paragraph, so match the longest line of the newest customer message.
+    const line = last?.text.split('\n').reduce((a, b) => (b.trim().length > a.length ? b.trim() : a), '');
+    if (line) expect(screen.getAllByText(line).length).toBeGreaterThan(0);
   });
 
   it("'Visa allt' opens and closes the sheet and returns focus", async () => {
