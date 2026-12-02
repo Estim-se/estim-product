@@ -132,7 +132,7 @@ function TenderDetail({ w, tender, steg, onNavigate }: { w: TenderWorkspace; ten
       {w.fileRows.length ? w.fileRows.map(d => <FileTile key={d.id} d={d} w={w} />) : <p className="v2-muted">Inga filer sparade.</p>}
     </div></Card>
     : view === 'settings' ? <Card><TenderCalculationSettings company={w.company} real={w.real} /></Card>
-    : view === 'calc' ? <Card>{w.quantities.data?.status === 'analysed' && !w.analyzing
+    : view === 'calc' ? <Card className="v2-legacy-calc">{w.quantities.data?.status === 'analysed' && !w.analyzing
         ? <TenderQuantitiesSections part="calc" result={w.quantities.data.result} documents={w.fileRows} calculation={w.real ? <TenderCalculation id={tender.id} company={w.company} quantities={w.quantities.data.result} documents={w.fileRows} /> : null} />
         : <p className="v2-muted">Kalkylen är inte beräknad än.</p>}</Card>
     : <div className="v2-detail-grid">
