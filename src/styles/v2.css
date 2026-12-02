@@ -820,7 +820,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .v2-ib-band-title h2 { font-size: 22px; overflow-wrap: anywhere; }
   .ui-v2 .v2-ib-band-actions { width: 100%; }
   .ui-v2 .v2-ib-band-actions .v2-ib-menu { margin-left: auto; }
-  .ui-v2 .v2-ib-band-compact { padding-bottom: 4px; }
+  .ui-v2 .v2-ib-band-compact { padding-bottom: 16px; }
   .ui-v2 .v2-ib-band-compact .v2-ib-band-more { display: none; }
   .ui-v2 .v2-ib-band-compact .v2-ib-band-title h2 { font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .ui-v2 .v2-ib-band-handle { display: flex; grid-column: 1 / -1; justify-content: center; width: 100%; min-height: 28px; border: 0; background: transparent; color: rgba(255, 255, 255, .7); cursor: pointer; }
