@@ -160,9 +160,7 @@ describe('Inkorg v2', () => {
     act(() => { fx.store.actions.update(s => { s.threads.find(x => x.id === t.id)!.msgs.push({ from: 'kund', ch: t.ch, time: 'nu', text: 'Helt nytt meddelande' } as never); }); });
     expect(screen.getByText('Helt nytt meddelande')).toBeTruthy();
     const last = [...t.msgs].reverse().find(m => m.from === 'kund');
-    // Message renders each line as its own paragraph, so match the longest line of the newest customer message.
-    const line = last?.text.split('\n').reduce((a, b) => (b.trim().length > a.length ? b.trim() : a), '');
-    if (line) expect(screen.getAllByText(line).length).toBeGreaterThan(0);
+    if (last) expect(screen.getAllByTestId('msg').map(el => el.textContent)).toContain(last.text);
   });
 
   it("'Visa allt' opens and closes the sheet and returns focus", async () => {
