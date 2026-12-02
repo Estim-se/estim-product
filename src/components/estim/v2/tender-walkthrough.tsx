@@ -117,8 +117,9 @@ function Frame({ w, tender, steg, insights, quantities, onNavigate, onOpenSettin
           {insights ? <>
             <Card><div className="v2-walk-keys">{insights.key_data.filter(k => k.value !== NOT_SPECIFIED).map(k => {
               const ref = sourceText(k.source, docs);
-              return <div key={k.field} className="v2-walk-key"><span className="v2-muted">{k.field}</span><b>{k.value}</b>
-                {k.source?.flag || !ref ? <span><Pill tone="risk">Källa saknas</Pill></span> : <span className="v2-walk-ref">{ref}</span>}</div>;
+              const doc = k.source ? docs.find(d => d.id === k.source!.document_id) : undefined;
+              return <div key={k.field} className="v2-walk-key"><b>{k.field}</b><span>{k.value}</span>
+                {k.source?.flag || !ref ? <span><Pill tone="risk">Källa saknas</Pill></span> : doc ? <button type="button" className="v2-walk-ref v2-walk-ref-btn" aria-label={`Öppna källa: ${ref}`} onClick={() => void w.open(doc, k.source?.page ?? undefined)}><Icon name="doc" />{ref}</button> : <span className="v2-walk-ref">{ref}</span>}</div>;
             })}</div></Card>
             {insights.key_data.filter(k => k.value === NOT_SPECIFIED).map(k => <Card key={k.field} className="v2-walk-card">
               <span><Pill tone="warn">Saknas i underlaget</Pill></span><b className="v2-walk-title">{k.field}</b>

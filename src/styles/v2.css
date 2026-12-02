@@ -276,7 +276,9 @@
 .ui-v2 .v2-walk-h2 { margin: 0 0 14px; font-size: 20px; }
 .ui-v2 .v2-walk-keys { display: grid; gap: 22px; }
 .ui-v2 .v2-walk-key { display: grid; gap: 4px; }
-.ui-v2 .v2-walk-key b { font-size: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ui-v2 .v2-walk-key b { font-size: 16px; font-weight: 600; }
+.ui-v2 .v2-walk-key > span:not(.v2-walk-ref) { font-size: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ui-v2 .v2-walk-key-old { white-space: pre-wrap; overflow-wrap: anywhere; }
 .ui-v2 .v2-walk-ref { color: var(--v2-muted-2); font-size: 14px; overflow-wrap: anywhere; }
 .ui-v2 .v2-walk-actions { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 12px; }
 .ui-v2 .v2-walk-actions > .v2-btn:only-child { grid-column: 1 / -1; }
@@ -761,3 +763,6 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-legacy-calc .small.muted, .ui-v2 .v2-legacy-calc .muted { color: var(--v2-muted-2); }
 .ui-v2 .v2-legacy-calc .chip { font-weight: 500; }
 .ui-v2 .v2-legacy-calc .tender-kpi-cell b { font-weight: 600; }
+.ui-v2 .v2-walk-ref-btn { display: inline-flex; align-items: center; gap: 6px; justify-self: start; max-width: 100%; padding: 4px 10px; border: 1px solid color-mix(in oklab, var(--v2-ink) 12%, transparent); border-radius: 999px; background: transparent; text-align: left; cursor: pointer; }
+.ui-v2 .v2-walk-ref-btn:hover { background: var(--v2-tile); color: var(--v2-ink); }
+.ui-v2 .v2-walk-ref-btn svg { width: 14px; height: 14px; flex-shrink: 0; }
