@@ -274,8 +274,8 @@
 .ui-v2 .v2-walk-title { font-size: 18px; }
 .ui-v2 .v2-walk-qty { font-family: var(--v2-font-head); font-weight: 600; font-size: 28px; white-space: nowrap; }
 .ui-v2 .v2-walk-h2 { margin: 0 0 14px; font-size: 20px; }
-.ui-v2 .v2-walk-keys { display: grid; gap: 22px; }
-.ui-v2 .v2-walk-key { display: grid; gap: 4px; }
+.ui-v2 .v2-walk-keys { display: grid; gap: 16px; }
+.ui-v2 .v2-walk-key { display: grid; gap: 8px; }
 .ui-v2 .v2-walk-key b { font-size: 16px; font-weight: 600; }
 .ui-v2 .v2-walk-key > span:not(.v2-walk-ref) { font-size: 16px; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ui-v2 .v2-walk-key-old { white-space: pre-wrap; overflow-wrap: anywhere; }
