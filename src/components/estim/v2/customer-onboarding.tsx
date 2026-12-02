@@ -196,7 +196,7 @@ function CompanyView({ onboarding, register, saveStep }: ViewProps) {
   return <Card><div className="v2-tiles">
     <Value label="Företagsnamn" value={workspace.data?.company?.name ?? ''} />
     <Value label="Signatur" value={signature || 'Inte ifylld'} editing={edit === 'signature'} onEdit={() => setEdit('signature')}><textarea className="v2-input v2-ob-text" aria-label="Signatur" rows={4} maxLength={2000} value={signature} onChange={e => setSignature(e.target.value)} /></Value>
-    <Value label="Svarsadress" value={reply || 'Inte ifylld'} editing={edit === 'reply'} onEdit={() => setEdit('reply')}><input className="v2-input" aria-label="Svarsadress" type="email" maxLength={254} value={reply} onChange={e => setReply(e.target.value)} /></Value>
+    <Value label="E-post på offerter" value={reply || 'Inte ifylld'} editing={edit === 'reply'} onEdit={() => setEdit('reply')}><input className="v2-input" aria-label="E-post på offerter" type="email" maxLength={254} value={reply} onChange={e => setReply(e.target.value)} /></Value>
     <Value label="Logga" value={logo ? logo.file_name : 'Ingen logga'} />
   </div></Card>;
 }

@@ -69,8 +69,8 @@ describe('customer onboarding', () => {
     fireEvent.click(view.getByRole('button', { name: 'Sätt igång' }));
     expect(await view.findByText('Hälsningar, Elfirma Norr')).toBeDefined();
     expect(view.getByText('info@elfirmanorr.se')).toBeDefined();
-    fireEvent.click(view.getByRole('button', { name: 'Ändra svarsadress' }));
-    fireEvent.change(view.getByLabelText('Svarsadress'), { target: { value: 'offert@elfirmanorr.se' } });
+    fireEvent.click(view.getByRole('button', { name: 'Ändra e-post på offerter' }));
+    fireEvent.change(view.getByLabelText('E-post på offerter'), { target: { value: 'offert@elfirmanorr.se' } });
     fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
     await waitFor(() => expect(fx.save).toHaveBeenCalledWith({ data: { step: 'company', values: { signature: 'Hälsningar, Elfirma Norr', reply_to_email: 'offert@elfirmanorr.se' } } }));
     expect(await view.findByText('Steg 3 av 8')).toBeDefined();

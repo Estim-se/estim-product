@@ -5,12 +5,16 @@ import demo from '@/data/demo.json';
 import type { Thread } from '@/data/inbox';
 import { calc, kr } from '@/lib/quote';
 import { useWorkspace } from './workspace-provider';
+import { useQuery } from '@tanstack/react-query';
+import { getEmailConnection } from '@/lib/email-client';
 
 // Printable quote document modelled on the customer's template. Company details come
 // from the signed-in company (demo company in demo mode); customer details from the thread.
 // "Ladda ner PDF" uses the browser's print dialog so the PDF matches the preview exactly.
 export function QuotePdf({ thread, onClose }: { thread: Thread; onClose: () => void }) {
   const ws = useWorkspace();
+  // Quotes show the company's chosen address, falling back to the connected mailbox.
+  const mailbox = useQuery({ queryKey: ['email-connection'], queryFn: () => getEmailConnection(), enabled: ws.mode === 'real', retry: false, staleTime: 30_000 });
   const panelRef = useRef<HTMLElement>(null);
   const closeRef = useRef(onClose);
   const [portalTarget, setPortalTarget] = useState<HTMLElement | null>(null);
@@ -56,7 +60,7 @@ export function QuotePdf({ thread, onClose }: { thread: Thread; onClose: () => v
   if (!q || !portalTarget) return null;
   const c = calc(q);
   const company = ws.mode === 'real' && ws.data?.company
-    ? { name: ws.data.company.name, email: ws.data.company.reply_to_email ?? '' }
+    ? { name: ws.data.company.name, email: ws.data.company.reply_to_email || mailbox.data?.email || '' }
     : { name: demo.company.name, email: '' };
   const today = new Date();
   const valid = new Date(today.getTime() + 30 * 864e5);

@@ -246,7 +246,7 @@ function CompanyStep({ data, companyId, register, applied, busy, refresh, run }:
   register(async () => { if (!applied) await saveStep('company', { signature, reply_to_email: reply.trim() }); });
   return <>
     <Field label="Signatur"><textarea className="v2-input v2-ob-text" maxLength={2000} rows={4} value={signature} disabled={applied} onChange={e => setSignature(e.target.value)} /></Field>
-    <Field label="Svarsadress"><input className="v2-input" type="email" maxLength={254} value={reply} disabled={applied} onChange={e => setReply(e.target.value)} /></Field>
+    <Field label="E-post på offerter"><input className="v2-input" type="email" maxLength={254} value={reply} disabled={applied} onChange={e => setReply(e.target.value)} /></Field>
     <div className="v2-ob-field"><span className="v2-ob-label">Logga</span>
       <FileChips files={(data?.files ?? []).filter(f => f.kind === 'logo')} />
       <div><UploadButton label="Ladda upp logga" accept="image/png,image/jpeg,image/webp" disabled={busy || applied} onFile={f => run(() => upload('logo', f), false)} /></div>
@@ -376,7 +376,7 @@ function DoneStep({ data, companyId, busy, run, applied }: StepProps) {
   const ok = (key: string) => ['prepared', 'confirmed'].includes(String(rec(steps[key])['status']));
   const summary: [boolean, string][] = [
     [ok('team'), `Företag, ${owners === 1 ? 'ägare' : `${owners} ägare`} och ${users} ${users === 1 ? 'användare' : 'användare'}`],
-    [ok('company'), files.some(f => f.kind === 'logo') ? 'Signatur, svarsadress och logga' : 'Signatur och svarsadress'],
+    [ok('company'), files.some(f => f.kind === 'logo') ? 'Signatur, offertmejl och logga' : 'Signatur och offertmejl'],
     [ok('prices'), `Priser, ${moments} arbetsmoment och ${priceFiles} ${priceFiles === 1 ? 'fil' : 'filer'} att granska`],
     [files.some(f => f.kind === 'document'), `${files.filter(f => f.kind === 'document').length} dokument`],
     [Boolean(data?.whatsapp), data?.whatsapp ? `WhatsApp ${STATUS_TEXT[data.whatsapp.status as WhatsAppRequestStatus]?.toLowerCase() ?? ''}` : 'WhatsApp inte begärt'],

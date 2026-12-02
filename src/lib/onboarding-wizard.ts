@@ -6,7 +6,7 @@ export interface WizardStep { id: WizardStepId; title: string; lead: string; key
 
 export const WIZARD_STEPS: WizardStep[] = [
   { id: 'people', title: 'Företag och personer', lead: 'Namn, ägare och fler i företaget med roll.', key: 'team' },
-  { id: 'company', title: 'Företagsuppgifter', lead: 'Signatur, svarsadress och logga.', key: 'company' },
+  { id: 'company', title: 'Företagsuppgifter', lead: 'Signatur, e-post på offerter och logga.', key: 'company' },
   { id: 'prices', title: 'Priser', lead: 'Timpris, framkörning och arbetsmoment. Gamla fakturor och offerter kan laddas upp.', key: 'prices' },
   { id: 'documents', title: 'Dokument', lead: 'F-skatt, försäkring och certifikat som estim kan skicka till kunder.' },
   { id: 'channels', title: 'Kanaler', lead: 'E-post och WhatsApp.' },
