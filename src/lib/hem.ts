@@ -1,0 +1,36 @@
+// Pure selections for the Hem start page (flag VITE_NEW_UI). Reads existing state only; never sends or changes data.
+import { waitingThreads, type Thread } from '@/data/inbox';
+import type { Draft } from './estim-store';
+
+/** Threads with a draft waiting for a person's approval, in the order the threads are given. */
+export function pendingDraftThreads(threads: Thread[], drafts: Record<string, Draft>) {
+  return waitingThreads(threads).filter(t => Boolean(drafts[t.id]));
+}
+
+export function unreadThreads(threads: Thread[]) {
+  return threads.filter(t => !t.read);
+}
+
+/** Quotes that have been sent to the customer and are not yet won. */
+export function sentQuoteThreads(threads: Thread[]) {
+  return threads.filter(t => t.q && t.status !== 'vunnen' && t.msgs.some(m => m.quote));
+}
+
+type MessageRow = { thread_id: string; from: string; sent_at: string; attachments: unknown; delivery_status?: string | null };
+
+/** Whole days since the latest delivered quote message in the thread, or null when no dated quote message exists. */
+export function daysSinceQuoteSent(threadId: string, messages: MessageRow[], now = Date.now()) {
+  let latest: number | null = null;
+  for (const m of messages) {
+    if (m.thread_id !== threadId || m.from === 'customer' || m.delivery_status !== 'sent') continue;
+    const att = Array.isArray(m.attachments) ? m.attachments : [];
+    if (!att.some(a => typeof a === 'string' && a.startsWith('Offert'))) continue;
+    const at = Date.parse(m.sent_at);
+    if (Number.isFinite(at) && (latest === null || at > latest)) latest = at;
+  }
+  return latest === null ? null : Math.max(0, Math.floor((now - latest) / 86400000));
+}
+
+export function sentAgoText(days: number) {
+  return days === 0 ? 'Skickad i dag' : days === 1 ? 'Skickad för 1 dag sedan' : `Skickad för ${days} dagar sedan`;
+}

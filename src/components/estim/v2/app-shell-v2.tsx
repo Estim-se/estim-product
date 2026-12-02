@@ -12,7 +12,7 @@ import { SamtalNavLink } from '../samtal-nav';
 import { Btn, initials } from './controls';
 import { Sheet } from './sheet';
 
-type NavItem = { to: '/' | '/offerter' | '/anbud'; label: string; icon: string; count?: number; exact?: boolean };
+type NavItem = { to: '/' | '/inkorg' | '/offerter' | '/anbud'; label: string; icon: string; count?: number; exact?: boolean };
 
 /** New app shell (flag VITE_NEW_UI): sidebar on desktop, bottom nav with a "Mer" sheet below 960px. */
 export function AppShellV2({ children, waiting, onReset }: { children: ReactNode; waiting: number; onReset: () => void }) {
@@ -26,15 +26,14 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
   const badge = real ? initials(company) : demo.company.initials;
   const platform = real && !!workspace.data?.platform;
   const preview = newUiMode(import.meta.env['VITE_NEW_UI']) === 'preview';
-  // Until the Hem page exists, Hem and Inkorg both lead to /; only Hem shows as active there.
   const nav: NavItem[] = [
     { to: '/', label: 'Hem', icon: 'home', exact: true },
-    { to: '/', label: 'Inkorg', icon: 'inbox', count: waiting },
+    { to: '/inkorg', label: 'Inkorg', icon: 'inbox', count: waiting },
     { to: '/offerter', label: 'Offerter', icon: 'offert' },
     { to: '/anbud', label: 'Anbud', icon: 'doc' },
   ];
   const navLink = (item: NavItem, mobile: boolean) => {
-    const active = item.label !== 'Inkorg' && (item.exact ? path === item.to : path.startsWith(item.to));
+    const active = item.exact ? path === item.to : path.startsWith(item.to);
     return <Link key={item.label} to={item.to} className={mobile ? 'v2-bnav-item' : 'v2-side-item'} data-active={active} aria-current={active ? 'page' : undefined}>
       <Icon name={item.icon} /><span>{item.label}</span>
       {!mobile && !!item.count && item.count > 0 && <span className="v2-count">{item.count}</span>}

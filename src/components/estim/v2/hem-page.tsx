@@ -1,0 +1,113 @@
+import { useQuery } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { useServerFn } from '@tanstack/react-start';
+import { deadlineText } from '@/lib/tender-review';
+import { listTenders } from '@/lib/tenders.functions';
+import type { Tender } from '@/lib/tenders';
+import demo from '@/data/demo.json';
+import { channelIcon, type Thread } from '@/data/inbox';
+import { canSendDraft } from '@/lib/can-send-draft';
+import { daysSinceQuoteSent, pendingDraftThreads, sentAgoText, sentQuoteThreads, unreadThreads } from '@/lib/hem';
+import { calc, kr } from '@/lib/quote';
+import { Icon } from '../icon';
+import { useEstim } from '../store-provider';
+import { useWorkspace } from '../workspace-provider';
+import { Avatar, Btn, EmptyState, Pill, Progress } from './controls';
+import { useTenderReview } from './tenders-v2';
+import { Section } from './layout';
+
+const channelName = (ch: string) => demo.channels[ch as keyof typeof demo.channels]?.[0] ?? ch;
+
+/** Hem (flag VITE_NEW_UI): what waits for the person. Sending happens only on a click of "Skicka". */
+export function HemPage() {
+  const { state, actions } = useEstim();
+  const workspace = useWorkspace();
+  const real = workspace.mode === 'real';
+  const navigate = useNavigate();
+  const pending = pendingDraftThreads(state.threads, state.drafts);
+  const unread = unreadThreads(state.threads);
+  const quotes = sentQuoteThreads(state.threads);
+  const company = workspace.data?.company?.id;
+  const list = useServerFn(listTenders);
+  // Same query key as the Anbud page, so the list is shared from cache.
+  const tenders = useQuery({ queryKey: ['tenders', company], queryFn: () => list(), enabled: real && !!company });
+  const tenderRows = real ? tenders.data ?? [] : [];
+  const firstName = real ? workspace.data?.profile?.display_name?.trim().split(/\s+/)[0] : undefined;
+  const open = (id: string) => { actions.select(id); void navigate({ to: '/inkorg' }); };
+  const empty = !pending.length && !unread.length && !quotes.length && !tenderRows.length;
+  const summary = [pending.length ? `${pending.length} väntar på ditt ja` : '', unread.length ? `${unread.length} ${unread.length === 1 ? 'ny förfrågan' : 'nya förfrågningar'}` : ''].filter(Boolean).join(', ');
+
+  return <div className="v2-page v2-hem">
+    <header className="v2-page-head">
+      <div className="min-w-0"><h1>{firstName ? `Hej ${firstName}!` : 'Hej!'}</h1>{summary && <p className="v2-page-sub">{summary}</p>}</div>
+    </header>
+    <div className="v2-page-body">
+      {empty ? <EmptyState title="Allt är besvarat. Nya förfrågningar hamnar här." /> : <div className="v2-hem-grid">
+        <div className="v2-hem-main">
+          {pending.length > 0 && <section className="v2-hem-approve" aria-labelledby="hem-approve-heading">
+            <div className="v2-section-head">
+              <h2 id="hem-approve-heading" className="v2-section-title"><span className="v2-count v2-count-light" aria-hidden="true">{pending.length}</span><span className="truncate"><span className="sr-only">{pending.length} </span>väntar på ditt ja</span></h2>
+              <Link to="/inkorg" className="v2-hem-link">Visa alla utkast</Link>
+            </div>
+            <div className="v2-tiles">{pending.map(t => <PendingItem key={t.id} thread={t} real={real} onReview={() => open(t.id)} onSend={() => actions.send(t.id)} />)}</div>
+          </section>}
+        </div>
+        <div className="v2-hem-side">
+          {unread.length > 0 && <Section id="hem-new" label={unread.length === 1 ? 'ny förfrågan' : 'nya förfrågningar'} count={unread.length} action={<Link to="/inkorg" className="v2-hem-link">Visa alla</Link>}>
+            {unread.slice(0, 5).map(t => <button key={t.id} type="button" className="v2-tile v2-hem-row" onClick={() => open(t.id)}>
+              <Avatar name={t.name || '?'} />
+              <span className="min-w-0"><b className="truncate">{t.job || t.name}</b><span className="v2-hem-muted truncate">{t.name}, {channelName(t.ch).toLowerCase()}</span></span>
+              <span className="v2-hem-muted">{t.time}</span>
+            </button>)}
+          </Section>}
+          {quotes.length > 0 && <Section id="hem-quotes" label="offerter ute" count={quotes.length} action={<Link to="/offerter" className="v2-hem-link">Visa alla</Link>}>
+            {quotes.slice(0, 5).map(t => {
+              const days = real ? daysSinceQuoteSent(t.id, workspace.data?.messages ?? []) : null;
+              return <button key={t.id} type="button" className="v2-tile v2-hem-row v2-hem-row-plain" onClick={() => open(t.id)}>
+                <span className="min-w-0"><b className="truncate">{t.job || t.name}</b><span className="v2-hem-muted truncate">{days === null ? t.name : sentAgoText(days)}</span></span>
+                <b className="shrink-0">{t.q ? kr(calc(t.q).betala) : ''}</b>
+              </button>;
+            })}
+          </Section>}
+          {tenderRows.length > 0 && <Section id="hem-tenders" label="anbud" count={tenderRows.length} action={<Link to="/anbud" className="v2-hem-link">Visa alla</Link>}>
+            {tenderRows.slice(0, 3).map(t => <TenderItem key={t.id} tender={t} company={company} />)}
+          </Section>}
+        </div>
+      </div>}
+    </div>
+  </div>;
+}
+
+function PendingItem({ thread: t, real, onReview, onSend }: { thread: Thread; real: boolean; onReview: () => void; onSend: () => void }) {
+  const { state } = useEstim();
+  const d = state.drafts[t.id];
+  const gate = canSendDraft(t, d, real);
+  const withQuote = Boolean(t.q && d?.att.some(a => a.startsWith('Offert')));
+  return <article className="v2-hem-item">
+    <div className="v2-hem-item-head">
+      <Avatar name={t.name || '?'} />
+      <div className="min-w-0">
+        <h3 className="v2-hem-item-title">{withQuote ? 'Offert' : 'Svar'} till {t.name}</h3>
+        <p className="v2-hem-item-sum">{t.job}</p>
+        <div className="v2-hem-pills"><Pill icon={channelIcon(d?.ch ?? t.ch)}>{channelName(d?.ch ?? t.ch)}</Pill>{withQuote && t.q && <Pill>Offert #{t.q.nr}</Pill>}</div>
+      </div>
+    </div>
+    {real && t.deliveryError && <p className="v2-hem-error" role="alert"><Icon name="warn" />{t.deliveryError}</p>}
+    {gate.note && <p className="v2-hem-note">{gate.note}</p>}
+    <div className="v2-hem-actions">
+      <Btn variant="dark" onClick={onReview} aria-label={`Granska ${t.name}`}>Granska</Btn>
+      <Btn variant="light" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name}`}>{d?.sending ? 'Skickar…' : 'Skicka'}</Btn>
+    </div>
+  </article>;
+}
+
+/** One tender with M4's five review steps; reads only, through the Anbud page's shared queries. */
+function TenderItem({ tender, company }: { tender: Tender; company: string | undefined }) {
+  const r = useTenderReview(tender, company, true);
+  const { done, total, next } = r.progress;
+  return <Link to="/anbud" search={{ anbud: tender.id }} className="v2-tile v2-hem-tender">
+    <span className="v2-hem-tender-head"><b className="truncate">{tender.name}</b>{r.deadline && <span className="v2-hem-muted shrink-0">{deadlineText(r.deadline.days)}</span>}</span>
+    <Progress done={done} total={total} label={`${tender.name}: ${done} av ${total} steg`} />
+    <span className="v2-hem-muted">{tender.status === 'analyzing' ? 'estim läser underlaget' : next ? `${done} av ${total} steg · Nästa: ${next.label}` : 'Klar att lämna'}</span>
+  </Link>;
+}

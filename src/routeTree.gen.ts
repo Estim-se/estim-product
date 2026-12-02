@@ -15,6 +15,7 @@ import { Route as AnbudRouteImport } from './routes/anbud'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as EpostKlarRouteImport } from './routes/epost-klar'
 import { Route as InbjudanRouteImport } from './routes/inbjudan'
+import { Route as InkorgRouteImport } from './routes/inkorg'
 import { Route as InstallningarRouteImport } from './routes/installningar'
 import { Route as KanalerRouteImport } from './routes/kanaler'
 import { Route as MobilRouteImport } from './routes/mobil'
@@ -57,6 +58,11 @@ const EpostKlarRoute = EpostKlarRouteImport.update({
 const InbjudanRoute = InbjudanRouteImport.update({
   id: '/inbjudan',
   path: '/inbjudan',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const InkorgRoute = InkorgRouteImport.update({
+  id: '/inkorg',
+  path: '/inkorg',
   getParentRoute: () => rootRouteImport,
 } as any)
 const InstallningarRoute = InstallningarRouteImport.update({
@@ -133,6 +139,7 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRouteWithChildren
   '/epost-klar': typeof EpostKlarRoute
   '/inbjudan': typeof InbjudanRoute
+  '/inkorg': typeof InkorgRoute
   '/installningar': typeof InstallningarRoute
   '/kanaler': typeof KanalerRoute
   '/mobil': typeof MobilRoute
@@ -154,6 +161,7 @@ export interface FileRoutesByTo {
   '/auth': typeof AuthRouteWithChildren
   '/epost-klar': typeof EpostKlarRoute
   '/inbjudan': typeof InbjudanRoute
+  '/inkorg': typeof InkorgRoute
   '/installningar': typeof InstallningarRoute
   '/kanaler': typeof KanalerRoute
   '/mobil': typeof MobilRoute
@@ -176,6 +184,7 @@ export interface FileRoutesById {
   '/auth': typeof AuthRouteWithChildren
   '/epost-klar': typeof EpostKlarRoute
   '/inbjudan': typeof InbjudanRoute
+  '/inkorg': typeof InkorgRoute
   '/installningar': typeof InstallningarRoute
   '/kanaler': typeof KanalerRoute
   '/mobil': typeof MobilRoute
@@ -199,6 +208,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/epost-klar'
     | '/inbjudan'
+    | '/inkorg'
     | '/installningar'
     | '/kanaler'
     | '/mobil'
@@ -220,6 +230,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/epost-klar'
     | '/inbjudan'
+    | '/inkorg'
     | '/installningar'
     | '/kanaler'
     | '/mobil'
@@ -241,6 +252,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/epost-klar'
     | '/inbjudan'
+    | '/inkorg'
     | '/installningar'
     | '/kanaler'
     | '/mobil'
@@ -263,6 +275,7 @@ export interface RootRouteChildren {
   AuthRoute: typeof AuthRouteWithChildren
   EpostKlarRoute: typeof EpostKlarRoute
   InbjudanRoute: typeof InbjudanRoute
+  InkorgRoute: typeof InkorgRoute
   InstallningarRoute: typeof InstallningarRoute
   KanalerRoute: typeof KanalerRoute
   MobilRoute: typeof MobilRoute
@@ -319,6 +332,13 @@ declare module '@tanstack/react-router' {
       path: '/inbjudan'
       fullPath: '/inbjudan'
       preLoaderRoute: typeof InbjudanRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/inkorg': {
+      id: '/inkorg'
+      path: '/inkorg'
+      fullPath: '/inkorg'
+      preLoaderRoute: typeof InkorgRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/installningar': {
@@ -432,6 +452,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthRoute: AuthRouteWithChildren,
   EpostKlarRoute: EpostKlarRoute,
   InbjudanRoute: InbjudanRoute,
+  InkorgRoute: InkorgRoute,
   InstallningarRoute: InstallningarRoute,
   KanalerRoute: KanalerRoute,
   MobilRoute: MobilRoute,
