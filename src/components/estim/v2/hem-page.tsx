@@ -107,7 +107,7 @@ function PendingItem({ thread: t, real, onReview, onSend }: { thread: Thread; re
     <div className="v2-hem-item-body">
       <div className="v2-hem-item-line">
         <h3 className="v2-hem-item-title">{withQuote ? 'Offert' : 'Svar'} till {t.name}</h3>
-        <Pill icon={channelIcon(d?.ch ?? t.ch)}>{channelName(d?.ch ?? t.ch)}</Pill>{withQuote && t.q && <Pill>Offert #{t.q.nr}</Pill>}
+        {!(real && (d?.ch ?? t.ch) === 'sms') && <Pill icon={channelIcon(d?.ch ?? t.ch)}>{channelName(d?.ch ?? t.ch)}</Pill>}{withQuote && t.q && <Pill>Offert #{t.q.nr}</Pill>}
       </div>
       {t.job && <p className="v2-hem-item-sum">{t.job}</p>}
     </div>
