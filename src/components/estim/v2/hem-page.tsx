@@ -140,6 +140,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
         <b>{t.name}</b>
         {contact && <span>{contact}</span>}
         {t.addr && t.addr !== '—' && <span>{t.addr}</span>}
+        {t.job && <span>Önskar: {t.job}</span>}
         {lastIn && <span>Senast mottaget {lastIn.time} via {channelName(lastIn.ch ?? t.ch).toLowerCase()}</span>}
       </div>
       {lastIn && <button type="button" className="v2-hem-review-tabs" aria-label={view === 'reply' ? 'Visa mottaget' : 'Visa svarsutkast'} onClick={() => setView(v => v === 'reply' ? 'received' : 'reply')}>
@@ -159,7 +160,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       {d?.warn?.length ? <ul className="v2-hem-review-warn">{d.warn.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
       </>}
       <div className="v2-hem-review-actions">
-        <Btn variant="tonal" onClick={onReview}>Öppna i inkorgen<Icon name="chev" /></Btn>
+        <Btn variant="tonal" onClick={onReview}>Öppna<Icon name="chev" /></Btn>
         <Btn variant="primary" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name} (granskat)`}>{d?.sending ? 'Skickar…' : 'Skicka'}</Btn>
       </div>
     </div>}

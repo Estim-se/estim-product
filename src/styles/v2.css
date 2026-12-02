@@ -810,3 +810,22 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-hem-review-tabs { border: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--v2-tonal, rgba(0,0,0,.06)); justify-self: start; }
 .ui-v2 .v2-hem-review-tabs span { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; font: inherit; font-size: 14px; cursor: pointer; color: inherit; }
 .ui-v2 .v2-hem-review-tabs span[data-on="true"] { background: var(--v2-card, #fff); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+
+/* Granska keeps ">", Dölj points down; inbox header sticks on mobile and folds to the name */
+.ui-v2 .v2-hem-chev { transform: none; }
+.ui-v2 .v2-hem-chev.up { transform: rotate(90deg); }
+.ui-v2 .v2-ib-band-job { margin: 4px 0 0; color: rgba(255, 255, 255, .86); font-size: 17px; }
+.ui-v2 .v2-ib-band-handle { display: none; }
+@media (max-width: 1023px) {
+  .ui-v2 .v2-ib-band { position: sticky; top: 0; z-index: 20; }
+  .ui-v2 .v2-ib-band-title h2 { font-size: 22px; overflow-wrap: anywhere; }
+  .ui-v2 .v2-ib-band-actions { width: 100%; }
+  .ui-v2 .v2-ib-band-actions .v2-ib-more { margin-left: auto; }
+  .ui-v2 .v2-ib-band-compact { padding-bottom: 4px; }
+  .ui-v2 .v2-ib-band-compact .v2-ib-band-more { display: none; }
+  .ui-v2 .v2-ib-band-compact .v2-ib-band-title h2 { font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ui-v2 .v2-ib-band-handle { display: flex; grid-column: 1 / -1; justify-content: center; width: 100%; min-height: 28px; border: 0; background: transparent; color: rgba(255, 255, 255, .7); cursor: pointer; }
+  .ui-v2 .v2-ib-band-handle svg { width: 22px; height: 22px; }
+}
+@media (min-width: 1024px) { .ui-v2 .v2-ib-band-job { color: var(--v2-ink); } }
+.ui-v2 .v2-ib-band-chev { display: inline-flex; transform: rotate(90deg); } .ui-v2 .v2-ib-band-chev.up { transform: rotate(-90deg); }

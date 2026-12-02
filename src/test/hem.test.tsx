@@ -35,12 +35,12 @@ describe('Hem: Väntar på ditt ja', () => {
     expect(fx.send).toHaveBeenCalledWith('t1');
   });
 
-  it('Granska expands the draft; only "Öppna i inkorgen" opens Inkorg, nothing is sent', () => {
+  it('Granska expands the draft; only "Öppna" opens Inkorg, nothing is sent', () => {
     show(thread(), draft());
     fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
     expect(fx.navigate).not.toHaveBeenCalled();
     expect(fx.select).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /Öppna i inkorgen/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Öppna$/ }));
     expect(fx.select).toHaveBeenCalledWith('t1');
     expect(fx.navigate).toHaveBeenCalledWith({ to: '/inkorg' });
     expect(fx.send).not.toHaveBeenCalled();

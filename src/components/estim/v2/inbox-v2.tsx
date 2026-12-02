@@ -158,6 +158,21 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   const quoteLine = t.q ? `Offertutkast #${t.q.nr}, ${kr(calc(t.q).betala)} efter ROT` : null;
   const atts = draft?.att ?? [];
 
+  // Mobile: the header sticks; once scrolled it shrinks to the name and a handle shows the rest.
+  const [compact, setCompact] = useState(false);
+  const [bandOpen, setBandOpen] = useState(false);
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const onScroll = (e: Event) => {
+      const el = e.target;
+      const top = el instanceof HTMLElement ? el.scrollTop : window.scrollY;
+      setCompact(top > 40);
+    };
+    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
+    return () => document.removeEventListener('scroll', onScroll, { capture: true });
+  }, []);
+  useEffect(() => { setCompact(false); setBandOpen(false); }, [t.id]);
+
   // Mobile: keep the reply panel above the on-screen keyboard and leave room for it below the conversation.
   const panel = useRef<HTMLDivElement>(null);
   const [panelH, setPanelH] = useState(0);
@@ -179,25 +194,29 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   }, [pending]);
 
   return <article className="v2-ib-detail" style={{ ['--v2-panel-h' as string]: `${panelH}px` }}>
-    <header className="v2-ib-band">
+    <header className={`v2-ib-band${compact && !bandOpen ? ' v2-ib-band-compact' : ''}`}>
       <button type="button" className="v2-ib-back" onClick={onBack}><Icon name="back" />Inkorg</button>
       <div className="v2-ib-band-title min-w-0">
-        <h2>{t.job}, {t.name}</h2>
-        <p className="v2-ib-band-sub"><Icon name={channelIcon(t.ch)} />{chLabel(t.ch)}, {t.time}</p>
+        <h2>{t.name}</h2>
+        <div className="v2-ib-band-more">
+          {t.job && <p className="v2-ib-band-job">{t.job}</p>}
+          <p className="v2-ib-band-sub"><Icon name={channelIcon(t.ch)} />{chLabel(t.ch)}, {t.time}</p>
+        </div>
       </div>
+      {compact && <button type="button" className="v2-ib-band-handle" aria-expanded={bandOpen} aria-label={bandOpen ? 'Minimera rubriken' : 'Visa hela rubriken'} onClick={() => setBandOpen(o => !o)}><span className={`v2-ib-band-chev${bandOpen ? ' up' : ''}`} aria-hidden="true"><Icon name="chev" /></span></button>}
       <div className="v2-ib-band-actions">
         {real ? tel && <a className="v2-btn v2-btn-tonal" href={tel}>Ring</a>
           : <Btn variant="tonal" onClick={() => actions.toast(`Ringer ${t.phone !== '—' ? t.phone : '(inget nummer)'} (simulerat)`)}>Ring</Btn>}
+        {t.q ? <Btn variant="primary" className="v2-ib-quote" onClick={() => actions.openDrawer(t.id)}>Öppna offert</Btn>
+          : real && <Btn variant="primary" className="v2-ib-quote" onClick={() => void workspace.realStore.createQuote(t.id)}>Skapa offert</Btn>}
         <DropdownMenu>
-          <DropdownMenuTrigger asChild><Btn variant="tonal" icon="more" aria-label="Mer" /></DropdownMenuTrigger>
+          <DropdownMenuTrigger asChild><Btn variant="tonal" icon="more" aria-label="Mer" className="v2-ib-more" /></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="ui-v2 v2-menu">
             <DropdownMenuCheckboxItem checked={t.autopilot} disabled={real && t.ch !== 'wa'} onSelect={e => e.preventDefault()} onCheckedChange={() => actions.toggleAuto(t.id)}>AI svarar själv</DropdownMenuCheckboxItem>
             <DropdownMenuItem onSelect={() => setConfirmWon(true)}>{isWon ? 'Återställ vunnet jobb' : 'Markera vunnen'}</DropdownMenuItem>
             {real && (t.suggestedMergeThreadId || t.customerId) && <DropdownMenuItem onSelect={() => setSheet(true)}>Slå ihop</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
-        {t.q ? <Btn variant="primary" className="v2-ib-quote" onClick={() => actions.openDrawer(t.id)}>Öppna offert</Btn>
-          : real && <Btn variant="primary" className="v2-ib-quote" onClick={() => void workspace.realStore.createQuote(t.id)}>Skapa offert</Btn>}
       </div>
     </header>
 
