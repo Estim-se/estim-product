@@ -36,11 +36,32 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); Object.assign(fx, { mode: 'real
 describe('AppShellV2', () => {
   it('lists the account menu items and hides Administration from ordinary members', () => {
     const menu = shell().getByRole('menu');
-    expect(menu.querySelector('a[href="/kanaler"]')?.textContent).toBe('Kanaler');
+    expect(menu.querySelector('a[href="/kanaler"]')).toBeNull();
     expect(menu.querySelector('a[href="/mobil"]')?.textContent).toBe('Appen i mobilen');
     expect(menu.querySelector('a[href="/admin"]')).toBeNull();
     expect(menu.textContent).toContain('Visa demoföretag');
     expect(menu.textContent).toContain('Logga ut');
+  });
+  it('shows Kanaler and Inställningar as sidebar links above the account button', () => {
+    const side = shell().getByRole('complementary', { name: 'Huvudnavigation' });
+    const links = [...side.querySelectorAll('.v2-side-bottom > a')].map(a => [a.getAttribute('href'), a.textContent]);
+    expect(links).toEqual([['/kanaler', 'Kanaler'], ['/installningar', 'Inställningar']]);
+    expect(side.querySelector('.v2-side-bottom [aria-label="Konto: Testbolag"]')).not.toBeNull();
+  });
+  it('lists Kanaler and Inställningar first in the mobile Mer sheet', async () => {
+    const view = shell();
+    fireEvent.click(view.getByRole('button', { name: 'Mer' }));
+    const dialog = await view.findByRole('dialog');
+    const items = [...dialog.querySelectorAll('.v2-more > a, .v2-more > button')].map(el => el.textContent);
+    expect(items.slice(0, 2)).toEqual(['Kanaler', 'Inställningar']);
+    expect(items).toContain('Logga ut');
+    expect(items).not.toContain('Administration');
+  });
+  it('shows Administration in the Mer sheet only to platform admins', async () => {
+    fx.platform = true;
+    const view = shell();
+    fireEvent.click(view.getByRole('button', { name: 'Mer' }));
+    expect((await view.findByRole('dialog')).querySelector('a[href="/admin"]')).not.toBeNull();
   });
   it('shows Administration to platform admins', () => {
     fx.platform = true;

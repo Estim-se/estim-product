@@ -43,8 +43,7 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
   // The same choices are used in the desktop account menu and the mobile "Mer" sheet.
   const accountItems = (mobile: boolean) => {
     const items: Array<{ key: string; label: string; to?: '/kanaler' | '/mobil' | '/admin' | '/installningar' | '/samtal'; onSelect?: () => void }> = [];
-    if (mobile) items.push({ key: 'settings', label: 'Inställningar', to: '/installningar' });
-    items.push({ key: 'kanaler', label: 'Kanaler', to: '/kanaler' });
+    if (mobile) items.push({ key: 'kanaler', label: 'Kanaler', to: '/kanaler' }, { key: 'settings', label: 'Inställningar', to: '/installningar' });
     items.push({ key: 'mobil', label: 'Appen i mobilen', to: '/mobil', onSelect: () => actions.openMobile(path) });
     if (real) items.push({ key: 'demo', label: 'Visa demoföretag', onSelect: () => workspace.setMode('demo') });
     else items.push({ key: 'reset', label: 'Återställ demo', onSelect: onReset });
@@ -58,7 +57,10 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
       <div className="v2-side-logo"><Logo /></div>
       <nav className="v2-side-nav">{nav.map(item => navLink(item, false))}<SamtalNavLink /></nav>
       <div className="v2-side-bottom">
-        <Link to="/installningar" className="v2-side-item" data-active={path.startsWith('/installningar')}><Icon name="settings" /><span>Inställningar</span></Link>
+        {([['/kanaler', 'Kanaler', 'plug'], ['/installningar', 'Inställningar', 'settings']] as const).map(([to, label, icon]) => {
+          const active = path.startsWith(to);
+          return <Link key={to} to={to} className="v2-side-item" data-active={active} aria-current={active ? 'page' : undefined}><Icon name={icon} /><span>{label}</span></Link>;
+        })}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button type="button" className="v2-account" aria-label={`Konto: ${company}`}>
@@ -66,7 +68,7 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
               <span className="v2-account-name">{company}</span>
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side="top">
+          <DropdownMenuContent align="start" side="top" className="ui-v2 v2-menu">
             {accountItems(false).map(item => item.key === 'out'
               ? [<DropdownMenuSeparator key="sep" />, <DropdownMenuItem key={item.key} onSelect={() => item.onSelect?.()}>{item.label}</DropdownMenuItem>]
               : item.to
@@ -89,10 +91,9 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
     </nav>
     <Sheet open={moreOpen} onOpenChange={setMoreOpen} title="Mer">
       <div className="v2-more">
-        <SamtalNavLink />
-        {accountItems(true).map(item => item.to
+        {accountItems(true).flatMap((item, i) => [...(i === 2 ? [<SamtalNavLink key="samtal" />] : []), item.to
           ? <Link key={item.key} to={item.to} className="v2-btn v2-btn-tonal" onClick={() => { item.onSelect?.(); close(); }}>{item.label}</Link>
-          : <Btn key={item.key} variant={item.key === 'out' ? 'primary' : 'tonal'} onClick={() => { item.onSelect?.(); close(); }}>{item.label}</Btn>)}
+          : <Btn key={item.key} variant={item.key === 'out' ? 'primary' : 'tonal'} onClick={() => { item.onSelect?.(); close(); }}>{item.label}</Btn>])}
       </div>
     </Sheet>
   </div>;

@@ -386,9 +386,21 @@
 .ui-v2 .v2-ib-reply-dark .composer .flag { background: var(--v2-warn-bg); color: var(--v2-warn); border: 0; border-radius: 12px; }
 .ui-v2 .v2-ib-reply-dark .composer .flag[role="alert"] { background: var(--v2-risk-bg); color: var(--v2-risk); }
 .ui-v2 .v2-ib-reply-dark .composer .chip { background: var(--v2-dark-tonal); color: #fff; border: 0; }
+/* The Composer's own sections keep light backgrounds from styles.css; make them part of the dark panel. */
+.ui-v2 .v2-ib-reply-dark .composer .cmp-h, .ui-v2 .v2-ib-reply-dark .composer .cmp-b, .ui-v2 .v2-ib-reply-dark .composer .cmp-f { background: transparent; background-image: none; border: 0; box-shadow: none; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-h { padding: 0 0 12px; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-b { padding: 0 0 12px; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-f { padding: 12px 0 0; border-top: 1px solid rgba(255, 255, 255, .12); }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-h b { color: #fff; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-h .why, .ui-v2 .v2-ib-reply-dark .composer .cmp-f .muted { color: #fff; opacity: .78; }
+.ui-v2 .v2-ib-reply-dark .composer .chi.lime-icon { background: var(--v2-dark-tonal); color: #fff; }
+.ui-v2 .v2-ib-reply-dark .composer .chpill[disabled] { background: var(--v2-dark-tonal); color: #fff; opacity: .4; }
+.ui-v2 .v2-ib-reply-dark .composer .flag span, .ui-v2 .v2-ib-reply-dark .composer .flag b { color: inherit; opacity: 1; }
 .ui-v2 .v2-ib-reply:not(.v2-ib-reply-dark) { position: static; }
-.ui-v2.v2-menu, .ui-v2 .v2-menu { border-radius: 14px; padding: 6px; }
-.ui-v2.v2-menu [role^="menuitem"] { min-height: 44px; font-size: 16px; }
+.ui-v2.v2-menu, .ui-v2 .v2-menu { border-radius: 16px; padding: 6px; min-width: 240px; background: var(--v2-card); color: var(--v2-ink); border: 0; box-shadow: 0 1px 2px rgba(24, 24, 27, .06), 0 16px 40px -12px rgba(24, 24, 27, .22); font-family: var(--v2-font-body); }
+.ui-v2.v2-menu [role^="menuitem"] { min-height: 44px; padding: 0 12px; border-radius: 10px; font-size: 16px; color: var(--v2-ink); cursor: pointer; }
+.ui-v2.v2-menu [role^="menuitem"][data-highlighted] { background: var(--v2-tile); color: var(--v2-ink); }
+.ui-v2.v2-menu [role="separator"] { margin: 6px 4px; background: var(--v2-tonal); }
 .ui-v2 .v2-ib-open .v2-ib-list { display: none; }
 .ui-v2 .v2-ib-open .v2-ib-thread { display: block; }
 @media (min-width: 1024px) {
