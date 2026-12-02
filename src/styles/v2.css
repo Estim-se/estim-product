@@ -874,3 +874,5 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .v2-ib-band-handle { grid-column: 2; grid-row: 2; align-self: start; width: 36px; min-height: 32px; justify-content: flex-end; padding: 0; }
 }
 .ui-v2 .customer-hub-count { color: var(--v2-muted); font-size: 14px; font-weight: 600; margin-bottom: 0; }
+.ui-v2 .customer-hub > .customer-hub-count { margin-top: 4px; }
+.ui-v2 .customer-hub > .customer-hub-count + .customer-hub-list { margin-top: -6px; }
