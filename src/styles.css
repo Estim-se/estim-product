@@ -1213,3 +1213,7 @@ code,kbd,.mono{font-family:'Geist Mono',ui-monospace,monospace}
   .tender-watch-hit { flex-direction: column; align-items: stretch; gap: 12px; padding: 16px; }
   .tender-watch-hit > .grow { min-width: 0; width: 100%; }
 }
+/* E-post card: address readable, provider label sized like the Koppla från button */
+.email-conn-row{align-items:center;gap:10px}
+.email-conn-address{font-size:15px}
+.email-conn-provider{min-height:36px;padding:0 14px;font-size:14px;display:inline-flex;align-items:center}

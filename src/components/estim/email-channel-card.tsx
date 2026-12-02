@@ -47,12 +47,12 @@ export function EmailChannelCard({ isOwner }: { isOwner: boolean }) {
     {connection !== undefined && !active && !expired && <span className="chip chip-line">Inte ansluten</span>}</div>
     <p>estim läser bara mejl som skickats till den här adressen och svarar i samma mejltråd. Inget skickas utan att ni godkänner det.</p>
     {connection === undefined && <p className="mt8">Läser status…</p>}
-    {active && <div className="row wrap small"><span className="chi sm"><Icon name="mail" /></span><span className="min-w-0 break-all">{connection.email}</span><span className="chip chip-line">{providerName}</span></div>}
+    {active && <div className="row wrap email-conn-row"><span className="chi sm"><Icon name="mail" /></span><span className="min-w-0 break-all email-conn-address">{connection.email}</span><span className="chip chip-line email-conn-provider">{providerName}</span>{isOwner && !confirming && <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setConfirming(true)}>Koppla från</Button>}</div>}
     {expired && <p>Anslutningen har gått ut. Anslut igen.</p>}
     {isOwner && connection !== undefined && (active
       ? (confirming
         ? <div className="price-warn col gap-3" role="group" aria-label="Bekräfta frånkoppling"><p className="break-words">Koppla från {connection.email}? Nya mejl kommer inte längre in och svar kan inte skickas. Befintliga ärenden finns kvar.</p><div className="row wrap"><Button variant="prototype" className="btn btn-sm chip-pink border border-foreground" disabled={busy} onClick={disconnect}>Koppla från</Button><Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setConfirming(false)}>Avbryt</Button></div></div>
-        : <div><Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setConfirming(true)}>Koppla från</Button></div>)
+        : null)
       : <div className="mt12"><div className="row wrap"><Button variant="prototype" className="btn btn-ghost" disabled={busy} aria-busy={connecting === 'google'} onClick={() => connect('google')}>{connecting === 'google' ? 'Öppnar Google…' : 'Google'}</Button><Button variant="prototype" className="btn btn-ghost" disabled={busy} aria-busy={connecting === 'microsoft'} onClick={() => connect('microsoft')}>{connecting === 'microsoft' ? 'Öppnar Microsoft…' : 'Microsoft 365'}</Button></div>{connecting && <p className="muted small mt8" role="status">Du skickas vidare till {connecting === 'google' ? 'Google' : 'Microsoft'}. Det kan ta några sekunder.</p>}</div>)}
     {!isOwner && !active && connection !== undefined && <p className="muted small mt12">Be en ägare koppla e-post.</p>}
     {error && <p className="mt12" role="alert">{error}</p>}
