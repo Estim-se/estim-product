@@ -73,7 +73,7 @@ export function HemPage() {
           {pending.length > 0 && <section className="v2-hem-approve" aria-labelledby="hem-approve-heading">
             <div className="v2-hem-approve-head">
               <h2 id="hem-approve-heading" className="v2-hem-approve-title">Väntar på ditt ja <span className="v2-hem-approve-count"><span className="sr-only">: </span>{pending.length}</span></h2>
-              <p className="v2-hem-approve-sub"><span className="v2-hem-approve-mark" aria-hidden="true"><Icon name="spark" /></span>estim har förberett det här. Inget skickas förrän du säger ja.</p>
+              <p className="v2-hem-approve-sub"><span className="v2-hem-approve-mark" aria-hidden="true"><Icon name="spark" /></span>{pending.length} {pending.length === 1 ? 'utkast förberett' : 'utkast förberedda'} för dig att granska.</p>
             </div>
             <div className="v2-hem-approve-list">{pending.map(t => <PendingItem key={t.id} thread={t} real={real} expanded={reviewing === t.id} onToggle={() => setReviewing(r => r === t.id ? null : t.id)} onReview={() => open(t.id)} onSend={() => actions.send(t.id)} />)}</div>
             <Link to="/inkorg" className="v2-hem-approve-foot"><Icon name="edit" />Visa alla utkast<Icon name="chev" /></Link>
@@ -140,7 +140,6 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
         <b>{t.name}</b>
         {contact && <span>{contact}</span>}
         {t.addr && t.addr !== '—' && <span>{t.addr}</span>}
-        {t.job && <span>Önskar: {t.job}</span>}
         {lastIn && <span>Senast mottaget {lastIn.time} via {channelName(lastIn.ch ?? t.ch).toLowerCase()}</span>}
       </div>
       {lastIn && <button type="button" className="v2-hem-review-tabs" aria-label={view === 'reply' ? 'Visa mottaget' : 'Visa svarsutkast'} onClick={() => setView(v => v === 'reply' ? 'received' : 'reply')}>

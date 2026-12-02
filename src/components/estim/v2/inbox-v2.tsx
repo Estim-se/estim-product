@@ -208,7 +208,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
       <div className="v2-ib-band-actions">
         {real ? tel && <a className="v2-btn v2-btn-tonal" href={tel}>Ring</a>
           : <Btn variant="tonal" onClick={() => actions.toast(`Ringer ${t.phone !== '—' ? t.phone : '(inget nummer)'} (simulerat)`)}>Ring</Btn>}
-        {t.q ? <Btn variant="primary" className="v2-ib-quote" onClick={() => actions.openDrawer(t.id)}>Öppna offert</Btn>
+        {t.q ? <Btn variant="primary" className="v2-ib-quote" onClick={() => actions.openDrawer(t.id)}>Offert</Btn>
           : real && <Btn variant="primary" className="v2-ib-quote" onClick={() => void workspace.realStore.createQuote(t.id)}>Skapa offert</Btn>}
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Btn variant="tonal" icon="more" aria-label="Mer" className="v2-ib-more" /></DropdownMenuTrigger>
@@ -228,7 +228,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
           <dt>Kund</dt><dd>{t.name}</dd>
           {contact.length > 0 && <><dt>Kontakt</dt><dd>{contact.join(', ')}</dd></>}
           {t.addr && t.addr !== '—' && <><dt>Adress</dt><dd>{t.addr}</dd></>}
-          <dt>Önskar</dt><dd>{t.job}</dd>
+          <dt>Ärende</dt><dd>{t.job}</dd>
           {openAsks.length > 0 && <><dt>Öppna frågor</dt><dd><ul className="v2-ib-asks">{openAsks.map((a, i) => <li key={i}>{a}</li>)}</ul></dd></>}
         </dl>
         <button ref={showAll} type="button" className="v2-ib-row" onClick={() => setSheet(true)}>Visa allt<Icon name="chev" /></button>
