@@ -152,6 +152,8 @@
 @media (min-width: 1024px) { .ui-v2 .v2-quote-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (min-width: 1280px) { .ui-v2 .v2-quote-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .ui-v2 .v2-quote-card { display: grid; gap: 14px; align-content: start; cursor: pointer; padding: 22px; }
+.ui-v2 .v2-quote-card { grid-template-rows: auto 1fr auto; align-content: stretch; }
+.ui-v2 .v2-quote-card > .v2-quote-meta { align-self: end; }
 .ui-v2 .v2-quote-top { display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "avatar total" "text text"; gap: 12px 14px; align-items: center; }
 .ui-v2 .v2-quote-top > .v2-avatar { grid-area: avatar; }
 .ui-v2 .v2-quote-top > div { grid-area: text; }
