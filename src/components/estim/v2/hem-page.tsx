@@ -44,6 +44,8 @@ export function HemPage() {
   const openOnboarding = onboarding && customerOnboardingOpen(onboarding.status) ? onboarding : null;
   const resume = useServerFn(resumeOnboarding);
   const [resuming, setResuming] = useState(false);
+  // Only one Granska panel open at a time; opening another closes the previous.
+  const [reviewing, setReviewing] = useState<string | null>(null);
   // Right after login the owner lands in the wizard, unless they chose 'Gör klart senare'.
   useEffect(() => { if (openOnboarding && !openOnboarding.dismissed) void navigate({ to: '/kom-igang' }); }, [openOnboarding, navigate]);
   async function continueOnboarding() {
@@ -67,7 +69,7 @@ export function HemPage() {
               <h2 id="hem-approve-heading" className="v2-hem-approve-title">Väntar på ditt ja <span className="v2-hem-approve-count"><span className="sr-only">: </span>{pending.length}</span></h2>
               <p className="v2-hem-approve-sub"><span className="v2-hem-approve-mark" aria-hidden="true"><Icon name="spark" /></span>estim har förberett det här. Inget skickas förrän du säger ja.</p>
             </div>
-            <div className="v2-hem-approve-list">{pending.map(t => <PendingItem key={t.id} thread={t} real={real} onReview={() => open(t.id)} onSend={() => actions.send(t.id)} />)}</div>
+            <div className="v2-hem-approve-list">{pending.map(t => <PendingItem key={t.id} thread={t} real={real} expanded={reviewing === t.id} onToggle={() => setReviewing(r => r === t.id ? null : t.id)} onReview={() => open(t.id)} onSend={() => actions.send(t.id)} />)}</div>
             <Link to="/inkorg" className="v2-hem-approve-foot"><Icon name="edit" />Visa alla utkast<Icon name="chev" /></Link>
           </section>}
         </div>
@@ -97,12 +99,11 @@ export function HemPage() {
   </div>;
 }
 
-function PendingItem({ thread: t, real, onReview, onSend }: { thread: Thread; real: boolean; onReview: () => void; onSend: () => void }) {
+function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: { thread: Thread; real: boolean; expanded: boolean; onToggle: () => void; onReview: () => void; onSend: () => void }) {
   const { state } = useEstim();
   const d = state.drafts[t.id];
   const gate = canSendDraft(t, d, real);
   const withQuote = Boolean(t.q && d?.att.some(a => a.startsWith('Offert')));
-  const [expanded, setExpanded] = useState(false);
   const panelId = `hem-review-${t.id}`;
   const totals = withQuote && t.q ? calc(t.q) : null;
   return <article className="v2-hem-item">
@@ -115,7 +116,7 @@ function PendingItem({ thread: t, real, onReview, onSend }: { thread: Thread; re
       {t.job && <p className="v2-hem-item-sum">{t.job}</p>}
     </div>
     <div className="v2-hem-actions">
-      <Btn variant="tonal" onClick={() => setExpanded(v => !v)} aria-expanded={expanded} aria-controls={panelId} aria-label={`Granska ${t.name}`}>{expanded ? 'Dölj' : 'Granska'}<Icon name="chev" /></Btn>
+      <Btn variant="tonal" onClick={onToggle} aria-expanded={expanded} aria-controls={panelId} aria-label={`Granska ${t.name}`}>{expanded ? 'Dölj' : 'Granska'}<Icon name="chev" /></Btn>
       <Btn variant="primary" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name}`}>{d?.sending ? 'Skickar…' : 'Ja, skicka'}</Btn>
     </div>
     {expanded && <div id={panelId} className="v2-hem-review">
