@@ -33,7 +33,6 @@ export function CustomerHub({
           <div className="row wrap customer-hub-title">
             <b>{customerName}</b>
           </div>
-          <div className="small muted mt4 customer-hub-count"><Icon name="chatt" />{threads.length} {threads.length === 1 ? 'konversation' : 'konversationer'}</div>
           {customerPlace && <div className="small muted mt4">{customerPlace}</div>}
         </div>
         {onNewConversation && (
@@ -43,7 +42,8 @@ export function CustomerHub({
         )}
       </div>
 
-      <div className="customer-hub-list mt16" role="region" aria-label={`Konversationer för ${customerName}`}>
+      <h3 className="customer-hub-count mt16">{threads.length} {threads.length === 1 ? 'konversation' : 'konversationer'}</h3>
+      <div className="customer-hub-list mt8" role="region" aria-label={`Konversationer för ${customerName}`}>
         {threads.map(t => {
           const status = real && t.status === 'skickad' ? realSentStatus(t) : threadStatus(t);
           const last = [...t.msgs].reverse().find(m => m.text);
