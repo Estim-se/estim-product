@@ -14,3 +14,4 @@
 - Decide whether Inkorg opens a customer on the overview with opensCustomerOverview (several conversations, or any WhatsApp one); email and WhatsApp share CustomerHub so the two cannot drift apart.
 - Hem (VITE_NEW_UI): / renders v2/hem-page.tsx only with the new look and /inkorg always renders InboxScreen; Hem and Composer share the pure canSendDraft gate (src/lib/can-send-draft.ts), so Skicka is disabled in exactly the same cases and nothing sends without a click.
 - Hem's Anbud section reuses useTenderReview from v2/tenders-v2.tsx (same query keys), so its step progress always matches the Anbud page and never computes its own.
+- Inkorg v2 (VITE_NEW_UI): v2/inbox-v2.tsx reuses the inbox's select/hub logic, store actions and the unchanged Composer/ContextPanel (dark panel styled only in v2.css), so the flag can never change read state, sending or filters.

@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollJump } from './scroll-jump';
+import { useNewUi } from '@/lib/new-ui';
+import { InboxV2 } from './v2/inbox-v2';
 import { waitingThreads } from '@/data/inbox';
 import { AppShell } from './app-shell';
 import { InboxList } from './inbox-list';
@@ -18,6 +20,10 @@ import { SamtalCallDetails, SamtalCallPane, SamtalCallTasks } from './samtal-inb
 import { pendingCallThreads, SAMTAL_ITEM, useSamtalCalls } from './samtal-inbox-data';
 
 export function InboxScreen() {
+  return useNewUi() ? <InboxV2 /> : <InboxScreenCurrent />;
+}
+
+function InboxScreenCurrent() {
   const { state, actions } = useEstim();
   const { threads, sel: selected, filter } = state;
   const waiting = waitingThreads(threads).length;
