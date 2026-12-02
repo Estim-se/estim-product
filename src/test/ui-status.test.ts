@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { threadUiStatus, quoteUiStatus } from '@/lib/ui-status';
+import { threadUiStatus, quoteUiStatus, quoteState } from '@/lib/ui-status';
 
 describe('threadUiStatus', () => {
   it('marks a thread waiting for the user', () => {
@@ -23,11 +23,30 @@ describe('threadUiStatus', () => {
   });
 });
 
-describe('quoteUiStatus', () => {
-  it('maps a draft quote', () => {
-    expect(quoteUiStatus('utkast')).toEqual({ label: 'Utkast', tone: 'wait' });
+const withQuote = [{ quote: false }, { quote: true }];
+const noQuote = [{ quote: false }];
+
+describe('quoteState', () => {
+  it('is won when the thread is won, even without a sent quote', () => {
+    expect(quoteState({ status: 'vunnen', msgs: noQuote })).toBe('won');
   });
-  it('falls back for unknown states', () => {
-    expect(quoteUiStatus(undefined).tone).toBe('neutral');
+  it('is a draft until a message carries a quote', () => {
+    expect(quoteState({ status: 'oppnad', msgs: noQuote })).toBe('draft');
+    expect(quoteState({ status: 'skickad', msgs: [] })).toBe('draft');
+  });
+  it('is opened when the thread is opened and a quote was sent', () => {
+    expect(quoteState({ status: 'oppnad', msgs: withQuote })).toBe('opened');
+  });
+  it('is sent otherwise', () => {
+    expect(quoteState({ status: 'svar', msgs: withQuote })).toBe('sent');
+  });
+});
+
+describe('quoteUiStatus', () => {
+  it('uses the derived state for words', () => {
+    expect(quoteUiStatus({ status: 'vunnen', msgs: noQuote }).label).toBe('Vunnen');
+    expect(quoteUiStatus({ status: 'svar', msgs: noQuote })).toEqual({ label: 'Utkast', tone: 'wait' });
+    expect(quoteUiStatus({ status: 'oppnad', msgs: withQuote }).label).toBe('Öppnad');
+    expect(quoteUiStatus({ status: 'skickad', msgs: withQuote }).label).toBe('Skickad');
   });
 });

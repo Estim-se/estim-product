@@ -1,3 +1,5 @@
+import type { Thread } from '@/data/inbox';
+
 export type StatusTone = 'wait' | 'neutral' | 'ok' | 'warn' | 'risk';
 export type UiStatus = { label: string; tone: StatusTone };
 
@@ -12,9 +14,23 @@ const threadStatuses: Record<string, UiStatus> = {
   vunnen: { label: 'Vunnen', tone: 'ok' },
 };
 
-// Quotes are only saved as drafts ('utkast') today.
-const quoteStatuses: Record<string, UiStatus> = {
-  utkast: { label: 'Utkast', tone: 'wait' },
+// quotes.status is always 'utkast', so the quote state is derived from the
+// thread with the same rules as qStatus in context-panel.tsx.
+export type QuoteState = 'draft' | 'sent' | 'opened' | 'won';
+type QuoteThread = Pick<Thread, 'status'> & { msgs: ReadonlyArray<Pick<Thread['msgs'][number], 'quote'>> };
+
+export function quoteState(t: QuoteThread): QuoteState {
+  if (t.status === 'vunnen') return 'won';
+  if (!t.msgs.some((m) => m.quote)) return 'draft';
+  if (t.status === 'oppnad') return 'opened';
+  return 'sent';
+}
+
+const quoteStatuses: Record<QuoteState, UiStatus> = {
+  draft: { label: 'Utkast', tone: 'wait' },
+  sent: { label: 'Skickad', tone: 'neutral' },
+  opened: { label: 'Öppnad', tone: 'ok' },
+  won: { label: 'Vunnen', tone: 'ok' },
 };
 
 const unknown: UiStatus = { label: 'Okänd status', tone: 'neutral' };
@@ -23,6 +39,6 @@ export function threadUiStatus(status: string | null | undefined): UiStatus {
   return (status && threadStatuses[status]) || unknown;
 }
 
-export function quoteUiStatus(status: string | null | undefined): UiStatus {
-  return (status && quoteStatuses[status]) || unknown;
+export function quoteUiStatus(t: QuoteThread): UiStatus {
+  return quoteStatuses[quoteState(t)];
 }
