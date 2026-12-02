@@ -869,3 +869,8 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 /* Keep the fold handle visible while the reply panel scrolls */
 .ui-v2 .v2-ib-reply-dark .composer .cmp-grip { position: sticky; top: -16px; z-index: 2; background: var(--v2-ink); margin-top: -16px; padding-top: 8px; }
 @media (min-width: 1024px) { .ui-v2 .v2-ib-reply-dark .composer .cmp-grip { top: -24px; margin-top: -24px; } }
+/* Phones: header fold arrow sits right-aligned on the name row */
+@media (max-width: 1023px) {
+  .ui-v2 .v2-ib-band:has(.v2-ib-band-handle) .v2-ib-band-title { grid-column: 1; grid-row: 2; }
+  .ui-v2 .v2-ib-band-handle { grid-column: 2; grid-row: 2; align-self: start; width: 36px; min-height: 32px; justify-content: flex-end; padding: 0; }
+}
