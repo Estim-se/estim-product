@@ -40,7 +40,7 @@ export function CustomerHub({
       <div className="customer-hub-listhead mt16">
         <h3 className="customer-hub-count">{threads.length} {threads.length === 1 ? 'konversation' : 'konversationer'}</h3>
         {onNewConversation && (
-          <Button variant="prototype" className="btn btn-ghost btn-sm new-request-button" onClick={onNewConversation}>
+          <Button variant="prototype" className="btn btn-ghost btn-sm new-request-button v2-btn v2-btn-primary" onClick={onNewConversation}>
             <Icon name="plus" />Ny förfrågan
           </Button>
         )}
