@@ -389,7 +389,7 @@
 .ui-v2 .v2-ib-band .v2-ib-back { grid-column: 1; }
 .ui-v2 .v2-ib-band-actions { grid-column: 2; grid-row: 1; display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
 .ui-v2 .v2-ib-band-actions .v2-btn-tonal { background: var(--v2-dark-tonal); color: #fff; }
-.ui-v2 .v2-ib-band-actions .v2-ib-quote { background: #fff; color: var(--v2-ink); }
+
 .ui-v2 .v2-ib-band-title { grid-column: 1 / -1; }
 .ui-v2 .v2-ib-band-title h2 { margin: 0; font-size: 26px; color: #fff; }
 .ui-v2 .v2-ib-band-sub { display: flex; align-items: center; gap: 6px; margin: 6px 0 0; color: rgba(255, 255, 255, .78); }
@@ -445,7 +445,6 @@
   .ui-v2 .v2-ib-band-title h2 { color: var(--v2-ink); font-size: 32px; }
   .ui-v2 .v2-ib-band-sub { color: var(--v2-muted); }
   .ui-v2 .v2-ib-band-actions .v2-btn-tonal { background: var(--v2-tonal); color: var(--v2-ink); }
-  .ui-v2 .v2-ib-band-actions .v2-ib-quote { background: var(--v2-ink); color: #fff; }
   .ui-v2 .v2-ib-thread .v2-card { background: var(--v2-tile); box-shadow: none; }
   .ui-v2 .v2-ib-stack { padding-bottom: 0; }
   .ui-v2 .v2-ib-reply { position: static; }
@@ -820,7 +819,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .v2-ib-band { position: sticky; top: 0; z-index: 20; }
   .ui-v2 .v2-ib-band-title h2 { font-size: 22px; overflow-wrap: anywhere; }
   .ui-v2 .v2-ib-band-actions { width: 100%; }
-  .ui-v2 .v2-ib-band-actions .v2-ib-more { margin-left: auto; }
+  .ui-v2 .v2-ib-band-actions .v2-ib-menu { margin-left: auto; }
   .ui-v2 .v2-ib-band-compact { padding-bottom: 4px; }
   .ui-v2 .v2-ib-band-compact .v2-ib-band-more { display: none; }
   .ui-v2 .v2-ib-band-compact .v2-ib-band-title h2 { font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -834,7 +833,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .v2-ib-band-actions { grid-column: 2; grid-row: 1; width: auto; flex-wrap: nowrap; }
   .ui-v2 .v2-ib-band-title { grid-row: 2; }
   .ui-v2 .v2-ib-band-actions .v2-btn { height: 44px; min-height: 44px; }
-  .ui-v2 .v2-ib-band-actions .v2-ib-more { margin-left: 0; width: 44px; padding: 0; }
+  .ui-v2 .v2-ib-band-actions .v2-ib-menu { margin-left: 0; width: 44px; padding: 0; }
   .ui-v2 .v2-ib-band-title h2, .ui-v2 .v2-ib-band-compact .v2-ib-band-title h2 { font-size: 22px; }
   .ui-v2 .customer-hub-head { background: var(--v2-ink); color: #fff; border: 0; border-radius: 0 0 22px 22px; box-shadow: none; }
   .ui-v2 .customer-hub-head .muted { color: rgba(255, 255, 255, .78); }
@@ -855,7 +854,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 @media (max-width: 1023px) {
   .ui-v2 .v2-ib-band-actions { gap: 6px; align-items: center; }
   .ui-v2 .v2-ib-band-actions .v2-btn { height: 36px; min-height: 36px; padding: 0 12px; font-size: 14px; border-radius: 10px; gap: 4px; }
-  .ui-v2 .v2-ib-band-actions .v2-btn-icon, .ui-v2 .v2-ib-band-actions .v2-ib-more { width: 36px; padding: 0; }
+  .ui-v2 .v2-ib-band-actions .v2-btn-icon, .ui-v2 .v2-ib-band-actions .v2-ib-menu { width: 36px; padding: 0; }
   .ui-v2 .v2-ib-band-actions .v2-btn svg { width: 16px; height: 16px; }
   .ui-v2 .v2-ib-hubcard .customer-hub { padding-top: 0; gap: 14px; }
   .ui-v2 .v2-ib-hubcard > .v2-ib-back { margin-bottom: -1px; }
@@ -876,3 +875,8 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .customer-hub-count { color: var(--v2-muted); font-size: 14px; font-weight: 600; margin-bottom: 0; }
 .ui-v2 .customer-hub > .customer-hub-count { margin-top: 4px; }
 .ui-v2 .customer-hub > .customer-hub-count + .customer-hub-list { margin-top: -6px; }
+/* Thread header actions: one colour, one size, one height; the menu dots sit centred */
+.ui-v2 .v2-ib-band-actions { align-items: center; }
+.ui-v2 .v2-ib-band-actions .v2-btn { height: 40px; min-height: 40px; margin: 0; }
+.ui-v2 .v2-ib-band-actions .v2-btn-icon, .ui-v2 .v2-ib-band-actions .v2-ib-menu { width: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+@media (max-width: 1023px) { .ui-v2 .v2-ib-band-actions .v2-btn { height: 36px; min-height: 36px; } .ui-v2 .v2-ib-band-actions .v2-btn-icon, .ui-v2 .v2-ib-band-actions .v2-ib-menu { width: 36px; } }
