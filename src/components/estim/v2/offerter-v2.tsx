@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
+import { useCardCols } from './card-cols';
 import { useNavigate } from '@tanstack/react-router';
 import { calc, kr } from '@/lib/quote';
 import { quoteUiStatus } from '@/lib/ui-status';
@@ -17,13 +18,11 @@ export function OfferterV2() {
   const navigate = useNavigate();
   const [tab, setTab] = useState<QuoteTab>('utkast');
   const [newRequest, setNewRequest] = useState(false);
-  const [cols, setCols] = useState<1 | 2 | 3 | null>(null);
-  useEffect(() => { try { const v = Number(window.localStorage.getItem(COLS_KEY)); if (v === 1 || v === 2 || v === 3) setCols(v); } catch { /* ignore */ } }, []);
-  const chooseCols = (n: 1 | 2 | 3) => { setCols(n); try { window.localStorage.setItem(COLS_KEY, String(n)); } catch { /* not stored on this device */ } };
   const meta = useMemo(() => (real ? quoteMetaFromData(workspace.data) : new Map()), [real, workspace.data]);
   const summary = quoteSummary(state.threads, meta);
   const counts = tabCounts(state.threads);
   const list = filterQuotes(state.threads, tab);
+  const { cols, button: colsButton } = useCardCols(COLS_KEY, list.length);
   const firstFollowUp = list.find(t => quoteTab(t) === 'skickade')?.id;
 
   const followUp = (id: string) => { actions.select(id); void navigate({ to: '/' }); };
@@ -40,12 +39,10 @@ export function OfferterV2() {
           {t.label}{t.id !== 'alla' && <span> {counts[t.id]}</span>}
         </button>)}
       </div>
-      {(() => { const cur = cols ?? 3; const next = (cur === 3 ? 1 : cur + 1) as 1 | 2 | 3; return <button type="button" className="v2-cols-btn" aria-label={`${cur} kort per rad, byt till ${next}`} title={`${cur} kort per rad`} onClick={() => chooseCols(next)}>
-        <span className="v2-cols-icon">{Array.from({ length: cur }, (_, i) => <span key={i} />)}</span>
-      </button>; })()}
+      {colsButton}
     </div>
     {list.length === 0 ? <Card><EmptyState title="Inga offerter här" text="Offerter skapas från förfrågningar i Inkorgen." /></Card> :
-      <div className="v2-grid v2-quote-grid" data-cols={cols ?? undefined}>{list.map(t => {
+      <div className="v2-grid v2-quote-grid" data-cols={cols}>{list.map(t => {
         const status = quoteUiStatus(t);
         const sent = quoteTab(t) !== 'utkast';
         return <article key={t.id} className="v2-card v2-quote-card" data-testid="quote-card" onClick={() => actions.openDrawer(t.id)}>

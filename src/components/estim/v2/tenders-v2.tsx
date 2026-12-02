@@ -18,6 +18,7 @@ import { Icon } from '../icon';
 import { useTenderWorkspace, type TenderWorkspace } from '../use-tender-workspace';
 import { NewTenderDialog } from '../tender-new-dialog';
 import { TenderExport } from '../tender-export';
+import { useCardCols } from './card-cols';
 import { TenderWatch } from '../tender-watch';
 import { TenderCalculationSettings } from '../tender-calculation-settings';
 import { TenderCalculation } from '../tender-calculation';
@@ -79,17 +80,18 @@ function TenderCardV2({ tender, company, real, onOpen }: { tender: Tender; compa
 }
 
 function TenderList({ w, onNavigate }: { w: TenderWorkspace; onNavigate: (s: TenderSearch) => void }) {
+  const { cols, button: colsButton } = useCardCols('estim.anbud.cols', w.rows.length);
   const newBtn = <Btn variant="primary" className="v2-new-quote" icon="plus" onClick={() => w.setDialogOpen(true)}>Nytt anbud</Btn>;
   return <Page title="Anbud" actions={newBtn}>
     <NewTenderDialog w={w} />
-    <div role="tablist" aria-label="Anbud" className="v2-tabs">
+    <div className="v2-quote-toolbar"><div role="tablist" aria-label="Anbud" className="v2-tabs">
       <button type="button" role="tab" aria-selected={w.tab !== 'watch'} className="v2-tab" onClick={() => w.setTab('tenders')}>Pågående <span className="v2-tab-n">{w.rows.length}</span></button>
       {w.watchEnabled && <button type="button" role="tab" aria-selected={w.tab === 'watch'} className="v2-tab" onClick={() => w.setTab('watch')}>Bevakning</button>}
-    </div>
+    </div>{w.tab !== 'watch' && w.rows.length > 0 && colsButton}</div>
     {w.tab === 'watch' && w.watchEnabled ? <Card><TenderWatch company={w.company} onStart={w.startFromWatch} /></Card>
       : w.tenders.isError ? <Card><p role="alert">Anbuden kunde inte hämtas.</p><Btn onClick={() => void w.tenders.refetch()}>Försök igen</Btn></Card>
       : w.real && w.tenders.isPending ? <Skeleton label="Hämtar anbud…" />
-      : w.rows.length ? <div className="v2-tender-grid">{w.rows.map(t => <TenderCardV2 key={t.id} tender={t} company={w.company} real={w.real} onOpen={() => onNavigate({ anbud: t.id })} />)}</div>
+      : w.rows.length ? <div className="v2-tender-grid" data-cols={cols}>{w.rows.map(t => <TenderCardV2 key={t.id} tender={t} company={w.company} real={w.real} onOpen={() => onNavigate({ anbud: t.id })} />)}</div>
       : <Card><EmptyState title="Inga anbud ännu" text="Ladda upp förfrågningsunderlaget så läser estim det åt dig." action={<Btn variant="primary" icon="plus" onClick={() => w.setDialogOpen(true)}>Nytt anbud</Btn>} /></Card>}
     {!w.show && w.message && <p role="status" className="v2-muted">{w.message}</p>}
   </Page>;
