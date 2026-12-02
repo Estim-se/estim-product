@@ -845,11 +845,8 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .v2-ib-hubcard > .v2-ib-back { display: flex; width: calc(100% + 32px); margin: -16px -16px 0; padding: 12px 20px 0; background: var(--v2-ink); color: #fff; }
   .ui-v2 .v2-ib-hubcard .customer-hub-head { margin: 0 -16px; padding: 12px 20px 20px; }
   /* Fixed header while scrolling, like the conversation view */
-  .ui-v2 .v2-ib-hubcard > .v2-ib-back { position: sticky; top: 0; z-index: 21; min-height: 44px; align-items: center; }
+  .ui-v2 .v2-ib-hubcard > .v2-ib-back { position: sticky; top: 0; z-index: 21; min-height: 44px; align-items: center; width: calc(100% + 32px); box-sizing: border-box; }
   .ui-v2 .v2-ib-hubcard .customer-hub-head { position: sticky; top: 44px; z-index: 20; }
-  /* Never wider than the screen; clip keeps sticky working (hidden would not) */
-  .ui-v2 .v2-ib-hubcard, .ui-v2 .v2-ib-hubcard .customer-hub { max-width: 100%; min-width: 0; overflow-x: clip; }
-  .ui-v2 .v2-ib-hubcard > .v2-ib-back { width: auto; box-sizing: border-box; }
   .ui-v2 .customer-hub-list, .ui-v2 .customer-hub-list > * { min-width: 0; max-width: 100%; }
 }
 /* Customer overview cards: latest message capped at three lines with an ellipsis */
@@ -876,7 +873,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 @media (min-width: 1024px) { .ui-v2 .v2-ib-reply-dark .composer .cmp-grip { top: -24px; margin-top: -24px; } }
 /* Phones: header fold arrow sits right-aligned on the name row */
 @media (max-width: 1023px) {
-  .ui-v2 .v2-ib-band:has(.v2-ib-band-handle) .v2-ib-band-title { grid-column: 1; grid-row: 2; }
+  .ui-v2 .v2-ib-band:has(.v2-ib-band-handle) .v2-ib-band-title { grid-column: 1 / -1; grid-row: 2; padding-right: 44px; }
   .ui-v2 .v2-ib-band-handle { grid-column: 2; grid-row: 2; align-self: start; width: 36px; min-height: 32px; justify-content: flex-end; padding: 0; }
 }
 .ui-v2 .customer-hub-count { color: var(--v2-muted); font-size: 14px; font-weight: 600; margin-bottom: 0; }
