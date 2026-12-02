@@ -710,3 +710,41 @@ html:has(.ui-v2.v2-shell) { scrollbar-gutter: stable; overflow-y: scroll; }
 @media (min-width: 960px) { .ui-v2 .v2-main { width: 100%; } }
 /* Menus and dialogs lock scrolling by adding right margin to body; the scrollbar space is already reserved, so cancel it */
 html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important; padding-right: 0 !important; }
+
+/* Anbud > Bevakning (new look): refreshed toolbar and hit cards; buttons always sit at the bottom of each card */
+.ui-v2 .v2-watch { display: grid; gap: 16px; }
+.ui-v2 .v2-watch-bar { display: grid; gap: 12px; background: var(--v2-card); border-radius: 20px; box-shadow: var(--v2-shadow); padding: 16px 20px; }
+@media (min-width: 768px) { .ui-v2 .v2-watch-bar { grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 20px; } }
+.ui-v2 .v2-watch-info p { margin: 0; }
+.ui-v2 .v2-watch-regions { font: 600 17px/1.3 var(--v2-font-head); color: var(--v2-ink); margin-bottom: 4px !important; }
+.ui-v2 .v2-watch-info .v2-muted { font-size: 14px; line-height: 1.45; }
+.ui-v2 .v2-watch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ui-v2 .v2-watch-bar .v2-btn-light { background: var(--v2-tonal); }
+.ui-v2 .v2-watch-regions-edit { display: grid; gap: 14px; border: 0; margin: 0; }
+.ui-v2 .v2-watch-legend { font: 600 16px/1.2 var(--v2-font-head); padding: 0; margin-bottom: 8px; }
+.ui-v2 .v2-watch-region-list { display: grid; gap: 8px 16px; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.ui-v2 .v2-watch-check { display: inline-flex; align-items: center; gap: 10px; font-size: 15px; color: var(--v2-muted); cursor: pointer; }
+.ui-v2 .v2-watch-check input { width: 18px; height: 18px; accent-color: var(--v2-ink); }
+.ui-v2 .v2-watch-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 22px; }
+.ui-v2 .v2-watch-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.ui-v2 .v2-watch-title { margin: 0; font-size: 19px; line-height: 1.3; overflow-wrap: anywhere; }
+.ui-v2 .v2-watch-buyer { margin: 0; font-size: 15px; overflow-wrap: anywhere; }
+.ui-v2 .v2-watch-facts { display: grid; gap: 6px; margin: 4px 0 0; padding: 12px 14px; border-radius: 14px; background: var(--v2-tile); }
+.ui-v2 .v2-watch-facts > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; font-size: 15px; }
+.ui-v2 .v2-watch-facts dt { color: var(--v2-muted-2); }
+.ui-v2 .v2-watch-facts dd { margin: 0; color: var(--v2-ink); font-weight: 600; overflow-wrap: anywhere; }
+.ui-v2 .v2-watch-facts dd span { font-weight: 400; }
+.ui-v2 .v2-watch-foot { margin-top: auto; padding-top: 6px; display: grid; gap: 8px; }
+.ui-v2 .v2-watch-start { width: 100%; }
+.ui-v2 .v2-watch-links { display: flex; flex-wrap: wrap; gap: 8px; }
+.ui-v2 .v2-watch-links .v2-btn { flex: 1 1 auto; min-height: 40px; padding: 0 14px; font-size: 15px; }
+.ui-v2 .v2-watch-links .v2-btn-link { flex: 0 0 auto; }
+.ui-v2 .v2-watch-source { font-size: 13px; line-height: 1.5; margin: 8px 0 0; }
+.ui-v2 .v2-tender-grid { align-items: stretch; }
+/* One card per row: let the buttons sit beside each other at the bottom */
+@media (min-width: 768px) {
+  .ui-v2 .v2-tender-grid[data-cols="1"] .v2-watch-foot { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+  .ui-v2 .v2-tender-grid[data-cols="1"] .v2-watch-start { width: auto; }
+  .ui-v2 .v2-tender-grid[data-cols="1"] .v2-watch-links { justify-content: flex-end; }
+  .ui-v2 .v2-tender-grid[data-cols="1"] .v2-watch-links .v2-btn { flex: 0 0 auto; }
+}

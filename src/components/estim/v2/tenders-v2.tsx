@@ -88,7 +88,7 @@ function TenderList({ w, onNavigate }: { w: TenderWorkspace; onNavigate: (s: Ten
       <button type="button" role="tab" aria-selected={w.tab !== 'watch'} className="v2-tab" onClick={() => w.setTab('tenders')}>Pågående <span className="v2-tab-n">{w.rows.length}</span></button>
       {w.watchEnabled && <button type="button" role="tab" aria-selected={w.tab === 'watch'} className="v2-tab" onClick={() => w.setTab('watch')}>Bevakning</button>}
     </div>{w.tab !== 'watch' && w.rows.length > 0 && colsButton}</div>
-    {w.tab === 'watch' && w.watchEnabled ? <Card><TenderWatch company={w.company} onStart={w.startFromWatch} /></Card>
+    {w.tab === 'watch' && w.watchEnabled ? <TenderWatch v2 company={w.company} onStart={w.startFromWatch} />
       : w.tenders.isError ? <Card><p role="alert">Anbuden kunde inte hämtas.</p><Btn onClick={() => void w.tenders.refetch()}>Försök igen</Btn></Card>
       : w.real && w.tenders.isPending ? <Skeleton label="Hämtar anbud…" />
       : w.rows.length ? <div className="v2-tender-grid" data-cols={cols}>{w.rows.map(t => <TenderCardV2 key={t.id} tender={t} company={w.company} real={w.real} onOpen={() => onNavigate({ anbud: t.id })} />)}</div>
