@@ -1,7 +1,7 @@
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
-import { PriceImport } from './price-import';
+import { OnboardingPrices } from './onboarding-price-files';
 import { DOCS, settings } from '@/data/prototype-pages';
 import { Icon } from './icon';
 import { SettingToggle } from './setting-toggle';
@@ -60,7 +60,7 @@ export function SettingsPage() {
         <div className="col settings-column settings-content">
           {/* Keep editable fields mounted across sections so unsaved values survive switching. */}
           <CompanyForm activeSection={section} onSectionChange={select} saveTarget={saveTarget} key={`${company?.id}:${workspace.data?.moments.map(m => m.updated_at).join()}`} />
-          <div hidden={section !== 'Priser'}><PriceImport /></div>
+          <div hidden={section !== 'Priser'}><OnboardingPrices /></div>
           <div hidden={section !== 'Dokument'} role="tabpanel" id="settings-panel-Dokument" aria-labelledby="settings-tab-Dokument"><DocumentLibrary enabled={section === 'Dokument'} /></div>
           {owner && company && <div hidden={section !== 'Team'} role="tabpanel" id="settings-panel-Team" aria-labelledby="settings-tab-Team"><TeamSettings companyId={company.id} enabled={section === 'Team'} /></div>}
           <div hidden={section !== 'Händelser'} role="tabpanel" id="settings-panel-Händelser" aria-labelledby="settings-tab-Händelser"><AuditHistory /></div>

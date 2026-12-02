@@ -1,6 +1,6 @@
 // Real-mode price import: upload invoices/quotes, let AI read the rows, review, then save.
 // Nothing reaches the price list until the user presses "Spara prislista".
-import { useMemo, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { extractPrices } from '@/lib/ai-client';
@@ -11,7 +11,12 @@ type FileState = { id: string; name: string; status: 'väntar' | 'laddar upp' | 
 const WORKERS = 3;
 const kr = (n: number | null) => n == null ? '—' : `${Math.round(n).toLocaleString('sv-SE')} kr`;
 
-export function PriceImport() {
+/** A file already in the company's price-files folder (e.g. from onboarding), read without uploading it again. */
+const guessType = (name: string) => /\.pdf$/i.test(name) ? 'application/pdf' : /\.png$/i.test(name) ? 'image/png' : 'image/jpeg';
+
+export interface StoredPriceFile { id: string; name: string; path: string }
+
+export function PriceImport({ preload, onSaved }: { preload?: StoredPriceFile | null; onSaved?: (stored: StoredPriceFile[]) => void | Promise<void> } = {}) {
   const workspace = useWorkspace();
   const company = workspace.data?.company;
   const moments = (workspace.data?.moments ?? []) as unknown as ExistingMoment[];
@@ -21,6 +26,7 @@ export function PriceImport() {
   const [rows, setRows] = useState<ReviewRow[]>([]);
   const [rateChoice, setRateChoice] = useState<{ role: string; value: number } | null>(null);
   const [busy, setBusy] = useState(false), [message, setMessage] = useState(''), [drag, setDrag] = useState(false);
+  const [stored, setStored] = useState<StoredPriceFile[]>([]);
 
   const rates = useMemo(() => rateSuggestions(results), [results]);
   const dupGroups = useMemo(() => existingDuplicates(moments), [moments]);
@@ -31,24 +37,27 @@ export function PriceImport() {
   const edit = (key: string, p: Partial<ReviewRow>) => setRows((all) => all.map((r) => r.key === key ? { ...r, ...p } : r));
 
   /** Uploads each file to the company folder, then calls extract-prices once per file. */
-  async function run(list: File[]) {
+  async function run(list: File[], storedPath?: string) {
     if (!company) return;
     setMessage('');
     if (files.length + list.length > MAX_FILES) { setMessage(`Du kan ladda upp högst ${MAX_FILES} filer åt gången.`); return; }
-    const queue = list.map((file) => ({ file, id: crypto.randomUUID() }));
+    const queue: { file: File; id: string; path?: string }[] = list.map((file) => ({ file, id: crypto.randomUUID(), ...(storedPath ? { path: storedPath } : {}) }));
     setFiles((all) => [...all, ...queue.map(({ file, id }) => ({ id, name: file.name, status: 'väntar' as const }))]);
     setBusy(true);
     const done: FileResult[] = [];
     const work = async () => {
       for (let job = queue.shift(); job; job = queue.shift()) {
-        const { file, id } = job;
+        const { file, id, path: existing } = job;
         const problem = fileProblem(file);
         if (problem) { patch(id, { status: 'fel', error: problem }); continue; }
         try {
-          patch(id, { status: 'laddar upp' });
-          const path = `${company.id}/${id}-${file.name.replace(/[^\w.\-åäöÅÄÖ]/g, '_')}`;
-          const up = await supabase.storage.from('price-files').upload(path, file, { contentType: file.type });
-          if (up.error) throw new Error('Kunde inte spara filen');
+          let path = existing;
+          if (!path) {
+            patch(id, { status: 'laddar upp' });
+            path = `${company.id}/${id}-${file.name.replace(/[^\w.\-åäöÅÄÖ]/g, '_')}`;
+            const up = await supabase.storage.from('price-files').upload(path, file, { contentType: file.type });
+            if (up.error) throw new Error('Kunde inte spara filen');
+          }
           patch(id, { status: 'läser' });
           const r = await extractPrices(file).catch(() => { throw new Error('AI kunde inte läsa dokumentet'); });
           done.push({ file: file.name, path, items: r.items });
@@ -63,6 +72,20 @@ export function PriceImport() {
     setBusy(false);
   }
 
+  // Preloads a stored file (read under the member's storage access) into the same review as an upload.
+  const loaded = useRef<string | null>(null);
+  useEffect(() => {
+    if (!preload || !company || loaded.current === preload.id) return;
+    loaded.current = preload.id;
+    void (async () => {
+      const got = await supabase.storage.from('price-files').download(preload.path);
+      if (got.error || !got.data) { setMessage('Kunde inte öppna filen.'); return; }
+      setStored((all) => all.some((f) => f.id === preload.id) ? all : [...all, preload]);
+      await run([new File([got.data], preload.name, { type: got.data.type || guessType(preload.name) })], preload.path);
+    })();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [preload?.id, company?.id]);
+
   async function save() {
     setBusy(true); setMessage('');
     const rate = rateChoice ? { value: rateChoice.value, sources: rates.find((r) => r.role === rateChoice.role)?.sources ?? [] } : null;
@@ -70,7 +93,9 @@ export function PriceImport() {
     const res = await supabase.rpc('estim_import_prices', { payload: payload as never });
     if (res.error) { setMessage('Kunde inte spara prislistan. Kontrollera raderna och försök igen.'); setBusy(false); return; }
     await workspace.refresh();
-    setFiles([]); setResults([]); setRows([]); setRateChoice(null); setBusy(false);
+    const reviewed = stored.filter((f) => results.some((r) => r.path === f.path));
+    if (reviewed.length && onSaved) await Promise.resolve(onSaved(reviewed)).catch(() => undefined);
+    setFiles([]); setResults([]); setRows([]); setRateChoice(null); setStored([]); loaded.current = null; setBusy(false);
     setMessage('Prislistan är sparad.');
   }
 

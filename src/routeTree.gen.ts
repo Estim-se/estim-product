@@ -18,6 +18,7 @@ import { Route as InbjudanRouteImport } from './routes/inbjudan'
 import { Route as InkorgRouteImport } from './routes/inkorg'
 import { Route as InstallningarRouteImport } from './routes/installningar'
 import { Route as KanalerRouteImport } from './routes/kanaler'
+import { Route as KomIgangRouteImport } from './routes/kom-igang'
 import { Route as MobilRouteImport } from './routes/mobil'
 import { Route as OfferterRouteImport } from './routes/offerter'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
@@ -73,6 +74,11 @@ const InstallningarRoute = InstallningarRouteImport.update({
 const KanalerRoute = KanalerRouteImport.update({
   id: '/kanaler',
   path: '/kanaler',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const KomIgangRoute = KomIgangRouteImport.update({
+  id: '/kom-igang',
+  path: '/kom-igang',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MobilRoute = MobilRouteImport.update({
@@ -142,6 +148,7 @@ export interface FileRoutesByFullPath {
   '/inkorg': typeof InkorgRoute
   '/installningar': typeof InstallningarRoute
   '/kanaler': typeof KanalerRoute
+  '/kom-igang': typeof KomIgangRoute
   '/mobil': typeof MobilRoute
   '/offerter': typeof OfferterRoute
   '/onboarding': typeof OnboardingRoute
@@ -164,6 +171,7 @@ export interface FileRoutesByTo {
   '/inkorg': typeof InkorgRoute
   '/installningar': typeof InstallningarRoute
   '/kanaler': typeof KanalerRoute
+  '/kom-igang': typeof KomIgangRoute
   '/mobil': typeof MobilRoute
   '/offerter': typeof OfferterRoute
   '/onboarding': typeof OnboardingRoute
@@ -187,6 +195,7 @@ export interface FileRoutesById {
   '/inkorg': typeof InkorgRoute
   '/installningar': typeof InstallningarRoute
   '/kanaler': typeof KanalerRoute
+  '/kom-igang': typeof KomIgangRoute
   '/mobil': typeof MobilRoute
   '/offerter': typeof OfferterRoute
   '/onboarding': typeof OnboardingRoute
@@ -211,6 +220,7 @@ export interface FileRouteTypes {
     | '/inkorg'
     | '/installningar'
     | '/kanaler'
+    | '/kom-igang'
     | '/mobil'
     | '/offerter'
     | '/onboarding'
@@ -233,6 +243,7 @@ export interface FileRouteTypes {
     | '/inkorg'
     | '/installningar'
     | '/kanaler'
+    | '/kom-igang'
     | '/mobil'
     | '/offerter'
     | '/onboarding'
@@ -255,6 +266,7 @@ export interface FileRouteTypes {
     | '/inkorg'
     | '/installningar'
     | '/kanaler'
+    | '/kom-igang'
     | '/mobil'
     | '/offerter'
     | '/onboarding'
@@ -278,6 +290,7 @@ export interface RootRouteChildren {
   InkorgRoute: typeof InkorgRoute
   InstallningarRoute: typeof InstallningarRoute
   KanalerRoute: typeof KanalerRoute
+  KomIgangRoute: typeof KomIgangRoute
   MobilRoute: typeof MobilRoute
   OfferterRoute: typeof OfferterRoute
   OnboardingRoute: typeof OnboardingRoute
@@ -353,6 +366,13 @@ declare module '@tanstack/react-router' {
       path: '/kanaler'
       fullPath: '/kanaler'
       preLoaderRoute: typeof KanalerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/kom-igang': {
+      id: '/kom-igang'
+      path: '/kom-igang'
+      fullPath: '/kom-igang'
+      preLoaderRoute: typeof KomIgangRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/mobil': {
@@ -455,6 +475,7 @@ const rootRouteChildren: RootRouteChildren = {
   InkorgRoute: InkorgRoute,
   InstallningarRoute: InstallningarRoute,
   KanalerRoute: KanalerRoute,
+  KomIgangRoute: KomIgangRoute,
   MobilRoute: MobilRoute,
   OfferterRoute: OfferterRoute,
   OnboardingRoute: OnboardingRoute,

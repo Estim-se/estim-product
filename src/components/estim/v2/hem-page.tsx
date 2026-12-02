@@ -16,6 +16,11 @@ import { useWorkspace } from '../workspace-provider';
 import { Avatar, Btn, EmptyState, Pill, Progress } from './controls';
 import { useTenderReview } from './tenders-v2';
 import { Section } from './layout';
+import { useEffect, useState } from 'react';
+import { resumeOnboarding } from '@/lib/onboarding.functions';
+import { customerOnboardingOpen } from '@/lib/onboarding-customer';
+import { OnboardingHemCard } from './onboarding-hem-card';
+import { useCustomerOnboarding } from './use-customer-onboarding';
 
 const channelName = (ch: string) => demo.channels[ch as keyof typeof demo.channels]?.[0] ?? ch;
 
@@ -35,6 +40,17 @@ export function HemPage() {
   const tenderRows = real ? tenders.data ?? [] : [];
   const firstName = real ? workspace.data?.profile?.display_name?.trim().split(/\s+/)[0] : undefined;
   const open = (id: string) => { actions.select(id); markOpenFromHem(); void navigate({ to: '/inkorg' }); };
+  const { onboarding, refetch } = useCustomerOnboarding();
+  const openOnboarding = onboarding && customerOnboardingOpen(onboarding.status) ? onboarding : null;
+  const resume = useServerFn(resumeOnboarding);
+  const [resuming, setResuming] = useState(false);
+  // Right after login the owner lands in the wizard, unless they chose 'Gör klart senare'.
+  useEffect(() => { if (openOnboarding && !openOnboarding.dismissed) void navigate({ to: '/kom-igang' }); }, [openOnboarding, navigate]);
+  async function continueOnboarding() {
+    setResuming(true);
+    try { if (openOnboarding?.dismissed) { await resume(); await refetch(); } await navigate({ to: '/kom-igang' }); }
+    finally { setResuming(false); }
+  }
   const empty = !pending.length && !unread.length && !quotes.length && !tenderRows.length;
   const summary = [pending.length ? `${pending.length} väntar på ditt ja` : '', unread.length ? `${unread.length} ${unread.length === 1 ? 'ny förfrågan' : 'nya förfrågningar'}` : ''].filter(Boolean).join(', ');
 
@@ -43,6 +59,7 @@ export function HemPage() {
       <div className="min-w-0"><h1>{firstName ? `Hej ${firstName}!` : 'Hej!'}</h1>{summary && <p className="v2-page-sub">{summary}</p>}</div>
     </header>
     <div className="v2-page-body">
+      {openOnboarding && <OnboardingHemCard steps={openOnboarding.steps} busy={resuming} onContinue={() => void continueOnboarding()} />}
       {empty ? <EmptyState title="Allt är besvarat. Nya förfrågningar hamnar här." /> : <div className="v2-hem-grid">
         <div className="v2-hem-main">
           {pending.length > 0 && <section className="v2-hem-approve" aria-labelledby="hem-approve-heading">

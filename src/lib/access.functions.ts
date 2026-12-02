@@ -3,8 +3,7 @@ import { getRequestHeader } from '@tanstack/react-start/server';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import type { Json } from '@/integrations/supabase/types';
 import { assertBoundedInput } from './input-limits';
-import { parseAccept, parseInspect, parseManagement, parseRemovalPreview, INVITATION_DAYS, invitationStatus, sessionAlreadyEnded, accessErrorMessage, memberChangeErrorMessage, ALREADY_MEMBER_MESSAGE } from './access-rules';
-import { inviteTemplateData } from './invite-metadata';
+import { parseAccept, parseInspect, parseManagement, parseRemovalPreview, invitationStatus, sessionAlreadyEnded, memberChangeErrorMessage, ALREADY_MEMBER_MESSAGE } from './access-rules';
 import { INVITE_UNCERTAIN_MESSAGE } from './invite-rules';
 import type { RemovalPreview } from './member-removal';
 
@@ -58,7 +57,7 @@ export const loadManagement = createServerFn({ method: 'POST' }).middleware([req
 });
 
 export const manageAccess = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(parseManagement).handler(async ({ context, data }) => {
-  const { requireManager, hashInvitation } = await import('./access.server');
+  const { requireManager } = await import('./access.server');
   const access = await requireManager(context.supabase, context.userId, data.kind === 'company' ? undefined : data.companyId);
   if ((data.kind === 'active' || data.kind === 'disconnect-email') && !access.platform) throw new Error('Du saknar behörighet.');
   const { supabaseAdmin: db } = await import('@/integrations/supabase/client.server');
@@ -73,57 +72,10 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     const saved = await db.from('audit_log').insert({ company_id: cid, user_id: context.userId, event, after });
     if (saved.error) throw new Error('Kunde inte spara händelsen.');
   }
-  async function invite(cid: string, email: string, role: 'ägare' | 'användare', previousId?: string, newCompany = false) {
-    const company = await db.from('companies').select('active,name').eq('id', cid).single();
-    if (!company.data?.active) throw new Error('Företaget är avaktiverat.');
-    // The inviter's name only personalises the mail; if it cannot be read the invitation is still sent.
-    const inviterProfile = await db.from('profiles').select('display_name').eq('id', context.userId).maybeSingle();
-    const token = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
-    const token_hash = await hashInvitation(token);
-    const expires_at = new Date(Date.now() + INVITATION_DAYS * 86400000).toISOString();
-    const recipient = email.toLowerCase();
-    if (process.env['INVITE_FLOW_V2'] === 'true') {
-      const { sendInvitation } = await import('./invite.server');
-      // Only someone in the company is named in the mail; an admin from the admin panel stays anonymous.
-      const inviterInCompany = access.membership?.company_id === cid;
-      // v2: our own link by Resend; "Skicka igen" saves a new row and the old link works until the new mail is out.
-      const outcome = await sendInvitation(db, { companyId: cid, actor: context.userId, recipient, role, companyName: company.data.name, inviterName: inviterInCompany && !inviterProfile.error ? inviterProfile.data?.display_name ?? null : null, newCompany, origin: redirectOrigin, expiresAt: expires_at });
-      await audit(cid, outcome.result === 'sent' ? (previousId ? 'Inbjudan skickad igen' : 'Inbjudan skickad') : 'Inbjudan kanske inte skickad', { invitation_id: outcome.invitationId, email: recipient, role });
-      if (outcome.result === 'uncertain') throw new Error(INVITE_UNCERTAIN_MESSAGE);
-      return;
-    }
-    const saved = await db.rpc('estim_save_invitation',{cid,actor:context.userId,recipient,invited_role:role,hashed:token_hash,expiry:expires_at,...(previousId?{previous_id:previousId}:{})});
-    if (saved.error || !saved.data) throw new Error(accessErrorMessage(saved.error, 'Kunde inte skapa inbjudan.'));
-    const redirectTo = `${redirectOrigin}/inbjudan?token=${token}`;
-    const templateData = inviteTemplateData(inviterProfile.error ? null : inviterProfile.data?.display_name, company.data.name);
-    const sent = await db.auth.admin.inviteUserByEmail(recipient, { redirectTo, data: templateData });
-    // Existing recipients receive a sign-in email pointing to the same bound invitation.
-    if (sent.error?.code === 'email_exists' || sent.error?.message.toLowerCase().includes('already')) {
-      const { createClient } = await import('@supabase/supabase-js');
-      const url = process.env['SUPABASE_URL'], key = process.env['SUPABASE_PUBLISHABLE_KEY'];
-      if (!url || !key) throw new Error('E-posttjänsten är inte tillgänglig.');
-      const auth = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
-      const retry = await auth.auth.signInWithOtp({ email: recipient, options: { shouldCreateUser: false, emailRedirectTo: redirectTo } });
-      if (!retry.error) return audit(cid, previousId ? 'Inbjudan skickad igen' : 'Inbjudan skickad', { invitation_id: saved.data, email: recipient, role });
-    }
-    if (sent.error) {
-      if (!previousId) await db.from('company_invitations').update({ revoked_at: new Date().toISOString() }).eq('id', saved.data);
-      throw new Error('Inbjudan kunde inte mejlas. Kontrollera e-postinställningarna och försök igen.');
-    }
-    await audit(cid, previousId ? 'Inbjudan skickad igen' : 'Inbjudan skickad', { invitation_id: saved.data, email: recipient, role });
-  }
+  const { companyInviter, createCompanyRecord } = await import('./company-setup.server');
+  const invite = companyInviter(db, { actorId: context.userId, membershipCompanyId: access.membership?.company_id, redirectOrigin, audit });
   if (data.kind === 'company') {
-    // Check the owner's address before anything is created, so a member elsewhere never leaves an empty company.
-    const member = await db.rpc('estim_email_is_member', { recipient: data.email.toLowerCase() });
-    if (member.error) throw new Error('Kunde inte skapa företaget.');
-    if (member.data) throw new Error(ALREADY_MEMBER_MESSAGE);
-    const id = crypto.randomUUID();
-    const created = await db.from('companies').insert({ id, name: data.name, inbound_address: `${id}@in.estim.se`, created_by: context.userId });
-    if (created.error) throw new Error('Kunde inte skapa företaget.');
-    const { electricianMoments } = await import('@/data/electrician-moments');
-    const moments = await db.from('moments').insert(electricianMoments.map(moment => ({ ...moment, company_id: id })));
-    if (moments.error) throw new Error('Kunde inte skapa arbetsmomenten.');
-    await audit(id, 'Företag skapat', { name: data.name });
+    const id = await createCompanyRecord(db, context.userId, data.name, data.email, audit);
     try { await invite(id, data.email, 'ägare', undefined, true); } catch (e) {
       // The membership check runs in estim_save_invitation, before any mail; the company exists by then.
       if (e instanceof Error && e.message === ALREADY_MEMBER_MESSAGE) throw new Error('Företaget skapades, men adressen tillhör redan ett företag i estim. Bjud in en annan ägare från företaget.');

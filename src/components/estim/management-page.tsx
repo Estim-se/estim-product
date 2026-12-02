@@ -1,7 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
-import { Link, useSearch } from '@tanstack/react-router';
+import { Link, useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { loadManagement, manageAccess, previewMemberRemoval } from '@/lib/access.functions';
@@ -12,6 +12,9 @@ import { Icon } from './icon';
 import { Logo } from './logo';
 import { RetentionSettingsCard } from './retention-settings';
 import { CompanyWhatsApp, WhatsAppRequestsPanel, useWhatsAppAdmin } from './whatsapp-admin';
+import { adminListOnboardings, getOnboardingFlag } from '@/lib/onboarding.functions';
+import { useNewUi } from '@/lib/new-ui';
+import { OnboardingAdminWizard } from './onboarding-admin-wizard';
 
 type ManagedCompany = Awaited<ReturnType<typeof loadManagement>>[number];
 type Member = ManagedCompany['members'][number];
@@ -105,6 +108,27 @@ export function TeamSettings({ companyId, enabled }: { companyId: string; enable
 
 type Filter = 'alla' | 'aktiva' | 'avaktiverade';
 
+/** Onboarding wizard availability (ONBOARDING_V2 on the server and the new look); off on any failure. */
+function useOnboardingAdmin(enabled: boolean) {
+  const newUi = useNewUi();
+  const flag = useServerFn(getOnboardingFlag), list = useServerFn(adminListOnboardings);
+  const on = useQuery({ queryKey: ['onboarding-flag'], queryFn: () => flag(), enabled: enabled && newUi, staleTime: 300_000, retry: false });
+  const active = newUi && on.data?.enabled === true;
+  const rows = useQuery({ queryKey: ['onboarding-admin-list'], queryFn: () => list(), enabled: enabled && active, staleTime: 30_000, retry: false });
+  return { active, open: new Set((rows.data ?? []).filter(r => r.status !== 'applied').map(r => r.companyId)) };
+}
+
+/** Mounted only with the flags on, so the old page keeps its exact behaviour. */
+function WizardScreen({ companyId }: { companyId?: string | undefined }) {
+  const navigate = useNavigate();
+  const dirty = useRef(false), closing = useRef(false);
+  // In-app navigation away is held while the step has unsaved changes; the wizard asks what to do.
+  const blocker = useBlocker({ shouldBlockFn: () => dirty.current && !closing.current, enableBeforeUnload: false, withResolver: true });
+  const held = blocker.status === 'blocked' ? { proceed: blocker.proceed, reset: blocker.reset } : null;
+  return <OnboardingAdminWizard companyId={companyId} held={held} onDirtyChange={v => { dirty.current = v; }}
+    onClose={() => { closing.current = true; void navigate({ to: '/admin', search: companyId ? { foretag: companyId } : {} }); }} />;
+}
+
 /** Platform administration: a list of companies on the left, the chosen company (or a form) on the right. */
 export function ManagementPage() {
   const { workspace, query, busy, message, setMessage, act, remove } = useManagement(undefined, true);
@@ -114,6 +138,7 @@ export function ManagementPage() {
   useEffect(() => { setMessage(''); }, [search.foretag, search.visa, setMessage]);
   const waCompanyIds = (query.data ?? []).map(c => c.id).sort();
   const wa = useWhatsAppAdmin(waCompanyIds, query.isSuccess);
+  const onboarding = useOnboardingAdmin(query.isSuccess);
   if (!workspace.signedIn) return <main className="onboarding-page"><h1>Logga in</h1><Link to="/auth" className="link mt16">Till inloggningen</Link></main>;
   if (workspace.mode !== 'real') return <main className="onboarding-page"><h1>Administration</h1><Button variant="prototype" className="btn btn-primary mt16" onClick={() => workspace.setMode('real')}>Verkligt läge</Button></main>;
   if (query.isPending) return <p className="mt24" role="status">Läser uppgifter…</p>;
@@ -123,6 +148,8 @@ export function ManagementPage() {
     const denied = query.error instanceof Error && query.error.message === 'Du saknar behörighet.';
     return <main className="onboarding-page"><h1>{denied ? 'Du saknar behörighet' : 'Administrationen kunde inte läsas'}</h1>{!denied && <p className="muted mt8">{import.meta.env.DEV ? 'Lokalt behöver servern SUPABASE_SERVICE_ROLE_KEY i .env.local för den här sidan.' : 'Ladda om sidan och försök igen.'}</p>}<div className="row wrap mt16"><Link to="/" className="link">Till inkorgen</Link>{!denied && <Button variant="prototype" className="btn btn-ghost btn-sm" onClick={() => void query.refetch()}>Försök igen</Button>}</div></main>;
   }
+
+  if (onboarding.active && search.visa === 'nytt') return <WizardScreen key={search.foretag ?? 'new'} companyId={search.foretag} />;
 
   const companies = [...(query.data ?? [])].sort((a, b) => a.name.localeCompare(b.name, 'sv'));
   const totals = { alla: companies.length, aktiva: companies.filter(c => c.active).length, avaktiverade: companies.filter(c => !c.active).length };
@@ -160,7 +187,7 @@ export function ManagementPage() {
         {hasDetail && <Link to="/admin" search={{}} className="admin-back"><Icon name="back" />Alla företag</Link>}
         {search.visa === 'nytt' ? <CreateCompany busy={busy} message={message} act={act} />
           : search.visa === 'radering' ? <RetentionSettingsCard fallback={<div className="admin-empty"><h2>Radering av konton och företag</h2><p>Inställningarna för radering är inte påslagna i den här miljön, eller kunde inte läsas.</p></div>} />
-          : selected ? <><CompanyDetail key={selected.id} company={selected} busy={busy} message={message} act={act} remove={remove} /><CompanyWhatsApp companyId={selected.id} admin={wa} /></>
+          : selected ? <>{onboarding.active && onboarding.open.has(selected.id) && <Button asChild variant="prototype" className="btn btn-primary btn-sm mt12"><Link to="/admin" search={{ visa: 'nytt', foretag: selected.id }}>Fortsätt onboarding</Link></Button>}<CompanyDetail key={selected.id} company={selected} busy={busy} message={message} act={act} remove={remove} /><CompanyWhatsApp companyId={selected.id} admin={wa} /></>
           : <div className="admin-empty"><Icon name="building" /><h2>Välj ett företag</h2><p>Där ser du medlemmar, inbjudningar och händelser, och kan aktivera eller avaktivera företaget.</p><p className="small muted">{count(totals.aktiva, 'aktivt företag', 'aktiva företag')} av {totals.alla}.</p></div>}
       </section>
     </div>
