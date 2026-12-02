@@ -16,7 +16,7 @@ import { useWorkspace } from '../workspace-provider';
 import { Avatar, Btn, EmptyState, Pill, Progress } from './controls';
 import { useTenderReview } from './tenders-v2';
 import { Section } from './layout';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { resumeOnboarding } from '@/lib/onboarding.functions';
 import { customerOnboardingOpen } from '@/lib/onboarding-customer';
 import { OnboardingHemCard } from './onboarding-hem-card';
@@ -106,6 +106,16 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
   const withQuote = Boolean(t.q && d?.att.some(a => a.startsWith('Offert')));
   const panelId = `hem-review-${t.id}`;
   const totals = withQuote && t.q ? calc(t.q) : null;
+  const lastIn = [...t.msgs].reverse().find(m => m.from === 'kund');
+  const [view, setView] = useState<'reply' | 'received'>('reply');
+  const panel = useRef<HTMLDivElement>(null);
+  // On opening, bring the review panel to the middle of the screen (phones above all).
+  useEffect(() => {
+    if (!expanded) { setView('reply'); return; }
+    const el = panel.current;
+    if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [expanded]);
+  const contact = [t.email, t.phone].filter(v => v && v !== '—').join(' · ');
   return <article className="v2-hem-item">
     <Avatar name={t.name || '?'} />
     <div className="v2-hem-item-body">
@@ -119,7 +129,21 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       <Btn variant="tonal" onClick={onToggle} aria-expanded={expanded} aria-controls={panelId} aria-label={`Granska ${t.name}`}>{expanded ? 'Dölj' : 'Granska'}<Icon name="chev" /></Btn>
       <Btn variant="primary" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name}`}>{d?.sending ? 'Skickar…' : 'Ja, skicka'}</Btn>
     </div>
-    {expanded && <div id={panelId} className="v2-hem-review">
+    {expanded && <div id={panelId} ref={panel} className="v2-hem-review">
+      <div className="v2-hem-review-who">
+        <b>{t.name}</b>
+        {contact && <span>{contact}</span>}
+        {t.addr && t.addr !== '—' && <span>{t.addr}</span>}
+        {lastIn && <span>Senast mottaget {lastIn.time} via {channelName(lastIn.ch ?? t.ch).toLowerCase()}</span>}
+      </div>
+      {lastIn && <div className="v2-hem-review-tabs" role="group" aria-label="Visa meddelande">
+        <button type="button" aria-pressed={view === 'received'} onClick={() => setView('received')}>Kundens meddelande</button>
+        <button type="button" aria-pressed={view === 'reply'} onClick={() => setView('reply')}>Ditt svar</button>
+      </div>}
+      {view === 'received' && lastIn ? <>
+        <p className="v2-hem-review-label">Senast mottaget från {t.name}</p>
+        <p className="v2-hem-review-text">{lastIn.text?.trim() || 'Inget innehåll.'}</p>
+      </> : <>
       <p className="v2-hem-review-label">Meddelande som skickas</p>
       <p className="v2-hem-review-text">{d?.text?.trim() || 'Inget utkast ännu.'}</p>
       {d?.att.length ? <><p className="v2-hem-review-label">Bilagor</p><ul className="v2-hem-review-att">{d.att.map(a => <li key={a}>{a}</li>)}</ul></> : null}
@@ -128,6 +152,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
         {totals.av > 0 && <div><dt>ROT-avdrag</dt><dd>−{kr(totals.av)}</dd></div>}<div><dt>Att betala</dt><dd>{kr(totals.betala)}</dd></div>
       </dl>}
       {d?.warn?.length ? <ul className="v2-hem-review-warn">{d.warn.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
+      </>}
       <Btn variant="tonal" onClick={onReview}>Öppna i inkorgen<Icon name="chev" /></Btn>
     </div>}
     {real && t.deliveryError && <p className="v2-hem-error" role="alert"><Icon name="warn" />{t.deliveryError}</p>}

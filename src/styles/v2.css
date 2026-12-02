@@ -778,3 +778,19 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-hem-review-sum div { display: flex; justify-content: space-between; gap: 12px; }
 .ui-v2 .v2-hem-review-sum dd { margin: 0; font-weight: 600; }
 .ui-v2 .v2-hem-review > .v2-btn { justify-self: start; }
+
+/* Reply panel fold handle (Composer, new look) */
+.ui-v2 .composer .cmp-grip { display: flex; justify-content: center; align-items: center; width: 100%; min-height: 28px; margin: -6px 0 6px; padding: 0; background: none; border: 0; cursor: pointer; color: currentColor; opacity: .7; }
+.ui-v2 .composer .cmp-grip svg { width: 44px; height: 14px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.ui-v2 .composer .cmp-grip:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 8px; }
+.ui-v2 .composer.cmp-folded .cmp-h { padding-bottom: 0; }
+@media (min-width: 1024px) {
+  .ui-v2 .v2-ib-reply.v2-ib-reply-dark { position: sticky; bottom: 16px; z-index: 5; max-height: 70vh; overflow: auto; box-shadow: 0 -8px 30px rgba(0,0,0,.18); }
+}
+/* Hem Granska: who the reply is for, and received/reply switch */
+.ui-v2 .v2-hem-review-who { margin: 0 0 4px; display: grid; gap: 2px; font-size: 14px; }
+.ui-v2 .v2-hem-review-who b { font-size: 15px; }
+.ui-v2 .v2-hem-review-who span { color: var(--v2-muted); }
+.ui-v2 .v2-hem-review-tabs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--v2-tonal, rgba(0,0,0,.06)); justify-self: start; }
+.ui-v2 .v2-hem-review-tabs button { min-height: 36px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; font: inherit; font-size: 14px; cursor: pointer; color: inherit; }
+.ui-v2 .v2-hem-review-tabs button[aria-pressed="true"] { background: var(--v2-card, #fff); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }

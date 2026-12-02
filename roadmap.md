@@ -188,3 +188,9 @@
 - [x] Remove visible Live/demo labels and switches; preserve Visa demoföretag and isolated demo functionality.
 - [x] Remove Appen i mobilen navigation links on desktop and mobile.
 - [ ] Verification blocked: isolated runner cannot enable loopback (Operation not permitted); signed-in preview unavailable for user-managed Supabase. Automatic build OK and diff check clean; no publication.
+
+## Svarsrutan och Granska (Hem)
+- [x] Ta bort SMS från "Skicka via".
+- [x] V-pil för att minimera svarsrutan; fast i botten även på dator.
+- [x] Granska: kundinfo ovanför och växling mellan kundens meddelande och svaret.
+- [x] Granska centreras vertikalt när den öppnas.

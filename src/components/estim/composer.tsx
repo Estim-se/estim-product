@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import demo from '@/data/demo.json';
 import { channelIcon, type Thread } from '@/data/inbox';
 import type { DraftVariant } from '@/lib/drafts';
@@ -19,6 +19,9 @@ export function Composer({ thread: t }: { thread: Thread }) {
   const workspace=useWorkspace();
   const real=workspace.mode==='real';
   const textarea = useRef<HTMLTextAreaElement>(null);
+  // New look: the reply panel can be folded down while reading the conversation.
+  const [collapsed, setCollapsed] = useState(false);
+  useEffect(() => setCollapsed(false), [t.id]);
   // The textarea exists only with a draft; the observer attaches when it appears.
   const hasDraft = Boolean(d);
   // Resize on text changes without tearing down ResizeObserver on every keystroke.
@@ -46,10 +49,14 @@ export function Composer({ thread: t }: { thread: Thread }) {
   const needsSenderApproval = real && Boolean(t.pendingSender) && d.ch === 'email';
   const waDocIds = real && d.ch === 'wa' ? workspace.data?.drafts.find(row => row.thread_id === t.id)?.document_ids : null;
   const note = d.ch === 'wa' ? (t.waWin ? 'Fritt svar: kunden skrev i WhatsApp nyss' : 'Utanför 24 h: skickas som godkänd mall med länk') : d.ch === 'sms' && d.text.length > 300 ? 'Lång text: SMS:et skickas med länk till hela svaret' : '';
-  return <div className={`composer${state.hl === 'composer' ? ' hl' : ''}`} data-hl="composer">
+  // SMS sending is not offered; demo drafts already on SMS keep their pill.
+  const sendChannels = (['email', 'sms', 'wa'] as const).filter(ch => ch !== 'sms' || (!real && d.ch === 'sms'));
+  const folded = newUi && collapsed;
+  return <div className={`composer${state.hl === 'composer' ? ' hl' : ''}${folded ? ' cmp-folded' : ''}`} data-hl="composer">
+    {newUi && <button type="button" className="cmp-grip" aria-expanded={!collapsed} aria-label={collapsed ? 'Visa svaret' : 'Minimera svaret'} onClick={() => setCollapsed(c => !c)}><svg viewBox="0 0 40 12" aria-hidden="true"><path d={collapsed ? 'M4 10 L20 2 L36 10' : 'M4 2 L20 10 L36 2'} /></svg></button>}
     {real&&t.deliveryError&&<div className="flag" role="alert"><Icon name="warn" /><span>{t.deliveryError}</span></div>}
     <div className="cmp-h"><div className="row suggestion-heading"><span className="chi sm lime-icon"><Icon name="spark" /></span><div><b>{real?'Utkast till svar':'AI-förslag till svar'}</b><div className="why mt4">{t.why}</div></div></div><span className={`chip ${t.autopilot ? 'chip-line' : 'chip-lime'}`}>{t.autopilot&&!real ? <><Icon name="tid" />Skickas själv kl 16:00</> : 'Väntar på dig'}</span></div>
-    <div className="cmp-b">{real&&!d.busy&&!d.text.trim()&&<div className="row small muted mt4"><span>Skriv svaret själv eller</span><Button variant="prototype" className="tchip" onClick={() => workspace.realStore.retryAi(t.id)}><Icon name="spark" />Försök igen</Button></div>}{real&&d.busy&&!d.sending&&<div className="row small muted mt4"><span className="spin" />AI skriver…</div>}{real&&d.review&&!d.edited&&<div className="flag"><Icon name="warn" /><span>{d.warn?.join(' · ')}. Ändra texten innan du skickar.</span></div>}<textarea ref={textarea} id="dtext" aria-label="AI-förslag till svar" value={d.text} rows={3} onChange={e => actions.editDraft(t.id, e.target.value)} />
+    {!folded && <><div className="cmp-b">{real&&!d.busy&&!d.text.trim()&&<div className="row small muted mt4"><span>Skriv svaret själv eller</span><Button variant="prototype" className="tchip" onClick={() => workspace.realStore.retryAi(t.id)}><Icon name="spark" />Försök igen</Button></div>}{real&&d.busy&&!d.sending&&<div className="row small muted mt4"><span className="spin" />AI skriver…</div>}{real&&d.review&&!d.edited&&<div className="flag"><Icon name="warn" /><span>{d.warn?.join(' · ')}. Ändra texten innan du skickar.</span></div>}<textarea ref={textarea} id="dtext" aria-label="AI-förslag till svar" value={d.text} rows={3} onChange={e => actions.editDraft(t.id, e.target.value)} />
       {Array.isArray(waDocIds) && <div className="tools">{(waDocIds as string[]).map(id => <span className="att" key={id}><Icon name="clip" />{workspace.data?.documentLibrary?.find(doc => doc.id === id)?.name ?? 'Dokument borttaget'}</span>)}</div>}
       <div className="tools">{variants.map(([v, label]) => <Button variant="prototype" className={`tchip ${d.v === v ? 'selected' : ''}`} aria-pressed={d.v === v} key={v} disabled={real&&d.busy} onClick={() => actions.setDraft(t.id, v)}>{v === 'std' && <Icon name="spark" />}{label}</Button>)}<span className="grow" />{t.q && <Button variant="prototype" className="tchip" onClick={() => actions.openDrawer(t.id)}><Icon name="edit" />Ändra offerten</Button>}</div>
       <div className="tools"><DropdownMenu>
@@ -60,11 +67,12 @@ export function Composer({ thread: t }: { thread: Thread }) {
             {!t.q && (real || docs.length === 0) && <DropdownMenuItem disabled>Inget att bifoga</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>{d.att.map((a, i) => <span className="att" key={`${a}-${i}`}><Icon name={a.startsWith('Offert') ? 'offert' : 'clip'} />{a}<Button variant="prototype" title="Ta bort" aria-label={`Ta bort ${a}`} onClick={() => actions.delAtt(t.id, i)}><Icon name="x" /></Button></span>)}</div></div>
-    <div className="cmp-f"><div className="chpills"><span className="xs muted b">Skicka via</span>{(['email', 'sms', 'wa'] as const).map(ch => <Button key={ch} variant="prototype" className={`chpill ${d.ch === ch ? 'on' : ''}`} aria-pressed={d.ch === ch} disabled={(real && ch === 'sms') || (ch === 'email' ? t.email === '—' : t.phone === '—')} title={real && ch === 'sms' ? 'SMS-utskick är inte kopplat' : undefined} onClick={() => actions.setCh(t.id, ch)}><Icon name={channelIcon(ch)} />{demo.channels[ch][0]}</Button>)}</div>
+    <div className="cmp-f"><div className="chpills"><span className="xs muted b">Skicka via</span>{sendChannels.map(ch => <Button key={ch} variant="prototype" className={`chpill ${d.ch === ch ? 'on' : ''}`} aria-pressed={d.ch === ch} disabled={(real && ch === 'sms') || (ch === 'email' ? t.email === '—' : t.phone === '—')} title={real && ch === 'sms' ? 'SMS-utskick är inte kopplat' : undefined} onClick={() => actions.setCh(t.id, ch)}><Icon name={channelIcon(ch)} />{demo.channels[ch][0]}</Button>)}</div>
       <Button variant="prototype" className="btn btn-primary btn-sm" disabled={!canSendDraft(t, d, real).ok} onClick={() => actions.send(t.id)}><Icon name="send" />{d.sending ? 'Skickar…' : t.autopilot&&!real ? 'Skicka nu' : newUi ? 'Skicka' : 'Godkänn och skicka'}</Button></div>
     {(!real&&note) && <div className="xs muted channel-note"><Icon name="info" />{note}</div>}
     {needsSenderApproval && <div className="xs muted channel-note"><Icon name="info" />Godkänn avsändaren till höger innan du skickar.</div>}
     {real&&d.ch==='sms'&&<div className="xs muted channel-note"><Icon name="info" />SMS-utskick är inte kopplat. Välj WhatsApp eller e-post.</div>}
     {real&&d.ch==='wa'&&!t.waWin&&<div className="xs muted channel-note"><Icon name="info" />Utanför 24 h: WhatsApp kan inte skickas förrän kunden skriver igen.</div>}
+    </>}
   </div>;
 }
