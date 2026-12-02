@@ -708,3 +708,5 @@
 /* Always reserve the scrollbar's space so short and long pages keep the same width and position */
 html:has(.ui-v2.v2-shell) { scrollbar-gutter: stable; overflow-y: scroll; }
 @media (min-width: 960px) { .ui-v2 .v2-main { width: 100%; } }
+/* Menus and dialogs lock scrolling by adding right margin to body; the scrollbar space is already reserved, so cancel it */
+html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important; padding-right: 0 !important; }
