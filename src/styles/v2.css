@@ -839,7 +839,6 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .customer-hub-head { background: var(--v2-ink); color: #fff; border: 0; border-radius: 0 0 22px 22px; box-shadow: none; }
   .ui-v2 .customer-hub-head .muted { color: rgba(255, 255, 255, .78); }
   .ui-v2 .customer-hub-head .chip { color: #fff; border-color: rgba(255, 255, 255, .3); background: transparent; }
-  .ui-v2 .customer-hub-head .avatar { background: var(--v2-dark-tonal); color: #fff; }
   .ui-v2 .customer-hub-head .new-request-button { background: var(--v2-dark-tonal); color: #fff; border-color: transparent; }
 }
 @media (max-width: 1023px) {

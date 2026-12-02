@@ -2,6 +2,7 @@ import type { Thread } from '@/data/inbox';
 import { channelIcon, threadStatus } from '@/data/inbox';
 import { Button } from '@/components/ui/button';
 import { Icon } from './icon';
+import { avatarTone } from './v2/controls';
 import { realSentStatus } from '@/lib/real-presentation';
 import { calc, kr } from '@/lib/quote';
 
@@ -27,7 +28,7 @@ export function CustomerHub({
   return (
     <div className="customer-hub">
       <div className="card tight thead customer-hub-head">
-        <div className="avatar">{customerInitials}</div>
+        <div className="avatar v2-avatar" data-tone={avatarTone(customerName)} aria-hidden="true">{customerInitials}</div>
         <div className="grow">
           <div className="row wrap customer-hub-title">
             <b>{customerName}</b>
