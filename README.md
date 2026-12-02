@@ -68,6 +68,8 @@ Configure these in your hosting environment and Supabase Edge Function secrets (
 - `DEACTIVATION_DISCONNECTS_EMAIL` — `true` disconnects a company's mailbox when a platform admin deactivates it, retries once a day for at most 7 days (reason in the audit log, then a warning in the admin panel and a mail to platform admins), with a "Koppla från e-post" button in the admin panel (needs `INTERNAL_FUNCTION_KEY` and `SUPABASE_URL` for the app server)
 - `ACCOUNT_RETENTION` — `true` turns on deletion of accounts without a company: the daily run (`/api/public/account-retention`), warning mails, the settings in the admin panel and the date on the no-company page. Nothing is warned or deleted until a platform admin switches it on in the admin panel (off to begin with). Needs `docs/access/account-retention.sql` applied and its two Vault secrets
 - `COMPANY_RETENTION` — `true` turns on deletion of deactivated companies with their files and their members' accounts, the same way, with its own switch in the admin panel. Needs `docs/access/company-retention.sql` applied as well
+- `WHATSAPP_ONBOARDING` — `1` shows the new WhatsApp card on Kanaler (no webhook or phone_number_id fields) and 'WhatsApp att ansluta' in Administration (server secret, only the exact value `1` turns it on)
+- `ONBOARDING_V2` — `1` turns on the admin wizard 'Nytt företag' in Administration and the owner's 'Kom igång' wizard, both only with the new look (server secret, only the exact value `1` turns it on)
 
 ## 3. DNS & Transactional Email Setup (Resend)
 
