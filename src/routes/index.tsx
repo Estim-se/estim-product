@@ -13,10 +13,10 @@ function Home() {
 // project's social preview (explicit og:image or latest screenshot).
 export const Route = createFileRoute("/")({
   head: () => ({ meta: [
-    { title: 'estim · Inkorg' },
-    { name: 'description', content: 'Alla kunder, alla kanaler. AI:n svarar, du godkänner.' },
-    { property: 'og:title', content: 'estim · Inkorg' },
-    { property: 'og:description', content: 'Alla kunder, alla kanaler. AI:n svarar, du godkänner.' },
+    { title: 'estim · Hem' },
+    { name: 'description', content: 'Översikt över kundärenden, offertutkast och anbud i estim.' },
+    { property: 'og:title', content: 'estim · Hem' },
+    { property: 'og:description', content: 'Översikt över kundärenden, offertutkast och anbud i estim.' },
     { property: 'og:type', content: 'website' },
     { name: 'twitter:card', content: 'summary_large_image' },
   ] }),

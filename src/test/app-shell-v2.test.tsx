@@ -30,10 +30,38 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
 }));
 
 import { AppShell } from '@/components/estim/app-shell';
+import { NEW_UI_STORAGE_KEY } from '@/lib/new-ui';
 const shell = () => render(<AppShell waiting={3} onReset={fx.reset}>Innehåll</AppShell>);
-afterEach(() => { cleanup(); vi.clearAllMocks(); Object.assign(fx, { mode: 'real', signedIn: true, platform: false, newUi: true }); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllEnvs(); window.localStorage.clear(); Object.assign(fx, { mode: 'real', signedIn: true, platform: false, newUi: true }); });
 
 describe('AppShellV2', () => {
+  it('saves the old-layout choice from the default-mode desktop menu', () => {
+    vi.stubEnv('VITE_NEW_UI', 'default');
+    const view = shell();
+    fireEvent.click(view.getByRole('menuitem', { name: 'Använd gamla utseendet' }));
+    expect(window.localStorage.getItem(NEW_UI_STORAGE_KEY)).toBe('0');
+    expect(fx.setMode).not.toHaveBeenCalled();
+  });
+  it('saves the old-layout choice from the default-mode mobile menu', async () => {
+    vi.stubEnv('VITE_NEW_UI', 'default');
+    const view = shell();
+    fireEvent.click(view.getByRole('button', { name: 'Mer' }));
+    const dialog = await view.findByRole('dialog');
+    const button = [...dialog.querySelectorAll('button')].find(item => item.textContent === 'Använd gamla utseendet');
+    expect(button).toBeDefined();
+    if (!button) throw new Error('Missing layout switch');
+    fireEvent.click(button);
+    expect(window.localStorage.getItem(NEW_UI_STORAGE_KEY)).toBe('0');
+    expect(fx.setMode).not.toHaveBeenCalled();
+  });
+  it('saves the v2 choice from the old default-mode shell', () => {
+    vi.stubEnv('VITE_NEW_UI', 'default');
+    fx.newUi = false;
+    const view = shell();
+    fireEvent.click(view.getByRole('button', { name: 'Prova nya utseendet' }));
+    expect(window.localStorage.getItem(NEW_UI_STORAGE_KEY)).toBe('1');
+    expect(fx.setMode).not.toHaveBeenCalled();
+  });
   it('lists the account menu items and hides Administration from ordinary members', () => {
     const menu = shell().getByRole('menu');
     expect(menu.querySelector('a[href="/kanaler"]')).toBeNull();

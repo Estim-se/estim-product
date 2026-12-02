@@ -1,5 +1,9 @@
 # Prototype rebuild
 
+## V2 as default
+- [x] Add default-on mode with browser-local old/new choice, desktop/mobile menu links and documentation.
+- [ ] Verify focused isolated regressions and signed-in layout switching: blocked by sandbox loopback permission and unavailable user-managed Supabase browser session; regression tests added, no isolation bypass, merge or publication.
+
 - [x] Hem/Inkorg draft copy: shortened quote button to Offert, counted prepared drafts, removed duplicate job text from Granska and used Ärende for the inbox job label; sending behavior unchanged.
 
 - [x] Samtal CI review: current regressions retained; three historical files and one nested V1 suite opt-in only. Isolated runs: 519 focused checks and 81 proposal checks passed; default CI still exposes 48 sandbox Git failures (documented, not hidden). No product/database changes.

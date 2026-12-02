@@ -61,7 +61,7 @@ Configure these in your hosting environment and Supabase Edge Function secrets (
 - `N8N_SHARED_SECRET` — Shared secret (32+ chars) for inbound/outbound webhook auth
 
 ### Feature flags (all off by default)
-- `VITE_NEW_UI` — `off` (default), `preview` or `on` for the new look. In `preview` each person opts in on their own device (choice stored in the browser); `on` shows it to everyone (build-time variable, rebuild after changing)
+- `VITE_NEW_UI` — `off` (fallback), `preview`, `on` or `default` for the new look. In `preview` each person opts in; `default` starts with the new look and allows switching to the old look (choice stored per browser); `on` forces the new look for everyone. This project uses `default` (build-time variable, rebuild after changing).
 - `INVITE_FLOW_V2` — `true` turns on the new invitation flow (needs the Resend settings above and `APP_URL`)
 - `MEMBER_REMOVAL_V2` — `true` disconnects a removed person's own mailbox and sends them an information mail
 - `VITE_NO_COMPANY_PAGE` — `true` shows a signed-in person without a company how to get back in, instead of the empty app (build-time variable, rebuild after changing)

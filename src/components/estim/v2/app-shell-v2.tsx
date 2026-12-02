@@ -23,7 +23,8 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
   const company = real ? workspace.data?.company?.name ?? 'Ditt företag' : demo.company.name;
   const badge = real ? initials(company) : demo.company.initials;
   const platform = real && !!workspace.data?.platform;
-  const preview = newUiMode(import.meta.env['VITE_NEW_UI']) === 'preview';
+  const lookMode = newUiMode(import.meta.env['VITE_NEW_UI']);
+  const preview = lookMode === 'preview' || lookMode === 'default';
   const nav: NavItem[] = [
     { to: '/', label: 'Hem', icon: 'home', exact: true },
     { to: '/inkorg', label: 'Inkorg', icon: 'inbox', count: waiting },
@@ -45,7 +46,7 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
     if (real) items.push({ key: 'demo', label: 'Visa demoföretag', onSelect: () => workspace.setMode('demo') });
     else items.push({ key: 'reset', label: 'Återställ', onSelect: onReset });
     if (platform) items.push({ key: 'admin', label: 'Administration', to: '/admin' });
-    if (preview) items.push({ key: 'look', label: 'Tillbaka till gamla utseendet', onSelect: () => saveNewUiChoice(false) });
+    if (preview) items.push({ key: 'look', label: 'Använd gamla utseendet', onSelect: () => saveNewUiChoice(false) });
     items.push({ key: 'out', label: 'Logga ut', onSelect: () => void workspace.signOut() });
     return items;
   };

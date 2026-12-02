@@ -60,8 +60,9 @@ export function AppShell({ children, waiting, onReset }: {
   }, [titleOn]);
   if (workspace.loading || !workspace.signedIn) return null;
   const real = workspace.mode === 'real';
-  // In 'preview' each person can opt in to the new look from the account menu.
-  const lookPreview = newUiMode(import.meta.env['VITE_NEW_UI']) === 'preview';
+  // Preview and default both allow each browser to choose its look.
+  const lookMode = newUiMode(import.meta.env['VITE_NEW_UI']);
+  const lookPreview = lookMode === 'preview' || lookMode === 'default';
   const company = real ? workspace.data?.company?.name ?? 'Ditt företag' : demo.company.name;
   // Both modes share the bounded inbox layout and mobile navigation; data stays mode-specific.
   const shell = newUi ? <AppShellV2 waiting={waiting} onReset={onReset}>{children}</AppShellV2> : <div className={`app real-app${(path === '/' || path === '/inkorg') ? ' inbox-app' : ''}`}>

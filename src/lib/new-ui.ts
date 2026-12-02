@@ -1,32 +1,33 @@
 import { useEffect, useState } from 'react';
 
-export type NewUiMode = 'off' | 'preview' | 'on';
+export type NewUiMode = 'off' | 'preview' | 'on' | 'default';
+export type NewUiChoice = 'on' | 'off' | null;
 
-/** Flag VITE_NEW_UI: 'off' (default), 'preview' (each person opts in) or 'on'. Anything else is 'off'. */
+/** Flag VITE_NEW_UI: off, opt-in preview, forced on, or default with a browser-local opt-out. */
 export function newUiMode(flag: string | undefined): NewUiMode {
-  return flag === 'on' || flag === 'preview' ? flag : 'off';
+  return flag === 'on' || flag === 'preview' || flag === 'default' ? flag : 'off';
 }
 
 export const NEW_UI_STORAGE_KEY = 'estim.newUi';
 const CHANGE_EVENT = 'estim:new-ui';
 
-/** Whether the new look is used: always in 'on', only after opting in during 'preview', never in 'off'. */
-export function newUiActive(mode: NewUiMode, optedIn: boolean) {
-  return mode === 'on' || (mode === 'preview' && optedIn);
+/** Forced modes ignore browser choices; default only needs an explicit opt-out. */
+export function newUiActive(mode: NewUiMode, choice: NewUiChoice) {
+  return mode === 'on' || (mode === 'preview' && choice === 'on') || (mode === 'default' && choice !== 'off');
 }
 
-export function readNewUiChoice(): boolean {
+export function readNewUiChoice(): NewUiChoice {
   try {
-    return window.localStorage.getItem(NEW_UI_STORAGE_KEY) === '1';
+    const stored = window.localStorage.getItem(NEW_UI_STORAGE_KEY);
+    return stored === '1' ? 'on' : stored === '0' ? 'off' : null;
   } catch {
-    return false;
+    return null;
   }
 }
 
 export function saveNewUiChoice(on: boolean) {
   try {
-    if (on) window.localStorage.setItem(NEW_UI_STORAGE_KEY, '1');
-    else window.localStorage.removeItem(NEW_UI_STORAGE_KEY);
+    window.localStorage.setItem(NEW_UI_STORAGE_KEY, on ? '1' : '0');
   } catch {
     // Storage can be blocked; the choice then lasts only for this page view.
   }
@@ -36,13 +37,13 @@ export function saveNewUiChoice(on: boolean) {
 /** The stored choice is read after mount, so server rendering and the first client render are the same. */
 export function useNewUi(flag: string | undefined = import.meta.env['VITE_NEW_UI']): boolean {
   const mode = newUiMode(flag);
-  const [optedIn, setOptedIn] = useState(false);
+  const [choice, setChoice] = useState<NewUiChoice>(null);
   useEffect(() => {
-    if (mode !== 'preview') return;
-    setOptedIn(readNewUiChoice());
-    const onChange = (event: Event) => setOptedIn(Boolean((event as CustomEvent<boolean>).detail));
+    if (mode !== 'preview' && mode !== 'default') return;
+    setChoice(readNewUiChoice());
+    const onChange = (event: Event) => setChoice((event as CustomEvent<boolean>).detail ? 'on' : 'off');
     window.addEventListener(CHANGE_EVENT, onChange);
     return () => window.removeEventListener(CHANGE_EVENT, onChange);
   }, [mode]);
-  return newUiActive(mode, optedIn);
+  return newUiActive(mode, choice);
 }
