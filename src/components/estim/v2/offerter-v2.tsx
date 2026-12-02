@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { calc, kr } from '@/lib/quote';
 import { quoteUiStatus } from '@/lib/ui-status';
@@ -8,6 +8,8 @@ import { useWorkspace } from '../workspace-provider';
 import { NewRequest } from '../new-request';
 import { Avatar, Btn, Card, EmptyState, Page, Pill } from './index';
 
+const COLS_KEY = 'estim.offerter.cols';
+
 export function OfferterV2() {
   const { state, actions } = useEstim();
   const workspace = useWorkspace();
@@ -15,6 +17,9 @@ export function OfferterV2() {
   const navigate = useNavigate();
   const [tab, setTab] = useState<QuoteTab>('skickade');
   const [newRequest, setNewRequest] = useState(false);
+  const [cols, setCols] = useState<1 | 2 | 3 | null>(null);
+  useEffect(() => { try { const v = Number(window.localStorage.getItem(COLS_KEY)); if (v === 1 || v === 2 || v === 3) setCols(v); } catch { /* ignore */ } }, []);
+  const chooseCols = (n: 1 | 2 | 3) => { setCols(n); try { window.localStorage.setItem(COLS_KEY, String(n)); } catch { /* not stored on this device */ } };
   const meta = useMemo(() => (real ? quoteMetaFromData(workspace.data) : new Map()), [real, workspace.data]);
   const summary = quoteSummary(state.threads, meta);
   const counts = tabCounts(state.threads);
@@ -29,13 +34,20 @@ export function OfferterV2() {
       <div><p className="v2-stat-label">Skickade, väntar på svar</p><p className="v2-stat">{kr(summary.openTotal)}</p><p className="v2-stat-sub">{summary.openCount} {summary.openCount === 1 ? 'offert' : 'offerter'}</p></div>
       <div><p className="v2-stat-label">Vunnet i {summary.month}</p><p className="v2-stat">{kr(summary.wonTotal)}</p><p className="v2-stat-sub">{summary.wonCount} {summary.wonCount === 1 ? 'offert' : 'offerter'}</p></div>
     </Card>
-    <div className="v2-tabs" role="tablist" aria-label="Visa offerter">
-      {QUOTE_TABS.map(t => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className="v2-tab" onClick={() => setTab(t.id)}>
-        {t.label}{t.id !== 'alla' && <span> {counts[t.id]}</span>}
-      </button>)}
+    <div className="v2-quote-toolbar">
+      <div className="v2-tabs" role="tablist" aria-label="Visa offerter">
+        {QUOTE_TABS.map(t => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className="v2-tab" onClick={() => setTab(t.id)}>
+          {t.label}{t.id !== 'alla' && <span> {counts[t.id]}</span>}
+        </button>)}
+      </div>
+      <div className="v2-cols" role="group" aria-label="Kort per rad">
+        {([1, 2, 3] as const).map(n => <button key={n} type="button" className="v2-cols-btn" aria-pressed={cols === n} aria-label={`${n} kort per rad`} title={`${n} kort per rad`} onClick={() => chooseCols(n)}>
+          {Array.from({ length: n }, (_, i) => <span key={i} />)}
+        </button>)}
+      </div>
     </div>
     {list.length === 0 ? <Card><EmptyState title="Inga offerter här" text="Offerter skapas från förfrågningar i Inkorgen." /></Card> :
-      <div className="v2-grid v2-quote-grid">{list.map(t => {
+      <div className="v2-grid v2-quote-grid" data-cols={cols ?? undefined}>{list.map(t => {
         const status = quoteUiStatus(t);
         const sent = quoteTab(t) !== 'utkast';
         return <article key={t.id} className="v2-card v2-quote-card" data-testid="quote-card" onClick={() => actions.openDrawer(t.id)}>
