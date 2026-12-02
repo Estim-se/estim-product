@@ -206,10 +206,10 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
       </div>
       {compact && <button type="button" className="v2-ib-band-handle" aria-expanded={bandOpen} aria-label={bandOpen ? 'Minimera rubriken' : 'Visa hela rubriken'} onClick={() => setBandOpen(o => !o)}><span className={`v2-ib-band-chev${bandOpen ? ' up' : ''}`} aria-hidden="true"><Icon name="chev" /></span></button>}
       <div className="v2-ib-band-actions">
-        {real ? tel && <a className="v2-btn v2-btn-tonal" href={tel}>Ring</a>
-          : <Btn variant="tonal" onClick={() => actions.toast(`Ringer ${t.phone !== '—' ? t.phone : '(inget nummer)'} (simulerat)`)}>Ring</Btn>}
+        {real ? tel && <a className="v2-btn v2-btn-tonal v2-btn-icon" href={tel} aria-label="Ring"><Icon name="phone" /></a>
+          : <Btn variant="tonal" icon="phone" aria-label="Ring" onClick={() => actions.toast(`Ringer ${t.phone !== '—' ? t.phone : '(inget nummer)'} (simulerat)`)} />}
         {t.q ? <Btn variant="primary" className="v2-ib-quote" onClick={() => actions.openDrawer(t.id)}>Offert</Btn>
-          : real && <Btn variant="primary" className="v2-ib-quote" onClick={() => void workspace.realStore.createQuote(t.id)}>Skapa offert</Btn>}
+          : real && <Btn variant="primary" className="v2-ib-quote" icon="plus" aria-label="Skapa offert" onClick={() => void workspace.realStore.createQuote(t.id)}>Offert</Btn>}
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Btn variant="tonal" icon="more" aria-label="Mer" className="v2-ib-more" /></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="ui-v2 v2-menu">

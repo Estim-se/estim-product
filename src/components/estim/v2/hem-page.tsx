@@ -140,7 +140,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
         <b>{t.name}</b>
         {contact && <span>{contact}</span>}
         {t.addr && t.addr !== '—' && <span>{t.addr}</span>}
-        {lastIn && <span>Senast mottaget {lastIn.time} via {channelName(lastIn.ch ?? t.ch).toLowerCase()}</span>}
+        {lastIn && <span className="v2-hem-review-recv"><Icon name={channelIcon(lastIn.ch ?? t.ch)} />Mottaget {receivedAt(lastIn)}</span>}
       </div>
       {lastIn && <button type="button" className="v2-hem-review-tabs" aria-label={view === 'reply' ? 'Visa mottaget' : 'Visa svarsutkast'} onClick={() => setView(v => v === 'reply' ? 'received' : 'reply')}>
         <span data-on={view === 'received'}>Mottaget</span><span data-on={view === 'reply'}>Svarsutkast</span>
@@ -177,4 +177,11 @@ function TenderItem({ tender, company }: { tender: Tender; company: string | und
     <Progress done={done} total={total} label={`${tender.name}: ${done} av ${total} steg`} />
     <span className="v2-hem-muted">{tender.status === 'analyzing' ? 'estim läser underlaget' : next ? `${done} av ${total} steg · Nästa: ${next.label}` : 'Klar att lämna'}</span>
   </Link>;
+}
+
+const RECV_FMT = new Intl.DateTimeFormat('sv-SE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+/** Full date and time when known (real mode), otherwise the stored clock time. */
+function receivedAt(m: { time: string; sentAt?: string }): string {
+  const d = m.sentAt ? new Date(m.sentAt) : null;
+  return d && !Number.isNaN(d.getTime()) ? RECV_FMT.format(d) : m.time;
 }

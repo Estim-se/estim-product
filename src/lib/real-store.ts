@@ -133,6 +133,7 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
         auto: m.from === "ai",
         ch: m.channel ?? t.channel,
         time: time(m.sent_at),
+        sentAt: m.sent_at,
         text: m.delivery_status === "sent" ? m.text : "Dokument skickat",
         att,
         attachmentFiles: toAttachmentItems(m.attachment_files),

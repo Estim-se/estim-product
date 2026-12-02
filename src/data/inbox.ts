@@ -6,6 +6,7 @@ export interface Message {
   from: string;
   ch?: string;
   time: string;
+  sentAt?: string; // ISO timestamp (real mode only)
   text: string;
   auto?: boolean;
   quote?: boolean;

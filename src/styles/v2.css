@@ -849,3 +849,18 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 }
 /* Customer overview cards: latest message capped at three lines with an ellipsis */
 .ui-v2 .customer-hub .snip { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; line-clamp: 3; overflow: hidden; white-space: normal; }
+/* Granska: channel icon before the received date */
+.ui-v2 .v2-hem-review-recv { display: inline-flex; align-items: center; gap: 6px; }
+.ui-v2 .v2-hem-review-recv svg { width: 15px; height: 15px; }
+/* Phones: compact, matching header actions; overview header joins the Inkorg row with a larger name */
+@media (max-width: 1023px) {
+  .ui-v2 .v2-ib-band-actions { gap: 6px; align-items: center; }
+  .ui-v2 .v2-ib-band-actions .v2-btn { height: 36px; min-height: 36px; padding: 0 12px; font-size: 14px; border-radius: 10px; gap: 4px; }
+  .ui-v2 .v2-ib-band-actions .v2-btn-icon, .ui-v2 .v2-ib-band-actions .v2-ib-more { width: 36px; padding: 0; }
+  .ui-v2 .v2-ib-band-actions .v2-btn svg { width: 16px; height: 16px; }
+  .ui-v2 .v2-ib-hubcard .customer-hub { padding-top: 0; gap: 14px; }
+  .ui-v2 .v2-ib-hubcard > .v2-ib-back { margin-bottom: -1px; }
+  .ui-v2 .v2-ib-hubcard .customer-hub-head { margin-top: 0; border-radius: 0 0 22px 22px; align-items: flex-end; }
+  .ui-v2 .v2-ib-hubcard .customer-hub-head .avatar { width: 48px; height: 48px; }
+  .ui-v2 .v2-ib-hubcard .customer-hub-title b { font-size: 22px; line-height: 1.1; }
+}
