@@ -12,7 +12,8 @@ import { SamtalNavLink } from './samtal-nav';
 import { createUnreadTitleCycler, unreadTitleEnabled } from '@/lib/unread-title';
 import { needsAccountCheck } from '@/lib/no-company';
 import { AccountStatusGate } from './no-company-page';
-import { useNewUi } from '@/lib/new-ui';
+import { newUiMode, saveNewUiChoice, useNewUi } from '@/lib/new-ui';
+import { AppShellV2 } from './v2/app-shell-v2';
 
 // Route-aware links preserve native navigation and the shared prototype state.
 export function AppShell({ children, waiting, onReset }: {
@@ -22,7 +23,7 @@ export function AppShell({ children, waiting, onReset }: {
   const path = useLocation().pathname;
   const workspace = useWorkspace();
   const navigate = useNavigate();
-  // New look (flag VITE_NEW_UI, off by default): only adds the .ui-v2 scope class to the shell root.
+  // New look (flag VITE_NEW_UI, off by default): renders AppShellV2 instead; the shell below stays unchanged.
   const newUi = useNewUi();
   // App pages require a session: signed-out visitors are sent to the login page.
   useEffect(() => { if (!workspace.loading && !workspace.signedIn) void navigate({ to: '/auth', replace: true }); }, [workspace.loading, workspace.signedIn, navigate]);
@@ -59,9 +60,11 @@ export function AppShell({ children, waiting, onReset }: {
   }, [titleOn]);
   if (workspace.loading || !workspace.signedIn) return null;
   const real = workspace.mode === 'real';
+  // In 'preview' each person can opt in to the new look from the account menu.
+  const lookPreview = newUiMode(import.meta.env['VITE_NEW_UI']) === 'preview';
   const company = real ? workspace.data?.company?.name ?? 'Ditt företag' : demo.company.name;
   // Both modes share the bounded inbox layout and mobile navigation; data stays mode-specific.
-  const shell = <div className={`app real-app${path === '/' ? ' inbox-app' : ''}${newUi ? ' ui-v2' : ''}`}>
+  const shell = newUi ? <AppShellV2 waiting={waiting} onReset={onReset}>{children}</AppShellV2> : <div className={`app real-app${path === '/' ? ' inbox-app' : ''}`}>
     <aside className="side" aria-label="Huvudnavigation">
       <div className="side-logo"><Logo /></div>
       <div className="ws"><div className="ws-badge">{real ? company.split(' ').map(n=>n[0]).slice(0,2).join('') : demo.company.initials}</div><div><b>{company}</b><span>{real ? workspace.data?.profile?.display_name ?? '' : demo.company.users}</span></div></div>
@@ -78,13 +81,14 @@ export function AppShell({ children, waiting, onReset }: {
         {real&&workspace.data?.platform&&<Button asChild variant="prototype" className="nav"><Link to="/admin"><Icon name="trygg"/><span>Administration</span></Link></Button>}
         <Button asChild variant="prototype" className="nav"><Link to="/mobil" activeProps={{ className: 'active' }} title="Appen i mobilen" onClick={() => actions.openMobile(path)}><Icon name="mobile" /><span>Appen i mobilen</span></Link></Button>
         {!real&&<Button variant="prototype" className="reset" onClick={onReset}>Återställ demo</Button>}
+        {lookPreview&&<Button variant="prototype" className="nav" onClick={()=>saveNewUiChoice(true)}><Icon name="spark"/><span>Prova nya utseendet</span></Button>}
         {workspace.signedIn?<Button variant="prototype" className="nav" title="Logga ut" onClick={()=>void workspace.signOut()}><Icon name="back"/><span>Logga ut</span></Button>:<Button asChild variant="prototype" className="nav"><Link to="/auth" title="Logga in"><Icon name="user"/><span>Logga in</span></Link></Button>}
       </div>
     </aside>
     <main className="main"><div className="panel"><div className="mobile-logo" aria-hidden="true"><Logo /></div><WorkspaceAccess>{children}</WorkspaceAccess></div></main>
     {<nav className="mobile-main-nav grid-cols-6!" aria-label="Huvudnavigation i mobilen">{([
       ['/', 'Inkorg', 'inbox'], ['/offerter', 'Offerter', 'offert'], ['/anbud', 'Anbud', 'doc'], ['/kanaler', 'Kanaler', 'plug'], ['/installningar', 'Företaget', 'settings'],
-    ] as const).map(([to, label, icon]) => <Button key={to} asChild variant="prototype" className="nav"><Link to={to} activeOptions={{ exact: true }} activeProps={{ className: 'active' }}><Icon name={icon} /><span>{label}</span></Link></Button>)}<DropdownMenu><DropdownMenuTrigger asChild><Button type="button" variant="prototype" className="nav" aria-label="Konto och läge"><Icon name="user" /><span>Konto</span></Button></DropdownMenuTrigger><DropdownMenuContent align="end" side="top"><DropdownMenuItem onSelect={() => workspace.setMode('real')}>Live</DropdownMenuItem><DropdownMenuItem onSelect={() => workspace.setMode('demo')}>Demo</DropdownMenuItem><DropdownMenuSeparator />{real && workspace.data?.platform && <DropdownMenuItem asChild><Link to="/admin">Administration</Link></DropdownMenuItem>}<DropdownMenuItem asChild><Link to="/mobil" onClick={() => actions.openMobile(path)}>Appen i mobilen</Link></DropdownMenuItem>{!real && <DropdownMenuItem onSelect={onReset}>Återställ demo</DropdownMenuItem>}{workspace.signedIn ? <DropdownMenuItem onSelect={() => void workspace.signOut()}>Logga ut</DropdownMenuItem> : <DropdownMenuItem asChild><Link to="/auth">Logga in</Link></DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></nav>}
+    ] as const).map(([to, label, icon]) => <Button key={to} asChild variant="prototype" className="nav"><Link to={to} activeOptions={{ exact: true }} activeProps={{ className: 'active' }}><Icon name={icon} /><span>{label}</span></Link></Button>)}<DropdownMenu><DropdownMenuTrigger asChild><Button type="button" variant="prototype" className="nav" aria-label="Konto och läge"><Icon name="user" /><span>Konto</span></Button></DropdownMenuTrigger><DropdownMenuContent align="end" side="top"><DropdownMenuItem onSelect={() => workspace.setMode('real')}>Live</DropdownMenuItem><DropdownMenuItem onSelect={() => workspace.setMode('demo')}>Demo</DropdownMenuItem><DropdownMenuSeparator />{real && workspace.data?.platform && <DropdownMenuItem asChild><Link to="/admin">Administration</Link></DropdownMenuItem>}<DropdownMenuItem asChild><Link to="/mobil" onClick={() => actions.openMobile(path)}>Appen i mobilen</Link></DropdownMenuItem>{!real && <DropdownMenuItem onSelect={onReset}>Återställ demo</DropdownMenuItem>}{lookPreview && <DropdownMenuItem onSelect={() => saveNewUiChoice(true)}>Prova nya utseendet</DropdownMenuItem>}{workspace.signedIn ? <DropdownMenuItem onSelect={() => void workspace.signOut()}>Logga ut</DropdownMenuItem> : <DropdownMenuItem asChild><Link to="/auth">Logga in</Link></DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></nav>}
   </div>;
   // Without a company, or with a failed read, the server says whether the person was removed or the company is
   // deactivated, and a page explains it instead of the app (flag VITE_NO_COMPANY_PAGE).
