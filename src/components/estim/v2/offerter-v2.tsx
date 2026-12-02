@@ -15,7 +15,7 @@ export function OfferterV2() {
   const workspace = useWorkspace();
   const real = workspace.mode === 'real';
   const navigate = useNavigate();
-  const [tab, setTab] = useState<QuoteTab>('skickade');
+  const [tab, setTab] = useState<QuoteTab>('utkast');
   const [newRequest, setNewRequest] = useState(false);
   const [cols, setCols] = useState<1 | 2 | 3 | null>(null);
   useEffect(() => { try { const v = Number(window.localStorage.getItem(COLS_KEY)); if (v === 1 || v === 2 || v === 3) setCols(v); } catch { /* ignore */ } }, []);
@@ -40,11 +40,9 @@ export function OfferterV2() {
           {t.label}{t.id !== 'alla' && <span> {counts[t.id]}</span>}
         </button>)}
       </div>
-      <div className="v2-cols" role="group" aria-label="Kort per rad">
-        {([1, 2, 3] as const).map(n => <button key={n} type="button" className="v2-cols-btn" aria-pressed={cols === n} aria-label={`${n} kort per rad`} title={`${n} kort per rad`} onClick={() => chooseCols(n)}>
-          {Array.from({ length: n }, (_, i) => <span key={i} />)}
-        </button>)}
-      </div>
+      {(() => { const cur = cols ?? 3; const next = (cur === 3 ? 1 : cur + 1) as 1 | 2 | 3; return <button type="button" className="v2-cols-btn" aria-label={`${cur} kort per rad, byt till ${next}`} title={`${cur} kort per rad`} onClick={() => chooseCols(next)}>
+        <span className="v2-cols-icon">{Array.from({ length: cur }, (_, i) => <span key={i} />)}</span>
+      </button>; })()}
     </div>
     {list.length === 0 ? <Card><EmptyState title="Inga offerter här" text="Offerter skapas från förfrågningar i Inkorgen." /></Card> :
       <div className="v2-grid v2-quote-grid" data-cols={cols ?? undefined}>{list.map(t => {
