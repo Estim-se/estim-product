@@ -176,6 +176,20 @@ describe('Inkorg v2', () => {
     expect(document.activeElement).toBe(trigger);
   });
 
+  it("'Visa allt' chevron is sized by v2.css and the label stays 'Visa allt'", async () => {
+    const css = (await import('@/styles/v2.css?raw')).default;
+    const style = document.createElement('style'); style.textContent = css; document.head.appendChild(style);
+    try {
+      openThread(snap().threads[0]!.id);
+      render(<div className="ui-v2"><InboxV2 /></div>);
+      const trigger = screen.getByRole('button', { name: 'Visa allt' });
+      expect(trigger.textContent).toBe('Visa allt');
+      const svg = trigger.querySelector('svg')!;
+      expect(getComputedStyle(svg).width).toBe('20px');
+      expect(getComputedStyle(svg).height).toBe('20px');
+    } finally { style.remove(); }
+  });
+
   it('opening the quote while the sheet is open closes the sheet', async () => {
     const t = snap().threads.find(x => x.q)!;
     openThread(t.id);

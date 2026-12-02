@@ -53,6 +53,8 @@
 .ui-v2 .v2-btn:hover { filter: brightness(.96); }
 .ui-v2 .v2-btn:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
 .ui-v2 .v2-btn:disabled { opacity: .5; cursor: not-allowed; }
+/* Icon renders a 24-unit svg without size; :where keeps this default below every specific rule. */
+.ui-v2 :where(svg[viewBox="0 0 24 24"]:not([width])) { width: 1.25em; height: 1.25em; flex: none; }
 .ui-v2 .v2-btn svg { width: 18px; height: 18px; }
 .ui-v2 .v2-btn-primary { background: var(--v2-ink); color: #fff; }
 .ui-v2 .v2-btn-primary:hover { filter: none; background: var(--v2-dark-tonal); }
@@ -346,6 +348,7 @@
 .ui-v2 .v2-ib-card-job { color: var(--v2-muted); font-size: 15px; }
 .ui-v2 .v2-ib-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--v2-muted-2); font-size: 14px; }
 .ui-v2 .v2-ib-card-meta svg { width: 16px; height: 16px; }
+.ui-v2 .v2-ib-row svg { width: 20px; height: 20px; flex: none; }
 .ui-v2 .v2-ib-empty { color: var(--v2-muted); padding: 16px; }
 .ui-v2 .v2-ib-thread { display: none; }
 .ui-v2 .v2-ib-back { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 8px 0 0; border: 0; background: transparent; color: inherit; font: 600 17px/1 var(--v2-font-body); cursor: pointer; }
