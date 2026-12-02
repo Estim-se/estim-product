@@ -60,7 +60,7 @@ export function Composer({ thread: t }: { thread: Thread }) {
       {Array.isArray(waDocIds) && <div className="tools">{(waDocIds as string[]).map(id => <span className="att" key={id}><Icon name="clip" />{workspace.data?.documentLibrary?.find(doc => doc.id === id)?.name ?? 'Dokument borttaget'}</span>)}</div>}
       <div className="tools">{variants.map(([v, label]) => <Button variant="prototype" className={`tchip ${d.v === v ? 'selected' : ''}`} aria-pressed={d.v === v} key={v} disabled={real&&d.busy} onClick={() => actions.setDraft(t.id, v)}>{v === 'std' && <Icon name="spark" />}{label}</Button>)}<span className="grow" />{t.q && <Button variant="prototype" className="tchip" onClick={() => actions.openDrawer(t.id)}><Icon name="edit" />Ändra offerten</Button>}</div>
       <div className="tools"><DropdownMenu>
-          <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip attachment-select" aria-label="Bifoga">+ Bifoga</Button></DropdownMenuTrigger>
+          <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip attachment-select" aria-label="Bifoga"><span className="attach-plus" aria-hidden="true">+</span><span className="attach-label"> Bifoga</span></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start" className={newUi ? 'ui-v2 v2-menu' : undefined}>
             {t.q && <DropdownMenuItem onSelect={() => actions.addAtt(t.id, `Offert #${t.q!.nr}`)}><Icon name="offert" />Offert #{t.q.nr}</DropdownMenuItem>}
             {!real && docs.map(doc => <DropdownMenuItem key={doc} onSelect={() => actions.addAtt(t.id, doc)}><Icon name="clip" />{doc}</DropdownMenuItem>)}

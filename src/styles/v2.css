@@ -880,3 +880,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-ib-band-actions .v2-btn { height: 40px; min-height: 40px; margin: 0; }
 .ui-v2 .v2-ib-band-actions .v2-btn-icon, .ui-v2 .v2-ib-band-actions .v2-ib-menu { width: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
 @media (max-width: 1023px) { .ui-v2 .v2-ib-band-actions .v2-btn { height: 36px; min-height: 36px; } .ui-v2 .v2-ib-band-actions .v2-btn-icon, .ui-v2 .v2-ib-band-actions .v2-ib-menu { width: 36px; } }
+/* Bifoga: a round + button */
+.ui-v2 .composer .attachment-select { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 999px; }
+.ui-v2 .composer .attachment-select .attach-label { display: none; }
+.ui-v2 .composer .attachment-select .attach-plus { font-size: 22px; line-height: 1; font-weight: 500; }
