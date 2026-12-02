@@ -640,3 +640,4 @@
 .ui-v2 .v2-restyle .channels-grid .chcard { gap: 14px; }
 .ui-v2 .v2-restyle .channels-grid .chcard p { font-size: 15px; line-height: 1.55; color: var(--v2-muted); margin: 0; }
 .ui-v2 .v2-restyle .channels-grid .chcard .chip-line { min-height: 28px; height: auto; padding: 2px 12px; border: 0; background: var(--v2-tonal); color: var(--v2-ink); font-size: 13px; }
+.ui-v2.v2-menu [role^="menuitem"] svg { width: 16px; height: 16px; }
