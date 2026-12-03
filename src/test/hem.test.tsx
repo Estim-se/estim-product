@@ -46,6 +46,18 @@ describe('Hem: Väntar på ditt ja', () => {
     expect(fx.send).not.toHaveBeenCalled();
   });
 
+  it('editing from Granska opens the selected conversation without sending or changing the draft', () => {
+    const d = draft({ text: 'Utkast att redigera' });
+    show(thread(), d);
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Redigera svarsutkast till Anna Berg' }));
+    expect(fx.select).toHaveBeenCalledTimes(1);
+    expect(fx.select).toHaveBeenCalledWith('t1');
+    expect(fx.navigate).toHaveBeenCalledWith({ to: '/inkorg' });
+    expect(fx.send).not.toHaveBeenCalled();
+    expect(fx.state.drafts['t1']).toEqual(d);
+  });
+
   const blocked: [string, Partial<Thread>, Partial<Draft>][] = [
     ['busy', {}, { busy: true }],
     ['pending email sender', { pendingSender: { name: null, email: 'x@y.se', phone: null, source: 'form' } }, {}],

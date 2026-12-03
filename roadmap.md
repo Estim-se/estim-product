@@ -1,5 +1,11 @@
 # Prototype rebuild
 
+## Mobilikoner och redigering i Granska
+- [x] Listikon och antal på mobil; en större ikon per använd kanal under kundinitialerna.
+- [x] Redigeringsikon överst till höger i Granska öppnar befintlig svarsruta utan att skicka.
+- [x] Mobil/dator kontrollerade med lokala exempel: två kanalikoner, mobilantal och redigering till befintlig svarsruta, inga sidfel; förhandsvisningen kompilerar.
+- [ ] Fokuserade isolerade tester blockerade: sandlådan tillåter inte nätverksisoleringens loopback; ingen förbikoppling. Inloggad kundvy inte verifierad.
+
 ## V2 as default
 - [x] Add default-on mode with browser-local old/new choice, desktop/mobile menu links and documentation.
 - [ ] Verify focused isolated regressions and signed-in layout switching: blocked by sandbox loopback permission and unavailable user-managed Supabase browser session; regression tests added, no isolation bypass, merge or publication.

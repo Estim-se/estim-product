@@ -136,11 +136,14 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       <Btn variant="primary" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name}`}>{d?.sending ? 'Skickar…' : 'Skicka'}</Btn>
     </div>
     {expanded && <div id={panelId} ref={panel} className="v2-hem-review">
+      <div className="v2-hem-review-head">
       <div className="v2-hem-review-who">
         <b>{t.name}</b>
         {contact && <span>{contact}</span>}
         {t.addr && t.addr !== '—' && <span>{t.addr}</span>}
         {lastIn && <span className="v2-hem-review-recv"><Icon name={channelIcon(lastIn.ch ?? t.ch)} />Mottaget {receivedAt(lastIn)}</span>}
+      </div>
+      <Btn variant="tonal" icon="edit" aria-label={`Redigera svarsutkast till ${t.name}`} title="Redigera svarsutkast" onClick={onReview} />
       </div>
       {lastIn && <button type="button" className="v2-hem-review-tabs" aria-label={view === 'reply' ? 'Visa mottaget' : 'Visa svarsutkast'} onClick={() => setView(v => v === 'reply' ? 'received' : 'reply')}>
         <span data-on={view === 'received'}>Mottaget</span><span data-on={view === 'reply'}>Svarsutkast</span>

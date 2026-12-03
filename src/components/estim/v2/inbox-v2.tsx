@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { List } from 'lucide-react';
 import { consumeOpenFromHem } from './open-from-hem';
 import demo from '@/data/demo.json';
 import { channelIcon, filterThreads, waitingThreads, type Thread } from '@/data/inbox';
@@ -96,11 +97,16 @@ export function InboxV2() {
             const t = g.primary, st = threadUiStatus(t.status), on = g.all.some(x => x.id === (callSel ?? selected));
             return <button type="button" key={g.key} data-testid="inbox-card" className={`v2-ib-card${on ? ' on' : ''}`} aria-pressed={on} aria-label={t.name}
               onClick={() => select(t.id, g.key, g.all.length > 1)}>
-              <Avatar name={t.name} />
+              <span className="v2-ib-card-identity">
+                <Avatar name={t.name} />
+                <span className="v2-ib-card-channels">
+                  {[...new Set(g.all.flatMap(x => [x.ch, ...x.msgs.flatMap(m => m.ch ? [m.ch] : [])]))].map(ch => <span key={ch} title={chLabel(ch)}><Icon name={channelIcon(ch)} /><span className="sr-only">{chLabel(ch)}</span></span>)}
+                </span>
+              </span>
               <span className="v2-ib-card-body">
                 <span className="v2-ib-card-top"><b className="truncate">{t.name}</b><span className="v2-ib-time">{!t.read && <span className="v2-ib-dot" aria-label="Oläst" />}{t.time}</span></span>
                 <span className="v2-ib-card-job truncate">{t.job}</span>
-                <span className="v2-ib-card-meta"><Pill tone={st.tone}>{st.label}</Pill><Icon name={channelIcon(t.ch)} /><span className="sr-only">{chLabel(t.ch)}</span>{g.all.length > 1 && <span className="v2-ib-many">{g.all.length} konversationer</span>}</span>
+                <span className="v2-ib-card-meta"><Pill tone={st.tone}>{st.label}</Pill>{g.all.length > 1 && <span className="v2-ib-many" title={`${g.all.length} konversationer`}><List aria-hidden="true" /><span>{g.all.length}</span><span className="v2-ib-many-label"> konversationer</span></span>}</span>
               </span>
             </button>;
           })}
