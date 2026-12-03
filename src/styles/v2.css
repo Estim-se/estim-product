@@ -957,3 +957,4 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .quote-version-meta { display: inline-flex; align-items: center; gap: 8px; }
 .quote-version-chev { display: inline-flex; transition: transform .15s ease; }
 .quote-version-chev.open { transform: rotate(90deg); }
+.confirm-send { min-width: 8.5em; }
