@@ -164,6 +164,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       </dl>}
       {d?.warn?.length ? <ul className="v2-hem-review-warn">{d.warn.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
       </>}
+      {d && !(real && d.ch === 'sms') && <p className="v2-hem-review-recv v2-hem-muted m-0 text-sm"><Icon name={channelIcon(d.ch)} />Skickas via {d.ch === 'email' ? 'e-post' : channelName(d.ch)}</p>}
       <div className="v2-hem-review-actions">
         <Btn variant="tonal" onClick={onReview}>Öppna<Icon name="chev" /></Btn>
         <Btn variant="primary" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name} (granskat)`}>{d?.sending ? 'Skickar…' : 'Skicka'}</Btn>
