@@ -1,5 +1,11 @@
 # Prototype rebuild
 
+## Kanalikonernas ordning och placering
+- [x] Fast ordning: e-post, telefon, SMS, WhatsApp efter vilka som finns; urkopplat SMS visas inte bland ikonerna.
+- [x] Två kolumner under initialerna: tredje ikonen centrerad, fyra ikoner i 2×2-rutnät; befintliga övriga kanaler kvar efter prioriterade kanaler.
+- [x] Lokala mobil-/datorexempel verifierar 1–4 ikoner, centrerad tredje ikon och 2×2-rutnät utan SMS eller sidfel; automatisk kompilering OK.
+- [ ] Isolerade kanal-/Inkorgstester blockerade av sandlådans loopback-behörighet även som vanlig användare; ingen förbikoppling. Inloggad kundvy inte verifierad.
+
 ## Redigera direkt på Hem
 - [x] Redigeringsikonen i Granska öppnar ett svarsfält på Hem via befintlig utkastssparning; Öppna och Skicka behåller sina funktioner.
 - [x] Mobil/dator kontrollerade med lokala exempel: ändrad text visas på Hem, bilagor kvar, ingen navigation eller sändning och inga sidfel; automatisk kompilering OK.

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { List } from 'lucide-react';
 import { consumeOpenFromHem } from './open-from-hem';
+import { inboxChannels } from './inbox-channels';
 import demo from '@/data/demo.json';
 import { channelIcon, filterThreads, waitingThreads, type Thread } from '@/data/inbox';
 import { customerKeyOf, latestActivityOrder } from '@/lib/inbox-layout';
@@ -100,7 +101,7 @@ export function InboxV2() {
               <span className="v2-ib-card-identity">
                 <Avatar name={t.name} />
                 <span className="v2-ib-card-channels">
-                  {[...new Set(g.all.flatMap(x => [x.ch, ...x.msgs.flatMap(m => m.ch ? [m.ch] : [])]))].map(ch => <span key={ch} title={chLabel(ch)}><Icon name={channelIcon(ch)} /><span className="sr-only">{chLabel(ch)}</span></span>)}
+                  {inboxChannels(g.all).map(ch => <span key={ch} title={chLabel(ch)}><Icon name={channelIcon(ch)} /><span className="sr-only">{chLabel(ch)}</span></span>)}
                 </span>
               </span>
               <span className="v2-ib-card-body">
