@@ -241,3 +241,9 @@
 - [x] Grå och inaktiv + när inget finns att bifoga; inga sändningsregler ändrade.
 - [x] Lokala layoutexempel vid 740/440/340/290px: ingen horisontell överströmning, intern textscroll och varning under avdelaren; en rad från 340px. Automatisk kompilering OK.
 - [ ] Isolerade Hem-/sändningsregressioner blockerade av loopback-behörighet även som vanlig användare; inloggad appvy inte verifierad. Ingen säkerhetskontroll kringgången.
+
+## WhatsApp-hjälptext (2026-12-03)
+- [x] Använd angiven kort text med länken Inställningar; samma mörka design som befintlig Godkänn-hjälp.
+- [x] Samma klickbara information på Godkänn i Hem/Inkorg när 24-timmarsfönstret blockerar; andra förklaringar och sändningsregler oförändrade.
+- [x] Automatisk kompilering OK; lokalt popup-exempel kontrollerat med mörk bakgrund, ljus text och Inställningar-länk till AI-delen.
+- [ ] Isolerade regressioner blockerade av sandlådans loopback-behörighet; inloggad hover-/klickkontroll inte verifierad. Ingen isolering kringgången.

@@ -1174,3 +1174,10 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-hem-item-body { min-width: 0; }
 .ui-v2 .v2-hem-wa-note .wa-window-label { height: auto; min-height: 26px; max-width: 100%; white-space: normal; text-align: left; line-height: 1.4; padding-top: 4px; padding-bottom: 4px; }
 .ui-v2 .v2-hem-wa-note .wa-window-label svg { flex: none; }
+
+/* Shared appearance for WhatsApp information and existing hover explanations. */
+:root { --help-background: #18181b; --help-foreground: #fff; --help-shadow: 0 8px 24px -10px rgba(24,24,27,.45); }
+.app-tip, .wa-window-pop { border: 0; border-radius: 10px; background: var(--help-background); color: var(--help-foreground); padding: 7px 11px; box-shadow: var(--help-shadow); font: 500 13px/1.4 'Instrument Sans',system-ui,sans-serif; }
+.wa-window-pop { width: 280px; max-width: calc(100vw - 24px); }
+.wa-window-pop .wa-window-link { color: inherit; }
+.send-wrap[tabindex]:focus-visible { outline: 2px solid var(--help-background); outline-offset: 3px; border-radius: 8px; }
