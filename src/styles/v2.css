@@ -1130,3 +1130,4 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .composer .cmp-v2-atts .att .truncate { min-width: 0; }
 .ui-v2 .composer .cmp-v2-atts .att svg { width: 15px; height: 15px; flex: none; }
 .ui-v2 .composer .cmp-v2-atts .att button { flex: none; }
+.ui-v2 .send-wrap > .confirm-send:disabled { cursor: default; pointer-events: none; }
