@@ -1145,3 +1145,21 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 { --v2-go: #15803D; --v2-go-hover: #166534; }
 .ui-v2 .confirm-send.armed:not(:disabled) { background: var(--v2-go); border-color: var(--v2-go); color: #fff; }
 .ui-v2 .confirm-send.armed:not(:disabled):hover { background: var(--v2-go-hover); border-color: var(--v2-go-hover); }
+
+/* Channel warning belongs above the actions, never underneath attachments.
+   Use the actual composer width: a narrow desktop pane needs the same wrapping as mobile. */
+.ui-v2 .v2-ib-reply-dark .composer { container-type: inline-size; container-name: reply-composer; }
+.ui-v2 .composer .cmp-window-warning { display: flex; align-items: flex-start; gap: 8px; margin: 12px 16px 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--v2-warn) 24%, transparent); border-radius: 8px; background: var(--v2-warn-bg); color: var(--v2-warn); font-size: 14px; line-height: 1.45; }
+.ui-v2 .composer .cmp-window-warning svg { width: 18px; height: 18px; flex: none; margin-top: 1px; }
+.ui-v2 .composer .cmp-window-warning span { min-width: 0; overflow-wrap: anywhere; }
+.ui-v2 .v2-ib-reply-dark .composer .chpills .chpill.chpill-warning { background: var(--v2-warn-bg); color: var(--v2-warn); border-color: color-mix(in srgb, var(--v2-warn) 24%, transparent); box-shadow: none; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-f { flex-wrap: wrap; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-f .cmp-v2-tools { flex-shrink: 0; }
+.ui-v2 .composer .cmp-v2-atts .att { max-width: min(100%, 280px); }
+@container reply-composer (max-width: 540px) {
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-f .cmp-v2-tools { flex-basis: 100%; margin-right: 0; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-f .send-wrap { margin-left: auto; }
+}
+@container reply-composer (max-width: 340px) {
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-f .chpills { flex-wrap: wrap; max-width: 100%; }
+}

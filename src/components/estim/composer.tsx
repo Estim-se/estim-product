@@ -81,6 +81,7 @@ export function Composer({ thread: t }: { thread: Thread }) {
             {!t.q && (real || docs.length === 0) && <DropdownMenuItem disabled>Inget att bifoga</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>{d.att.map((a, i) => <span className="att" key={`${a}-${i}`}><Icon name={a.startsWith('Offert') ? 'offert' : 'clip'} />{a}<Button variant="prototype" title="Ta bort" aria-label={`Ta bort ${a}`} onClick={() => actions.delAtt(t.id, i)}><Icon name="x" /></Button></span>)}</div></>}</div>
+    {newUi && d.ch === 'wa' && !t.waWin && <div className="cmp-window-warning" role="status"><Icon name="warn" /><span><b>WhatsApps 24-timmarsfönster har gått ut.</b> Du kan skicka igen när kunden svarar i WhatsApp, eller välja e-post.</span></div>}
     <div className="cmp-f">{newUi && !folded && <div className="tools cmp-v2-tools">
         {!d.manual && <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip cmp-variant" disabled={real&&d.busy} aria-label={`AI-variant: ${variants.find(([v]) => v === d.v)?.[1] ?? 'AI-förslag'}`}><Icon name="spark" />{variants.find(([v]) => v === d.v)?.[1] ?? 'AI-förslag'}<span className="cmp-caret" aria-hidden="true">▾</span></Button></DropdownMenuTrigger>
@@ -96,13 +97,13 @@ export function Composer({ thread: t }: { thread: Thread }) {
             {!t.q && (real || docs.length === 0) && <DropdownMenuItem disabled>Inget att bifoga</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>}<div className="chpills" role="group" aria-label="Skicka via">{!newUi && <span className="xs muted b">Skicka via</span>}{sendChannels.map(ch => { const why = real && ch === 'sms' ? 'SMS-utskick är inte kopplat' : ch === 'email' && t.email === '—' ? 'Kunden har ingen e-postadress' : ch !== 'email' && t.phone === '—' ? (ch === 'wa' ? 'Kunden har inget telefonnummer för WhatsApp' : 'Kunden har inget telefonnummer') : undefined; return <span key={ch} className="chpill-wrap" title={why}><Button variant="prototype" className={`chpill ${d.ch === ch ? 'on' : ''}`} aria-pressed={d.ch === ch} disabled={!!why} onClick={() => actions.setCh(t.id, ch)}><Icon name={channelIcon(ch)} />{demo.channels[ch][0]}</Button></span>; })}</div>
+      </div>}<div className="chpills" role="group" aria-label="Skicka via">{!newUi && <span className="xs muted b">Skicka via</span>}{sendChannels.map(ch => { const why = real && ch === 'sms' ? 'SMS-utskick är inte kopplat' : ch === 'email' && t.email === '—' ? 'Kunden har ingen e-postadress' : ch !== 'email' && t.phone === '—' ? (ch === 'wa' ? 'Kunden har inget telefonnummer för WhatsApp' : 'Kunden har inget telefonnummer') : undefined; return <span key={ch} className="chpill-wrap" title={why}><Button variant="prototype" className={`chpill ${d.ch === ch ? 'on' : ''}${newUi && ch === 'wa' && !t.waWin ? ' chpill-warning' : ''}`} aria-pressed={d.ch === ch} disabled={!!why} onClick={() => actions.setCh(t.id, ch)}><Icon name={channelIcon(ch)} />{demo.channels[ch][0]}</Button></span>; })}</div>
       <span className="send-wrap" title={!gate.ok ? (gate.reason || undefined) : undefined}><Button variant="prototype" className={`btn btn-primary btn-sm confirm-send${confirm.armed ? " armed" : ""}`} disabled={!gate.ok} aria-describedby={gate.reason ? `send-why-${t.id}` : undefined} onClick={confirm.onClick} onBlur={confirm.reset}>{d.sending ? 'Skickar…' : confirm.label}</Button>{gate.reason && <span id={`send-why-${t.id}`} className="send-why" role="tooltip">{gate.reason}</span>}</span></div>
     {newUi && d.att.length > 0 && <div className="tools cmp-v2-atts"><span className="xs muted b">Bifogat:</span>{d.att.map((a, i) => { const isQuote = a.startsWith('Offert'); return <span className="att" key={`${a}-${i}`} title={a}>{isQuote && t.q ? <button type="button" className="cmp-att-open" onClick={() => actions.openDrawer(t.id)}><Icon name="offert" /><span className="truncate">{a}</span></button> : <><Icon name="clip" /><span className="truncate">{a}</span></>}<Button variant="prototype" title="Ta bort" aria-label={`Ta bort ${a}`} onClick={() => actions.delAtt(t.id, i)}><Icon name="x" /></Button></span>; })}</div>}
-    {(!real&&note) && <div className="xs channel-note channel-note-warn"><Icon name="info" />{note}</div>}
+    {(!real&&note&&!(newUi&&d.ch==='wa'&&!t.waWin)) && <div className="xs channel-note channel-note-warn"><Icon name="info" />{note}</div>}
     {needsSenderApproval && <div className="xs muted channel-note"><Icon name="info" />Godkänn avsändaren till höger innan du skickar.</div>}
     {real&&d.ch==='sms'&&<div className="xs muted channel-note"><Icon name="info" />SMS-utskick är inte kopplat. Välj WhatsApp eller e-post.</div>}
-    {real&&d.ch==='wa'&&!t.waWin&&<div className="channel-note"><WaWindowNote /></div>}
+    {!newUi&&real&&d.ch==='wa'&&!t.waWin&&<div className="channel-note"><WaWindowNote /></div>}
     </>}
   </div>;
 }
