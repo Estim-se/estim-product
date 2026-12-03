@@ -950,3 +950,10 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .quote-version-btn { display: flex; justify-content: space-between; width: 100%; padding: 6px 0; text-align: left; }
 .quote-version-btn:hover { text-decoration: underline; }
 .quote-add-row .btn, .quote-add-row .quote-moment-select { height: 36px; min-height: 36px; box-sizing: border-box; }
+.quote-version-card { background: var(--bg); border-radius: 12px; padding: 4px 14px; }
+.quote-version-card .mini-q { margin-bottom: 10px; }
+.quote-version-btn { align-items: center; padding: 10px 0; }
+.quote-version-btn:hover { text-decoration: none; }
+.quote-version-meta { display: inline-flex; align-items: center; gap: 8px; }
+.quote-version-chev { display: inline-flex; transition: transform .15s ease; }
+.quote-version-chev.open { transform: rotate(90deg); }
