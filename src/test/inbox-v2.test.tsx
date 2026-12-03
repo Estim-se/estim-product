@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { createEstimStore } from '@/lib/estim-store';
 import { filterThreads, waitingThreads } from '@/data/inbox';
@@ -81,6 +81,40 @@ describe('Inkorg v2', () => {
     const after = snap().threads.filter(t => !t.read);
     expect(after.length).toBe(unread.length - 1);
     expect(after.map(t => t.id)).toEqual(unread.filter(t => t.id !== target.id).map(t => t.id));
+  });
+
+  it('opening Mer by pointer keeps page scrolling available and does not change the conversation', async () => {
+    const t = snap().threads[0];
+    if (!t) throw new Error('fixture needs a thread');
+    openThread(t.id);
+    render(<InboxV2 />);
+    const before = snap();
+    const trigger = screen.getByRole('button', { name: 'Mer' });
+    fireEvent(trigger, new MouseEvent('pointerdown', { bubbles: true, button: 0, ctrlKey: false }));
+    const menu = await screen.findByRole('menu');
+    expect(document.body.hasAttribute('data-scroll-locked')).toBe(false);
+    expect(snap()).toBe(before);
+    expect(fx.spies['toggleAuto']).toBeUndefined();
+    expect(fx.spies['markWon']).toBeUndefined();
+    expect(fx.spies['send']).toBeUndefined();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+    expect(snap().sel).toBe(t.id);
+  });
+
+  it('opening Bifoga also keeps page scrolling available without adding attachments or sending', async () => {
+    const t = snap().threads.find(thread => snap().drafts[thread.id] && thread.status === 'svar');
+    if (!t) throw new Error('fixture needs a draft');
+    openThread(t.id);
+    render(<InboxV2 />);
+    const before = snap();
+    openMenu(screen.getByRole('button', { name: 'Bifoga' }));
+    expect(await screen.findByRole('menu')).toBeTruthy();
+    expect(document.body.hasAttribute('data-scroll-locked')).toBe(false);
+    expect(snap()).toBe(before);
+    expect(fx.spies['addAtt']).toBeUndefined();
+    expect(fx.spies['send']).toBeUndefined();
   });
 
   it("'AI svarar själv' reflects state and toggles once per click", async () => {
