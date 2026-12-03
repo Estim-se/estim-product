@@ -949,3 +949,4 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .quote-stepper-n { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--ink); color: var(--card); font-weight: 600; }
 .quote-version-btn { display: flex; justify-content: space-between; width: 100%; padding: 6px 0; text-align: left; }
 .quote-version-btn:hover { text-decoration: underline; }
+.quote-add-row .btn, .quote-add-row .quote-moment-select { height: 36px; min-height: 36px; box-sizing: border-box; }
