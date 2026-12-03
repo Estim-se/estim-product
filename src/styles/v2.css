@@ -961,3 +961,9 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-hem-note-warn { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border-radius: 10px; background: var(--v2-warn-bg); color: var(--v2-warn); font-weight: 500; }
 .ui-v2 .v2-hem-note-warn svg { flex-shrink: 0; width: 18px; height: 18px; margin-top: 1px; }
 .ui-v2 .channel-note-warn { background: var(--v2-warn-bg); color: var(--v2-warn); border-radius: 10px; padding: 8px 12px; }
+.wa-window-label { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; background: #fff; border: 1px solid var(--v2-tonal, #e5e5e5); color: var(--v2-warn, #9a6b00); font-size: 13px; font-weight: 500; cursor: pointer; align-self: flex-start; }
+.wa-window-label svg { width: 15px; height: 15px; }
+.wa-window-pop { font-size: 14px; line-height: 1.45; }
+.wa-window-pop p { margin: 0 0 6px; }
+.wa-window-pop p:last-child { margin: 0; }
+.wa-window-link { text-decoration: underline; font-weight: 600; }

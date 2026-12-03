@@ -10,6 +10,7 @@ import { useEstim } from './store-provider';
 import { DOCS as docs } from '@/data/prototype-pages';
 import { useWorkspace } from './workspace-provider';
 import { canSendDraft } from '@/lib/can-send-draft';
+import { WaWindowNote } from './wa-window-note';
 import { useNewUi } from '@/lib/new-ui';
 
 const variants: [DraftVariant, string][] = [['std', 'AI-förslaget'], ['kort', 'Kortare'], ['formell', 'Mer formell']];
@@ -74,7 +75,7 @@ export function Composer({ thread: t }: { thread: Thread }) {
     {(!real&&note) && <div className="xs channel-note channel-note-warn"><Icon name="info" />{note}</div>}
     {needsSenderApproval && <div className="xs muted channel-note"><Icon name="info" />Godkänn avsändaren till höger innan du skickar.</div>}
     {real&&d.ch==='sms'&&<div className="xs muted channel-note"><Icon name="info" />SMS-utskick är inte kopplat. Välj WhatsApp eller e-post.</div>}
-    {real&&d.ch==='wa'&&!t.waWin&&<div className="xs muted channel-note"><Icon name="warn" />Utanför 24 h: estim kan inte skicka via WhatsApp förrän kunden skriver igen. Svara kunden direkt i WhatsApp Business-appen.</div>}
+    {real&&d.ch==='wa'&&!t.waWin&&<div className="channel-note"><WaWindowNote /></div>}
     </>}
   </div>;
 }

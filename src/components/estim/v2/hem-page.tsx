@@ -12,6 +12,7 @@ import { waHoursLeft } from '@/lib/channel-rules';
 import { pendingDraftThreads, quoteDraftThreads, unreadThreads } from '@/lib/hem';
 import { calc, kr } from '@/lib/quote';
 import { Icon } from '../icon';
+import { WaWindowNote } from '../wa-window-note';
 import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
 import { Avatar, Btn, EmptyState, Pill, Progress } from './controls';
@@ -175,7 +176,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       </div>
     </div>}
     {real && t.deliveryError && <p className="v2-hem-error" role="alert"><Icon name="warn" />{t.deliveryError}</p>}
-    {gate.note && <p className="v2-hem-note v2-hem-note-warn" role="note"><Icon name="warn" />{gate.note}</p>}
+    {gate.note && <div className="v2-hem-note"><WaWindowNote /></div>}
   </article>;
 }
 
