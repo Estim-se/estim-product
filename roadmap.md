@@ -229,6 +229,7 @@
 - [ ] Signed-in visual check: not possible here (own Supabase sign-in); tests blocked by sandbox isolation.
 
 ## Inkorg: integrerat svarsutkast (plan 2026-12-03)
+- [x] WhatsApp-information: förklara hur autosvar kan minska risken att missa 24-timmarsfönstret och länka till befintlig AI-inställning via informationsknappen i varningsraden; ingen inställning ändrad.
 - [x] Tydlig gul 24-timmarsvarning ovanför kanalvalet, gul WhatsApp-knapp och knapprad som bryts efter svarsrutans faktiska bredd; bilagor stannar under knapparna. Sändningsregler oförändrade.
 - [x] Integrerat utkast utan skugga, tunn ram, AI-meny, + på samma rad, Bifogat-rad, inget pappersflygplan, WhatsApp utanför 24 h spärrar Godkänn, toast i stället för skickat-rutan, informationsmeny och stabil fäst rubrik.
 - [ ] Nytt manuellt meddelande efter skickat svar: kräver nytt utkast i befintligt flöde; väntar på godkännande.

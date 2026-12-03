@@ -81,7 +81,7 @@ export function Composer({ thread: t }: { thread: Thread }) {
             {!t.q && (real || docs.length === 0) && <DropdownMenuItem disabled>Inget att bifoga</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>{d.att.map((a, i) => <span className="att" key={`${a}-${i}`}><Icon name={a.startsWith('Offert') ? 'offert' : 'clip'} />{a}<Button variant="prototype" title="Ta bort" aria-label={`Ta bort ${a}`} onClick={() => actions.delAtt(t.id, i)}><Icon name="x" /></Button></span>)}</div></>}</div>
-    {newUi && d.ch === 'wa' && !t.waWin && <div className="cmp-window-warning" role="status"><Icon name="warn" /><span><b>WhatsApps 24-timmarsfönster har gått ut.</b> Du kan skicka igen när kunden svarar i WhatsApp, eller välja e-post.</span></div>}
+    {newUi && d.ch === 'wa' && !t.waWin && <div className="cmp-window-warning" role="status"><Icon name="warn" /><span><b>WhatsApps 24-timmarsfönster har gått ut.</b> Du kan skicka igen när kunden svarar i WhatsApp, eller välja e-post.</span><WaWindowNote compact /></div>}
     <div className="cmp-f">{newUi && !folded && <div className="tools cmp-v2-tools">
         {!d.manual && <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip cmp-variant" disabled={real&&d.busy} aria-label={`AI-variant: ${variants.find(([v]) => v === d.v)?.[1] ?? 'AI-förslag'}`}><Icon name="spark" />{variants.find(([v]) => v === d.v)?.[1] ?? 'AI-förslag'}<span className="cmp-caret" aria-hidden="true">▾</span></Button></DropdownMenuTrigger>
