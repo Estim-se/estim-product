@@ -1,3 +1,4 @@
+import { canUseAiDraft, AI_DRAFT_REFUSAL } from "../_shared/can-use-ai-draft.ts";
 import { wordsBeforeSignature, KORT_MAX_WORDS } from "../_shared/length.ts";
 // POST /write-reply
 // Step 3 of the core flow: the AI writes the reply text. Amounts come ONLY
@@ -51,7 +52,8 @@ Deno.serve(async (req) => {
     db.from("quotes").select("nr,owners,add_on,prisform,lines").eq("thread_id", threadId).order("version", { ascending: false }).limit(1).maybeSingle(),
     db.from("drafts").select("channel,variant,attachments").eq("thread_id", threadId).maybeSingle(),
   ]);
-  if (company.error || msgs.error || !msgs.data?.length) return json({ error: "Kunde inte läsa tråden" }, 400);
+  if (company.error || msgs.error || !msgs.data) return json({ error: "Kunde inte läsa tråden" }, 400);
+  if (!canUseAiDraft(msgs.data)) return json({ error: AI_DRAFT_REFUSAL, code: "customer_reply_required" }, 409);
   const pick = <T extends string>(v: unknown, ok: readonly T[], d: T): T => ok.includes(v as T) ? v as T : d;
   const body = {
     company_id: companyId, request_id: threadId,
@@ -146,6 +148,9 @@ Deno.serve(async (req) => {
   try {
     // Attempt 1, and one retry with feedback if the guard rails fail.
     while (attempts < 2) {
+      if (attempts > 0 && !canUseAiDraft(await loadConversation(db, threadId, companyId))) {
+        return json({ error: AI_DRAFT_REFUSAL, code: "customer_reply_required" }, 409);
+      }
       attempts++;
       const tool = channel === 'wa' ? { ...WRITE_REPLY_TOOL, input_schema: { ...WRITE_REPLY_TOOL.input_schema, properties: { ...(WRITE_REPLY_TOOL.input_schema['properties'] as Record<string, unknown>), document_ids: { type: 'array', items: { type: 'string' } }, material_product_reference: { type: ['string', 'null'], description: 'Exakt produktlänk eller modell ordagrant från kundens egna meddelanden, bara om svaret säger att det materialet ingår; annars null.' }, commitments: { type: 'array', description: 'Varje tid, datum, tillgänglighet eller överenskommelse som svaret nämner, med underlag. Tom lista om svaret inte nämner någon.', items: { type: 'object', properties: { quote: { type: 'string', description: 'Ordagrann del av svaret som nämner tiden eller överenskommelsen' }, kind: { type: 'string', enum: ['kundens_onskemal', 'forslag', 'bekraftat'], description: 'kundens_onskemal: kundens egen önskan, återges som önskan; forslag: ett förslag firman redan har skrivit; bekraftat: något firman redan har bekräftat' }, evidence: { type: ['string', 'null'], description: 'Ordagrant utdrag ur konversationen som visar underlaget' } }, required: ['quote', 'kind', 'evidence'] } } }, required: [...(WRITE_REPLY_TOOL.input_schema['required'] as string[]), 'document_ids', 'material_product_reference'] } } : WRITE_REPLY_TOOL;
       last = await callClaudeTool<Reply>({ system: system + documentRule, messages, tool, maxTokens: 1500 });
@@ -194,6 +199,10 @@ Deno.serve(async (req) => {
       ...(channel === 'wa' ? { document_ids: selectDocuments(last.data.document_ids, library, used, enabled, requested).map(d => d.id) } : {}),
       attempts,
     };
+    // A manual/automatic reply may have arrived while the model was working. Keep the existing draft intact.
+    if (!canUseAiDraft(await loadConversation(db, threadId, companyId))) {
+      return json({ error: AI_DRAFT_REFUSAL, code: "customer_reply_required" }, 409);
+    }
     const saved = await db.from("drafts").update({ text: result.text, variant: body.variant, channel,
       edited: false, warnings: result.warnings, needs_review: result.needs_review,
       ...(channel === 'wa' ? { document_ids: result.document_ids } : {}) }).eq("thread_id", threadId);

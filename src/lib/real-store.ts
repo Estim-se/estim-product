@@ -1,4 +1,5 @@
 import { hideSmsThreads } from "./hide-sms";
+import { canUseAiDraft } from "./can-use-ai-draft";
 import { initial, type EstimState, type Draft, type DesktopPath } from "./estim-store";
 import type { WorkspaceData } from "./real.functions";
 import type { RealMutation } from "./real.schemas";
@@ -271,7 +272,7 @@ export function createRealStore() {
   // Runs one AI reply for a thread; failures keep the thread usable for manual writing.
   const aiReply = async (id: string, v: Draft["v"]) => {
     const d = state.drafts[id];
-    if (!ai || !d) return;
+    if (!ai || !d || !canUseAiDraft(state.threads.find(t => t.id === id)?.msgs ?? [])) return;
     const ch = d.ch === "sms" || d.ch === "wa" ? d.ch : "email";
     patchDraft(id, (x) => ({ ...x, busy: true }));
     try {
@@ -848,7 +849,7 @@ export function createRealStore() {
     // "Försök igen": rerun only the missing steps (a saved quote means interpretation already ran).
     retryAi(id: string) {
       const t = state.threads.find((t) => t.id === id);
-      if (!t) return;
+      if (!t || !canUseAiDraft(t.msgs)) return;
       if (t.q) {
         const d = state.drafts[id];
         if (d && !d.busy) void aiReply(id, d.v);

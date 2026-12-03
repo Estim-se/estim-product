@@ -70,6 +70,8 @@ Configure these in your hosting environment and Supabase Edge Function secrets (
 - `COMPANY_RETENTION` — `true` turns on deletion of deactivated companies with their files and their members' accounts, the same way, with its own switch in the admin panel. Needs `docs/access/company-retention.sql` applied as well
 - `WHATSAPP_ONBOARDING` — `1` shows the new WhatsApp card on Kanaler (no webhook or phone_number_id fields) and 'WhatsApp att ansluta' in Administration (server secret, only the exact value `1` turns it on)
 - `ONBOARDING_V2` — `1` turns on the admin wizard 'Nytt företag' in Administration and the owner's 'Kom igång' wizard, both only with the new look (server secret, only the exact value `1` turns it on)
+- `CHANNEL_AUTOREPLY` — only `1` enables the new channel settings and prepared autosend module. Off by default; not ready for activation until the database runtime contract and approved channel hooks are implemented. The worker fails closed when those capabilities are missing. See [channel auto-reply integration contract](docs/channels/channel-autoreply-integration.md).
+- `CHANNEL_AUTOREPLY_WORKER_SECRET` — dedicated server-only credential (32+ characters) for `POST /api/public/channel-autoreply-worker`, supplied in `x-estim-autoreply-secret`. No credential or schedule is created by adding this code. Never reuse provider, inbound or AI-job secrets.
 
 ## 3. DNS & Transactional Email Setup (Resend)
 

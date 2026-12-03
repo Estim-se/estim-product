@@ -247,3 +247,23 @@
 - [x] Samma klickbara information på Godkänn i Hem/Inkorg när 24-timmarsfönstret blockerar; andra förklaringar och sändningsregler oförändrade.
 - [x] Automatisk kompilering OK; lokalt popup-exempel kontrollerat med mörk bakgrund, ljus text och Inställningar-länk till AI-delen.
 - [ ] Isolerade regressioner blockerade av sandlådans loopback-behörighet; inloggad hover-/klickkontroll inte verifierad. Ingen isolering kringgången.
+
+## Channel auto-reply (CHANNEL_AUTOREPLY, off by default)
+- [x] Prepared durable claim-token database adapter, authenticated bounded worker, completed-job scheduling adapter, fail-closed message-bound email verification, private original/attachment preparation and provider multipart builders. Capability check prevents any claim against the existing incomplete schema.
+- [x] Company-form-owned setting drafts save only through the existing form, validate returned values and scope reads/cache to the company; explicit thread-on preserves company deadline timing. Desktop/mobile synthetic fixtures verify time changes, readable labels/info and disabled member editing without browser errors or overflow.
+- [ ] Protected message-job/intake/manual-send/email-send/provider/document-selection hooks require the responsible developer's explicit approval (question open). Those shared paths are unchanged; nullable email override/DB permission integration remains dependent on new main-project DB support.
+- [x] Database tables and owner-only save applied in main.
+- [x] Settings: WhatsApp and Mejl headings, Alltid / Innan fristen / Av, time choice and info icons; owners edit, others read.
+- [x] Decision rules (decideAutoSend, canSetThreadAutoReply) with focused tests; tests not yet run, the isolated runner is blocked in this sandbox.
+- [x] Inbox per-conversation toggle uses canSetThreadAutoReply; owners may enable when company is off, everyone may disable. Authenticated server reads owner/company/channel under RLS, requires a returned save row, and the old mutation cannot bypass this server check. Flag-off keeps the previous control.
+- [x] Prepared provider-independent deadline worker orchestration: disabled/duplicate/superseded/manual-replied jobs cannot send; unverified email and unsafe drafts require approval; final delivery must use an atomic current-message reservation. Synthetic regression tests added, not executed successfully here.
+- [ ] Durable scheduler/delivery integration blocked on reviewed main-project database support: current estim_prepare_auto_send accepts only running ai_jobs and WhatsApp, not delayed queue jobs/email. Need atomic queue claims + shared manual-send reservation, email nullable thread inheritance, database-enforced thread permissions, and confirmed failed-send retry semantics. No SQL/schema/live changes made here.
+- [ ] Email attachment preparation and Nylas/Unipile multipart builders are implemented, but wiring into existing email-send/provider functions awaits developer approval. No function deployment, schedules, activation or provider calls authorized/performed.
+- [ ] Isolated helper/server/worker/toggle/settings/document regressions await Dennis's manual checks: approved launcher refused root execution; no bypass. Authenticated flag-on save/read-back and real SQL concurrency remain unverified; feature kept off. Draft acceptance and deployment are separate main-project actions.
+
+## Customer-last AI draft guard
+- [x] Shared pure guard in Composer and real-store AI actions; Hem has no generation trigger. Manual editing/sending unchanged.
+- [x] write-reply refuses before model calls and rechecks before saving; incoming processing/prompts/delivery untouched.
+- [x] Automatic build/typecheck OK; actual Composer verified locally with synthetic messages and fake AI: hidden after our reply, manual input/send enabled, restored after customer message, generated text displayed without page errors or live writes.
+- [ ] Focused isolated helper, store, Composer and handler regressions blocked: unprivileged launcher cannot enable namespace loopback (Operation not permitted); no bypass. Signed-in real-customer flow unverified.
+- [ ] Deploy write-reply only after explicit approval; no publication.

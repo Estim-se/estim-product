@@ -10,6 +10,7 @@ import { useEstim } from './store-provider';
 import { DOCS as docs } from '@/data/prototype-pages';
 import { useWorkspace } from './workspace-provider';
 import { canSendDraft } from '@/lib/can-send-draft';
+import { canUseAiDraft } from '@/lib/can-use-ai-draft';
 import { WaWindowNote, SendHelp } from './wa-window-note';
 import { useNewUi } from '@/lib/new-ui';
 
@@ -64,6 +65,7 @@ export function Composer({ thread: t }: { thread: Thread }) {
   // SMS sending is not offered; demo drafts already on SMS keep their pill.
   const sendChannels = (['email', 'sms', 'wa'] as const).filter(ch => ch !== 'sms' || (!real && d.ch === 'sms'));
   const folded = newUi && collapsed;
+  const aiAllowed = canUseAiDraft(t.msgs);
   const gate = canSendDraft(t, d, real);
   const showWaWarning = d.ch === 'wa' && !t.waWin && Boolean(t.phone && t.phone !== '—');
   const hasAttachments = Boolean(t.q) || (!real && docs.length > 0);
@@ -72,10 +74,10 @@ export function Composer({ thread: t }: { thread: Thread }) {
     {newUi && <button type="button" className="cmp-grip" aria-expanded={!collapsed} aria-label={collapsed ? 'Visa svaret' : 'Minimera svaret'} onClick={() => setCollapsed(c => !c)}><b className="cmp-grip-title">{d?.manual ? 'Nytt meddelande' : real ? 'Svarsutkast' : 'AI-förslag till svar'}</b><svg viewBox="0 0 40 12" aria-hidden="true"><path d={collapsed ? 'M4 10 L20 2 L36 10' : 'M4 2 L20 10 L36 2'} /></svg></button>}
     {real&&t.deliveryError&&<div className="flag" role="alert"><Icon name="warn" /><span>{t.deliveryError}</span></div>}
     <div className="cmp-h"><div className="row suggestion-heading"><span className="chi sm lime-icon"><Icon name="spark" /></span><div><b>{title}</b>{!folded && !d.manual && <div className="why mt4">{t.why}</div>}{folded && d.text.trim() && <div className="cmp-peek">{d.text.trim()}</div>}</div></div>{!folded && !d.manual && <span className={`chip ${t.autopilot ? 'chip-line' : 'chip-lime'}`}>{t.autopilot&&!real ? <><Icon name="tid" />Skickas själv kl 16:00</> : 'Väntar på dig'}</span>}{folded && <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Button variant="prototype" className={`btn btn-primary btn-sm confirm-send${confirm.armed ? " armed" : ""}`} disabled={!gate.ok} aria-describedby={gate.reason ? `send-why-${t.id}` : undefined} onClick={confirm.onClick} onBlur={confirm.reset}>{d.sending ? 'Skickar…' : confirm.label}</Button>{gate.reason && <span id={`send-why-${t.id}`} className="send-why" role="tooltip">{gate.reason}</span>}</SendHelp>}</div>
-    {!folded && <><div className="cmp-b">{real&&!d.manual&&!d.busy&&!d.text.trim()&&<div className="row small muted mt4"><span>Skriv svaret själv eller</span><Button variant="prototype" className="tchip" onClick={() => workspace.realStore.retryAi(t.id)}><Icon name="spark" />Försök igen</Button></div>}{real&&d.review&&!d.edited&&<div className="flag"><Icon name="warn" /><span>{d.warn?.join(' · ')}. Ändra texten innan du skickar.</span></div>}<div className="cmp-ta" aria-busy={real&&d.busy&&!d.sending}><textarea ref={textarea} id="dtext" aria-label="AI-förslag till svar" value={d.text} rows={3} readOnly={real&&d.busy} onChange={e => actions.editDraft(t.id, e.target.value)} />{real&&d.busy&&!d.sending&&<div className="cmp-ta-busy" role="status"><span className="spin" /><span><b>AI skriver svaret…</b><span className="xs muted">Du kan redigera när det är klart.</span></span></div>}</div>
+    {!folded && <><div className="cmp-b">{real&&aiAllowed&&!d.manual&&!d.busy&&!d.text.trim()&&<div className="row small muted mt4"><span>Skriv svaret själv eller</span><Button variant="prototype" className="tchip" onClick={() => workspace.realStore.retryAi(t.id)}><Icon name="spark" />Försök igen</Button></div>}{real&&d.review&&!d.edited&&<div className="flag"><Icon name="warn" /><span>{d.warn?.join(' · ')}. Ändra texten innan du skickar.</span></div>}<div className="cmp-ta" aria-busy={real&&d.busy&&!d.sending}><textarea ref={textarea} id="dtext" aria-label="AI-förslag till svar" value={d.text} rows={3} readOnly={real&&d.busy} onChange={e => actions.editDraft(t.id, e.target.value)} />{real&&d.busy&&!d.sending&&<div className="cmp-ta-busy" role="status"><span className="spin" /><span><b>AI skriver svaret…</b><span className="xs muted">Du kan redigera när det är klart.</span></span></div>}</div>
       {Array.isArray(waDocIds) && <div className="tools">{(waDocIds as string[]).map(id => <span className="att" key={id}><Icon name="clip" />{workspace.data?.documentLibrary?.find(doc => doc.id === id)?.name ?? 'Dokument borttaget'}</span>)}</div>}
       {newUi ? null : <>
-      <div className="tools">{variants.map(([v, label]) => <Button variant="prototype" className={`tchip ${d.v === v ? 'selected' : ''}`} aria-pressed={d.v === v} key={v} disabled={real&&d.busy} onClick={() => actions.setDraft(t.id, v)}>{v === 'std' && <Icon name="spark" />}{label}</Button>)}<span className="grow" />{t.q && <Button variant="prototype" className="tchip" onClick={() => actions.openDrawer(t.id)}><Icon name="edit" />Ändra offerten</Button>}</div>
+      <div className="tools">{aiAllowed && variants.map(([v, label]) => <Button variant="prototype" className={`tchip ${d.v === v ? 'selected' : ''}`} aria-pressed={d.v === v} key={v} disabled={real&&d.busy} onClick={() => actions.setDraft(t.id, v)}>{v === 'std' && <Icon name="spark" />}{label}</Button>)}<span className="grow" />{t.q && <Button variant="prototype" className="tchip" onClick={() => actions.openDrawer(t.id)}><Icon name="edit" />Ändra offerten</Button>}</div>
       <div className="tools"><DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip attachment-select" aria-label="Bifoga" disabled={!hasAttachments} title={!hasAttachments ? 'Inget att bifoga' : undefined}><span className="attach-plus" aria-hidden="true">+</span><span className="attach-label"> Bifoga</span></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start" className={newUi ? 'ui-v2 v2-menu' : undefined}>
@@ -85,7 +87,7 @@ export function Composer({ thread: t }: { thread: Thread }) {
           </DropdownMenuContent>
         </DropdownMenu>{d.att.map((a, i) => <span className="att" key={`${a}-${i}`}><Icon name={a.startsWith('Offert') ? 'offert' : 'clip'} />{a}<Button variant="prototype" title="Ta bort" aria-label={`Ta bort ${a}`} onClick={() => actions.delAtt(t.id, i)}><Icon name="x" /></Button></span>)}</div></>}</div>
     <div className="cmp-f">{newUi && showWaWarning && <div className="cmp-window-warning" role="status"><Icon name="warn" /><span>24-timmarsfönstret har gått ut.</span><WaWindowNote compact /></div>}{newUi && !folded && <div className="tools cmp-v2-tools">
-        {!d.manual && <DropdownMenu>
+        {aiAllowed && !d.manual && <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip cmp-variant" disabled={real&&d.busy} aria-label={`AI-variant: ${variants.find(([v]) => v === d.v)?.[1] ?? 'AI-förslag'}`}><Icon name="spark" />{variants.find(([v]) => v === d.v)?.[1] ?? 'AI-förslag'}<span className="cmp-caret" aria-hidden="true">▾</span></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="ui-v2 v2-menu">
             {variants.map(([v, label]) => <DropdownMenuItem key={v} onSelect={() => actions.setDraft(t.id, v)} aria-checked={d.v === v} role="menuitemradio">{label}{d.v === v ? ' ✓' : ''}</DropdownMenuItem>)}

@@ -295,11 +295,17 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
         break;
       }
       case "thread":
+        if (data.autopilot !== undefined && process.env['CHANNEL_AUTOREPLY'] === '1') {
+          // The legacy mutation must not bypass the new owner rule.
+          const { saveThreadAutoReply } = await import('./channel-autoreply-thread.server');
+          await saveThreadAutoReply(db, context.userId, data.id, data.autopilot);
+          if (data.read === undefined && !data.status) return { id: data.id };
+        }
         result = await db
           .from("threads")
           .update({
             ...(data.read !== undefined ? { read: data.read } : {}),
-            ...(data.autopilot !== undefined
+            ...(data.autopilot !== undefined && process.env['CHANNEL_AUTOREPLY'] !== '1'
               ? { autopilot: data.autopilot, whatsapp_auto_override: data.autopilot }
               : {}),
             ...(data.status ? { status: data.status } : {}),

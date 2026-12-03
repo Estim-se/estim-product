@@ -12,6 +12,10 @@ import { settings } from '@/data/prototype-pages';
 const REAL_SETTINGS = [3];
 const MOMENT_PAGE = 25;
 import { CompanyAutoReply } from './company-auto-reply';
+import { useServerFn } from '@tanstack/react-start';
+import { getChannelAutoReply } from '@/lib/channel-autoreply.functions';
+import { ChannelAutoReplySettings } from './channel-autoreply-settings';
+import { useChannelAutoReplySettings } from './use-channel-autoreply-settings';
 import { parseMutation } from '@/lib/real.schemas';
 import { assertBoundedInput } from '@/lib/input-limits';
 import { CompanyLogo } from './company-logo';
@@ -23,6 +27,8 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
  const formId = useId();
  const workspace=useWorkspace();const mailbox=useQuery({queryKey:['email-connection'],queryFn:()=>getEmailConnection(),enabled:workspace.mode==='real',retry:false,staleTime:30_000});const company=workspace.data?.company;
  const [values,setValues]=useState({name:company?.name??'',signature:company?.signature??'',reply_to_email:company?.reply_to_email??'',hourly_rate_ex_vat:company?.hourly_rate_ex_vat??650,travel_fee:company?.travel_fee??450,settings:Array.isArray(company?.settings)?company.settings.map(Boolean):[true,true,false,true,true,true,true]});
+ const readChannelAuto=useServerFn(getChannelAutoReply);const channelAuto=useQuery({queryKey:['channel-autoreply',company?.id],queryFn:()=>readChannelAuto(),enabled:workspace.mode==='real'&&Boolean(company?.id),retry:false,staleTime:30_000});
+ const channelDraft=useChannelAutoReplySettings(channelAuto.data,company?.id,workspace.data?.role==='ägare',async()=>{await channelAuto.refetch();});
  const [name,setName]=useState(workspace.data?.profile?.display_name??'');
  const [moments,setMoments]=useState<(typeof electricianMoments[number]&{id?:string})[]>(onboarding?structuredClone(electricianMoments):(workspace.data?.moments??[]));
  const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
@@ -41,6 +47,7 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
    parseMutation({kind:'company',company:values});
    const changedMoments=moments.filter(m=>!m.id||snapshotRef.current.moments.get(m.id)!==momentKey(m));
    for(const moment of changedMoments)parseMutation({kind:'moment',moment});
+   await channelDraft.save();
    await Promise.all([
     workspace.mutate({kind:'profile',display_name:name}),
     workspace.mutate({kind:'company',company:values}),
@@ -71,12 +78,12 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
   {moments.length===0&&<p className="small muted">Inga arbetsmoment ännu.</p>}
   {hiddenCount>0&&<Button variant="prototype" className="btn btn-ghost btn-sm mt12" type="button" onClick={()=>setShowAll(true)}>Visa alla ({hiddenCount} till)</Button>}
   {showAll&&!query&&moments.length>MOMENT_PAGE&&<Button variant="prototype" className="btn btn-ghost btn-sm mt12" type="button" onClick={()=>setShowAll(false)}>Visa färre</Button>}</div>;
- const dirty=hasUnsavedChanges(snapshotRef.current,{name,values,moments},momentKey);
+ const dirty=hasUnsavedChanges(snapshotRef.current,{name,values,moments},momentKey)||channelDraft.dirty;
  const sectionOwned=!(activeSection !== undefined && !FORM_SECTIONS.includes(activeSection));
  const saveBar=<div hidden={!saveBarVisible({sectionOwned,v2:v2&&!onboarding,dirty,busy,message})} className={onboarding?"row wrap mt24":"row wrap settings-save"}><Button variant="prototype" className="btn btn-primary" type="submit" form={formId} disabled={busy}>{busy?'Sparar…':onboarding?'Skapa företag':'Spara inställningar'}</Button>{message&&<span role="status">{message}</span>}</div>;
  return <form id={formId} className={onboarding?'company-form':'col settings-column'} onSubmit={save}>
  {onboarding?<div className="grid2">{identityFields}{priceFields}</div>:<div className="settings-grid col settings-column">
- <div hidden={activeSection !== undefined && activeSection !== 'AI'} role="tabpanel" id="settings-panel-AI" aria-labelledby="settings-tab-AI"><div className="card"><h3>Det här får AI:n göra själv</h3><div className="mt8"><p className="small muted">AI:n skriver varje svar: prisavgörande följdfrågor, svar på frågor om offerten, prisintervall när kalkyl finns och förslag på platsbesök vid större jobb. Inget skickas utan ditt godkännande, utom när AI:n svarar själv på WhatsApp.</p><CompanyAutoReply embedded />{settings.map((setting,i)=>REAL_SETTINGS.includes(i)&&<label className="kop cursor-pointer" key={setting.label}><span className="grow"><b>{setting.label}</b></span><span className="relative"><input className="peer sr-only" type="checkbox" checked={values.settings[i]??false} onChange={e=>setValues({...values,settings:values.settings.map((v,index)=>index===i?e.target.checked:v)})}/><span aria-hidden="true" className={`toggle block peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-ring ${values.settings[i]?'on':''}`}/></span></label>)}</div></div></div>
+ <div hidden={activeSection !== undefined && activeSection !== 'AI'} role="tabpanel" id="settings-panel-AI" aria-labelledby="settings-tab-AI"><div className="card"><h3>Det här får AI:n göra själv</h3><div className="mt8"><p className="small muted">{channelAuto.data?.enabled?'AI:n skriver svar och utkast. Automatiska utskick följer inställningarna för varje kanal; overifierade mejl kräver alltid ditt godkännande.':'AI:n skriver varje svar: prisavgörande följdfrågor, svar på frågor om offerten, prisintervall när kalkyl finns och förslag på platsbesök vid större jobb. Inget skickas utan ditt godkännande, utom när AI:n svarar själv på WhatsApp.'}</p>{channelAuto.data?.enabled?<ChannelAutoReplySettings settings={channelDraft.settings} isOwner={workspace.data?.role==='ägare'} busy={busy} onChange={channelDraft.change} />:<CompanyAutoReply embedded />}{settings.map((setting,i)=>REAL_SETTINGS.includes(i)&&<label className="kop cursor-pointer" key={setting.label}><span className="grow"><b>{setting.label}</b></span><span className="relative"><input className="peer sr-only" type="checkbox" checked={values.settings[i]??false} onChange={e=>setValues({...values,settings:values.settings.map((v,index)=>index===i?e.target.checked:v)})}/><span aria-hidden="true" className={`toggle block peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-ring ${values.settings[i]?'on':''}`}/></span></label>)}</div></div></div>
  <div hidden={activeSection !== undefined && activeSection !== 'Priser'} role="tabpanel" id="settings-panel-Priser" aria-labelledby="settings-tab-Priser" onInvalidCapture={()=>onSectionChange?.('Priser')}><div className="col settings-column settings-single-column"><div className="card"><h3>Priser AI:n räknar med</h3><div className="col settings-column mt12">{priceFields}</div></div>{v2?momentsList:momentsCard}</div></div>
  <div hidden={activeSection !== undefined && activeSection !== 'Företag'} role="tabpanel" id="settings-panel-Företag" aria-labelledby="settings-tab-Företag" onInvalidCapture={()=>onSectionChange?.('Företag')}><div className="card"><div className="col settings-column">{identityFields}{company?.id && <CompanyLogo companyId={company.id} enabled={activeSection === undefined || activeSection === 'Företag'}/>}</div></div></div>
  </div>}

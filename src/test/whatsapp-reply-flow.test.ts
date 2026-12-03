@@ -5,6 +5,8 @@ const state = vi.hoisted(() => ({
   calls: [] as { system: string; messages: { content: string }[] }[],
   replies: [] as { text: string; why: string; answered_questions: string[]; document_ids: string[]; material_product_reference: string | null; commitments?: unknown }[],
   saved: null as null | Record<string, unknown>,
+  writes: [] as string[],
+  replyArrivesDuringModel: false,
   settings: [] as boolean[],
   library: [] as { id: string; name: string; doc_type: string; description: string; file_path: string; file_name: string }[],
   deliveries: [] as { document_id: string; message_id: string; created_at: string }[],
@@ -28,7 +30,7 @@ vi.mock('../../supabase/functions/_shared/auth.ts', () => ({ requireCompany: asy
     };
     const builder = {
       select: () => builder, eq: () => builder, order: () => builder, limit: () => builder, range: () => builder,
-      update: (data: Record<string, unknown>) => { if (table === 'drafts') state.saved = data; return builder; },
+      update: (data: Record<string, unknown>) => { state.writes.push(table); if (table === 'drafts') state.saved = data; return builder; },
       maybeSingle: async () => ({ data: rows[table], error: null }), single: async () => ({ data: rows[table], error: null }),
       then: (resolve: (data: unknown) => unknown) => Promise.resolve({ data: table === 'quotes' && state.versions ? state.versions : rows[table], error: null }).then(resolve),
     };
@@ -44,6 +46,7 @@ vi.mock('../../supabase/functions/_shared/anthropic.ts', () => ({
   AiError: class extends Error {},
   callClaudeTool: async (input: { system: string; messages: { content: string }[] }) => {
     state.calls.push(structuredClone(input));
+    if (state.replyArrivesDuringModel) state.history.push({ from: 'vv', text: 'Manuellt svar', sent_at: '2026-11-20T10:03:00Z' });
     const data = state.replies.shift(); if (!data) throw new Error('Missing test reply');
     return { data, model: 'test', durationMs: 1, inputTokens: 1, outputTokens: 1 };
   },
@@ -52,7 +55,7 @@ vi.mock('../../supabase/functions/_shared/anthropic.ts', () => ({
 const defaultHistory = structuredClone(state.history);
 const response = (text: string) => ({ text, why: 'Test', answered_questions: ['har ni försäkring?'], document_ids: [], material_product_reference: null });
 beforeEach(async () => {
-  state.calls = []; state.replies = []; state.saved = null; state.settings = []; state.library = [];
+  state.calls = []; state.replies = []; state.saved = null; state.writes = []; state.replyArrivesDuringModel = false; state.settings = []; state.library = [];
   state.deliveries = []; state.latest = 'har ni försäkring?'; state.customerName = 'Erik'; state.versions = null; state.unverified = null; state.history = structuredClone(defaultHistory);
   vi.stubGlobal('Deno', { serve: (handler: (req: Request) => Promise<Response>) => { state.handler = handler; } });
   vi.resetModules();
@@ -65,6 +68,33 @@ async function draft() {
   return state.handler(new Request('https://test.example/write-reply', { method: 'POST', body: JSON.stringify({ thread_id: 'test-thread', channel: 'wa' }) }));
 }
 describe('WhatsApp draft generation and persisted review rules', () => {
+  it.each(['vv', 'ai'])('refuses drafting after our %s reply without model calls or writes', async from => {
+    state.history.push({ from, text: 'Vårt svar', sent_at: '2026-11-20T10:03:00Z' });
+    state.history.push({ from: 'sys', text: 'Intern händelse', sent_at: '2026-11-20T10:04:00Z' });
+    const result = await draft();
+    expect(result.status).toBe(409);
+    expect(await result.json()).toMatchObject({ code: 'customer_reply_required', error: 'AI kan bara skriva ett svar när kunden har skrivit det senaste meddelandet.' });
+    expect(state.calls).toHaveLength(0);
+    expect(state.saved).toBeNull();
+    expect(state.writes).toEqual([]);
+  });
+  it('still drafts for a new customer message, ignoring subsequent system notices', async () => {
+    state.history.push({ from: 'sys', text: 'Intern händelse', sent_at: '2026-11-20T10:03:00Z' });
+    state.replies = [response('Jag behöver kontrollera våra försäkringsuppgifter först.')];
+    const result = await draft();
+    expect(result.status).toBe(200);
+    expect(state.calls).toHaveLength(1);
+    expect(state.saved?.['text']).toBe('Jag behöver kontrollera våra försäkringsuppgifter först.');
+  });
+  it('does not overwrite the draft if a manual reply arrives during generation', async () => {
+    state.replyArrivesDuringModel = true;
+    state.replies = [response('Jag behöver kontrollera våra försäkringsuppgifter först.')];
+    const result = await draft();
+    expect(result.status).toBe(409);
+    expect(state.calls).toHaveLength(1);
+    expect(state.saved).toBeNull();
+    expect(state.writes).toEqual([]);
+  });
   it.each(['kan du skicka försäkringsbevis, jag har mistat den', 'send på nytt'])('persists an explicitly requested resend: %s', async latest => {
     state.settings = [false, false, false, true]; state.latest = latest;
     state.library = [{ id: 'proof', name: 'Försäkringsbevis', doc_type: 'forsakring', description: 'När kunden frågar om försäkring', file_path: 'test-company/proof.pdf', file_name: 'proof.pdf' }];
