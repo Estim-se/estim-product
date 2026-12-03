@@ -133,7 +133,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
     <Avatar name={t.name || '?'} />
     <div className="v2-hem-item-body">
       <div className="v2-hem-item-line">
-        <h3 className="v2-hem-item-title">{withQuote ? 'Offert' : 'Svar'} till {t.name}</h3>
+        <h3 className="v2-hem-item-title">{withQuote ? `Offert till ${t.name}` : `Svara ${t.name}`}</h3>
         {!(real && (d?.ch ?? t.ch) === 'sms') && <Pill icon={channelIcon(d?.ch ?? t.ch)}>{channelName(d?.ch ?? t.ch)}</Pill>}{withQuote && t.q && <Pill>Offert #{t.q.nr}</Pill>}{hoursLeft !== null && <Pill icon="warn" tone="warn">Svara inom {hoursLeft < 1 ? '1 h' : `${hoursLeft} h`}</Pill>}
       </div>
       {gate.note && <div className="v2-hem-wa-note"><WaWindowNote /></div>}
