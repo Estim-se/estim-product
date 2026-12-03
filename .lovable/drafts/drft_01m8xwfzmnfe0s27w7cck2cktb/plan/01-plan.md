@@ -48,9 +48,6 @@ Scope: the new-look Inbox thread view (`ThreadV2` in `src/components/estim/v2/in
     - Add "Arkivera" and "Ta bort" to the "…" menu, both with a confirmation. Add an "Arkiverade" filter so archived threads can be restored.
     - **This needs a database change.** `threads` has no archived or deleted column today. A draft can't change the schema, so this step is a SQL proposal in `docs/**/*.sql` for approval and is applied from main. It would add `threads.archived_at` and a company-scoped delete or soft-delete function. The UI is built behind that and stays hidden until the column exists.
 
-## Open question
-- Item 5 in your list ("Utkastet måste …") was cut off. What should it say?
-
 ## Technical details
 - Breakpoint: reuse the Inbox's existing mobile media query. Use `useSyncExternalStore` with `matchMedia` so server and browser render the same.
 - Draft visibility: an `IntersectionObserver` on the in-flow draft, plus a scroll distance from its top for the compact threshold. Remove the fixed `--v2-panel-h` bottom padding once the draft is in the normal flow.
