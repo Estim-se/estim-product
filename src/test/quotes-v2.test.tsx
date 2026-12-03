@@ -44,16 +44,20 @@ describe('Offerter v2', () => {
     expect(quoteSummary(threads, meta, new Date('2027-01-15T12:00:00Z')).wonCount).toBe(0);
   });
 
-  it('opens the drawer from a card and follows up in the inbox', () => {
+  it('opens on Utkast, and opens the drawer from a card and follows up in the inbox', () => {
     fx.threads = threads;
     const view = render(<OfferterV2 />);
+    // Utkast is the start tab; the sent quotes are one tab away.
+    expect(view.getByRole('tab', { name: /Utkast/ })).toHaveAttribute('aria-selected', 'true');
+    expect(view.getAllByTestId('quote-card')).toHaveLength(1);
+    fireEvent.click(view.getByRole('tab', { name: /Skickade/ }));
     const cards = view.getAllByTestId('quote-card');
     expect(cards).toHaveLength(2);
     fireEvent.click(cards[0]!);
     expect(fx.openDrawer).toHaveBeenCalledWith('2');
     fireEvent.click(within(cards[1]!).getByRole('button', { name: 'Följ upp' }));
     expect(fx.select).toHaveBeenCalledWith('3');
-    expect(fx.navigate).toHaveBeenCalledWith({ to: '/' });
+    expect(fx.navigate).toHaveBeenCalledWith({ to: '/inkorg' });
     expect(fx.openDrawer).toHaveBeenCalledTimes(1);
     fireEvent.click(view.getByRole('tab', { name: /Utkast/ }));
     expect(view.getAllByTestId('quote-card')).toHaveLength(1);

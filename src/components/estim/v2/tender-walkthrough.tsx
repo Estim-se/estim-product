@@ -141,17 +141,18 @@ function Frame({ w, tender, steg, insights, quantities, onNavigate, onOpenSettin
         {steg === 3 && (!calc ? <Card><p className="v2-muted">Kalkylen är inte beräknad än.</p></Card> : <fieldset disabled={busy} className="v2-walk-cards">
           {unpriced.length === 0 && <Card><p className="v2-muted">Alla poster har pris.</p></Card>}
           {unpriced.map(saved => { const r = live(saved.post) ?? saved; const typed = calc.settings.post_types.some(t => t.id === r.type_id);
+            // Time and price are asked for only once the post has an article: the calculation ignores them without one.
             return <Card key={r.post} className="v2-walk-card">
               <div className="v2-walk-head"><b className="v2-walk-title">{r.post}</b><span className="v2-muted">{r.quantity.replace('.', ',')} {r.unit}</span></div>
               {r.total !== null ? <span><Pill tone="ok" icon="check">Har pris</Pill></span> : null}
               <p className="v2-muted">Ingen av dina artiklar matchade automatiskt.</p>
               <div className="v2-walk-price">
                 <label className="v2-walk-field"><span>Välj artikel</span><select className="v2-input" aria-label={`Välj artikel för ${r.post}`} value={typed ? r.type_id ?? '' : ''} onChange={e => change(r.post, { type_id: e.target.value || null, manual_hours: null, manual_list_price: null })}>
-                  <option value="">Ange manuellt</option>{calc.settings.post_types.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
-                <div className="v2-walk-pair">
+                  <option value="">Välj artikel</option>{calc.settings.post_types.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>
+                {typed && <div className="v2-walk-pair">
                   <label className="v2-walk-field"><span>Timmar per enhet</span><input className="v2-input" type="number" min="0" max="10000" step="0.000001" aria-label={`Tid för ${r.post}`} value={r.hours_per_unit ?? ''} onChange={e => change(r.post, { manual_hours: e.target.value === '' ? null : Number(e.target.value) })} /></label>
                   <label className="v2-walk-field"><span>Listpris per enhet, kr</span><input className="v2-input" type="number" min="0" max="100000000" step="0.000001" aria-label={`Listpris för ${r.post}`} value={r.list_price ?? ''} onChange={e => change(r.post, { manual_list_price: e.target.value === '' ? null : Number(e.target.value) })} /></label>
-                </div>
+                </div>}
                 {calc.settings.post_types.length === 0 && <div className="v2-walk-empty"><p className="v2-muted">Du har inga artiklar i anbudskatalogen än.</p>
                   <Btn variant="tonal" onClick={() => void openSettings()}>Öppna kalkylinställningar</Btn></div>}
               </div>

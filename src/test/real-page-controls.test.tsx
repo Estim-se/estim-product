@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ComponentProps } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { EmailChannelCard } from '@/components/estim/email-channel-card';
 import { RealChannels } from '@/components/estim/real-channels';
@@ -21,10 +23,12 @@ vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({
   mutate: fixture.mutate, refresh: fixture.refresh,
 }) }));
 afterEach(() => { cleanup(); vi.resetAllMocks(); fixture.role = 'ägare'; fixture.channels = []; fixture.sendingConnected = true; });
+// CompanyForm reads the connected mailbox with useQuery, so it needs a client like the app has.
+const renderForm = (props: ComponentProps<typeof CompanyForm>) => render(<QueryClientProvider client={new QueryClient()}><CompanyForm {...props} /></QueryClientProvider>);
 
 describe('real page actions after presentation changes', () => {
   it.each([['Företag', false], ['Priser', false], ['AI', false], ['Dokument', true], ['Team', true], ['Händelser', true]] as const)('shows the save action on %s only when the form owns that section (hidden: %s)', (section, hidden) => {
-    const view = render(<CompanyForm activeSection={section} />);
+    const view = renderForm({ activeSection: section });
     const bar = view.getByRole('button', { name: 'Spara inställningar', hidden: true }).parentElement;
     expect(bar?.hidden).toBe(hidden);
   });
@@ -33,7 +37,7 @@ describe('real page actions after presentation changes', () => {
     const target = document.createElement('div');
     document.body.append(target);
     try {
-      const view = render(<CompanyForm activeSection="Priser" saveTarget={target} />);
+      const view = renderForm({ activeSection: 'Priser', saveTarget: target });
       fireEvent.change(view.getByLabelText('Timpris exkl. moms'), { target: { value: '720' } });
       const button = target.querySelector('button');
       if (!button) throw new Error('Expected the external save action');
@@ -142,7 +146,7 @@ describe('real page actions after presentation changes', () => {
   });
   it('retains the form checkbox change and explicit settings save', async () => {
     fixture.mutate.mockResolvedValue({}); fixture.refresh.mockResolvedValue(undefined);
-    const view = render(<CompanyForm />);
+    const view = renderForm({});
     // Only the documents setting (index 3) is read by the server, so it is the only one shown.
     const checkboxes = view.getAllByRole('checkbox').filter(box => box.closest('#settings-panel-AI'));
     expect(checkboxes).toHaveLength(1);
