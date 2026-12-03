@@ -1085,3 +1085,19 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 /* Customer messages: neutral card instead of the old green tone. */
 .ui-v2 .msg:not(.out) .bub { background: var(--v2-card); color: var(--v2-ink); box-shadow: 0 0 0 1px var(--v2-tonal); }
 .ui-v2 .msg:not(.out) .av { background: var(--v2-tonal); color: var(--v2-ink); }
+/* Draft card lifts slightly off the thread; calm focus without the lime ring. */
+.ui-v2 .v2-ib-reply-dark .composer { box-shadow: 0 1px 2px rgba(24, 24, 27, .05), 0 10px 28px -14px rgba(24, 24, 27, .22); }
+.ui-v2 .v2-ib-reply-dark .composer:focus-within { border-color: color-mix(in srgb, var(--v2-ink) 35%, transparent); }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-b textarea:focus, .ui-v2 .v2-ib-reply-dark .composer .cmp-b textarea:focus-visible { border: 0; box-shadow: none; outline: none; }
+/* One action row: channel toggle as a segmented control, Godkänn always fits. */
+.ui-v2 .v2-ib-reply-dark .composer .cmp-f { flex-wrap: nowrap; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-f .cmp-v2-tools { flex-wrap: nowrap; min-width: 0; }
+.ui-v2 .v2-ib-reply-dark .composer .chpills { flex-wrap: nowrap; gap: 2px; padding: 3px; border-radius: 999px; background: var(--v2-tile); flex: none; }
+.ui-v2 .v2-ib-reply-dark .composer .chpills .chpill, .ui-v2 .v2-ib-reply-dark .composer .chpills .chpill:not(.on) { background: transparent; min-height: 30px; padding: 0 10px; }
+.ui-v2 .v2-ib-reply-dark .composer .chpills .chpill.on { background: var(--v2-card); color: var(--v2-ink); box-shadow: 0 1px 3px rgba(24, 24, 27, .14); }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-f .send-wrap { flex: none; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-f .confirm-send { white-space: nowrap; }
+@media (max-width: 640px) { .ui-v2 .v2-ib-reply-dark .composer .cmp-f { flex-wrap: wrap; } }
+/* Draft bar: a wide, low downward chevron under the text points to the draft below. */
+.ui-v2 .v2-ib-draftbar { grid-template-columns: auto minmax(0, 1fr); padding-bottom: 6px; }
+.ui-v2 .v2-ib-draftbar svg.v2-ib-draftbar-down { display: block; width: 44px; height: 9px; margin: 3px auto 0; transform: none; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }

@@ -247,7 +247,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
         {t.q ? <Btn variant="tonal" className="v2-ib-quote" onClick={() => actions.openDrawer(t.id)}>Offert</Btn>
           : real && <Btn variant="tonal" className="v2-ib-quote" icon="plus" aria-label="Skapa offert" onClick={() => void workspace.realStore.createQuote(t.id)}>Offert</Btn>}
         <DropdownMenu>
-          <DropdownMenuTrigger asChild><Btn variant="tonal" className="v2-ib-info v2-btn-icon" aria-label="Information om kund och jobb" title="Information"><UserRound aria-hidden="true" /><span className="v2-ib-info-i" aria-hidden="true">i</span></Btn></DropdownMenuTrigger>
+          <DropdownMenuTrigger asChild><Btn variant="tonal" className="v2-ib-info v2-btn-icon" aria-label="Information om kund och jobb" title="Kundinformation"><UserRound aria-hidden="true" /><span className="v2-ib-info-i" aria-hidden="true">i</span></Btn></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="ui-v2 v2-menu">
             <DropdownMenuItem onSelect={() => document.getElementById(`kj-${t.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Kund och jobb</DropdownMenuItem>
             {(quoteLine || atts.length > 0) && <DropdownMenuItem onSelect={() => document.getElementById(`fd-${t.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Förberett för dig</DropdownMenuItem>}
@@ -307,8 +307,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
       {farUp && !(pending && draftCompact) && <button type="button" className="v2-ib-tobottom" aria-label="Till senaste meddelandet" title="Till senaste meddelandet" onClick={() => panel.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })}><ArrowDown aria-hidden="true" /></button>}
       {pending && draftCompact && <button type="button" className="v2-ib-draftbar" onClick={() => panel.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })}>
         <span className="v2-ib-draftbar-icon"><Icon name="spark" /></span>
-        <span className="min-w-0"><b>Svarsutkast</b><span className="v2-ib-draftbar-peek truncate">{draft?.text.trim() || 'Väntar på dig'}</span></span>
-        <Icon name="chev" />
+        <span className="min-w-0"><b>Svarsutkast</b><span className="v2-ib-draftbar-peek truncate">{draft?.text.trim() || 'Väntar på dig'}</span><svg className="v2-ib-draftbar-down" viewBox="0 0 40 8" aria-hidden="true"><path d="M3 1.5 L20 6.5 L37 1.5" /></svg></span>
       </button>}
     </div>
 

@@ -57,7 +57,7 @@ export function factSheet(q: Quote): string {
 
 // Matches "28 900 kr", "28900 kr", "1 200:-", "650 kronor". Spaces may be
 // normal, no-break or narrow no-break.
-const AMOUNT_RE = /(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:,\d+)?\s*(?:kr\b|kronor|:-|(?=\s*[–—-]\s*\d))/gi;
+const AMOUNT_RE = /(\d{1,3}(?:[ \u00a0\u202f]\d{3})+|\d+)(?:,\d+)?\s*(?:kr\b|kronor|:-|(?=\s*[–—-]\s*\d{1,3}(?:[ \u00a0\u202f]\d{3})*(?:,\d+)?\s*(?:kr\b|kronor|:-)))/gi;
 
 /** Returns every amount in the text that is not in the allowed list (±1 kr tolerance). */
 export function findUnknownAmounts(text: string, q: Quote | null): number[] {

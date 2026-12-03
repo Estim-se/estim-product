@@ -1,3 +1,4 @@
+import { TitleTooltip } from "@/components/estim/title-tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   Outlet,
@@ -130,7 +131,7 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <WorkspaceProvider><EstimProvider><Outlet /><QuoteDrawer /><CustomerView /><Toast /></EstimProvider></WorkspaceProvider>
+      <WorkspaceProvider><EstimProvider><Outlet /><QuoteDrawer /><CustomerView /><Toast /><TitleTooltip /></EstimProvider></WorkspaceProvider>
     </QueryClientProvider>
   );
 }
