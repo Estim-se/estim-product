@@ -1101,3 +1101,8 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 /* Draft bar: a wide, low downward chevron under the text points to the draft below. */
 .ui-v2 .v2-ib-draftbar { grid-template-columns: auto minmax(0, 1fr); padding-bottom: 6px; }
 .ui-v2 .v2-ib-draftbar svg.v2-ib-draftbar-down { display: block; width: 44px; height: 9px; margin: 3px auto 0; transform: none; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
+/* Avatars sit on the inner side, so bubbles reach the outer edges. */
+.ui-v2 .msg:not(.out) { flex-direction: row-reverse; align-self: flex-start; }
+.ui-v2 .msg:not(.out) .meta { justify-content: flex-end; }
+.ui-v2 .msg.out { flex-direction: row; }
+.ui-v2 .msg.out .meta { justify-content: flex-start; }
