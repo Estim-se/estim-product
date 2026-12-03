@@ -1109,3 +1109,8 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 /* Message bubbles lift slightly off the thread, customer and ours alike. */
 .ui-v2 .msg:not(.out) .bub { box-shadow: 0 0 0 1px var(--v2-tonal), 0 1px 2px rgba(24, 24, 27, .05), 0 8px 22px -12px rgba(24, 24, 27, .22); }
 .ui-v2 .msg.out .bub { box-shadow: 0 1px 2px rgba(24, 24, 27, .08), 0 8px 22px -12px rgba(24, 24, 27, .4); }
+/* Tight, clearly visible edge shadow, identical on the draft and on messages. */
+.ui-v2 { --v2-edge-shadow: 0 1px 2px rgba(24, 24, 27, .16), 0 2px 6px rgba(24, 24, 27, .10); }
+.ui-v2 .v2-ib-reply-dark .composer { box-shadow: var(--v2-edge-shadow); }
+.ui-v2 .msg:not(.out) .bub { box-shadow: 0 0 0 1px var(--v2-tonal), var(--v2-edge-shadow); }
+.ui-v2 .msg.out .bub { box-shadow: var(--v2-edge-shadow); }
