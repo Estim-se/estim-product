@@ -31,12 +31,13 @@ export function Composer({ thread: t }: { thread: Thread }) {
   useLayoutEffect(() => {
     const el = textarea.current;
     if (!el) return;
+    if (newUi) { el.style.removeProperty('height'); return; }
     el.style.height = 'auto';
     el.style.height = `${el.scrollHeight + 2}px`;
-  }, [d?.text]);
+  }, [d?.text, newUi]);
   useEffect(() => {
     const el = textarea.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
+    if (newUi || !el || typeof ResizeObserver === 'undefined') return;
     let width = el.clientWidth;
     const observer = new ResizeObserver(() => {
       if (el.clientWidth !== width) {
@@ -47,7 +48,7 @@ export function Composer({ thread: t }: { thread: Thread }) {
     });
     observer.observe(el);
     return () => observer.disconnect();
-  }, [t.id, hasDraft]);
+  }, [t.id, hasDraft, newUi]);
   // A message started in the empty box continues here with the cursor kept at the end.
   const manualStart = Boolean(d?.manual);
   useEffect(() => {
@@ -64,6 +65,8 @@ export function Composer({ thread: t }: { thread: Thread }) {
   const sendChannels = (['email', 'sms', 'wa'] as const).filter(ch => ch !== 'sms' || (!real && d.ch === 'sms'));
   const folded = newUi && collapsed;
   const gate = canSendDraft(t, d, real);
+  const showWaWarning = d.ch === 'wa' && !t.waWin && Boolean(t.phone && t.phone !== '—');
+  const hasAttachments = Boolean(t.q) || (!real && docs.length > 0);
   const title = d.manual ? 'Nytt meddelande' : real ? 'Svarsutkast' : 'AI-förslag till svar';
   return <div className={`composer${state.hl === 'composer' ? ' hl' : ''}${folded ? ' cmp-folded' : ''}`} data-hl="composer">
     {newUi && <button type="button" className="cmp-grip" aria-expanded={!collapsed} aria-label={collapsed ? 'Visa svaret' : 'Minimera svaret'} onClick={() => setCollapsed(c => !c)}><b className="cmp-grip-title">{d?.manual ? 'Nytt meddelande' : real ? 'Svarsutkast' : 'AI-förslag till svar'}</b><svg viewBox="0 0 40 12" aria-hidden="true"><path d={collapsed ? 'M4 10 L20 2 L36 10' : 'M4 2 L20 10 L36 2'} /></svg></button>}
@@ -74,15 +77,14 @@ export function Composer({ thread: t }: { thread: Thread }) {
       {newUi ? null : <>
       <div className="tools">{variants.map(([v, label]) => <Button variant="prototype" className={`tchip ${d.v === v ? 'selected' : ''}`} aria-pressed={d.v === v} key={v} disabled={real&&d.busy} onClick={() => actions.setDraft(t.id, v)}>{v === 'std' && <Icon name="spark" />}{label}</Button>)}<span className="grow" />{t.q && <Button variant="prototype" className="tchip" onClick={() => actions.openDrawer(t.id)}><Icon name="edit" />Ändra offerten</Button>}</div>
       <div className="tools"><DropdownMenu>
-          <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip attachment-select" aria-label="Bifoga"><span className="attach-plus" aria-hidden="true">+</span><span className="attach-label"> Bifoga</span></Button></DropdownMenuTrigger>
+          <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip attachment-select" aria-label="Bifoga" disabled={!hasAttachments} title={!hasAttachments ? 'Inget att bifoga' : undefined}><span className="attach-plus" aria-hidden="true">+</span><span className="attach-label"> Bifoga</span></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start" className={newUi ? 'ui-v2 v2-menu' : undefined}>
             {t.q && <DropdownMenuItem onSelect={() => actions.addAtt(t.id, `Offert #${t.q!.nr}`)}><Icon name="offert" />Offert #{t.q.nr}</DropdownMenuItem>}
             {!real && docs.map(doc => <DropdownMenuItem key={doc} onSelect={() => actions.addAtt(t.id, doc)}><Icon name="clip" />{doc}</DropdownMenuItem>)}
             {!t.q && (real || docs.length === 0) && <DropdownMenuItem disabled>Inget att bifoga</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>{d.att.map((a, i) => <span className="att" key={`${a}-${i}`}><Icon name={a.startsWith('Offert') ? 'offert' : 'clip'} />{a}<Button variant="prototype" title="Ta bort" aria-label={`Ta bort ${a}`} onClick={() => actions.delAtt(t.id, i)}><Icon name="x" /></Button></span>)}</div></>}</div>
-    {newUi && d.ch === 'wa' && !t.waWin && <div className="cmp-window-warning" role="status"><Icon name="warn" /><span><b>WhatsApps 24-timmarsfönster har gått ut.</b> Du kan skicka igen när kunden svarar i WhatsApp, eller välja e-post.</span><WaWindowNote compact /></div>}
-    <div className="cmp-f">{newUi && !folded && <div className="tools cmp-v2-tools">
+    <div className="cmp-f">{newUi && showWaWarning && <div className="cmp-window-warning" role="status"><Icon name="warn" /><span>24-timmarsfönstret har gått ut.</span><WaWindowNote compact /></div>}{newUi && !folded && <div className="tools cmp-v2-tools">
         {!d.manual && <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip cmp-variant" disabled={real&&d.busy} aria-label={`AI-variant: ${variants.find(([v]) => v === d.v)?.[1] ?? 'AI-förslag'}`}><Icon name="spark" />{variants.find(([v]) => v === d.v)?.[1] ?? 'AI-förslag'}<span className="cmp-caret" aria-hidden="true">▾</span></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="ui-v2 v2-menu">
@@ -90,14 +92,14 @@ export function Composer({ thread: t }: { thread: Thread }) {
           </DropdownMenuContent>
         </DropdownMenu>}
         <DropdownMenu>
-          <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip attachment-select" aria-label="Bifoga"><span className="attach-plus" aria-hidden="true">+</span></Button></DropdownMenuTrigger>
+          <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip attachment-select" aria-label="Bifoga" disabled={!hasAttachments} title={!hasAttachments ? 'Inget att bifoga' : undefined}><span className="attach-plus" aria-hidden="true">+</span></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="ui-v2 v2-menu">
             {t.q && <DropdownMenuItem onSelect={() => actions.addAtt(t.id, `Offert #${t.q!.nr}`)}><Icon name="offert" />Offert #{t.q.nr}</DropdownMenuItem>}
             {!real && docs.map(doc => <DropdownMenuItem key={doc} onSelect={() => actions.addAtt(t.id, doc)}><Icon name="clip" />{doc}</DropdownMenuItem>)}
             {!t.q && (real || docs.length === 0) && <DropdownMenuItem disabled>Inget att bifoga</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>
-      </div>}<div className="chpills" role="group" aria-label="Skicka via">{!newUi && <span className="xs muted b">Skicka via</span>}{sendChannels.map(ch => { const why = real && ch === 'sms' ? 'SMS-utskick är inte kopplat' : ch === 'email' && t.email === '—' ? 'Kunden har ingen e-postadress' : ch !== 'email' && t.phone === '—' ? (ch === 'wa' ? 'Kunden har inget telefonnummer för WhatsApp' : 'Kunden har inget telefonnummer') : undefined; return <span key={ch} className="chpill-wrap" title={why}><Button variant="prototype" className={`chpill ${d.ch === ch ? 'on' : ''}${newUi && ch === 'wa' && !t.waWin ? ' chpill-warning' : ''}`} aria-pressed={d.ch === ch} disabled={!!why} onClick={() => actions.setCh(t.id, ch)}><Icon name={channelIcon(ch)} />{demo.channels[ch][0]}</Button></span>; })}</div>
+      </div>}<div className="chpills" role="group" aria-label="Skicka via">{!newUi && <span className="xs muted b">Skicka via</span>}{sendChannels.map(ch => { const why = real && ch === 'sms' ? 'SMS-utskick är inte kopplat' : ch === 'email' && t.email === '—' ? 'Kunden har ingen e-postadress' : ch !== 'email' && t.phone === '—' ? (ch === 'wa' ? 'Kunden har inget telefonnummer för WhatsApp' : 'Kunden har inget telefonnummer') : undefined; return <span key={ch} className="chpill-wrap" title={why}><Button variant="prototype" className={`chpill ${d.ch === ch ? 'on' : ''}${newUi && ch === 'wa' && showWaWarning && !why ? ' chpill-warning' : ''}`} aria-pressed={d.ch === ch} disabled={!!why} onClick={() => actions.setCh(t.id, ch)}><Icon name={channelIcon(ch)} />{demo.channels[ch][0]}</Button></span>; })}</div>
       <span className="send-wrap" title={!gate.ok ? (gate.reason || undefined) : undefined}><Button variant="prototype" className={`btn btn-primary btn-sm confirm-send${confirm.armed ? " armed" : ""}`} disabled={!gate.ok} aria-describedby={gate.reason ? `send-why-${t.id}` : undefined} onClick={confirm.onClick} onBlur={confirm.reset}>{d.sending ? 'Skickar…' : confirm.label}</Button>{gate.reason && <span id={`send-why-${t.id}`} className="send-why" role="tooltip">{gate.reason}</span>}</span></div>
     {newUi && d.att.length > 0 && <div className="tools cmp-v2-atts"><span className="xs muted b">Bifogat:</span>{d.att.map((a, i) => { const isQuote = a.startsWith('Offert'); return <span className="att" key={`${a}-${i}`} title={a}>{isQuote && t.q ? <button type="button" className="cmp-att-open" onClick={() => actions.openDrawer(t.id)}><Icon name="offert" /><span className="truncate">{a}</span></button> : <><Icon name="clip" /><span className="truncate">{a}</span></>}<Button variant="prototype" title="Ta bort" aria-label={`Ta bort ${a}`} onClick={() => actions.delAtt(t.id, i)}><Icon name="x" /></Button></span>; })}</div>}
     {(!real&&note&&!(newUi&&d.ch==='wa'&&!t.waWin)) && <div className="xs channel-note channel-note-warn"><Icon name="info" />{note}</div>}

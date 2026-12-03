@@ -1149,9 +1149,9 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 /* Channel warning belongs above the actions, never underneath attachments.
    Use the actual composer width: a narrow desktop pane needs the same wrapping as mobile. */
 .ui-v2 .v2-ib-reply-dark .composer { container-type: inline-size; container-name: reply-composer; }
-.ui-v2 .composer .cmp-window-warning { display: flex; align-items: flex-start; gap: 8px; margin: 12px 16px 0; padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--v2-warn) 24%, transparent); border-radius: 8px; background: var(--v2-warn-bg); color: var(--v2-warn); font-size: 14px; line-height: 1.45; }
+.ui-v2 .composer .cmp-window-warning { display: flex; flex-basis: 100%; align-items: center; gap: 8px; margin: 0; padding: 6px 10px; border: 1px solid color-mix(in srgb, var(--v2-warn) 24%, transparent); border-radius: 8px; background: var(--v2-warn-bg); color: var(--v2-warn); font-size: 14px; line-height: 1.45; }
 .ui-v2 .composer .cmp-window-warning svg { width: 18px; height: 18px; flex: none; margin-top: 1px; }
-.ui-v2 .composer .cmp-window-warning span { min-width: 0; overflow-wrap: anywhere; }
+.ui-v2 .composer .cmp-window-warning > span { min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .ui-v2 .composer .cmp-window-warning .wa-window-info { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; min-height: 28px; padding: 0; border-radius: 999px; border: 0; background: color-mix(in srgb, var(--v2-warn) 10%, var(--v2-warn-bg)); color: var(--v2-warn); }
 .ui-v2 .composer .cmp-window-warning .wa-window-info svg { margin: 0; width: 16px; height: 16px; }
 .ui-v2 .v2-ib-reply-dark .composer .chpills .chpill.chpill-warning { background: var(--v2-warn-bg); color: var(--v2-warn); border-color: color-mix(in srgb, var(--v2-warn) 24%, transparent); box-shadow: none; }
@@ -1165,3 +1165,12 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 @container reply-composer (max-width: 340px) {
   .ui-v2 .v2-ib-reply-dark .composer .cmp-f .chpills { flex-wrap: wrap; max-width: 100%; }
 }
+
+/* Keep long drafts scrollable instead of pushing the actions off screen. */
+.ui-v2 .composer textarea { height: 240px; min-height: 240px; max-height: 240px; overflow-y: auto; resize: none; }
+.ui-v2 .v2-hem-review-editor { height: 240px; max-height: 240px; overflow-y: auto; resize: none; }
+.ui-v2 .composer .attachment-select:disabled { background: var(--v2-tile); color: var(--v2-muted); opacity: .5; cursor: default; }
+/* The shared 24-hour label must not dictate the minimum width of a Hem card. */
+.ui-v2 .v2-hem-item-body { min-width: 0; }
+.ui-v2 .v2-hem-wa-note .wa-window-label { height: auto; min-height: 26px; max-width: 100%; white-space: normal; text-align: left; line-height: 1.4; padding-top: 4px; padding-bottom: 4px; }
+.ui-v2 .v2-hem-wa-note .wa-window-label svg { flex: none; }

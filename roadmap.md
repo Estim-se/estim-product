@@ -234,3 +234,10 @@
 - [x] Integrerat utkast utan skugga, tunn ram, AI-meny, + på samma rad, Bifogat-rad, inget pappersflygplan, WhatsApp utanför 24 h spärrar Godkänn, toast i stället för skickat-rutan, informationsmeny och stabil fäst rubrik.
 - [ ] Nytt manuellt meddelande efter skickat svar: kräver nytt utkast i befintligt flöde; väntar på godkännande.
 - [ ] Egna filer via Bifoga: kräver granskad uppladdning och leverans per kanal; väntar på godkännande.
+
+## Hem och kompakt kanalvarning (2026-12-03)
+- [x] Begränsa Hem-informationens bredd; fast 240px svarsfält med intern scroll.
+- [x] Kort 24-timmarsvarning under avdelaren; WhatsApp gul endast när vald, telefonnummer finns och fönstret gått ut. Saknade kontaktuppgifter förblir grå.
+- [x] Grå och inaktiv + när inget finns att bifoga; inga sändningsregler ändrade.
+- [x] Lokala layoutexempel vid 740/440/340/290px: ingen horisontell överströmning, intern textscroll och varning under avdelaren; en rad från 340px. Automatisk kompilering OK.
+- [ ] Isolerade Hem-/sändningsregressioner blockerade av loopback-behörighet även som vanlig användare; inloggad appvy inte verifierad. Ingen säkerhetskontroll kringgången.
