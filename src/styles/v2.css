@@ -1068,3 +1068,20 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .send-wrap { position: relative; display: inline-flex; }
 .send-why { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 40; width: max-content; max-width: 280px; padding: 8px 12px; border-radius: 10px; background: #18181b; color: #fff; font-size: 13px; line-height: 1.4; text-align: left; opacity: 0; pointer-events: none; transition: opacity .12s; }
 .send-wrap:hover .send-why, .send-wrap:focus-within .send-why { opacity: 1; }
+/* Draft card: header strip, writing area, one action row; attachments listed under the row. */
+.ui-v2 .v2-ib-reply-dark .composer { padding: 0; overflow: hidden; border: 1px solid color-mix(in srgb, var(--v2-ink) 18%, transparent); }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-h { padding: 14px 16px; background: var(--v2-tile); border-bottom: 1px solid var(--v2-tonal); }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-b { padding: 14px 16px 4px; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-ta { box-shadow: none; padding: 0; border-radius: 0; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-ta:focus-within { box-shadow: none; }
+.ui-v2 .v2-ib-reply-dark .composer textarea { border: 0; padding: 0; background: transparent; }
+.ui-v2 .v2-ib-reply-dark .composer textarea:focus, .ui-v2 .v2-ib-reply-dark .composer textarea:focus-visible { outline: none; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-f { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-top: 1px solid var(--v2-tonal); }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-f .cmp-v2-tools { margin: 0 auto 0 0; gap: 8px; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-f .attachment-select { order: -1; width: 34px; padding: 0; justify-content: center; background: var(--v2-tile); }
+.ui-v2 .v2-ib-reply-dark .composer .tchip, .ui-v2 .v2-ib-reply-dark .composer .chpill:not(.on) { background: var(--v2-tile); }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-v2-atts { margin: 0; padding: 10px 16px 12px; border-top: 1px solid var(--v2-tonal); }
+.ui-v2 .v2-ib-reply-dark .composer > .channel-note, .ui-v2 .v2-ib-reply-dark .composer > .flag { margin: 0 16px 12px; }
+/* Customer messages: neutral card instead of the old green tone. */
+.ui-v2 .msg:not(.out) .bub { background: var(--v2-card); color: var(--v2-ink); box-shadow: 0 0 0 1px var(--v2-tonal); }
+.ui-v2 .msg:not(.out) .av { background: var(--v2-tonal); color: var(--v2-ink); }
