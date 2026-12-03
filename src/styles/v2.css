@@ -1131,3 +1131,8 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .composer .cmp-v2-atts .att svg { width: 15px; height: 15px; flex: none; }
 .ui-v2 .composer .cmp-v2-atts .att button { flex: none; }
 .ui-v2 .send-wrap > .confirm-send:disabled { cursor: default; pointer-events: none; }
+/* Attachments: no divider, full names; long names wrap instead of hiding. */
+.ui-v2 .v2-ib-reply-dark .composer .cmp-v2-atts { border-top: 0; padding-top: 0; }
+.ui-v2 .composer .cmp-v2-atts .att { flex: 0 1 auto; max-width: 100%; height: auto; padding-top: 4px; padding-bottom: 4px; }
+.ui-v2 .composer .cmp-v2-atts .cmp-att-open { min-width: auto; flex: 0 1 auto; text-align: left; }
+.ui-v2 .composer .cmp-v2-atts .att .truncate { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
