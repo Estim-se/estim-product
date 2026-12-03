@@ -106,7 +106,7 @@ export function HemPage() {
 }
 
 function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: { thread: Thread; real: boolean; expanded: boolean; onToggle: () => void; onReview: () => void; onSend: () => void }) {
-  const { state } = useEstim();
+  const { state, actions } = useEstim();
   const d = state.drafts[t.id];
   const gate = canSendDraft(t, d, real);
   const withQuote = Boolean(t.q && d?.att.some(a => a.startsWith('Offert')));
@@ -114,10 +114,13 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
   const totals = withQuote && t.q ? calc(t.q) : null;
   const lastIn = [...t.msgs].reverse().find(m => m.from === 'kund');
   const [view, setView] = useState<'reply' | 'received'>('reply');
+  const [editing, setEditing] = useState(false);
+  const editor = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => { if (editing && view === 'reply') editor.current?.focus(); }, [editing, view]);
   const panel = useRef<HTMLDivElement>(null);
   // On opening, bring the review panel to the middle of the screen (phones above all).
   useEffect(() => {
-    if (!expanded) { setView('reply'); return; }
+    if (!expanded) { setView('reply'); setEditing(false); return; }
     const el = panel.current;
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [expanded]);
@@ -143,7 +146,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
         {t.addr && t.addr !== '—' && <span>{t.addr}</span>}
         {lastIn && <span className="v2-hem-review-recv"><Icon name={channelIcon(lastIn.ch ?? t.ch)} />Mottaget {receivedAt(lastIn)}</span>}
       </div>
-      <Btn variant="tonal" icon="edit" aria-label={`Redigera svarsutkast till ${t.name}`} title="Redigera svarsutkast" onClick={onReview} />
+      <Btn variant="tonal" icon={editing ? 'check' : 'edit'} aria-label={editing ? `Avsluta redigering till ${t.name}` : `Redigera svarsutkast till ${t.name}`} title={editing ? 'Klar' : 'Redigera svarsutkast'} disabled={!d || Boolean(d.busy)} onClick={() => { setView('reply'); setEditing(e => !e); }} />
       </div>
       {lastIn && <button type="button" className="v2-hem-review-tabs" aria-label={view === 'reply' ? 'Visa mottaget' : 'Visa svarsutkast'} onClick={() => setView(v => v === 'reply' ? 'received' : 'reply')}>
         <span data-on={view === 'received'}>Mottaget</span><span data-on={view === 'reply'}>Svarsutkast</span>
@@ -153,7 +156,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
         <p className="v2-hem-review-text">{lastIn.text?.trim() || 'Inget innehåll.'}</p>
       </> : <>
       <p className="v2-hem-review-label">Meddelande som skickas</p>
-      <p className="v2-hem-review-text">{d?.text?.trim() || 'Inget utkast ännu.'}</p>
+      {editing && d ? <textarea ref={editor} className="v2-hem-review-editor" aria-label={`Svarsutkast till ${t.name}`} value={d.text} rows={6} disabled={Boolean(d.busy)} onChange={e => actions.editDraft(t.id, e.target.value)} /> : <p className="v2-hem-review-text">{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
       {d?.att.length ? <><p className="v2-hem-review-label">Bilagor</p><ul className="v2-hem-review-att">{d.att.map(a => <li key={a}>{a}</li>)}</ul></> : null}
       {totals && <dl className="v2-hem-review-sum">
         <div><dt>Totalt inkl. moms</dt><dd>{kr(totals.inkl)}</dd></div>

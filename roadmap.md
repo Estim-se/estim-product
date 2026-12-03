@@ -1,5 +1,10 @@
 # Prototype rebuild
 
+## Redigera direkt på Hem
+- [x] Redigeringsikonen i Granska öppnar ett svarsfält på Hem via befintlig utkastssparning; Öppna och Skicka behåller sina funktioner.
+- [x] Mobil/dator kontrollerade med lokala exempel: ändrad text visas på Hem, bilagor kvar, ingen navigation eller sändning och inga sidfel; automatisk kompilering OK.
+- [ ] Isolerade Hem-tester blockerade av sandlådans loopback-behörighet; ingen förbikoppling. Inloggad kundvy inte verifierad.
+
 ## Mobilikoner och redigering i Granska
 - [x] Listikon och antal på mobil; en större ikon per använd kanal under kundinitialerna.
 - [x] Redigeringsikon överst till höger i Granska öppnar befintlig svarsruta utan att skicka.

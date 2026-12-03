@@ -5,14 +5,14 @@ import type { Draft } from '@/lib/estim-store';
 import { canSendDraft } from '@/lib/can-send-draft';
 import { daysSinceQuoteSent, sentAgoText } from '@/lib/hem';
 
-const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> } }));
+const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), editDraft: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> } }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => fx.navigate,
   Link: ({ to, children, className }: React.PropsWithChildren<{ to: string; className?: string }>) => <a href={to} className={className}>{children}</a>,
 }));
 vi.mock(import('@tanstack/react-start'), async (importOriginal) => ({ ...(await importOriginal()), useServerFn: ((fn: unknown) => fn) as never }));
 vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: [] }) }));
-vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: fx.state, actions: { send: fx.send, select: fx.select } }) }));
+vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: fx.state, actions: { send: fx.send, select: fx.select, editDraft: fx.editDraft } }) }));
 vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [] } }) }));
 
 import { HemPage } from '@/components/estim/v2/hem-page';
@@ -46,16 +46,39 @@ describe('Hem: Väntar på ditt ja', () => {
     expect(fx.send).not.toHaveBeenCalled();
   });
 
-  it('editing from Granska opens the selected conversation without sending or changing the draft', () => {
-    const d = draft({ text: 'Utkast att redigera' });
-    show(thread(), d);
+  it('edits on Hem through the shared draft action without navigating or sending, preserving attachments', () => {
+    const d = draft({ text: 'Utkast att redigera', att: ['Offert #1007'] });
+    const page = show(thread(), d);
     fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
     fireEvent.click(screen.getByRole('button', { name: 'Redigera svarsutkast till Anna Berg' }));
-    expect(fx.select).toHaveBeenCalledTimes(1);
-    expect(fx.select).toHaveBeenCalledWith('t1');
-    expect(fx.navigate).toHaveBeenCalledWith({ to: '/inkorg' });
+    const editor = screen.getByRole('textbox', { name: 'Svarsutkast till Anna Berg' });
+    expect(document.activeElement).toBe(editor);
+    expect((editor as HTMLTextAreaElement).value).toBe(d.text);
+    fireEvent.change(editor, { target: { value: 'Mitt ändrade svar' } });
+    expect(fx.editDraft).toHaveBeenCalledExactlyOnceWith('t1', 'Mitt ändrade svar');
+    expect(fx.select).not.toHaveBeenCalled();
+    expect(fx.navigate).not.toHaveBeenCalled();
     expect(fx.send).not.toHaveBeenCalled();
     expect(fx.state.drafts['t1']).toEqual(d);
+    fx.state.drafts['t1'] = { ...d, text: 'Mitt ändrade svar', edited: true };
+    page.rerender(<HemPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Avsluta redigering till Anna Berg' }));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByText('Mitt ändrade svar')).toBeTruthy();
+    expect(screen.getByText('Offert #1007')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg (granskat)' }));
+    expect(fx.send).toHaveBeenCalledExactlyOnceWith('t1');
+  });
+
+  it('does not allow editing while a draft is being sent', () => {
+    show(thread(), draft({ busy: true, sending: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    const edit = screen.getByRole('button', { name: 'Redigera svarsutkast till Anna Berg' });
+    expect((edit as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(edit);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(fx.editDraft).not.toHaveBeenCalled();
+    expect(fx.send).not.toHaveBeenCalled();
   });
 
   const blocked: [string, Partial<Thread>, Partial<Draft>][] = [
