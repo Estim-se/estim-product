@@ -1136,3 +1136,8 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .composer .cmp-v2-atts .att { flex: 0 1 auto; max-width: 100%; height: auto; padding-top: 4px; padding-bottom: 4px; }
 .ui-v2 .composer .cmp-v2-atts .cmp-att-open { min-width: auto; flex: 0 1 auto; text-align: left; }
 .ui-v2 .composer .cmp-v2-atts .att .truncate { overflow: visible; text-overflow: clip; white-space: normal; overflow-wrap: anywhere; }
+/* The name button inside an attachment chip must not inherit the 20px close-button size. */
+.ui-v2 .composer .cmp-v2-atts .att { max-width: 280px; height: 32px; padding-top: 0; padding-bottom: 0; }
+.ui-v2 .composer .cmp-v2-atts .att button.cmp-att-open { display: inline-flex; width: auto; height: auto; min-width: 0; flex: 0 1 auto; border-radius: 0; color: inherit; background: none; }
+.ui-v2 .composer .cmp-v2-atts .att button.cmp-att-open svg { width: 15px; height: 15px; }
+.ui-v2 .composer .cmp-v2-atts .att .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
