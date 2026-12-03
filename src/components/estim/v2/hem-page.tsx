@@ -173,6 +173,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       </div>
     </div>}
     {real && t.deliveryError && <p className="v2-hem-error" role="alert"><Icon name="warn" />{t.deliveryError}</p>}
+    {gate.note && <p className="v2-hem-note">{gate.note}</p>}
   </article>;
 }
 
