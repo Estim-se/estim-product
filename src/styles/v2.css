@@ -335,7 +335,8 @@
 .ui-v2 .v2-hem-approve-sub { display: flex; align-items: center; gap: 8px; margin: 6px 0 0; color: var(--v2-muted); font-size: 14px; }
 .ui-v2 .v2-hem-approve-mark { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 999px; background: var(--v2-ink); color: #fff; flex: none; }
 .ui-v2 .v2-hem-approve-mark svg { width: 12px; height: 12px; }
-.ui-v2 .v2-hem-approve-list > * + * { border-top: 1px solid var(--v2-tonal); }
+.ui-v2 .v2-hem-approve-list > * + * { position: relative; }
+.ui-v2 .v2-hem-approve-list > * + *::before { content: ""; position: absolute; top: 0; left: 20px; right: 20px; height: 1px; background: var(--v2-tonal); pointer-events: none; }
 .ui-v2 .v2-hem-approve-foot { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 0 20px; background: var(--v2-tile); border-top: 1px solid var(--v2-tonal); color: var(--v2-ink); font-weight: 600; font-size: 15px; text-decoration: none; }
 .ui-v2 .v2-hem-approve-foot svg { width: 16px; height: 16px; }
 .ui-v2 .v2-hem-approve-foot:hover { background: var(--v2-tonal); }
