@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { collapsedCount } from '@/components/estim/v2/inbox-v2';
-import { nextDraftCompact, visibleRecent } from '@/lib/inbox-thread-view';
+import { collapsedCount, nextDraftCompact, visibleRecent } from '@/lib/inbox-thread-view';
 
 const msgs = (n: number) => Array.from({ length: n }, (_, i) => ({ from: i % 2 ? 'ai' : 'kund' } as const));
 

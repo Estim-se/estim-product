@@ -5,7 +5,7 @@ import { inboxChannels } from './inbox-channels';
 import demo from '@/data/demo.json';
 import { channelIcon, filterThreads, waitingThreads, type Thread } from '@/data/inbox';
 import { customerKeyOf, latestActivityOrder } from '@/lib/inbox-layout';
-import { nextDraftCompact, visibleRecent, VISIBLE_RECENT_DESKTOP } from '@/lib/inbox-thread-view';
+import { collapsedCount, nextDraftCompact, visibleRecent } from '@/lib/inbox-thread-view';
 import { telHref } from '@/lib/real-presentation';
 import { calc, kr } from '@/lib/quote';
 import { threadUiStatus } from '@/lib/ui-status';
@@ -28,11 +28,6 @@ import { Avatar, Btn, Pill, Sheet } from './index';
 
 const chLabel = (ch: string) => (demo.channels as Record<string, string[]>)[ch]?.[0] ?? ch;
 
-/** The newest messages (as the thread was when opened) always show: 20 on desktop, 10 on mobile; older ones start collapsed. */
-export function collapsedCount(msgs: Pick<Thread['msgs'][number], 'from'>[], countAtOpen: number, visible = VISIBLE_RECENT_DESKTOP) {
-  return Math.max(0, Math.min(countAtOpen, msgs.length) - visible);
-}
-
 export function InboxV2() {
   const { state, actions } = useEstim();
   const { threads, sel: selected, filter } = state;
@@ -53,17 +48,17 @@ export function InboxV2() {
     return latestActivityOrder(threads, activity);
   }, [real, threads, workspace.data?.threads, workspace.data?.drafts]);
   const samtalCalls = useSamtalCalls();
-  const callItems = real ? pendingCallThreads(samtalCalls) : [];
-  const all = [...callItems, ...orderedThreads];
+  const callItems = useMemo(() => (real ? pendingCallThreads(samtalCalls) : []), [real, samtalCalls]);
 
   const groups = useMemo(() => {
+    const all = [...callItems, ...orderedThreads];
     const list = callsOnly ? all.filter(t => t.id.startsWith(SAMTAL_ITEM)) : filterThreads(all, filter);
     const byCustomer = new Map<string, Thread[]>();
     for (const t of all) { const k = customerKeyOf(t); byCustomer.set(k, [...(byCustomer.get(k) ?? []), t]); }
     const seen = new Map<string, { key: string; primary: Thread; all: Thread[] }>();
     for (const t of list) { const k = customerKeyOf(t); if (!seen.has(k)) seen.set(k, { key: k, primary: t, all: byCustomer.get(k) ?? [t] }); }
     return [...seen.values()];
-  }, [all, filter, callsOnly]);
+  }, [callItems, orderedThreads, filter, callsOnly]);
 
   const currentKey = current ? customerKeyOf(current) : '';
   const customerThreads = useMemo(() => currentKey ? orderedThreads.filter(t => customerKeyOf(t) === currentKey) : [], [orderedThreads, currentKey]);
