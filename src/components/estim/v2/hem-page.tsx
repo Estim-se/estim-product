@@ -93,10 +93,10 @@ export function HemPage() {
             </button>)}
           </Section>}
           {quotes.length > 0 && <Section id="hem-quotes" label="Offertutkast att granska" count={quotes.length} action={<Link to="/offerter" className="v2-hem-link">Visa alla</Link>}>
-            {quotes.slice(0, 5).map(t => <div key={t.id} className="v2-tile v2-hem-row v2-hem-row-plain">
+            {quotes.slice(0, 5).map(t => <button type="button" key={t.id} className="v2-tile v2-hem-row" aria-label={`Granska offertutkast till ${t.name}`} onClick={() => reviewQuote(t.id)}>
                 <span className="min-w-0"><b className="truncate">{t.job || t.name}</b><span className="v2-hem-muted truncate">{t.name}{t.q ? ` · Offert #${t.q.nr}` : ''} · {t.q ? kr(calc(t.q).betala) : ''}</span></span>
-                <Btn variant="tonal" icon="offert" className="shrink-0" aria-label={`Granska offertutkast till ${t.name}`} onClick={() => reviewQuote(t.id)}>Granska offertutkast</Btn>
-              </div>)}
+                <span className="v2-hem-muted shrink-0" aria-hidden="true"><Icon name="chev" /></span>
+              </button>)}
           </Section>}
           {tenderRows.length > 0 && <Section id="hem-tenders" label="Anbud" count={tenderRows.length} action={<Link to="/anbud" className="v2-hem-link">Visa alla</Link>}>
             {tenderRows.slice(0, 3).map(t => <TenderItem key={t.id} tender={t} company={company} />)}
