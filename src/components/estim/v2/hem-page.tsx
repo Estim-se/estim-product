@@ -80,14 +80,14 @@ export function HemPage() {
           </section>}
         </div>
         <div className="v2-hem-side">
-          {unread.length > 0 && <Section id="hem-new" label={unread.length === 1 ? 'ny förfrågan' : 'nya förfrågningar'} count={unread.length} action={<Link to="/inkorg" className="v2-hem-link">Visa alla</Link>}>
+          {unread.length > 0 && <Section id="hem-new" label={unread.length === 1 ? 'Ny förfrågan' : 'Nya förfrågningar'} count={unread.length} action={<Link to="/inkorg" className="v2-hem-link">Visa alla</Link>}>
             {unread.slice(0, 5).map(t => <button key={t.id} type="button" className="v2-tile v2-hem-row" onClick={() => open(t.id)}>
               <Avatar name={t.name || '?'} />
               <span className="min-w-0"><b className="truncate">{t.job || t.name}</b><span className="v2-hem-muted truncate">{t.name}, {channelName(t.ch).toLowerCase()}</span></span>
               <span className="v2-hem-muted">{t.time}</span>
             </button>)}
           </Section>}
-          {quotes.length > 0 && <Section id="hem-quotes" label="offerter ute" count={quotes.length} action={<Link to="/offerter" className="v2-hem-link">Visa alla</Link>}>
+          {quotes.length > 0 && <Section id="hem-quotes" label="Offerter ute" count={quotes.length} action={<Link to="/offerter" className="v2-hem-link">Visa alla</Link>}>
             {quotes.slice(0, 5).map(t => {
               const days = real ? daysSinceQuoteSent(t.id, workspace.data?.messages ?? []) : null;
               return <button key={t.id} type="button" className="v2-tile v2-hem-row v2-hem-row-plain" onClick={() => open(t.id)}>
@@ -96,7 +96,7 @@ export function HemPage() {
               </button>;
             })}
           </Section>}
-          {tenderRows.length > 0 && <Section id="hem-tenders" label="anbud" count={tenderRows.length} action={<Link to="/anbud" className="v2-hem-link">Visa alla</Link>}>
+          {tenderRows.length > 0 && <Section id="hem-tenders" label="Anbud" count={tenderRows.length} action={<Link to="/anbud" className="v2-hem-link">Visa alla</Link>}>
             {tenderRows.slice(0, 3).map(t => <TenderItem key={t.id} tender={t} company={company} />)}
           </Section>}
         </div>
@@ -166,6 +166,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       </>}
       {d && !(real && d.ch === 'sms') && <p className="v2-hem-review-recv v2-hem-muted m-0 text-sm"><Icon name={channelIcon(d.ch)} />Skickas via {d.ch === 'email' ? 'e-post' : channelName(d.ch)}</p>}
       <div className="v2-hem-review-actions">
+        {t.q && <Btn variant="tonal" icon="offert" onClick={() => actions.openDrawer(t.id)}>Granska offertutkast</Btn>}
         <Btn variant="tonal" onClick={onReview}>Öppna<Icon name="chev" /></Btn>
         <Btn variant="primary" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name} (granskat)`}>{d?.sending ? 'Skickar…' : 'Skicka'}</Btn>
       </div>

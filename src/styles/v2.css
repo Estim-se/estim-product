@@ -939,3 +939,13 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 /* Same 10px between initials badge and name as in the conversation header */
 .ui-v2 .customer-hub-head { gap: 10px; grid-template-columns: auto minmax(0, 1fr); }
 .ui-v2 .customer-hub-head > .avatar { margin-top: 0; }
+
+/* Offertpanelen: samma knappform överallt (inga piller), steg för ROT-ägare, moment bredvid + Rad */
+.ui-v2.v2-drawer .btn, .ui-v2.v2-drawer .seg .prototype-control { border-radius: 10px; }
+.quote-add-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.quote-moment-select { flex: 1 1 160px; min-width: 0; height: 36px; }
+.quote-stepper { display: flex; align-items: center; gap: 10px; }
+.quote-stepper .btn { width: 36px; padding: 0; font-size: 18px; }
+.quote-stepper-n { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--ink); color: var(--card); font-weight: 600; }
+.quote-version-btn { display: flex; justify-content: space-between; width: 100%; padding: 6px 0; text-align: left; }
+.quote-version-btn:hover { text-decoration: underline; }
