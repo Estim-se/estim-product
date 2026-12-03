@@ -1141,3 +1141,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .composer .cmp-v2-atts .att button.cmp-att-open { display: inline-flex; width: auto; height: auto; min-width: 0; flex: 0 1 auto; border-radius: 0; color: inherit; background: none; }
 .ui-v2 .composer .cmp-v2-atts .att button.cmp-att-open svg { width: 15px; height: 15px; }
 .ui-v2 .composer .cmp-v2-atts .att .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+/* Second step of Godkänn: Skicka turns green so the extra click is obvious. */
+.ui-v2 { --v2-go: #15803D; --v2-go-hover: #166534; }
+.ui-v2 .confirm-send.armed:not(:disabled) { background: var(--v2-go); border-color: var(--v2-go); color: #fff; }
+.ui-v2 .confirm-send.armed:not(:disabled):hover { background: var(--v2-go-hover); border-color: var(--v2-go-hover); }
