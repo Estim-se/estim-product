@@ -16,6 +16,12 @@ export function sentQuoteThreads(threads: Thread[]) {
   return threads.filter(t => t.q && t.status !== 'vunnen' && t.msgs.some(m => m.quote));
 }
 
+/** Quotes not yet sent to the customer (drafts to review), skipping those already attached to a pending reply. */
+export function quoteDraftThreads(threads: Thread[], drafts: Record<string, Draft>) {
+  const pending = new Set(pendingDraftThreads(threads, drafts).filter(t => t.q && drafts[t.id]?.att.some(a => a.startsWith('Offert'))).map(t => t.id));
+  return threads.filter(t => t.q && t.status !== 'vunnen' && !t.msgs.some(m => m.quote) && !pending.has(t.id));
+}
+
 type MessageRow = { thread_id: string; from: string; sent_at: string; attachments: unknown; delivery_status?: string | null };
 
 /** Whole days since the latest delivered quote message in the thread, or null when no dated quote message exists. */

@@ -8,7 +8,7 @@ import type { Tender } from '@/lib/tenders';
 import demo from '@/data/demo.json';
 import { channelIcon, type Thread } from '@/data/inbox';
 import { canSendDraft } from '@/lib/can-send-draft';
-import { daysSinceQuoteSent, pendingDraftThreads, sentAgoText, sentQuoteThreads, unreadThreads } from '@/lib/hem';
+import { pendingDraftThreads, quoteDraftThreads, unreadThreads } from '@/lib/hem';
 import { calc, kr } from '@/lib/quote';
 import { Icon } from '../icon';
 import { useEstim } from '../store-provider';
@@ -33,7 +33,7 @@ export function HemPage() {
   const navigate = useNavigate();
   const pending = pendingDraftThreads(state.threads, state.drafts);
   const unread = unreadThreads(state.threads);
-  const quotes = sentQuoteThreads(state.threads);
+  const quotes = quoteDraftThreads(state.threads, state.drafts);
   const company = workspace.data?.company?.id;
   const list = useServerFn(listTenders);
   // Same query key as the Anbud page, so the list is shared from cache.
@@ -64,7 +64,7 @@ export function HemPage() {
     {!empty && <nav className="v2-hem-jump" aria-label="Hoppa till">
       {pending.length > 0 && <a href="#hem-approve-heading">Väntar <b>{pending.length}</b></a>}
       {unread.length > 0 && <a href="#hem-new-heading">Nya <b>{unread.length}</b></a>}
-      {quotes.length > 0 && <a href="#hem-quotes-heading">Offerter <b>{quotes.length}</b></a>}
+      {quotes.length > 0 && <a href="#hem-quotes-heading">Offertutkast <b>{quotes.length}</b></a>}
       {tenderRows.length > 0 && <a href="#hem-tenders-heading">Anbud <b>{tenderRows.length}</b></a>}
     </nav>}
     <div className="v2-page-body">
@@ -88,14 +88,11 @@ export function HemPage() {
               <span className="v2-hem-muted">{t.time}</span>
             </button>)}
           </Section>}
-          {quotes.length > 0 && <Section id="hem-quotes" label="Offerter ute" count={quotes.length} action={<Link to="/offerter" className="v2-hem-link">Visa alla</Link>}>
-            {quotes.slice(0, 5).map(t => {
-              const days = real ? daysSinceQuoteSent(t.id, workspace.data?.messages ?? []) : null;
-              return <button key={t.id} type="button" className="v2-tile v2-hem-row v2-hem-row-plain" onClick={() => open(t.id)}>
-                <span className="min-w-0"><b className="truncate">{t.job || t.name}</b><span className="v2-hem-muted truncate">{days === null ? t.name : sentAgoText(days)}</span></span>
+          {quotes.length > 0 && <Section id="hem-quotes" label="Offertutkast att granska" count={quotes.length} action={<Link to="/offerter" className="v2-hem-link">Visa alla</Link>}>
+            {quotes.slice(0, 5).map(t => <button key={t.id} type="button" className="v2-tile v2-hem-row v2-hem-row-plain" onClick={() => actions.openDrawer(t.id)}>
+                <span className="min-w-0"><b className="truncate">{t.job || t.name}</b><span className="v2-hem-muted truncate">{t.name}{t.q ? ` · Offert #${t.q.nr}` : ''}</span></span>
                 <b className="shrink-0">{t.q ? kr(calc(t.q).betala) : ''}</b>
-              </button>;
-            })}
+              </button>)}
           </Section>}
           {tenderRows.length > 0 && <Section id="hem-tenders" label="Anbud" count={tenderRows.length} action={<Link to="/anbud" className="v2-hem-link">Visa alla</Link>}>
             {tenderRows.slice(0, 3).map(t => <TenderItem key={t.id} tender={t} company={company} />)}

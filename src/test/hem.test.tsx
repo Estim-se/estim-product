@@ -134,3 +134,20 @@ describe('Hem: Offerter ute', () => {
     expect(sentAgoText(7)).toBe('Skickad för 7 dagar sedan');
   });
 });
+
+describe('Hem: Offertutkast att granska', () => {
+  const base = { status: 'svar', read: true, autopilot: false } as const;
+  const q = { nr: '1', owners: 1, addOn: false, prisform: 'fast', lines: [] };
+  it('lists unsent quotes, skips sent, won and ones attached to a pending reply', async () => {
+    const { quoteDraftThreads } = await import('@/lib/hem');
+    const threads = [
+      { ...base, id: 'draft', q, msgs: [] },
+      { ...base, id: 'sent', q, msgs: [{ quote: true }] },
+      { ...base, id: 'won', status: 'vunnen', q, msgs: [] },
+      { ...base, id: 'attached', q, msgs: [] },
+      { ...base, id: 'noquote', q: null, msgs: [] },
+    ] as never;
+    const drafts = { attached: { att: ['Offert #1'] } } as never;
+    expect(quoteDraftThreads(threads, drafts).map((t: { id: string }) => t.id)).toEqual(['draft']);
+  });
+});
