@@ -198,6 +198,64 @@ export type Database = {
           },
         ]
       }
+      channel_autoreply_jobs: {
+        Row: {
+          attempts: number
+          company_id: string
+          created_at: string
+          due_at: string
+          expires_at: string | null
+          id: string
+          last_error: string | null
+          status: string
+          thread_id: string
+          trigger_message_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          attempts?: number
+          company_id: string
+          created_at?: string
+          due_at: string
+          expires_at?: string | null
+          id?: string
+          last_error?: string | null
+          status?: string
+          thread_id: string
+          trigger_message_id: string
+          updated_at?: string
+        }
+        Update: {
+          attempts?: number
+          company_id?: string
+          created_at?: string
+          due_at?: string
+          expires_at?: string | null
+          id?: string
+          last_error?: string | null
+          status?: string
+          thread_id?: string
+          trigger_message_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "channel_autoreply_jobs_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "channel_autoreply_jobs_thread_id_fkey"
+            columns: ["thread_id"]
+            isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       channels: {
         Row: {
           company_id: string
@@ -314,6 +372,45 @@ export type Database = {
             foreignKeyName: "company_branding_company_id_fkey"
             columns: ["company_id"]
             isOneToOne: true
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      company_channel_autoreply: {
+        Row: {
+          channel: string
+          company_id: string
+          lead_minutes: number | null
+          mode: string
+          updated_at: string
+          updated_by: string | null
+          wait_minutes: number | null
+        }
+        ComputedFields: never
+        Insert: {
+          channel: string
+          company_id: string
+          lead_minutes?: number | null
+          mode?: string
+          updated_at?: string
+          updated_by?: string | null
+          wait_minutes?: number | null
+        }
+        Update: {
+          channel?: string
+          company_id?: string
+          lead_minutes?: number | null
+          mode?: string
+          updated_at?: string
+          updated_by?: string | null
+          wait_minutes?: number | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_channel_autoreply_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
             referencedRelation: "companies"
             referencedColumns: ["id"]
           },
@@ -4188,6 +4285,29 @@ export type Database = {
       estim_session_valid: {
         Args: Record<PropertyKey, never>
         Returns: boolean
+      }
+      estim_set_channel_autoreply: {
+        Args: {
+          p_channel: string
+          p_lead: number
+          p_mode: string
+          p_wait: number
+        }
+        Returns: {
+          channel: string
+          company_id: string
+          lead_minutes: number | null
+          mode: string
+          updated_at: string
+          updated_by: string | null
+          wait_minutes: number | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "company_channel_autoreply"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       estim_set_won: { Args: { tid: string; won: boolean }; Returns: string }
       estim_split_thread: { Args: { mid: string; tid: string }; Returns: Json }
