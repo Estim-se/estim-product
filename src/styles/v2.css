@@ -808,8 +808,9 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-hem-review-actions .v2-btn { border-radius: 12px; min-height: 44px; }
 .ui-v2 .v2-hem-jump { position: sticky; top: 0; z-index: 20; display: flex; gap: 8px; overflow-x: auto; padding: 10px 16px; margin: -12px 0 12px; background: var(--v2-bg, #f6f5f2); }
 .ui-v2 .v2-hem-jump a { flex: none; display: inline-flex; gap: 6px; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 999px; background: var(--v2-card, #fff); color: var(--v2-ink); text-decoration: none; font-size: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
-.ui-v2 .v2-hem [id$="-heading"] { scroll-margin-top: 64px; }
-@media (min-width: 1024px) { .ui-v2 .v2-hem-jump { padding-left: 0; padding-right: 0; } }
+.ui-v2 .v2-hem [id$="-heading"] { scroll-margin-top: 120px; }
+.ui-v2 .v2-hem-approve > .v2-section-head { padding: 18px 20px 14px; margin-bottom: 0; }
+@media (min-width: 1024px) { .ui-v2 .v2-hem-jump { padding: 10px 6px 12px; margin-left: -6px; margin-right: -6px; } }
 /* Thread band on phones: actions get their own row so they never cover 'Inkorg' */
 @media (max-width: 1023px) {
   .ui-v2 .v2-ib-band-actions { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }
