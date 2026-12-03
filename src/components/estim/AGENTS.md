@@ -24,3 +24,4 @@
 - Settings and remaining pages v2 (VITE_NEW_UI): route components wrap pages in v2/scope.tsx V2Scope (standalone adds .ui-v2 outside the shell) and restyle existing markup only in v2.css; CompanyForm takes v2 for the searchable arbetsmoment list and the changes-only save bar (pure helpers in src/lib/settings-v2.ts), so logic and the old look stay unchanged.
 - Inkorg v2 thread view: visible-message counts and the draft fold thresholds live in pure src/lib/inbox-thread-view.ts; the reply panel stays in the page flow (no fixed panel) so it never covers the newest message.
 - Inkorg v2 reply: canSendDraft blocks WhatsApp outside 24 h for every send button; the new look relies on the send toast instead of a sent StatusCard.
+- Inkorg v2 draft: a card in the flow without a fold handle (folding only via the scroll-away bar); the AI busy state overlays the textarea so it cannot be edited mid-generation.

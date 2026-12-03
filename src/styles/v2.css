@@ -1036,3 +1036,12 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .composer .confirm-send:disabled { background: var(--v2-tonal); color: var(--v2-muted-2); cursor: not-allowed; opacity: 1; }
 .ui-v2 .composer .channel-note { display: flex; margin-top: 10px; }
 .ui-v2 .v2-ib-band-actions .v2-ib-info { padding: 0 14px; }
+/* Draft as its own card in the conversation flow; same width as the messages, no shadow. */
+.ui-v2 .v2-ib-reply.v2-ib-reply-dark { border-top: 0; padding: 0; margin-top: 16px; }
+.ui-v2 .v2-ib-reply-dark .composer { background: var(--v2-card); border: 1px solid var(--v2-tonal); border-radius: 16px; padding: 16px 16px 14px; box-shadow: none; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-grip { display: none; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-f { padding: 12px 0 0; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-b { padding-bottom: 12px; }
+.ui-v2 .composer .cmp-ta { position: relative; }
+.ui-v2 .composer .cmp-ta-busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 12px; border-radius: 12px; background: color-mix(in oklab, var(--v2-card) 82%, transparent); backdrop-filter: blur(2px); cursor: progress; text-align: left; }
+.ui-v2 .composer .cmp-ta-busy > span:last-child { display: grid; gap: 2px; }
