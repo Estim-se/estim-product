@@ -47,6 +47,8 @@ export function HemPage() {
   const [resuming, setResuming] = useState(false);
   // Only one Granska panel open at a time; opening another closes the previous.
   const [reviewing, setReviewing] = useState<string | null>(null);
+  // "Granska offertutkast": open the quote on the side and, when it belongs to a reply waiting here, open that message on Hem too.
+  const reviewQuote = (id: string) => { if (pending.some(p => p.id === id)) setReviewing(id); actions.openDrawer(id); };
   // Right after login the owner lands in the wizard, unless they chose 'Gör klart senare'.
   useEffect(() => { if (openOnboarding && !openOnboarding.dismissed) void navigate({ to: '/kom-igang' }); }, [openOnboarding, navigate]);
   async function continueOnboarding() {
@@ -89,10 +91,10 @@ export function HemPage() {
             </button>)}
           </Section>}
           {quotes.length > 0 && <Section id="hem-quotes" label="Offertutkast att granska" count={quotes.length} action={<Link to="/offerter" className="v2-hem-link">Visa alla</Link>}>
-            {quotes.slice(0, 5).map(t => <button key={t.id} type="button" className="v2-tile v2-hem-row v2-hem-row-plain" onClick={() => actions.openDrawer(t.id)}>
-                <span className="min-w-0"><b className="truncate">{t.job || t.name}</b><span className="v2-hem-muted truncate">{t.name}{t.q ? ` · Offert #${t.q.nr}` : ''}</span></span>
-                <b className="shrink-0">{t.q ? kr(calc(t.q).betala) : ''}</b>
-              </button>)}
+            {quotes.slice(0, 5).map(t => <div key={t.id} className="v2-tile v2-hem-row v2-hem-row-plain">
+                <span className="min-w-0"><b className="truncate">{t.job || t.name}</b><span className="v2-hem-muted truncate">{t.name}{t.q ? ` · Offert #${t.q.nr}` : ''} · {t.q ? kr(calc(t.q).betala) : ''}</span></span>
+                <Btn variant="tonal" icon="offert" className="shrink-0" aria-label={`Granska offertutkast till ${t.name}`} onClick={() => reviewQuote(t.id)}>Granska offertutkast</Btn>
+              </div>)}
           </Section>}
           {tenderRows.length > 0 && <Section id="hem-tenders" label="Anbud" count={tenderRows.length} action={<Link to="/anbud" className="v2-hem-link">Visa alla</Link>}>
             {tenderRows.slice(0, 3).map(t => <TenderItem key={t.id} tender={t} company={company} />)}
