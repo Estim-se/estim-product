@@ -1121,3 +1121,12 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .chpill-wrap { display: inline-flex; }
 .chpill-wrap > button:disabled, .send-wrap > button:disabled { pointer-events: none; }
 .chpill-wrap[title], .send-wrap[title] { cursor: not-allowed; }
+/* No blocked cursor on disabled controls; the tooltip explains instead. */
+.chpill-wrap[title], .send-wrap[title] { cursor: default; }
+.ui-v2 .composer .confirm-send:disabled, .ui-v2 .composer .chpill:disabled { cursor: default; }
+/* Attachment chips keep their full name (up to a cap) instead of shrinking. */
+.ui-v2 .composer .cmp-v2-atts { flex-wrap: wrap; }
+.ui-v2 .composer .cmp-v2-atts .att { flex: 0 0 auto; max-width: min(100%, 320px); min-height: 32px; padding: 0 6px 0 12px; border-radius: 999px; background: var(--v2-tile); font-size: 14px; }
+.ui-v2 .composer .cmp-v2-atts .att .truncate { min-width: 0; }
+.ui-v2 .composer .cmp-v2-atts .att svg { width: 15px; height: 15px; flex: none; }
+.ui-v2 .composer .cmp-v2-atts .att button { flex: none; }
