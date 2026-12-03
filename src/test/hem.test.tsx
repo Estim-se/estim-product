@@ -26,7 +26,7 @@ const show = (t: Thread, d: Draft) => { fx.state = { threads: [t], drafts: { [t.
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
-describe('Hem: Väntar på ditt ja', () => {
+describe('Hem: Svarsutkast', () => {
   it('sends nothing without a click, and exactly once per click on Skicka', () => {
     show(thread(), draft());
     expect(fx.send).not.toHaveBeenCalled();

@@ -59,14 +59,13 @@ export function HemPage() {
     finally { setResuming(false); }
   }
   const empty = !pending.length && !unread.length && !quotes.length && !tenderRows.length;
-  const summary = [pending.length ? `${pending.length} väntar på ditt ja` : '', unread.length ? `${unread.length} ${unread.length === 1 ? 'ny förfrågan' : 'nya förfrågningar'}` : ''].filter(Boolean).join(', ');
 
   return <div className="v2-page v2-hem">
     <header className="v2-page-head">
-      <div className="min-w-0"><h1>{firstName ? `Hej ${firstName}!` : 'Hej!'}</h1>{summary && <p className="v2-page-sub">{summary}</p>}</div>
+      <div className="min-w-0"><h1>{firstName ? `Hej ${firstName}!` : 'Hej!'}</h1></div>
     </header>
     {!empty && <nav className="v2-hem-jump" aria-label="Hoppa till">
-      {pending.length > 0 && <a href="#hem-approve-heading">Väntar <b>{pending.length}</b></a>}
+      {pending.length > 0 && <a href="#hem-approve-heading">Svarsutkast <b>{pending.length}</b></a>}
       {unread.length > 0 && <a href="#hem-new-heading">Nya <b>{unread.length}</b></a>}
       {quotes.length > 0 && <a href="#hem-quotes-heading">Offertutkast <b>{quotes.length}</b></a>}
       {tenderRows.length > 0 && <a href="#hem-tenders-heading">Anbud <b>{tenderRows.length}</b></a>}
@@ -77,7 +76,7 @@ export function HemPage() {
         <div className="v2-hem-main">
           {pending.length > 0 && <section className="v2-hem-approve" aria-labelledby="hem-approve-heading">
             <div className="v2-hem-approve-head">
-              <h2 id="hem-approve-heading" className="v2-hem-approve-title">Väntar på ditt ja <span className="v2-hem-approve-count"><span className="sr-only">: </span>{pending.length}</span></h2>
+              <h2 id="hem-approve-heading" className="v2-hem-approve-title">Svarsutkast <span className="v2-hem-approve-count"><span className="sr-only">: </span>{pending.length}</span></h2>
               <p className="v2-hem-approve-sub"><span className="v2-hem-approve-mark" aria-hidden="true"><Icon name="spark" /></span>{pending.length} {pending.length === 1 ? 'utkast förberett' : 'utkast förberedda'} för dig att granska.</p>
             </div>
             <div className="v2-hem-approve-list">{pending.map(t => <PendingItem key={t.id} thread={t} real={real} expanded={reviewing === t.id} onToggle={() => setReviewing(r => r === t.id ? null : t.id)} onReview={() => open(t.id)} onSend={() => actions.send(t.id)} />)}</div>
