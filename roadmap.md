@@ -227,3 +227,8 @@
 - [ ] Overview before the messages (step 9): not built yet.
 - [ ] Archive/delete: SQL proposal in docs/inbox/thread-archive.sql waits on review and applying from main.
 - [ ] Signed-in visual check: not possible here (own Supabase sign-in); tests blocked by sandbox isolation.
+
+## Inkorg: integrerat svarsutkast (plan 2026-12-03)
+- [x] Integrerat utkast utan skugga, tunn ram, AI-meny, + på samma rad, Bifogat-rad, inget pappersflygplan, WhatsApp utanför 24 h spärrar Godkänn, toast i stället för skickat-rutan, informationsmeny och stabil fäst rubrik.
+- [ ] Nytt manuellt meddelande efter skickat svar: kräver nytt utkast i befintligt flöde; väntar på godkännande.
+- [ ] Egna filer via Bifoga: kräver granskad uppladdning och leverans per kanal; väntar på godkännande.

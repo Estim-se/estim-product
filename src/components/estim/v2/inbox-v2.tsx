@@ -200,13 +200,25 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   // Mobile: the header sticks; once scrolled it shrinks to the name and a handle shows the rest.
   const [compact, setCompact] = useState(false);
   const [bandOpen, setBandOpen] = useState(false);
+  const band = useRef<HTMLElement>(null);
+  const fullBand = useRef(0);
+  const [bandGap, setBandGap] = useState(0);
+  // Keep the full header's height in the flow when it shrinks, so the messages never jump.
+  useLayoutEffect(() => {
+    const el = band.current;
+    if (!el) return;
+    if (!compact || bandOpen) { fullBand.current = el.offsetHeight; setBandGap(0); return; }
+    setBandGap(Math.max(0, fullBand.current - el.offsetHeight));
+  }, [compact, bandOpen]);
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onScroll = (e: Event) => {
       const el = e.target;
       const top = el instanceof HTMLElement ? el.scrollTop : window.scrollY;
       // Hysteresis: the header shrinking moves the page, so one threshold would flicker.
-      setCompact(c => c ? top > 8 : top > 96);
+      // Shrink only once the whole full header has scrolled past; grow back near the top.
+      const full = fullBand.current || 160;
+      setCompact(c => c ? top > 24 : top > full + 24);
     };
     document.addEventListener('scroll', onScroll, { capture: true, passive: true });
     return () => document.removeEventListener('scroll', onScroll, { capture: true });
@@ -214,7 +226,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   useEffect(() => { setCompact(false); setBandOpen(false); }, [t.id]);
 
   return <article className="v2-ib-detail">
-    <header className={`v2-ib-band${compact && !bandOpen ? ' v2-ib-band-compact' : ''}`}>
+    <header ref={band} className={`v2-ib-band${compact && !bandOpen ? ' v2-ib-band-compact' : ''}`}>
       <button type="button" className="v2-ib-back" onClick={onBack}><Icon name="back" />Inkorg</button>
       <div className="v2-ib-band-title min-w-0">
         <h2 className="v2-ib-name"><Avatar name={t.name || '?'} /><span className="min-w-0 truncate">{t.name}</span></h2>
@@ -230,6 +242,14 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
         {t.q ? <Btn variant="tonal" className="v2-ib-quote" onClick={() => actions.openDrawer(t.id)}>Offert</Btn>
           : real && <Btn variant="tonal" className="v2-ib-quote" icon="plus" aria-label="Skapa offert" onClick={() => void workspace.realStore.createQuote(t.id)}>Offert</Btn>}
         <DropdownMenu>
+          <DropdownMenuTrigger asChild><Btn variant="tonal" className="v2-ib-info">Information<span className="cmp-caret" aria-hidden="true">▾</span></Btn></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="ui-v2 v2-menu">
+            <DropdownMenuItem onSelect={() => document.getElementById(`kj-${t.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Kund och jobb</DropdownMenuItem>
+            {(quoteLine || atts.length > 0) && <DropdownMenuItem onSelect={() => document.getElementById(`fd-${t.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Förberett för dig</DropdownMenuItem>}
+            <DropdownMenuItem onSelect={() => setSheet(true)}>Visa all information</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu>
           <DropdownMenuTrigger asChild><Btn variant="tonal" icon="more" aria-label="Mer" className="v2-ib-menu" /></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="ui-v2 v2-menu">
             <DropdownMenuCheckboxItem checked={t.autopilot} disabled={real && t.ch !== 'wa'} onSelect={e => e.preventDefault()} onCheckedChange={() => actions.toggleAuto(t.id)}>AI svarar själv</DropdownMenuCheckboxItem>
@@ -239,6 +259,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
         </DropdownMenu>
       </div>
     </header>
+    {bandGap > 0 && <div aria-hidden="true" style={{ height: bandGap }} />}
 
     <div className="v2-ib-stack">
       <section className="v2-card v2-ib-sum" aria-labelledby={`kj-${t.id}`}>

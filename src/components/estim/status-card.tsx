@@ -5,14 +5,18 @@ import { Brief } from './brief';
 import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
 import { realDelivery } from '@/lib/real-presentation';
+import { useNewUi } from '@/lib/new-ui';
 
 export function StatusCard({ thread: t }: { thread: Thread }) {
   const { actions } = useEstim();
   const workspace=useWorkspace();
+  const newUi=useNewUi();
   if(workspace.mode==='real'&&t.status==='analys')return <div className="statuscard"><div className="row"><span className="spin" /><div><b>AI läser och skriver…</b><div className="small muted">Inget skickas utan ditt godkännande</div></div></div></div>;
   if(workspace.mode==='real'&&t.deliveryError)return <div className="statuscard" role="alert"><b>{t.deliveryError}</b></div>;
   // The handover brief is demo-only; real won threads get the plain card.
   if(workspace.mode==='real'&&t.status==='vunnen')return <div className="statuscard"><div><b>Vunnet jobb</b><div className="small muted">Detta jobb är markerat som vunnet. Nya meddelanden från kunden startar en ny förfrågan.</div></div></div>;
+  // New look: a confirmed send is announced by the toast; the history shows delivery state.
+  if(workspace.mode==='real'&&t.status==='skickad'&&newUi)return null;
   if(workspace.mode==='real'&&t.status==='skickad'){const [title,sub]=realDelivery(t);return <div className="statuscard"><div><b>{title}</b><div className="small muted">{sub}</div></div></div>;}
   if(workspace.mode==='real')return <div className="statuscard"><div><b>Ingen aktivitet</b><div className="small muted">Inget väntar på dig i den här tråden.</div></div></div>;
   const first = t.name.split(' ')[0];

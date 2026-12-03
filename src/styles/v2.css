@@ -845,9 +845,6 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .composer .cmp-grip svg { width: 44px; height: 14px; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .ui-v2 .composer .cmp-grip:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; border-radius: 8px; }
 .ui-v2 .composer.cmp-folded .cmp-h { padding-bottom: 0; }
-@media (min-width: 1024px) {
-  .ui-v2 .v2-ib-reply.v2-ib-reply-dark { position: sticky; bottom: 16px; z-index: 5; max-height: 70vh; overflow: auto; box-shadow: 0 -8px 30px rgba(0,0,0,.18); }
-}
 /* Hem: Granska v-arrow, review actions, mobile sticky jump links */
 .ui-v2 .v2-hem-chev { display: inline-flex; transform: rotate(90deg); transition: transform .15s; }
 .ui-v2 .v2-hem-chev.up { transform: rotate(-90deg); }
@@ -1020,3 +1017,22 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-ib-reply-dark .composer .cmp-grip { background: var(--v2-card); color: var(--v2-ink); }
 .ui-v2 .v2-ib-reply-dark .composer .cmp-grip svg { stroke: currentColor; }
 @media (min-width: 1024px) { .ui-v2 .v2-ib-band-compact .v2-ib-band-more { display: none; } }
+/* Integrated reply draft: part of the conversation, no raised card, no shadow over the newest message. */
+.ui-v2 .v2-ib-reply.v2-ib-reply-dark, .ui-v2 .v2-ib-reply-dark { position: static; max-height: none; overflow: visible; box-shadow: none; background: transparent; padding: 16px 0 0; border-radius: 0; border-top: 1px solid var(--v2-tonal); }
+.ui-v2 .v2-ib-reply-dark .composer { max-width: 100%; min-width: 0; overflow-x: clip; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-grip { position: static; width: 100%; margin: 0 0 8px; padding: 0; min-height: 36px; background: transparent; }
+.ui-v2 .v2-ib-reply-dark .composer textarea { box-sizing: border-box; width: 100%; border: 1px solid var(--v2-tonal); border-radius: 12px; padding: 12px 14px; background: var(--v2-card); }
+.ui-v2 .v2-ib-reply-dark .composer textarea:focus-visible, .ui-v2 .v2-ib-reply-dark .composer textarea:focus { outline: 2px solid var(--v2-ink); outline-offset: 1px; }
+.ui-v2 .v2-ib-reply-dark .composer .chi.lime-icon { width: 28px; height: 28px; min-height: 28px; padding: 0; display: inline-grid; place-items: center; flex: none; border-radius: 999px; }
+.ui-v2 .v2-ib-reply-dark .composer .chi.lime-icon svg { width: 15px; height: 15px; }
+.ui-v2 .composer .tools, .ui-v2 .composer .cmp-f, .ui-v2 .composer .chpills { flex-wrap: wrap; min-width: 0; }
+.ui-v2 .composer .cmp-v2-tools { margin-top: 10px; align-items: center; }
+.ui-v2 .composer .cmp-variant svg { width: 15px; height: 15px; }
+.ui-v2 .cmp-caret { margin-left: 4px; font-size: 11px; opacity: .7; }
+.ui-v2 .composer .cmp-v2-atts { margin-top: 8px; align-items: center; }
+.ui-v2 .composer .cmp-v2-atts .att { max-width: min(100%, 260px); min-width: 0; display: inline-flex; align-items: center; gap: 6px; }
+.ui-v2 .composer .cmp-att-open { display: inline-flex; align-items: center; gap: 6px; min-width: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; padding: 0; }
+.ui-v2 .composer .cmp-att-open:hover { text-decoration: underline; }
+.ui-v2 .composer .confirm-send:disabled { background: var(--v2-tonal); color: var(--v2-muted-2); cursor: not-allowed; opacity: 1; }
+.ui-v2 .composer .channel-note { display: flex; margin-top: 10px; }
+.ui-v2 .v2-ib-band-actions .v2-ib-info { padding: 0 14px; }

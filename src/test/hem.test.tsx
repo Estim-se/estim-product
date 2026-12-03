@@ -100,10 +100,11 @@ describe('Hem: Svarsutkast', () => {
     expect(fx.send).not.toHaveBeenCalled();
   });
 
-  it('allows a reviewed draft once edited, and WhatsApp outside 24 h is only a note', () => {
+  it('allows a reviewed draft once edited, and blocks WhatsApp outside 24 h while email stays allowed', () => {
     expect(canSendDraft(thread(), draft({ review: true, edited: true }), true).ok).toBe(true);
     const wa = canSendDraft(thread({ waWin: false }), draft({ ch: 'wa' }), true);
-    expect(wa.ok).toBe(true);
+    expect(wa.ok).toBe(false);
+    expect(canSendDraft(thread({ waWin: false }), draft({ ch: 'email' }), true).ok).toBe(true);
     expect(wa.note).toContain('Utanför 24 h');
   });
 

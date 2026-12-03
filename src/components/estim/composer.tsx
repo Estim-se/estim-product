@@ -61,6 +61,25 @@ export function Composer({ thread: t }: { thread: Thread }) {
     <div className="cmp-h"><div className="row suggestion-heading"><span className="chi sm lime-icon"><Icon name="spark" /></span><div><b>{real?'Svarsutkast':'AI-förslag till svar'}</b>{!folded && <div className="why mt4">{t.why}</div>}{folded && d.text.trim() && <div className="cmp-peek">{d.text.trim()}</div>}</div></div>{!folded && <span className={`chip ${t.autopilot ? 'chip-line' : 'chip-lime'}`}>{t.autopilot&&!real ? <><Icon name="tid" />Skickas själv kl 16:00</> : 'Väntar på dig'}</span>}{folded && <Button variant="prototype" className="btn btn-primary btn-sm confirm-send" disabled={!canSendDraft(t, d, real).ok} onClick={confirm.onClick} onBlur={confirm.reset}><Icon name="send" />{d.sending ? 'Skickar…' : confirm.label}</Button>}</div>
     {!folded && <><div className="cmp-b">{real&&!d.busy&&!d.text.trim()&&<div className="row small muted mt4"><span>Skriv svaret själv eller</span><Button variant="prototype" className="tchip" onClick={() => workspace.realStore.retryAi(t.id)}><Icon name="spark" />Försök igen</Button></div>}{real&&d.busy&&!d.sending&&<div className="row small muted mt4"><span className="spin" />AI skriver…</div>}{real&&d.review&&!d.edited&&<div className="flag"><Icon name="warn" /><span>{d.warn?.join(' · ')}. Ändra texten innan du skickar.</span></div>}<textarea ref={textarea} id="dtext" aria-label="AI-förslag till svar" value={d.text} rows={3} onChange={e => actions.editDraft(t.id, e.target.value)} />
       {Array.isArray(waDocIds) && <div className="tools">{(waDocIds as string[]).map(id => <span className="att" key={id}><Icon name="clip" />{workspace.data?.documentLibrary?.find(doc => doc.id === id)?.name ?? 'Dokument borttaget'}</span>)}</div>}
+      {newUi ? <>
+      <div className="tools cmp-v2-tools">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip cmp-variant" disabled={real&&d.busy} aria-label={`AI-variant: ${variants.find(([v]) => v === d.v)?.[1] ?? 'AI-förslaget'}`}><Icon name="spark" />{variants.find(([v]) => v === d.v)?.[1] ?? 'AI-förslaget'}<span className="cmp-caret" aria-hidden="true">▾</span></Button></DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="ui-v2 v2-menu">
+            {variants.map(([v, label]) => <DropdownMenuItem key={v} onSelect={() => actions.setDraft(t.id, v)} aria-checked={d.v === v} role="menuitemradio">{label}{d.v === v ? ' ✓' : ''}</DropdownMenuItem>)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip attachment-select" aria-label="Bifoga"><span className="attach-plus" aria-hidden="true">+</span></Button></DropdownMenuTrigger>
+          <DropdownMenuContent align="start" className="ui-v2 v2-menu">
+            {t.q && <DropdownMenuItem onSelect={() => actions.addAtt(t.id, `Offert #${t.q!.nr}`)}><Icon name="offert" />Offert #{t.q.nr}</DropdownMenuItem>}
+            {!real && docs.map(doc => <DropdownMenuItem key={doc} onSelect={() => actions.addAtt(t.id, doc)}><Icon name="clip" />{doc}</DropdownMenuItem>)}
+            {!t.q && (real || docs.length === 0) && <DropdownMenuItem disabled>Inget att bifoga</DropdownMenuItem>}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </div>
+      {d.att.length > 0 && <div className="tools cmp-v2-atts"><span className="xs muted b">Bifogat:</span>{d.att.map((a, i) => { const isQuote = a.startsWith('Offert'); return <span className="att" key={`${a}-${i}`} title={a}>{isQuote && t.q ? <button type="button" className="cmp-att-open" onClick={() => actions.openDrawer(t.id)}><Icon name="offert" /><span className="truncate">{a}</span></button> : <><Icon name="clip" /><span className="truncate">{a}</span></>}<Button variant="prototype" title="Ta bort" aria-label={`Ta bort ${a}`} onClick={() => actions.delAtt(t.id, i)}><Icon name="x" /></Button></span>; })}</div>}
+      </> : <>
       <div className="tools">{variants.map(([v, label]) => <Button variant="prototype" className={`tchip ${d.v === v ? 'selected' : ''}`} aria-pressed={d.v === v} key={v} disabled={real&&d.busy} onClick={() => actions.setDraft(t.id, v)}>{v === 'std' && <Icon name="spark" />}{label}</Button>)}<span className="grow" />{t.q && <Button variant="prototype" className="tchip" onClick={() => actions.openDrawer(t.id)}><Icon name="edit" />Ändra offerten</Button>}</div>
       <div className="tools"><DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip attachment-select" aria-label="Bifoga"><span className="attach-plus" aria-hidden="true">+</span><span className="attach-label"> Bifoga</span></Button></DropdownMenuTrigger>
@@ -69,7 +88,7 @@ export function Composer({ thread: t }: { thread: Thread }) {
             {!real && docs.map(doc => <DropdownMenuItem key={doc} onSelect={() => actions.addAtt(t.id, doc)}><Icon name="clip" />{doc}</DropdownMenuItem>)}
             {!t.q && (real || docs.length === 0) && <DropdownMenuItem disabled>Inget att bifoga</DropdownMenuItem>}
           </DropdownMenuContent>
-        </DropdownMenu>{d.att.map((a, i) => <span className="att" key={`${a}-${i}`}><Icon name={a.startsWith('Offert') ? 'offert' : 'clip'} />{a}<Button variant="prototype" title="Ta bort" aria-label={`Ta bort ${a}`} onClick={() => actions.delAtt(t.id, i)}><Icon name="x" /></Button></span>)}</div></div>
+        </DropdownMenu>{d.att.map((a, i) => <span className="att" key={`${a}-${i}`}><Icon name={a.startsWith('Offert') ? 'offert' : 'clip'} />{a}<Button variant="prototype" title="Ta bort" aria-label={`Ta bort ${a}`} onClick={() => actions.delAtt(t.id, i)}><Icon name="x" /></Button></span>)}</div></>}</div>
     <div className="cmp-f"><div className="chpills"><span className="xs muted b">Skicka via</span>{sendChannels.map(ch => <Button key={ch} variant="prototype" className={`chpill ${d.ch === ch ? 'on' : ''}`} aria-pressed={d.ch === ch} disabled={(real && ch === 'sms') || (ch === 'email' ? t.email === '—' : t.phone === '—')} title={real && ch === 'sms' ? 'SMS-utskick är inte kopplat' : undefined} onClick={() => actions.setCh(t.id, ch)}><Icon name={channelIcon(ch)} />{demo.channels[ch][0]}</Button>)}</div>
       <Button variant="prototype" className="btn btn-primary btn-sm confirm-send" disabled={!canSendDraft(t, d, real).ok} onClick={confirm.onClick} onBlur={confirm.reset}><Icon name="send" />{d.sending ? 'Skickar…' : confirm.label}</Button></div>
     {(!real&&note) && <div className="xs channel-note channel-note-warn"><Icon name="info" />{note}</div>}
