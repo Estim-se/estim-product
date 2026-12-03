@@ -347,7 +347,7 @@
 .ui-v2 .v2-hem-item-title { margin: 0; font-size: 16px; color: var(--v2-ink); font-family: var(--v2-font-body); }
 .ui-v2 .v2-hem-item-sum { margin: 4px 0 0; color: var(--v2-muted); font-size: 14px; }
 .ui-v2 .v2-hem-actions { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.ui-v2 .v2-hem-actions .v2-btn { border-radius: 999px; min-height: 44px; padding: 0 18px; font-size: 15px; }
+.ui-v2 .v2-hem-actions .v2-btn { border-radius: 12px; min-height: 44px; padding: 0 18px; font-size: 15px; }
 @media (min-width: 768px) {
   .ui-v2 .v2-hem-item { grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; }
   .ui-v2 .v2-hem-actions { grid-column: auto; display: flex; }
@@ -805,7 +805,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-hem-chev { display: inline-flex; transform: rotate(90deg); transition: transform .15s; }
 .ui-v2 .v2-hem-chev.up { transform: rotate(-90deg); }
 .ui-v2 .v2-hem-review > .v2-hem-review-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.ui-v2 .v2-hem-review-actions .v2-btn { border-radius: 999px; min-height: 44px; }
+.ui-v2 .v2-hem-review-actions .v2-btn { border-radius: 12px; min-height: 44px; }
 .ui-v2 .v2-hem-jump { position: sticky; top: 0; z-index: 20; display: flex; gap: 8px; overflow-x: auto; padding: 10px 16px; margin: -12px 0 12px; background: var(--v2-bg, #f6f5f2); }
 .ui-v2 .v2-hem-jump a { flex: none; display: inline-flex; gap: 6px; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 999px; background: var(--v2-card, #fff); color: var(--v2-ink); text-decoration: none; font-size: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
 .ui-v2 .v2-hem [id$="-heading"] { scroll-margin-top: 64px; }

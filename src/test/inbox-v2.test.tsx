@@ -151,8 +151,10 @@ describe('Inkorg v2', () => {
     const p = within(panel);
     for (const name of ['AI-förslaget', 'Kortare', 'Mer formell', 'Ändra offerten', 'E-post', 'SMS', 'WhatsApp']) expect(p.getByRole('button', { name: new RegExp(name) })).toBeTruthy();
     expect(p.getByRole('button', { name: 'Bifoga' })).toBeTruthy();
-    const send = p.getByRole('button', { name: /Godkänn och skicka|Skicka nu/ });
+    const send = p.getByRole('button', { name: /Godkänn/ });
     fireEvent.click(send);
+    expect(fx.spies['send']).not.toHaveBeenCalled();
+    fireEvent.click(p.getByRole('button', { name: /Skicka$/ }));
     expect(fx.spies['send']).toHaveBeenCalledTimes(1);
   });
 

@@ -17,6 +17,7 @@ import { Avatar, Btn, EmptyState, Pill, Progress } from './controls';
 import { useTenderReview } from './tenders-v2';
 import { Section } from './layout';
 import { useEffect, useRef, useState } from 'react';
+import { useConfirmSend } from '../use-confirm-send';
 import { resumeOnboarding } from '@/lib/onboarding.functions';
 import { customerOnboardingOpen } from '@/lib/onboarding-customer';
 import { OnboardingHemCard } from './onboarding-hem-card';
@@ -115,6 +116,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
   const lastIn = [...t.msgs].reverse().find(m => m.from === 'kund');
   const [view, setView] = useState<'reply' | 'received'>('reply');
   const [editing, setEditing] = useState(false);
+  const confirm = useConfirmSend(onSend);
   const editor = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { if (editing && view === 'reply') editor.current?.focus(); }, [editing, view]);
   const panel = useRef<HTMLDivElement>(null);
@@ -136,7 +138,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
     </div>
     <div className="v2-hem-actions">
       <Btn variant="tonal" onClick={onToggle} aria-expanded={expanded} aria-controls={panelId} aria-label={`Granska ${t.name}`}>{expanded ? 'Dölj' : 'Granska'}<span className={`v2-hem-chev${expanded ? ' up' : ''}`} aria-hidden="true"><Icon name="chev" /></span></Btn>
-      <Btn variant="primary" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name}`}>{d?.sending ? 'Skickar…' : 'Skicka'}</Btn>
+      <Btn variant="primary" onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.armed ? 'Skicka' : 'Godkänn'} till ${t.name}`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn>
     </div>
     {expanded && <div id={panelId} ref={panel} className="v2-hem-review">
       <div className="v2-hem-review-head">
@@ -168,7 +170,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       <div className="v2-hem-review-actions">
         {t.q && <Btn variant="tonal" icon="offert" onClick={() => actions.openDrawer(t.id)}>Granska offertutkast</Btn>}
         <Btn variant="tonal" onClick={onReview}>Öppna<Icon name="chev" /></Btn>
-        <Btn variant="primary" onClick={onSend} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${t.name} (granskat)`}>{d?.sending ? 'Skickar…' : 'Skicka'}</Btn>
+        <Btn variant="primary" onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.armed ? 'Skicka' : 'Godkänn'} till ${t.name} (granskat)`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn>
       </div>
     </div>}
     {real && t.deliveryError && <p className="v2-hem-error" role="alert"><Icon name="warn" />{t.deliveryError}</p>}

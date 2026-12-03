@@ -30,6 +30,8 @@ describe('Hem: Väntar på ditt ja', () => {
   it('sends nothing without a click, and exactly once per click on Skicka', () => {
     show(thread(), draft());
     expect(fx.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Godkänn till Anna Berg' }));
+    expect(fx.send).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg' }));
     expect(fx.send).toHaveBeenCalledTimes(1);
     expect(fx.send).toHaveBeenCalledWith('t1');
@@ -66,6 +68,7 @@ describe('Hem: Väntar på ditt ja', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getByText('Mitt ändrade svar')).toBeTruthy();
     expect(screen.getByText('Offert #1007')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Godkänn till Anna Berg (granskat)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg (granskat)' }));
     expect(fx.send).toHaveBeenCalledExactlyOnceWith('t1');
   });
@@ -91,7 +94,7 @@ describe('Hem: Väntar på ditt ja', () => {
   it.each(blocked)('disables Skicka when %s, like the Composer', (_, t, d) => {
     expect(canSendDraft(thread(t), draft(d), true).ok).toBe(false);
     show(thread(t), draft(d));
-    const btn = screen.getByRole('button', { name: 'Skicka till Anna Berg' }) as HTMLButtonElement;
+    const btn = screen.getByRole('button', { name: 'Godkänn till Anna Berg' }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
     fireEvent.click(btn);
     expect(fx.send).not.toHaveBeenCalled();
@@ -106,7 +109,7 @@ describe('Hem: Väntar på ditt ja', () => {
 
   it('shows Skickar… while sending and the delivery error', () => {
     show(thread({ deliveryError: 'WhatsApp-svaret kunde inte skickas.' }), draft({ busy: true, sending: true }));
-    expect(screen.getByRole('button', { name: 'Skicka till Anna Berg' }).textContent).toBe('Skickar…');
+    expect(screen.getByRole('button', { name: 'Godkänn till Anna Berg' }).textContent).toBe('Skickar…');
     expect(screen.getByRole('alert').textContent).toContain('kunde inte skickas');
   });
 
