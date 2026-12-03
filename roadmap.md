@@ -217,3 +217,13 @@
 - [x] V-pil för att minimera svarsrutan; fast i botten även på dator.
 - [x] Granska: kundinfo ovanför och växling mellan kundens meddelande och svaret.
 - [x] Granska centreras vertikalt när den öppnas.
+
+## Inkorg: smoother thread view (new look)
+- [x] "Offertutkast" label on Hem (was "Granska offertutkast").
+- [x] Show 20 newest messages on desktop, 10 on mobile before "Visa tidigare meddelanden".
+- [x] Open at the bottom with the draft in the flow under the newest message; compact draft bar only after scrolling well away.
+- [x] Sticky header on desktop; restyled "Kund och jobb" / "Förberett för dig"; lighter draft panel.
+- [ ] AI button that turns typed text into a draft: waits on approval to let the AI reply function take instructions.
+- [ ] Overview before the messages (step 9): not built yet.
+- [ ] Archive/delete: SQL proposal in docs/inbox/thread-archive.sql waits on review and applying from main.
+- [ ] Signed-in visual check: not possible here (own Supabase sign-in); tests blocked by sandbox isolation.

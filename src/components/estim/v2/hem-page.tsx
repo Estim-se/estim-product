@@ -90,7 +90,7 @@ export function HemPage() {
               <span className="v2-hem-muted">{t.time}</span>
             </button>)}
           </Section>}
-          {quotes.length > 0 && <Section id="hem-quotes" label="Granska offertutkast" count={quotes.length} action={<Link to="/offerter" className="v2-hem-link">Visa alla</Link>}>
+          {quotes.length > 0 && <Section id="hem-quotes" label="Offertutkast" count={quotes.length} action={<Link to="/offerter" className="v2-hem-link">Visa alla</Link>}>
             {quotes.slice(0, 5).map(t => <button type="button" key={t.id} className="v2-tile v2-hem-row v2-hem-row-plain" aria-label={`Granska offertutkast till ${t.name}`} onClick={() => reviewQuote(t.id)}>
                 <span className="min-w-0"><b className="truncate">{t.job || t.name}</b><span className="v2-hem-muted truncate">{t.name}{t.q ? ` · Offert #${t.q.nr}` : ''} · {t.q ? kr(calc(t.q).betala) : ''}</span></span>
                 <span className="v2-hem-muted shrink-0 ml-auto" aria-hidden="true"><Icon name="chev" /></span>
@@ -169,7 +169,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       </>}
       {d && !(real && d.ch === 'sms') && <p className="v2-hem-review-recv v2-hem-muted m-0 text-sm"><Icon name={channelIcon(d.ch)} />Skickas via {d.ch === 'email' ? 'e-post' : channelName(d.ch)}</p>}
       <div className="v2-hem-review-actions">
-        {t.q && <Btn variant="tonal" icon="offert" onClick={() => actions.openDrawer(t.id)}>Granska offertutkast</Btn>}
+        {t.q && <Btn variant="tonal" icon="offert" onClick={() => actions.openDrawer(t.id)}>Offertutkast</Btn>}
         <Btn variant="tonal" onClick={onReview}>Öppna<Icon name="chev" /></Btn>
         <Btn variant="primary" className="confirm-send" onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.armed ? 'Skicka' : 'Godkänn'} till ${t.name} (granskat)`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn>
       </div>

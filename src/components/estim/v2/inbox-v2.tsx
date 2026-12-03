@@ -1,10 +1,11 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { List } from 'lucide-react';
 import { consumeOpenFromHem } from './open-from-hem';
 import { inboxChannels } from './inbox-channels';
 import demo from '@/data/demo.json';
 import { channelIcon, filterThreads, waitingThreads, type Thread } from '@/data/inbox';
 import { customerKeyOf, latestActivityOrder } from '@/lib/inbox-layout';
+import { nextDraftCompact, visibleRecent, VISIBLE_RECENT_DESKTOP } from '@/lib/inbox-thread-view';
 import { telHref } from '@/lib/real-presentation';
 import { calc, kr } from '@/lib/quote';
 import { threadUiStatus } from '@/lib/ui-status';
@@ -26,10 +27,9 @@ import { Avatar, Btn, Pill, Sheet } from './index';
 
 const chLabel = (ch: string) => (demo.channels as Record<string, string[]>)[ch]?.[0] ?? ch;
 
-/** The last three messages (as the thread was when opened) always show; older ones start collapsed. */
-export const VISIBLE_RECENT = 3;
-export function collapsedCount(msgs: Pick<Thread['msgs'][number], 'from'>[], countAtOpen: number) {
-  return Math.max(0, Math.min(countAtOpen, msgs.length) - VISIBLE_RECENT);
+/** The newest messages (as the thread was when opened) always show: 20 on desktop, 10 on mobile; older ones start collapsed. */
+export function collapsedCount(msgs: Pick<Thread['msgs'][number], 'from'>[], countAtOpen: number, visible = VISIBLE_RECENT_DESKTOP) {
+  return Math.max(0, Math.min(countAtOpen, msgs.length) - visible);
 }
 
 export function InboxV2() {
@@ -136,6 +136,15 @@ export function InboxV2() {
   </AppShell>;
 }
 
+// Same breakpoint as the Inkorg two-column layout in v2.css (1024px).
+const MOBILE_QUERY = '(max-width: 1023px)';
+function useInboxMobile() {
+  return useSyncExternalStore(
+    cb => { const m = window.matchMedia(MOBILE_QUERY); m.addEventListener('change', cb); return () => m.removeEventListener('change', cb); },
+    () => window.matchMedia(MOBILE_QUERY).matches,
+    () => false);
+}
+
 function MobileBack({ onBack }: { onBack: () => void }) {
   return <button type="button" className="v2-ib-back" onClick={onBack}><Icon name="back" />Inkorg</button>;
 }
@@ -150,14 +159,35 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   const [expanded, setExpanded] = useState(false);
   const [splitKey, setSplitKey] = useState<string | null>(null);
   const showAll = useRef<HTMLButtonElement>(null);
-  // Open at the newest message so the latest exchange and the draft are in view.
-  const convEnd = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => { convEnd.current?.lastElementChild?.scrollIntoView({ block: 'end' }); }, []);
+  const mobile = useInboxMobile();
   // Remembered once per opened thread (the component is keyed by thread id).
   const [countAtOpen] = useState(t.msgs.length);
-  const hidden = expanded ? 0 : collapsedCount(t.msgs, countAtOpen);
+  const hidden = expanded ? 0 : collapsedCount(t.msgs, countAtOpen, visibleRecent(mobile));
   const draft = state.drafts[t.id];
   const pending = Boolean(draft && ['svar', 'oppnad'].includes(t.status));
+
+  // The reply panel sits in the flow right under the newest message; opening lands at its bottom edge.
+  const panel = useRef<HTMLDivElement>(null);
+  const toBottom = () => panel.current?.scrollIntoView({ block: 'end' });
+  useLayoutEffect(() => { toBottom(); const f = requestAnimationFrame(toBottom); return () => cancelAnimationFrame(f); }, []);
+  // A draft that arrives while you are at the bottom keeps you there.
+  const [draftCompact, setDraftCompact] = useState(false);
+  const atBottom = useRef(true);
+  useEffect(() => { if (pending && atBottom.current) requestAnimationFrame(toBottom); }, [pending]);
+  // The draft folds into a bottom bar only after scrolling well away from it, and unfolds once it is back in view.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const check = () => {
+      const el = panel.current;
+      if (!el) return;
+      const below = el.getBoundingClientRect().top - window.innerHeight;
+      atBottom.current = el.getBoundingClientRect().bottom <= window.innerHeight + 24;
+      setDraftCompact(c => nextDraftCompact(c, below, window.innerHeight));
+    };
+    document.addEventListener('scroll', check, { capture: true, passive: true });
+    window.addEventListener('resize', check);
+    return () => { document.removeEventListener('scroll', check, { capture: true }); window.removeEventListener('resize', check); };
+  }, []);
 
   // Opening the quote from inside the sheet closes the sheet first.
   useEffect(() => { if (sheet && state.drawer) setSheet(false); }, [sheet, state.drawer]);
@@ -183,27 +213,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   }, []);
   useEffect(() => { setCompact(false); setBandOpen(false); }, [t.id]);
 
-  // Mobile: keep the reply panel above the on-screen keyboard and leave room for it below the conversation.
-  const panel = useRef<HTMLDivElement>(null);
-  const [panelH, setPanelH] = useState(0);
-  useLayoutEffect(() => {
-    const el = panel.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver(() => setPanelH(el.offsetHeight));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [pending]);
-  useEffect(() => {
-    const vv = typeof window !== 'undefined' ? window.visualViewport : null;
-    const el = panel.current;
-    if (!vv || !el) return;
-    const place = () => { el.style.setProperty('--v2-kb', `${Math.max(0, window.innerHeight - vv.height - vv.offsetTop)}px`); };
-    place();
-    vv.addEventListener('resize', place); vv.addEventListener('scroll', place);
-    return () => { vv.removeEventListener('resize', place); vv.removeEventListener('scroll', place); };
-  }, [pending]);
-
-  return <article className="v2-ib-detail" style={{ ['--v2-panel-h' as string]: `${panelH}px` }}>
+  return <article className="v2-ib-detail">
     <header className={`v2-ib-band${compact && !bandOpen ? ' v2-ib-band-compact' : ''}`}>
       <button type="button" className="v2-ib-back" onClick={onBack}><Icon name="back" />Inkorg</button>
       <div className="v2-ib-band-title min-w-0">
@@ -231,30 +241,31 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
     </header>
 
     <div className="v2-ib-stack">
-      <section className="v2-card" aria-labelledby={`kj-${t.id}`}>
-        <h3 id={`kj-${t.id}`} className="v2-card-title">Kund och jobb</h3>
+      <section className="v2-card v2-ib-sum" aria-labelledby={`kj-${t.id}`}>
+        <div className="v2-ib-sum-head">
+          <h3 id={`kj-${t.id}`} className="v2-ib-sum-title">{t.job || 'Kund och jobb'}</h3>
+          <button ref={showAll} type="button" className="v2-ib-link" onClick={() => setSheet(true)}>Visa allt<Icon name="chev" /></button>
+        </div>
         <dl className="v2-ib-facts">
-          <dt>Kund</dt><dd>{t.name}</dd>
-          {contact.length > 0 && <><dt>Kontakt</dt><dd>{contact.join(', ')}</dd></>}
-          {t.addr && t.addr !== '—' && <><dt>Adress</dt><dd>{t.addr}</dd></>}
-          <dt>Ärende</dt><dd>{t.job}</dd>
-          {openAsks.length > 0 && <><dt>Öppna frågor</dt><dd><ul className="v2-ib-asks">{openAsks.map((a, i) => <li key={i}>{a}</li>)}</ul></dd></>}
+          <dt><Icon name="user" />Kund</dt><dd><Avatar name={t.name || '?'} />{t.name}</dd>
+          {contact.length > 0 && <><dt><Icon name="phone" />Kontakt</dt><dd>{contact.join(', ')}</dd></>}
+          {t.addr && t.addr !== '—' && <><dt><Icon name="home" />Adress</dt><dd>{t.addr}</dd></>}
+          {openAsks.length > 0 && <><dt><Icon name="check" />Öppna frågor</dt><dd><ul className="v2-ib-asks">{openAsks.map((a, i) => <li key={i}><span className="v2-ib-ring" aria-hidden="true" />{a}</li>)}</ul></dd></>}
         </dl>
-        <button ref={showAll} type="button" className="v2-ib-row" onClick={() => setSheet(true)}>Visa allt<Icon name="chev" /></button>
       </section>
 
-      {(quoteLine || atts.length > 0) && <section className="v2-card" aria-labelledby={`fd-${t.id}`}>
-        <h3 id={`fd-${t.id}`} className="v2-card-title">Förberett för dig</h3>
+      {(quoteLine || atts.length > 0) && <section className="v2-ib-prep" aria-labelledby={`fd-${t.id}`}>
+        <h3 id={`fd-${t.id}`} className="v2-ib-prep-title">Förberett för dig</h3>
         <ul className="v2-ib-prepared">
           {quoteLine && <li><span className="v2-ib-tick"><Icon name="check" /></span>{quoteLine}</li>}
           {atts.map((a, i) => <li key={`${a}-${i}`}><span className="v2-ib-tick"><Icon name="clip" /></span>{a}</li>)}
         </ul>
-        {t.q && <Btn variant="tonal" onClick={() => actions.openDrawer(t.id)}>Visa offertutkast</Btn>}
+        {t.q && <Btn variant="primary" icon="offert" onClick={() => actions.openDrawer(t.id)}>Visa offertutkast</Btn>}
       </section>}
 
       <section className="v2-ib-conv" aria-label="Meddelanden">
         {hidden > 0 && <button type="button" className="v2-ib-more" onClick={() => setExpanded(true)}>{hidden === 1 ? 'Visa 1 tidigare meddelande' : `Visa ${hidden} tidigare meddelanden`}</button>}
-        <div className="conv" ref={convEnd}>
+        <div className="conv">
           {t.msgs.map((m, i) => i < hidden ? null : <Message key={i} message={m} thread={t}
             onSplit={i > 0 && m.from === 'kund' && t.status !== 'analys' ? () => setSplitKey(m.id ?? `i:${i}`) : undefined} />)}
         </div>
@@ -263,6 +274,11 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
       <div ref={panel} className={`v2-ib-reply${pending ? ' v2-ib-reply-dark' : ''}`}>
         {pending ? <Composer thread={t} /> : <StatusCard thread={t} />}
       </div>
+      {pending && draftCompact && <button type="button" className="v2-ib-draftbar" onClick={() => panel.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })}>
+        <span className="v2-ib-draftbar-icon"><Icon name="spark" /></span>
+        <span className="min-w-0"><b>Svarsutkast</b><span className="v2-ib-draftbar-peek truncate">{draft?.text.trim() || 'Väntar på dig'}</span></span>
+        <Icon name="chev" />
+      </button>}
     </div>
 
     <Sheet open={sheet} onOpenChange={open => { setSheet(open); if (!open) requestAnimationFrame(() => showAll.current?.focus()); }} title="Kund och jobb">
