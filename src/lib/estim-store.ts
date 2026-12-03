@@ -14,6 +14,8 @@ export interface Draft {
   review?: boolean;
   busy?: boolean;
   sending?: boolean;
+  /** Written by a person after the previous reply was sent; the AI does not rewrite it. */
+  manual?: boolean;
 }
 export type MobileScreen = "lock" | "list" | "thread" | "done";
 export type DesktopPath = "/" | "/offerter" | "/kanaler" | "/installningar";
@@ -196,6 +198,11 @@ export function createEstimStore() {
     regen(id: string) {
       const d = state.drafts[id];
       if (d && !d.edited) actions.setDraft(id, d.v);
+    },
+    startDraft(id: string, ch: string, text: string) {
+      update((s) => {
+        if (!s.drafts[id]) s.drafts[id] = { text, v: "std", ch, att: [], edited: true, manual: true };
+      });
     },
     editDraft(id: string, text: string) {
       update((s) => {

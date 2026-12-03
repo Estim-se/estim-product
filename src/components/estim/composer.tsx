@@ -48,6 +48,14 @@ export function Composer({ thread: t }: { thread: Thread }) {
     observer.observe(el);
     return () => observer.disconnect();
   }, [t.id, hasDraft]);
+  // A message started in the empty box continues here with the cursor kept at the end.
+  const manualStart = Boolean(d?.manual);
+  useEffect(() => {
+    const el = textarea.current;
+    if (!manualStart || !el) return;
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [manualStart]);
   if (!d) return null;
   const needsSenderApproval = real && Boolean(t.pendingSender) && d.ch === 'email';
   const waDocIds = real && d.ch === 'wa' ? workspace.data?.drafts.find(row => row.thread_id === t.id)?.document_ids : null;
@@ -55,20 +63,22 @@ export function Composer({ thread: t }: { thread: Thread }) {
   // SMS sending is not offered; demo drafts already on SMS keep their pill.
   const sendChannels = (['email', 'sms', 'wa'] as const).filter(ch => ch !== 'sms' || (!real && d.ch === 'sms'));
   const folded = newUi && collapsed;
+  const gate = canSendDraft(t, d, real);
+  const title = d.manual ? 'Nytt meddelande' : real ? 'Svarsutkast' : 'AI-förslag till svar';
   return <div className={`composer${state.hl === 'composer' ? ' hl' : ''}${folded ? ' cmp-folded' : ''}`} data-hl="composer">
-    {newUi && <button type="button" className="cmp-grip" aria-expanded={!collapsed} aria-label={collapsed ? 'Visa svaret' : 'Minimera svaret'} onClick={() => setCollapsed(c => !c)}><b className="cmp-grip-title">{real ? 'Svarsutkast' : 'AI-förslag till svar'}</b><svg viewBox="0 0 40 12" aria-hidden="true"><path d={collapsed ? 'M4 10 L20 2 L36 10' : 'M4 2 L20 10 L36 2'} /></svg></button>}
+    {newUi && <button type="button" className="cmp-grip" aria-expanded={!collapsed} aria-label={collapsed ? 'Visa svaret' : 'Minimera svaret'} onClick={() => setCollapsed(c => !c)}><b className="cmp-grip-title">{d?.manual ? 'Nytt meddelande' : real ? 'Svarsutkast' : 'AI-förslag till svar'}</b><svg viewBox="0 0 40 12" aria-hidden="true"><path d={collapsed ? 'M4 10 L20 2 L36 10' : 'M4 2 L20 10 L36 2'} /></svg></button>}
     {real&&t.deliveryError&&<div className="flag" role="alert"><Icon name="warn" /><span>{t.deliveryError}</span></div>}
-    <div className="cmp-h"><div className="row suggestion-heading"><span className="chi sm lime-icon"><Icon name="spark" /></span><div><b>{real?'Svarsutkast':'AI-förslag till svar'}</b>{!folded && <div className="why mt4">{t.why}</div>}{folded && d.text.trim() && <div className="cmp-peek">{d.text.trim()}</div>}</div></div>{!folded && <span className={`chip ${t.autopilot ? 'chip-line' : 'chip-lime'}`}>{t.autopilot&&!real ? <><Icon name="tid" />Skickas själv kl 16:00</> : 'Väntar på dig'}</span>}{folded && <Button variant="prototype" className="btn btn-primary btn-sm confirm-send" disabled={!canSendDraft(t, d, real).ok} onClick={confirm.onClick} onBlur={confirm.reset}>{d.sending ? 'Skickar…' : confirm.label}</Button>}</div>
-    {!folded && <><div className="cmp-b">{real&&!d.busy&&!d.text.trim()&&<div className="row small muted mt4"><span>Skriv svaret själv eller</span><Button variant="prototype" className="tchip" onClick={() => workspace.realStore.retryAi(t.id)}><Icon name="spark" />Försök igen</Button></div>}{real&&d.review&&!d.edited&&<div className="flag"><Icon name="warn" /><span>{d.warn?.join(' · ')}. Ändra texten innan du skickar.</span></div>}<div className="cmp-ta" aria-busy={real&&d.busy&&!d.sending}><textarea ref={textarea} id="dtext" aria-label="AI-förslag till svar" value={d.text} rows={3} readOnly={real&&d.busy} onChange={e => actions.editDraft(t.id, e.target.value)} />{real&&d.busy&&!d.sending&&<div className="cmp-ta-busy" role="status"><span className="spin" /><span><b>AI skriver svaret…</b><span className="xs muted">Du kan redigera när det är klart.</span></span></div>}</div>
+    <div className="cmp-h"><div className="row suggestion-heading"><span className="chi sm lime-icon"><Icon name="spark" /></span><div><b>{title}</b>{!folded && !d.manual && <div className="why mt4">{t.why}</div>}{folded && d.text.trim() && <div className="cmp-peek">{d.text.trim()}</div>}</div></div>{!folded && !d.manual && <span className={`chip ${t.autopilot ? 'chip-line' : 'chip-lime'}`}>{t.autopilot&&!real ? <><Icon name="tid" />Skickas själv kl 16:00</> : 'Väntar på dig'}</span>}{folded && <span className="send-wrap"><Button variant="prototype" className="btn btn-primary btn-sm confirm-send" disabled={!gate.ok} aria-describedby={gate.reason ? `send-why-${t.id}` : undefined} onClick={confirm.onClick} onBlur={confirm.reset}>{d.sending ? 'Skickar…' : confirm.label}</Button>{gate.reason && <span id={`send-why-${t.id}`} className="send-why" role="tooltip">{gate.reason}</span>}</span>}</div>
+    {!folded && <><div className="cmp-b">{real&&!d.manual&&!d.busy&&!d.text.trim()&&<div className="row small muted mt4"><span>Skriv svaret själv eller</span><Button variant="prototype" className="tchip" onClick={() => workspace.realStore.retryAi(t.id)}><Icon name="spark" />Försök igen</Button></div>}{real&&d.review&&!d.edited&&<div className="flag"><Icon name="warn" /><span>{d.warn?.join(' · ')}. Ändra texten innan du skickar.</span></div>}<div className="cmp-ta" aria-busy={real&&d.busy&&!d.sending}><textarea ref={textarea} id="dtext" aria-label="AI-förslag till svar" value={d.text} rows={3} readOnly={real&&d.busy} onChange={e => actions.editDraft(t.id, e.target.value)} />{real&&d.busy&&!d.sending&&<div className="cmp-ta-busy" role="status"><span className="spin" /><span><b>AI skriver svaret…</b><span className="xs muted">Du kan redigera när det är klart.</span></span></div>}</div>
       {Array.isArray(waDocIds) && <div className="tools">{(waDocIds as string[]).map(id => <span className="att" key={id}><Icon name="clip" />{workspace.data?.documentLibrary?.find(doc => doc.id === id)?.name ?? 'Dokument borttaget'}</span>)}</div>}
       {newUi ? <>
       <div className="tools cmp-v2-tools">
-        <DropdownMenu>
+        {!d.manual && <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip cmp-variant" disabled={real&&d.busy} aria-label={`AI-variant: ${variants.find(([v]) => v === d.v)?.[1] ?? 'AI-förslaget'}`}><Icon name="spark" />{variants.find(([v]) => v === d.v)?.[1] ?? 'AI-förslaget'}<span className="cmp-caret" aria-hidden="true">▾</span></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="ui-v2 v2-menu">
             {variants.map(([v, label]) => <DropdownMenuItem key={v} onSelect={() => actions.setDraft(t.id, v)} aria-checked={d.v === v} role="menuitemradio">{label}{d.v === v ? ' ✓' : ''}</DropdownMenuItem>)}
           </DropdownMenuContent>
-        </DropdownMenu>
+        </DropdownMenu>}
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button variant="prototype" className="tchip attachment-select" aria-label="Bifoga"><span className="attach-plus" aria-hidden="true">+</span></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="start" className="ui-v2 v2-menu">
@@ -90,7 +100,7 @@ export function Composer({ thread: t }: { thread: Thread }) {
           </DropdownMenuContent>
         </DropdownMenu>{d.att.map((a, i) => <span className="att" key={`${a}-${i}`}><Icon name={a.startsWith('Offert') ? 'offert' : 'clip'} />{a}<Button variant="prototype" title="Ta bort" aria-label={`Ta bort ${a}`} onClick={() => actions.delAtt(t.id, i)}><Icon name="x" /></Button></span>)}</div></>}</div>
     <div className="cmp-f"><div className="chpills"><span className="xs muted b">Skicka via</span>{sendChannels.map(ch => <Button key={ch} variant="prototype" className={`chpill ${d.ch === ch ? 'on' : ''}`} aria-pressed={d.ch === ch} disabled={(real && ch === 'sms') || (ch === 'email' ? t.email === '—' : t.phone === '—')} title={real && ch === 'sms' ? 'SMS-utskick är inte kopplat' : undefined} onClick={() => actions.setCh(t.id, ch)}><Icon name={channelIcon(ch)} />{demo.channels[ch][0]}</Button>)}</div>
-      <Button variant="prototype" className="btn btn-primary btn-sm confirm-send" disabled={!canSendDraft(t, d, real).ok} onClick={confirm.onClick} onBlur={confirm.reset}>{d.sending ? 'Skickar…' : confirm.label}</Button></div>
+      <span className="send-wrap"><Button variant="prototype" className="btn btn-primary btn-sm confirm-send" disabled={!gate.ok} aria-describedby={gate.reason ? `send-why-${t.id}` : undefined} onClick={confirm.onClick} onBlur={confirm.reset}>{d.sending ? 'Skickar…' : confirm.label}</Button>{gate.reason && <span id={`send-why-${t.id}`} className="send-why" role="tooltip">{gate.reason}</span>}</span></div>
     {(!real&&note) && <div className="xs channel-note channel-note-warn"><Icon name="info" />{note}</div>}
     {needsSenderApproval && <div className="xs muted channel-note"><Icon name="info" />Godkänn avsändaren till höger innan du skickar.</div>}
     {real&&d.ch==='sms'&&<div className="xs muted channel-note"><Icon name="info" />SMS-utskick är inte kopplat. Välj WhatsApp eller e-post.</div>}

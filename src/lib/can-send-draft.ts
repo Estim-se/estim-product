@@ -2,7 +2,19 @@
 import type { Thread } from '@/data/inbox';
 import type { Draft } from './estim-store';
 
-export type SendGate = { ok: boolean; note: string };
+export type SendGate = { ok: boolean; note: string; reason?: string | undefined };
+
+/** Short explanation shown when hovering a disabled send button. */
+function blockReason(thread: Pick<Thread, 'pendingSender' | 'waWin'>, draft: Draft): string {
+  if (draft.sending) return 'Skickar…';
+  if (draft.busy) return 'Vänta tills AI:n har skrivit klart.';
+  if (draft.ch === 'wa' && !thread.waWin) return 'Avstängd: mer än 24 timmar sedan kunden skrev i WhatsApp. Svara i WhatsApp Business-appen eller vänta tills kunden skriver igen.';
+  if (thread.pendingSender && draft.ch === 'email') return 'Avstängd: godkänn avsändaren till höger först.';
+  if (draft.ch === 'sms') return 'Avstängd: SMS-utskick är inte kopplat. Välj WhatsApp eller e-post.';
+  if (draft.review && !draft.edited) return 'Avstängd: ändra texten enligt varningen innan du skickar.';
+  if (!draft.text.trim()) return 'Avstängd: skriv ett meddelande först.';
+  return '';
+}
 
 /**
  * Whether a person may press send for this draft. In real mode it is blocked while busy, while an email sender
@@ -15,5 +27,5 @@ export function canSendDraft(thread: Pick<Thread, 'pendingSender' | 'waWin'>, dr
   if (!real) return { ok: true, note };
   const needsSenderApproval = Boolean(thread.pendingSender) && draft.ch === 'email';
   const blocked = Boolean(draft.busy) || needsSenderApproval || draft.ch === 'sms' || Boolean(note) || (Boolean(draft.review) && !draft.edited) || !draft.text.trim();
-  return { ok: !blocked, note };
+  return { ok: !blocked, note, reason: blocked ? blockReason(thread, draft) : undefined };
 }

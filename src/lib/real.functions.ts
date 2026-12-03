@@ -264,19 +264,36 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
       case "approve":
         result = await db.rpc("estim_approve", { tid: data.id });
         break;
-      case "draft":
+      case "draft": {
+        const fields = {
+          text: data.draft.text,
+          variant: data.draft.v,
+          channel: data.draft.ch,
+          attachments: data.draft.att,
+          edited: data.draft.edited,
+        };
         result = await db
           .from("drafts")
-          .update({
-            text: data.draft.text,
-            variant: data.draft.v,
-            channel: data.draft.ch,
-            attachments: data.draft.att,
-            edited: data.draft.edited,
-          })
+          .update(fields)
           .eq("thread_id", data.id)
-          .eq("company_id", cid);
+          .eq("company_id", cid)
+          .select("id");
+        // No draft left (the last one was sent): a person writes a new message by hand. No AI job is started.
+        if (!result.error && Array.isArray(result.data) && result.data.length === 0) {
+          const own = await db
+            .from("threads")
+            .select("id")
+            .eq("id", data.id)
+            .eq("company_id", cid)
+            .maybeSingle();
+          if (own.error || !own.data) throw new Error("Not allowed");
+          result = await db
+            .from("drafts")
+            .insert({ ...fields, company_id: cid, thread_id: data.id, needs_review: false, warnings: [] })
+            .select("id");
+        }
         break;
+      }
       case "thread":
         result = await db
           .from("threads")

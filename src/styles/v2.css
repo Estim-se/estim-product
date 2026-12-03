@@ -1045,3 +1045,26 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .composer .cmp-ta { position: relative; }
 .ui-v2 .composer .cmp-ta-busy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 12px; border-radius: 12px; background: color-mix(in oklab, var(--v2-card) 82%, transparent); backdrop-filter: blur(2px); cursor: progress; text-align: left; }
 .ui-v2 .composer .cmp-ta-busy > span:last-child { display: grid; gap: 2px; }
+
+/* Reply card stands apart from the conversation: tinted card, white writing field. */
+.ui-v2 .v2-ib-reply-dark { background: var(--v2-tile); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--v2-ink) 22%, transparent); }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-ta { background: var(--v2-card); border-radius: 14px; padding: 10px 14px; box-shadow: 0 0 0 1px var(--v2-tonal); }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-ta:focus-within { box-shadow: 0 0 0 2px var(--v2-ink); }
+.ui-v2 .v2-ib-reply-dark .composer .tchip, .ui-v2 .v2-ib-reply-dark .composer .chpill, .ui-v2 .v2-ib-reply-dark .composer .att, .ui-v2 .v2-ib-reply-dark .composer .chip { background: var(--v2-card); }
+/* Empty box for a new message after the reply was sent. */
+.ui-v2 .v2-ib-new { margin-top: 12px; }
+.ui-v2 .v2-ib-new-input { width: 100%; resize: none; border: 0; border-radius: 18px; padding: 14px 16px; background: var(--v2-card); box-shadow: 0 0 0 1px var(--v2-tonal); font: 400 16px/1.5 var(--v2-font-body); color: var(--v2-ink); }
+.ui-v2 .v2-ib-new-input:focus { outline: none; box-shadow: 0 0 0 2px var(--v2-ink); }
+/* Header information button: person with a small i. */
+.ui-v2 .v2-ib-info { position: relative; }
+.ui-v2 .v2-ib-info svg { width: 20px; height: 20px; }
+.ui-v2 .v2-ib-info-i { position: absolute; right: 6px; bottom: 6px; display: grid; place-items: center; width: 14px; height: 14px; border-radius: 999px; background: var(--v2-ink); color: #fff; font: 700 10px/1 var(--v2-font-body); }
+/* Jump back to the newest message after scrolling far up. */
+.ui-v2 .v2-ib-tobottom { position: fixed; right: 24px; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 30; display: grid; place-items: center; width: 48px; height: 48px; border: 0; border-radius: 999px; background: var(--v2-ink); color: #fff; cursor: pointer; box-shadow: 0 12px 28px -10px rgba(24, 24, 27, .5); }
+.ui-v2 .v2-ib-tobottom svg { width: 22px; height: 22px; }
+.ui-v2 .v2-ib-tobottom:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 3px; }
+@media (max-width: 959px) { .ui-v2 .v2-ib-tobottom { bottom: calc(84px + env(safe-area-inset-bottom)); right: 16px; } }
+/* Why a send button is off: shown on hover and keyboard focus of its wrapper. */
+.send-wrap { position: relative; display: inline-flex; }
+.send-why { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 40; width: max-content; max-width: 280px; padding: 8px 12px; border-radius: 10px; background: #18181b; color: #fff; font-size: 13px; line-height: 1.4; text-align: left; opacity: 0; pointer-events: none; transition: opacity .12s; }
+.send-wrap:hover .send-why, .send-wrap:focus-within .send-why { opacity: 1; }

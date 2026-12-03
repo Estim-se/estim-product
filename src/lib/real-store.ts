@@ -553,6 +553,16 @@ export function createRealStore() {
       const d = state.drafts[id];
       if (d && !d.busy) void aiReply(id, d.v);
     },
+    startDraft(id: string, ch: string, text: string) {
+      if (state.drafts[id]) return;
+      const channel = ch === "sms" || ch === "wa" ? ch : "email";
+      state = {
+        ...state,
+        drafts: { ...state.drafts, [id]: { text, v: "std", ch: channel, att: [], edited: true, warn: [], manual: true } },
+      };
+      notify();
+      scheduleDraftSave(id);
+    },
     editDraft(id: string, text: string) {
       patchDraft(id, (d) => ({ ...d, text, edited: true }));
       scheduleDraftSave(id);

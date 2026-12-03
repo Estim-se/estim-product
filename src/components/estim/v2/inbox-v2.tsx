@@ -16,6 +16,7 @@ import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
 import { Message } from '../message';
 import { Composer } from '../composer';
+import { ArrowDown, UserRound } from 'lucide-react';
 import { StatusCard } from '../status-card';
 import { ContextPanel } from '../context-panel';
 import { ConfirmDialog } from '../confirm-dialog';
@@ -164,7 +165,10 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   const [countAtOpen] = useState(t.msgs.length);
   const hidden = expanded ? 0 : collapsedCount(t.msgs, countAtOpen, visibleRecent(mobile));
   const draft = state.drafts[t.id];
-  const pending = Boolean(draft && ['svar', 'oppnad'].includes(t.status));
+  // A hand-written message after a sent reply also opens the composer; the AI only drafts for incoming messages.
+  const pending = Boolean(draft && (['svar', 'oppnad'].includes(t.status) || draft.manual || draft.edited));
+  const [newText, setNewText] = useState('');
+  const [farUp, setFarUp] = useState(false);
 
   // The reply panel sits in the flow right under the newest message; opening lands at its bottom edge.
   const panel = useRef<HTMLDivElement>(null);
@@ -183,6 +187,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
       const below = el.getBoundingClientRect().top - window.innerHeight;
       atBottom.current = el.getBoundingClientRect().bottom <= window.innerHeight + 24;
       setDraftCompact(c => nextDraftCompact(c, below, window.innerHeight));
+      setFarUp(below > window.innerHeight * 1.5);
     };
     document.addEventListener('scroll', check, { capture: true, passive: true });
     window.addEventListener('resize', check);
@@ -242,7 +247,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
         {t.q ? <Btn variant="tonal" className="v2-ib-quote" onClick={() => actions.openDrawer(t.id)}>Offert</Btn>
           : real && <Btn variant="tonal" className="v2-ib-quote" icon="plus" aria-label="Skapa offert" onClick={() => void workspace.realStore.createQuote(t.id)}>Offert</Btn>}
         <DropdownMenu>
-          <DropdownMenuTrigger asChild><Btn variant="tonal" className="v2-ib-info">Information<span className="cmp-caret" aria-hidden="true">▾</span></Btn></DropdownMenuTrigger>
+          <DropdownMenuTrigger asChild><Btn variant="tonal" className="v2-ib-info v2-btn-icon" aria-label="Information om kund och jobb" title="Information"><UserRound aria-hidden="true" /><span className="v2-ib-info-i" aria-hidden="true">i</span></Btn></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="ui-v2 v2-menu">
             <DropdownMenuItem onSelect={() => document.getElementById(`kj-${t.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Kund och jobb</DropdownMenuItem>
             {(quoteLine || atts.length > 0) && <DropdownMenuItem onSelect={() => document.getElementById(`fd-${t.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Förberett för dig</DropdownMenuItem>}
@@ -295,6 +300,11 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
       <div ref={panel} className={`v2-ib-reply${pending ? ' v2-ib-reply-dark' : ''}`}>
         {pending ? <Composer thread={t} /> : <StatusCard thread={t} />}
       </div>
+      {!draft && t.status !== 'analys' && <div className="v2-ib-new">
+        <textarea className="v2-ib-new-input" aria-label="Nytt meddelande" placeholder="Skriv ett nytt meddelande…" rows={2} value={newText}
+          onChange={e => { const v = e.target.value; setNewText(v); if (v.trim()) { actions.startDraft(t.id, t.ch === 'sms' || t.ch === 'wa' ? t.ch : 'email', v); setNewText(''); } }} />
+      </div>}
+      {farUp && !(pending && draftCompact) && <button type="button" className="v2-ib-tobottom" aria-label="Till senaste meddelandet" title="Till senaste meddelandet" onClick={() => panel.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })}><ArrowDown aria-hidden="true" /></button>}
       {pending && draftCompact && <button type="button" className="v2-ib-draftbar" onClick={() => panel.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })}>
         <span className="v2-ib-draftbar-icon"><Icon name="spark" /></span>
         <span className="min-w-0"><b>Svarsutkast</b><span className="v2-ib-draftbar-peek truncate">{draft?.text.trim() || 'Väntar på dig'}</span></span>

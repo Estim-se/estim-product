@@ -25,3 +25,4 @@
 - Inkorg v2 thread view: visible-message counts and the draft fold thresholds live in pure src/lib/inbox-thread-view.ts; the reply panel stays in the page flow (no fixed panel) so it never covers the newest message.
 - Inkorg v2 reply: canSendDraft blocks WhatsApp outside 24 h for every send button; the new look relies on the send toast instead of a sent StatusCard.
 - Inkorg v2 draft: a card in the flow without a fold handle (folding only via the scroll-away bar); the AI busy state overlays the textarea so it cannot be edited mid-generation.
+- Inkorg v2 new message: with no draft left, an empty box starts a local manual draft (startDraft); the draft mutation inserts it only after checking the thread is the company's, and no AI job runs, so AI drafting stays tied to incoming messages.

@@ -106,6 +106,13 @@ describe('Hem: Svarsutkast', () => {
     expect(wa.ok).toBe(false);
     expect(canSendDraft(thread({ waWin: false }), draft({ ch: 'email' }), true).ok).toBe(true);
     expect(wa.note).toContain('Utanför 24 h');
+    expect(wa.reason).toContain('24 timmar');
+  });
+
+  it('explains why sending is off, and gives no reason when it is allowed', () => {
+    expect(canSendDraft(thread(), draft({ text: ' ' }), true).reason).toContain('skriv ett meddelande');
+    expect(canSendDraft(thread(), draft({ ch: 'sms' }), true).reason).toContain('SMS');
+    expect(canSendDraft(thread(), draft({}), true).reason).toBeUndefined();
   });
 
   it('shows Skickar… while sending and the delivery error', () => {
