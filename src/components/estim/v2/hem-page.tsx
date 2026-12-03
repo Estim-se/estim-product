@@ -136,6 +136,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
         <h3 className="v2-hem-item-title">{withQuote ? 'Offert' : 'Svar'} till {t.name}</h3>
         {!(real && (d?.ch ?? t.ch) === 'sms') && <Pill icon={channelIcon(d?.ch ?? t.ch)}>{channelName(d?.ch ?? t.ch)}</Pill>}{withQuote && t.q && <Pill>Offert #{t.q.nr}</Pill>}{hoursLeft !== null && <Pill icon="warn" tone="warn">Svara inom {hoursLeft < 1 ? '1 h' : `${hoursLeft} h`}</Pill>}
       </div>
+      {gate.note && <div className="v2-hem-wa-note"><WaWindowNote /></div>}
       {t.job && <p className="v2-hem-item-sum">{t.job}</p>}
     </div>
     <div className="v2-hem-actions">
@@ -176,7 +177,6 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       </div>
     </div>}
     {real && t.deliveryError && <p className="v2-hem-error" role="alert"><Icon name="warn" />{t.deliveryError}</p>}
-    {gate.note && <div className="v2-hem-note"><WaWindowNote /></div>}
   </article>;
 }
 

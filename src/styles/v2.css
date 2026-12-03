@@ -967,3 +967,4 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .wa-window-pop p { margin: 0 0 6px; }
 .wa-window-pop p:last-child { margin: 0; }
 .wa-window-link { text-decoration: underline; font-weight: 600; }
+.ui-v2 .v2-hem-wa-note { margin-top: 6px; }

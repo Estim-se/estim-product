@@ -5,7 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 
 export function WaWindowNote() {
   return <Popover>
-    <PopoverTrigger asChild><button type="button" className="wa-window-label"><Icon name="info" />Utanför 24 timmarsfönstret</button></PopoverTrigger>
+    <PopoverTrigger asChild><button type="button" className="wa-window-label"><Icon name="info" />Utanför 24-timmarsfönstret</button></PopoverTrigger>
     <PopoverContent className="wa-window-pop" align="start">
       <p>estim kan inte skicka via WhatsApp 24 timmar efter inkommet meddelande.</p>
       <p>Svara kunden direkt i WhatsApp Business-appen.</p>
