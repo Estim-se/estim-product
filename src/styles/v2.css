@@ -1114,3 +1114,10 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-ib-reply-dark .composer { box-shadow: var(--v2-edge-shadow); }
 .ui-v2 .msg:not(.out) .bub { box-shadow: 0 0 0 1px var(--v2-tonal), var(--v2-edge-shadow); }
 .ui-v2 .msg.out .bub { box-shadow: var(--v2-edge-shadow); }
+/* Stronger, tighter edge shadow. */
+.ui-v2 { --v2-edge-shadow: 0 1px 1px rgba(24, 24, 27, .22), 0 1px 3px rgba(24, 24, 27, .16); }
+/* Disabled controls: the wrapper carries the explanation; the app tooltip replaces the old hover box. */
+.ui-v2 .composer .send-why { display: none; }
+.chpill-wrap { display: inline-flex; }
+.chpill-wrap > button:disabled, .send-wrap > button:disabled { pointer-events: none; }
+.chpill-wrap[title], .send-wrap[title] { cursor: not-allowed; }
