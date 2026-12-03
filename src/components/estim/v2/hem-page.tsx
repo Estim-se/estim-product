@@ -81,7 +81,7 @@ export function HemPage() {
               <p className="v2-hem-approve-sub"><span className="v2-hem-approve-mark" aria-hidden="true"><Icon name="spark" /></span>{pending.length} {pending.length === 1 ? 'utkast förberett' : 'utkast förberedda'} för dig att granska.</p>
             </div>
             <div className="v2-hem-approve-list">{pending.map(t => <PendingItem key={t.id} thread={t} real={real} expanded={reviewing === t.id} onToggle={() => setReviewing(r => r === t.id ? null : t.id)} onReview={() => open(t.id)} onSend={() => actions.send(t.id)} />)}</div>
-            <Link to="/inkorg" className="v2-hem-approve-foot">Visa alla utkast<Icon name="chev" /></Link>
+            <Link to="/inkorg" className="v2-hem-approve-foot">Till inkorgen<Icon name="chev" /></Link>
           </section>}
         </div>
         <div className="v2-hem-side">
