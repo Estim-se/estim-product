@@ -75,12 +75,11 @@ export function HemPage() {
       {empty ? <EmptyState title="Allt är besvarat. Nya förfrågningar hamnar här." /> : <div className="v2-hem-grid">
         <div className="v2-hem-main">
           {pending.length > 0 && <section className="v2-hem-approve" aria-labelledby="hem-approve-heading">
-            <div className="v2-hem-approve-head">
-              <h2 id="hem-approve-heading" className="v2-hem-approve-title">Svarsutkast <span className="v2-hem-approve-count"><span className="sr-only">: </span>{pending.length}</span></h2>
-              <p className="v2-hem-approve-sub"><span className="v2-hem-approve-mark" aria-hidden="true"><Icon name="spark" /></span>{pending.length} {pending.length === 1 ? 'utkast förberett' : 'utkast förberedda'} för dig att granska.</p>
+            <div className="v2-section-head">
+              <h2 id="hem-approve-heading" className="v2-section-title"><span className="v2-count" aria-hidden="true">{pending.length}</span><span className="truncate"><span className="sr-only">{pending.length} </span>Svarsutkast</span></h2>
+              <Link to="/inkorg" className="v2-hem-link">Visa alla</Link>
             </div>
             <div className="v2-hem-approve-list">{pending.map(t => <PendingItem key={t.id} thread={t} real={real} expanded={reviewing === t.id} onToggle={() => setReviewing(r => r === t.id ? null : t.id)} onReview={() => open(t.id)} onSend={() => actions.send(t.id)} />)}</div>
-            <Link to="/inkorg" className="v2-hem-approve-foot">Till inkorgen<Icon name="chev" /></Link>
           </section>}
         </div>
         <div className="v2-hem-side">
