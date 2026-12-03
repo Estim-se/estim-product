@@ -8,6 +8,7 @@ import type { Tender } from '@/lib/tenders';
 import demo from '@/data/demo.json';
 import { channelIcon, type Thread } from '@/data/inbox';
 import { canSendDraft } from '@/lib/can-send-draft';
+import { waHoursLeft } from '@/lib/channel-rules';
 import { pendingDraftThreads, quoteDraftThreads, unreadThreads } from '@/lib/hem';
 import { calc, kr } from '@/lib/quote';
 import { Icon } from '../icon';
@@ -111,6 +112,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
   const gate = canSendDraft(t, d, real);
   const withQuote = Boolean(t.q && d?.att.some(a => a.startsWith('Offert')));
   const panelId = `hem-review-${t.id}`;
+  const hoursLeft = real && (d?.ch ?? t.ch) === 'wa' ? waHoursLeft(t.waLast) : null;
   const totals = withQuote && t.q ? calc(t.q) : null;
   const lastIn = [...t.msgs].reverse().find(m => m.from === 'kund');
   const [view, setView] = useState<'reply' | 'received'>('reply');
@@ -131,7 +133,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
     <div className="v2-hem-item-body">
       <div className="v2-hem-item-line">
         <h3 className="v2-hem-item-title">{withQuote ? 'Offert' : 'Svar'} till {t.name}</h3>
-        {!(real && (d?.ch ?? t.ch) === 'sms') && <Pill icon={channelIcon(d?.ch ?? t.ch)}>{channelName(d?.ch ?? t.ch)}</Pill>}{withQuote && t.q && <Pill>Offert #{t.q.nr}</Pill>}
+        {!(real && (d?.ch ?? t.ch) === 'sms') && <Pill icon={channelIcon(d?.ch ?? t.ch)}>{channelName(d?.ch ?? t.ch)}</Pill>}{withQuote && t.q && <Pill>Offert #{t.q.nr}</Pill>}{hoursLeft !== null && <Pill icon="warn" tone="warn">Svara inom {hoursLeft < 1 ? '1 h' : `${hoursLeft} h`}</Pill>}
       </div>
       {t.job && <p className="v2-hem-item-sum">{t.job}</p>}
     </div>
@@ -173,7 +175,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       </div>
     </div>}
     {real && t.deliveryError && <p className="v2-hem-error" role="alert"><Icon name="warn" />{t.deliveryError}</p>}
-    {gate.note && <p className="v2-hem-note">{gate.note}</p>}
+    {gate.note && <p className="v2-hem-note v2-hem-note-warn" role="note"><Icon name="warn" />{gate.note}</p>}
   </article>;
 }
 

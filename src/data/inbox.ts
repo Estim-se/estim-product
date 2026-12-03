@@ -38,6 +38,8 @@ export interface Thread {
   read: boolean;
   autopilot: boolean;
   waWin: boolean;
+  /** Latest customer WhatsApp message time (real mode), for the time left in the 24 h window. */
+  waLast?: string | null;
   msgs: Message[];
   asks: (string | number)[][];
   facts: string[][];

@@ -189,6 +189,7 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
           ? whatsappAutoReply(data.company?.whatsapp_auto_reply ?? false, t.whatsapp_auto_override)
           : t.autopilot,
       waWin: waWindowOpen(t.last_customer_wa_at),
+      waLast: t.last_customer_wa_at ?? null,
       msgs,
       asks: asks(t.asks),
       facts: rows(t.facts),

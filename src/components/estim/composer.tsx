@@ -71,10 +71,10 @@ export function Composer({ thread: t }: { thread: Thread }) {
         </DropdownMenu>{d.att.map((a, i) => <span className="att" key={`${a}-${i}`}><Icon name={a.startsWith('Offert') ? 'offert' : 'clip'} />{a}<Button variant="prototype" title="Ta bort" aria-label={`Ta bort ${a}`} onClick={() => actions.delAtt(t.id, i)}><Icon name="x" /></Button></span>)}</div></div>
     <div className="cmp-f"><div className="chpills"><span className="xs muted b">Skicka via</span>{sendChannels.map(ch => <Button key={ch} variant="prototype" className={`chpill ${d.ch === ch ? 'on' : ''}`} aria-pressed={d.ch === ch} disabled={(real && ch === 'sms') || (ch === 'email' ? t.email === '—' : t.phone === '—')} title={real && ch === 'sms' ? 'SMS-utskick är inte kopplat' : undefined} onClick={() => actions.setCh(t.id, ch)}><Icon name={channelIcon(ch)} />{demo.channels[ch][0]}</Button>)}</div>
       <Button variant="prototype" className="btn btn-primary btn-sm confirm-send" disabled={!canSendDraft(t, d, real).ok} onClick={confirm.onClick} onBlur={confirm.reset}><Icon name="send" />{d.sending ? 'Skickar…' : confirm.label}</Button></div>
-    {(!real&&note) && <div className="xs muted channel-note"><Icon name="info" />{note}</div>}
+    {(!real&&note) && <div className="xs channel-note channel-note-warn"><Icon name="info" />{note}</div>}
     {needsSenderApproval && <div className="xs muted channel-note"><Icon name="info" />Godkänn avsändaren till höger innan du skickar.</div>}
     {real&&d.ch==='sms'&&<div className="xs muted channel-note"><Icon name="info" />SMS-utskick är inte kopplat. Välj WhatsApp eller e-post.</div>}
-    {real&&d.ch==='wa'&&!t.waWin&&<div className="xs muted channel-note"><Icon name="info" />Utanför 24 h: WhatsApp kan inte skickas förrän kunden skriver igen.</div>}
+    {real&&d.ch==='wa'&&!t.waWin&&<div className="xs muted channel-note"><Icon name="warn" />Utanför 24 h: estim kan inte skicka via WhatsApp förrän kunden skriver igen. Svara kunden direkt i WhatsApp Business-appen.</div>}
     </>}
   </div>;
 }

@@ -1222,3 +1222,4 @@ code,kbd,.mono{font-family:'Geist Mono',ui-monospace,monospace}
 .customer-hub-count { margin-bottom: 0; font-size: 15px; font-weight: 600; }
 .customer-hub-listhead { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .confirm-send{min-width:8.5em}
+.channel-note-warn{color:var(--ink);font-weight:600}

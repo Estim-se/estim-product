@@ -1,10 +1,15 @@
 // Pure selections for the Hem start page (flag VITE_NEW_UI). Reads existing state only; never sends or changes data.
 import { waitingThreads, type Thread } from '@/data/inbox';
 import type { Draft } from './estim-store';
+import { waHoursLeft } from './channel-rules';
 
 /** Threads with a draft waiting for a person's approval, in the order the threads are given. */
-export function pendingDraftThreads(threads: Thread[], drafts: Record<string, Draft>) {
-  return waitingThreads(threads).filter(t => Boolean(drafts[t.id]));
+export function pendingDraftThreads(threads: Thread[], drafts: Record<string, Draft>, now = Date.now()) {
+  const list = waitingThreads(threads).filter(t => Boolean(drafts[t.id]));
+  // Urgent first: WhatsApp replies whose 24 h window is still open, least time left first; the rest keep their order.
+  const left = (t: Thread) => drafts[t.id]?.ch === 'wa' ? waHoursLeft(t.waLast, now) : null;
+  const urgent = list.filter(t => left(t) !== null).sort((a, b) => left(a)! - left(b)!);
+  return [...urgent, ...list.filter(t => left(t) === null)];
 }
 
 export function unreadThreads(threads: Thread[]) {

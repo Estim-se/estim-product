@@ -151,3 +151,18 @@ describe('Hem: Offertutkast att granska', () => {
     expect(quoteDraftThreads(threads, drafts).map((t: { id: string }) => t.id)).toEqual(['draft']);
   });
 });
+
+describe('Hem: brådskande WhatsApp först', () => {
+  it('puts open-window WhatsApp drafts first, least time left first', async () => {
+    const { pendingDraftThreads } = await import('@/lib/hem');
+    const { waHoursLeft } = await import('@/lib/channel-rules');
+    const now = Date.parse('2026-12-03T12:00:00Z');
+    const h = (n: number) => new Date(now - n * 3600000).toISOString();
+    const t = (id: string, waLast: string | null) => ({ id, status: 'svar', read: true, autopilot: false, msgs: [], waLast }) as never;
+    const threads = [t('mail', null), t('wa20', h(20)), t('wa2', h(2)), t('waOld', h(30))];
+    const drafts = { mail: { ch: 'email', att: [] }, wa20: { ch: 'wa', att: [] }, wa2: { ch: 'wa', att: [] }, waOld: { ch: 'wa', att: [] } } as never;
+    expect(pendingDraftThreads(threads, drafts, now).map((x: { id: string }) => x.id)).toEqual(['wa20', 'wa2', 'mail', 'waOld']);
+    expect(waHoursLeft(h(20), now)).toBe(4);
+    expect(waHoursLeft(h(30), now)).toBeNull();
+  });
+});

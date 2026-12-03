@@ -958,3 +958,6 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .quote-version-chev { display: inline-flex; transition: transform .15s ease; }
 .quote-version-chev.open { transform: rotate(90deg); }
 .confirm-send { min-width: 8.5em; }
+.ui-v2 .v2-hem-note-warn { display: flex; gap: 8px; align-items: flex-start; padding: 8px 12px; border-radius: 10px; background: var(--v2-warn-bg); color: var(--v2-warn); font-weight: 500; }
+.ui-v2 .v2-hem-note-warn svg { flex-shrink: 0; width: 18px; height: 18px; margin-top: 1px; }
+.ui-v2 .channel-note-warn { background: var(--v2-warn-bg); color: var(--v2-warn); border-radius: 10px; padding: 8px 12px; }
