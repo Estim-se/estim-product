@@ -74,7 +74,7 @@ export function Composer({ thread: t }: { thread: Thread }) {
     {(!real&&note) && <div className="xs muted channel-note"><Icon name="info" />{note}</div>}
     {needsSenderApproval && <div className="xs muted channel-note"><Icon name="info" />Godkänn avsändaren till höger innan du skickar.</div>}
     {real&&d.ch==='sms'&&<div className="xs muted channel-note"><Icon name="info" />SMS-utskick är inte kopplat. Välj WhatsApp eller e-post.</div>}
-    {real&&d.ch==='wa'&&!t.waWin&&<div className="xs muted channel-note"><Icon name="info" />Utanför 24 h: WhatsApp kan inte skickas förrän kunden skriver igen.</div>}
+    
     </>}
   </div>;
 }
