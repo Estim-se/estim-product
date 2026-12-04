@@ -1,8 +1,8 @@
 // Run with:  deno test --allow-env supabase/functions/_shared/mail_test.ts
 function assert(v: unknown, msg = "assertion failed"): asserts v { if (!v) throw new Error(msg); }
 function assertEquals(a: unknown, b: unknown) { const x = JSON.stringify(a), y = JSON.stringify(b); if (x !== y) throw new Error(`expected ${y} but got ${x}`); }
-import { optNumber } from "./nylas.ts";
-import { pickAttachments, renderHtml, safeFileName } from "./mail-format.ts";
+import { mailText, optNumber } from "./nylas.ts";
+import { pickAttachments, renderHtml, renderHtmlWithQuote, safeFileName } from "./mail-format.ts";
 
 Deno.test("safeFileName and attachment filter", () => {
   assertEquals(safeFileName("../../etc/pass wd.pdf"), "pass_wd.pdf");
@@ -28,6 +28,21 @@ Deno.test("renderHtml: escapes everything, keeps paragraphs, renders pipe tables
   assert(!out.includes("---"));
   assert(out.includes("Vänligen,<br>Elfirman"));
   assert(renderHtml("a | b").includes("<p")); // one line with a pipe is not a table
+});
+
+Deno.test("renderHtmlWithQuote: escapes quote, bounds length, skips empty, and strips cleanly on reply", () => {
+  assertEquals(renderHtmlWithQuote("Hej!", "   "), renderHtml("Hej!"));
+  const quoted = renderHtmlWithQuote("Vi kommer på tisdag.", "Hej <script>x</script>\n\nKan ni byta uttag?");
+  assert(!quoted.includes("<script>"));
+  assert(quoted.includes("&lt;script&gt;x&lt;/script&gt;"));
+  assert(quoted.includes("--- Ursprungligt meddelande ---"));
+  assert(quoted.includes("<blockquote"));
+  // Round-trip: if a customer replies and their client keeps our separator, mailText strips our quoted original
+  const customerReplyHtml = `<p>Tisdag passar bra!</p>${quoted}`;
+  assertEquals(mailText(customerReplyHtml, 8000), "Tisdag passar bra!\nVi kommer på tisdag.");
+  // Long customer messages are truncated cleanly
+  const longQuote = renderHtmlWithQuote("Svar", "a".repeat(2000), 20);
+  assert(longQuote.includes(`${"a".repeat(20)}…`));
 });
 
 Deno.test("optional numeric settings: empty or invalid values fall back to the default", () => {

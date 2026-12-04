@@ -33,6 +33,9 @@ async function deliverEmail(input: DeliveryInput, request: typeof fetch) {
     if (result?.ok === true && result.skipped === true) return { sent: true, error: null, providerId: null };
     if (response.ok && result?.ok === true && typeof result.provider_message_id === 'string' && result.provider_message_id) return { sent: true, error: null, providerId: result.provider_message_id as string };
     if (result?.reason === 'mailbox_not_connected') return fail('E-post är inte ansluten. Anslut e-post under Kanaler.');
+    if (result?.reason === 'mailbox_reconnect_required') return fail('E-postkopplingen har gått ut eller hittas inte. Koppla från och anslut e-post igen under Kanaler.');
+    if (result?.reason === 'no_recipient') return fail('Kunden saknar en giltig e-postadress.');
+    if (result?.reason === 'send_rejected') return fail('E-postleverantören avvisade svaret. Kontrollera mottagarens adress och e-postkopplingen under Kanaler.');
     if (result?.reason === 'rate_limited') return fail('För många utskick den senaste timmen. Försök igen senare.');
     if (result?.reason === 'pending_sender') return fail('Godkänn avsändaren innan du skickar svaret.');
     throw new Error('Delivery failed');
