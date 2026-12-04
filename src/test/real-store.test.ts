@@ -137,4 +137,45 @@ describe('R1 real-mode rules',()=>{
   store.hydrate(snapshot(msg('<abc@mail>','sms')));
   expect(store.getSnapshot().threads[0]?.emailSent).toBe(false);
  });
+ it('keeps a saved draft attachment over a stale poll read before the write landed, then follows the server',async()=>{
+  const store=createRealStore(),write=vi.fn(async(_input:RealMutation)=>null);store.connect(write,async()=>{});
+  const t=initialThreads()[0];if(!t)throw new Error('Missing fixture');
+  const snapshot=(att:string[])=>({platform:false,role:'ägare',company:null,profile:null,threads:[],customers:[],messages:[],quotes:[],drafts:[{thread_id:t.id,company_id:'c1',text:'Hej',variant:'std',channel:'email',attachments:att,edited:false,warnings:[],needs_review:false,document_ids:null,created_at:'2026-11-27T08:00:00Z',updated_at:'2026-11-27T08:00:00Z'}],moments:[],audit:[],channels:[]}) as never;
+  store.hydrate(snapshot([]));
+  store.actions.addAtt(t.id,'Offert #1004');
+  await store.flush();
+  expect(store.getSnapshot().drafts[t.id]?.att).toEqual(['Offert #1004']);
+  // A poll that started before the write settled must not wipe the saved attachment.
+  store.hydrate(snapshot([]));
+  expect(store.getSnapshot().drafts[t.id]?.att).toEqual(['Offert #1004']);
+  // Once the server catches up, subsequent changes from elsewhere are accepted.
+  store.hydrate(snapshot(['Offert #1004']));
+  store.hydrate(snapshot([]));
+  expect(store.getSnapshot().drafts[t.id]?.att).toEqual([]);
+ });
+ it('defers addAtt write until in-flight aiReply completes and blocks delAtt/setCh while busy',async()=>{
+  const store=createRealStore(),write=vi.fn(async(_input:RealMutation)=>null);store.connect(write,async()=>{});
+  let finishAi:(res:{text:string;why:string;warnings:string[];needs_review:boolean})=>void=()=>{};
+  const aiWrite=vi.fn(()=>new Promise(r=>{finishAi=r;}));
+  store.connectAi({interpret:async()=>null,write:aiWrite});
+  const t=initialThreads()[0];if(!t)throw new Error('Missing fixture');
+  store.actions.update(s=>{s.threads=[{...t,msgs:[{from:'kund',text:'Hej',time:'10:00',ch:'email'}]}];s.drafts[t.id]={text:'Gammal text',v:'std',ch:'email',att:[],edited:false};});
+  store.actions.setDraft(t.id,'kort');
+  await vi.waitFor(()=>expect(aiWrite).toHaveBeenCalledTimes(1));
+  expect(store.getSnapshot().drafts[t.id]?.busy).toBe(true);
+  write.mockClear();
+  store.actions.setCh(t.id,'wa');
+  expect(store.getSnapshot().drafts[t.id]?.ch).toBe('email');
+  store.actions.addAtt(t.id,'Offert #1004');
+  expect(store.getSnapshot().drafts[t.id]?.att).toEqual(['Offert #1004']);
+  // Must not flush stale text while AI is still running.
+  expect(write).toHaveBeenCalledTimes(0);
+  store.actions.delAtt(t.id,0);
+  expect(store.getSnapshot().drafts[t.id]?.att).toEqual(['Offert #1004']);
+  finishAi({text:'Ny AI-text med uppdaterat pris',why:'Uppdaterad',warnings:[],needs_review:false});
+  await vi.waitFor(()=>expect(store.getSnapshot().drafts[t.id]?.busy).toBe(false));
+  await store.flush();
+  expect(store.getSnapshot().drafts[t.id]).toMatchObject({text:'Ny AI-text med uppdaterat pris',att:['Offert #1004']});
+  expect(write).toHaveBeenLastCalledWith(expect.objectContaining({kind:'draft',id:t.id,draft:expect.objectContaining({text:'Ny AI-text med uppdaterat pris',att:['Offert #1004']})}));
+ });
 });

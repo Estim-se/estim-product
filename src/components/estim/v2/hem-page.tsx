@@ -21,6 +21,7 @@ import { Section } from './layout';
 import { useEffect, useRef, useState } from 'react';
 import { useConfirmSend } from '../use-confirm-send';
 import { Composer } from '../composer';
+import { AttachedQuoteCard } from './attached-quote-card';
 import { DraftOpenedPointer } from './draft-opened-pointer';
 import { resumeOnboarding } from '@/lib/onboarding.functions';
 import { customerOnboardingOpen } from '@/lib/onboarding-customer';
@@ -109,12 +110,19 @@ export function HemPage() {
 
 function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: { thread: Thread; real: boolean; expanded: boolean; onToggle: () => void; onReview: () => void; onSend: () => void }) {
   const { state, actions } = useEstim();
+  const workspace = useWorkspace();
   const d = state.drafts[t.id];
   const gate = canSendDraft(t, d, real);
-  const withQuote = Boolean(t.q && d?.att.some(a => a.startsWith('Offert')));
+  const quoteAttIndex = d?.att.findIndex(a => a.startsWith('Offert')) ?? -1;
+  const withQuote = Boolean(t.q && quoteAttIndex >= 0);
+  const otherAtts = (d?.att ?? []).map((label, index) => ({ label, index })).filter(({ index }) => !(withQuote && index === quoteAttIndex));
+  const waDocIds = real && d?.ch === 'wa' ? workspace.data?.drafts?.find(row => row.thread_id === t.id)?.document_ids : null;
+  const waDocs = Array.isArray(waDocIds)
+    ? (waDocIds as string[]).map(id => ({ id, name: workspace.data?.documentLibrary?.find(doc => doc.id === id)?.name ?? 'Dokument borttaget' }))
+    : [];
   const panelId = `hem-review-${t.id}`;
   const hoursLeft = real && (d?.ch ?? t.ch) === 'wa' ? waHoursLeft(t.waLast) : null;
-  const totals = withQuote && t.q ? calc(t.q) : null;
+  const aiBusy = Boolean(real && d?.busy && !d?.sending);
   const lastIn = [...t.msgs].reverse().find(m => m.from === 'kund');
   const [view, setView] = useState<'reply' | 'received'>('reply');
   const [editing, setEditing] = useState(false);
@@ -144,14 +152,11 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Btn variant="primary" className={`confirm-send${confirm.armed ? " armed" : ""}`} onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.armed ? 'Skicka' : 'Godkänn'} till ${t.name}`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn></SendHelp>
     </div>
     {expanded && <div id={panelId} ref={panel} className={`v2-hem-review${located ? ' v2-hem-review-located' : ''}`}>
-      <div className="v2-hem-review-head">
       <div className="v2-hem-review-who">
         <b>{t.name}</b>
         {contact && <span>{contact}</span>}
         {t.addr && t.addr !== '—' && <span>{t.addr}</span>}
         {lastIn && <span className="v2-hem-review-recv"><Icon name={channelIcon(lastIn.ch ?? t.ch)} />Mottaget {receivedAt(lastIn)}</span>}
-      </div>
-      <Btn variant="tonal" icon={editing ? 'check' : 'edit'} aria-label={editing ? `Avsluta redigering till ${t.name}` : `Redigera svarsutkast till ${t.name}`} title={editing ? 'Klar' : 'Redigera svarsutkast'} disabled={!d || Boolean(d.busy)} onClick={() => { setView('reply'); setEditing(e => !e); }} />
       </div>
       {lastIn && <button type="button" className="v2-hem-review-tabs" aria-label={view === 'reply' ? 'Visa mottaget' : 'Visa svarsutkast'} onClick={() => setView(v => v === 'reply' ? 'received' : 'reply')}>
         <span data-on={view === 'received'}>Mottaget</span><span data-on={view === 'reply'}>Svarsutkast</span>
@@ -160,20 +165,40 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
         <p className="v2-hem-review-label">Senast mottaget från {t.name}</p>
         <p className="v2-hem-review-text">{lastIn.text?.trim() || 'Inget innehåll.'}</p>
       </> : <>
-      {editing && d ? <div className="v2-ib-reply v2-ib-reply-dark v2-hem-composer"><Composer thread={t} /></div> : <><p className="v2-hem-review-label">Meddelande som skickas</p><p className="v2-hem-review-text">{d?.text?.trim() || 'Inget utkast ännu.'}</p>
-      {d?.att.length ? <><p className="v2-hem-review-label">Bilagor</p><ul className="v2-hem-review-att">{d.att.map(a => <li key={a}>{a}</li>)}</ul></> : null}
-      {totals && <dl className="v2-hem-review-sum">
-        <div><dt>Totalt inkl. moms</dt><dd>{kr(totals.inkl)}</dd></div>
-        {totals.av > 0 && <div><dt>ROT-avdrag</dt><dd>−{kr(totals.av)}</dd></div>}<div><dt>Att betala</dt><dd>{kr(totals.betala)}</dd></div>
-      </dl>}
+      {editing && d ? <div className="v2-ib-reply v2-ib-reply-dark v2-hem-composer"><Composer thread={t} /></div> : <>
+      <p className="v2-hem-review-label">Meddelande som skickas</p>
+      {aiBusy && <p className="v2-hem-review-busy" role="status"><span className="spin" aria-hidden="true" /><span>AI uppdaterar svarsutkastet…</span></p>}
+      {(d?.text?.trim() || !aiBusy) && <p className={`v2-hem-review-text${aiBusy ? ' is-busy' : ''}`}>{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
+      {withQuote && t.q && d && <AttachedQuoteCard label={d.att[quoteAttIndex]!} quote={t.q} disabled={Boolean(real && d.busy)} onOpen={() => actions.openDrawer(t.id)} onRemove={() => actions.delAtt(t.id, quoteAttIndex)} />}
+      {(otherAtts.length > 0 || waDocs.length > 0) && <div className="v2-hem-review-atts">
+        <p className="v2-hem-review-label">Bilagor</p>
+        <div className="v2-hem-review-pills">
+          {otherAtts.map(({ label, index }) => <span className="v2-hem-review-pill" key={`${label}-${index}`}>
+            <Icon name={label.startsWith('Offert') ? 'offert' : 'clip'} />
+            <span className="truncate">{label}</span>
+            <button type="button" className="v2-hem-review-att-del" title="Ta bort" aria-label={`Ta bort ${label}`} disabled={Boolean(real && d?.busy)} onClick={() => actions.delAtt(t.id, index)}><Icon name="x" /></button>
+          </span>)}
+          {waDocs.map(doc => <span className="v2-hem-review-pill" key={doc.id}>
+            <Icon name="clip" />
+            <span className="truncate">{doc.name}</span>
+          </span>)}
+        </div>
+      </div>}
       {d?.warn?.length ? <ul className="v2-hem-review-warn">{d.warn.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
       </>}
       </>}
-      {!(editing && view === 'reply') && d && !(real && d.ch === 'sms') && <p className="v2-hem-review-recv v2-hem-muted m-0 text-sm"><Icon name={channelIcon(d.ch)} />Skickas via {d.ch === 'email' ? 'e-post' : channelName(d.ch)}</p>}
-      <div className="v2-hem-review-actions">
-        {t.q && <Btn variant="tonal" icon="offert" onClick={() => actions.openDrawer(t.id)}>Offertutkast</Btn>}
-        <Btn variant="tonal" onClick={onReview}>Öppna<Icon name="chev" /></Btn>
-        {!(editing && view === 'reply') && <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Btn variant="primary" className={`confirm-send${confirm.armed ? " armed" : ""}`} onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.armed ? 'Skicka' : 'Godkänn'} till ${t.name} (granskat)`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn></SendHelp>}
+      <div className="v2-hem-review-foot">
+        {!(editing && view === 'reply') && d && !(real && d.ch === 'sms') && <p className="v2-hem-review-recv v2-hem-muted m-0 text-sm"><Icon name={channelIcon(d.ch)} />Skickas via {d.ch === 'email' ? 'e-post' : channelName(d.ch)}{withQuote && t.q ? ` med Offert #${t.q.nr}` : ''}</p>}
+        <div className="v2-hem-review-actions">
+          <div className="v2-hem-review-nav">
+            {t.q && <Btn variant="tonal" icon="offert" onClick={() => actions.openDrawer(t.id)}>Offertutkast</Btn>}
+            <Btn variant="tonal" onClick={onReview}>Öppna<Icon name="chev" /></Btn>
+          </div>
+          <div className="v2-hem-review-decision">
+            <Btn variant="tonal" className={`v2-hem-review-edit${editing ? ' is-done' : ''}`} icon={editing ? 'check' : 'edit'} aria-label={editing ? `Avsluta redigering till ${t.name}` : `Redigera svarsutkast till ${t.name}`} title={editing ? 'Klar' : 'Redigera svarsutkast'} disabled={!d || Boolean(d.busy)} onClick={() => { setView('reply'); setEditing(e => !e); }}><span className="v2-hem-edit-label">{editing ? 'Klar' : 'Redigera'}</span></Btn>
+            {!(editing && view === 'reply') && <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Btn variant="primary" className={`confirm-send${confirm.armed ? " armed" : ""}`} onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.armed ? 'Skicka' : 'Godkänn'} till ${t.name} (granskat)`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn></SendHelp>}
+          </div>
+        </div>
       </div>
     </div>}
     {located && <DraftOpenedPointer target={panel} />}
