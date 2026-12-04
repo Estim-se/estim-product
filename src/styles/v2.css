@@ -1275,3 +1275,50 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2.v2-draft-locator { position: fixed; right: 652px; z-index: 57; display: flex; align-items: center; gap: 8px; max-width: 220px; padding: 10px 14px; border-radius: 8px; background: var(--v2-card); color: var(--v2-ink); box-shadow: var(--v2-edge-shadow); font: 600 14px/1.4 var(--v2-font-body); pointer-events: none; }
   .ui-v2.v2-draft-locator svg { width: 22px; height: 22px; flex: none; }
 }
+
+/* Mobile & narrow composer: collapsible 2-line AI summary, full-width Godkänn, wider Granska box, readable quote card. */
+.ui-v2 .v2-ib-reply-dark .composer .suggestion-heading { flex: 1; min-width: 0; }
+.ui-v2 .v2-ib-reply-dark .composer .suggestion-heading > div { flex: 1; min-width: 0; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-why-toggle { display: flex; align-items: flex-start; gap: 6px; width: 100%; padding: 0; border: 0; background: transparent; text-align: left; font: inherit; color: inherit; cursor: default; pointer-events: none; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-why-toggle .why { flex: 1; min-width: 0; margin-top: 0; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-why-chev { display: none; flex: none; align-items: center; justify-content: center; width: 20px; height: 20px; color: var(--v2-muted); transition: transform .15s; }
+.ui-v2 .v2-ib-reply-dark .composer .cmp-why-chev svg { width: 15px; height: 15px; }
+.ui-v2 .v2-quote-att { container-type: inline-size; container-name: quote-att; }
+@container reply-composer (max-width: 480px) {
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-h { flex-wrap: wrap; gap: 8px 10px; padding: 10px 12px; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-h > .chip { min-height: 26px; padding: 0 10px; font-size: 12.5px; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-why-toggle { cursor: pointer; pointer-events: auto; border-radius: 6px; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-why-toggle:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-why-toggle .why { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-why-toggle.is-open .why { display: block; -webkit-line-clamp: unset; overflow: visible; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-why-chev { display: inline-flex; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-why-toggle.is-open .cmp-why-chev { transform: rotate(90deg); }
+}
+@container reply-composer (max-width: 420px) {
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-b { padding: 12px 12px 4px; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-f { padding: 10px 12px; gap: 8px; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-v2-atts-wrap { padding: 0 12px 12px; }
+  .ui-v2 .v2-ib-reply-dark .composer > .channel-note,
+  .ui-v2 .v2-ib-reply-dark .composer > .flag { margin: 0 12px 10px; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-f .chpills { flex: 1 1 100%; width: 100%; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-f .chpills .chpill-wrap { flex: 1 1 0; min-width: 0; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-f .chpills .chpill { width: 100%; justify-content: center; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-f .send-wrap { flex: 1 1 100%; margin-left: 0; width: 100%; }
+  .ui-v2 .v2-ib-reply-dark .composer .cmp-f .send-wrap > .confirm-send { width: 100%; }
+  .ui-v2 .v2-ib-reply-dark .composer .v2-quote-att { gap: 4px; padding: 8px 6px 8px 10px; }
+}
+@container quote-att (max-width: 340px) {
+  .ui-v2 .v2-quote-att-icon { display: none; }
+  .ui-v2 .v2-quote-att-open { gap: 6px; padding: 2px 4px 2px 2px; margin: -2px 0 -2px -2px; }
+  .ui-v2 .v2-quote-att-title, .ui-v2 .v2-quote-att-amt { font-size: 13.5px; }
+  .ui-v2 .v2-quote-att-sub { font-size: 11.5px; }
+}
+@media (max-width: 767px) {
+  .ui-v2 .v2-hem .v2-page-body { padding: 0 10px; }
+  .ui-v2 .v2-hem-approve > .v2-section-head { padding: 14px 14px 12px; }
+  .ui-v2 .v2-hem-item { padding: 14px 12px; }
+  .ui-v2 .v2-hem-approve-list > * + *::before { left: 12px; right: 12px; }
+  .ui-v2 .v2-hem-review { padding: 12px 10px; }
+  .ui-v2 .v2-hem-review:has(.v2-hem-composer) { padding: 10px 8px; }
+  .ui-v2 .v2-quote-att { gap: 4px; padding: 8px 6px 8px 10px; }
+}

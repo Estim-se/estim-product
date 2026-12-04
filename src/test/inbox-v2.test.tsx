@@ -272,6 +272,24 @@ describe('Inkorg v2', () => {
     expect(document.querySelector('.v2-ib-open')).toBeNull();
   });
 
+  it('toggles the AI summary text in the new UI and resets when switching threads', () => {
+    fx.newUi = true;
+    const withWhy = snap().threads.filter(x => snap().drafts[x.id] && ['svar', 'oppnad'].includes(x.status) && x.why?.trim());
+    expect(withWhy.length).toBeGreaterThanOrEqual(2);
+    openThread(withWhy[0]!.id);
+    render(<InboxV2 />);
+    const toggle = document.querySelector('.cmp-why-toggle') as HTMLButtonElement;
+    expect(toggle).toBeTruthy();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.classList.contains('is-open')).toBe(false);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(toggle.classList.contains('is-open')).toBe(true);
+    act(() => { fx.store.actions.select(withWhy[1]!.id); });
+    const nextToggle = document.querySelector('.cmp-why-toggle') as HTMLButtonElement;
+    expect(nextToggle.getAttribute('aria-expanded')).toBe('false');
+  });
+
   it('with the flag off the current inbox renders', () => {
     // The thread header's auto-reply toggle reads its status with useQuery, so it needs a client like the app has.
     render(<QueryClientProvider client={new QueryClient()}><InboxScreen /></QueryClientProvider>);
