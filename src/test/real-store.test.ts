@@ -156,11 +156,13 @@ describe('R1 real-mode rules',()=>{
  it('defers addAtt write until in-flight aiReply completes and blocks delAtt/setCh while busy',async()=>{
   const store=createRealStore(),write=vi.fn(async(_input:RealMutation)=>null);store.connect(write,async()=>{});
   let finishAi:(res:{text:string;why:string;warnings:string[];needs_review:boolean})=>void=()=>{};
-  store.connectAi({interpret:async()=>null,write:()=>new Promise(r=>{finishAi=r;})});
+  const aiWrite=vi.fn(()=>new Promise(r=>{finishAi=r;}));
+  store.connectAi({interpret:async()=>null,write:aiWrite});
   const t=initialThreads()[0];if(!t)throw new Error('Missing fixture');
   store.actions.update(s=>{s.threads=[{...t,msgs:[{from:'kund',text:'Hej',time:'10:00',ch:'email'}]}];s.drafts[t.id]={text:'Gammal text',v:'std',ch:'email',att:[],edited:false};});
   store.actions.setDraft(t.id,'kort');
-  await vi.waitFor(()=>expect(store.getSnapshot().drafts[t.id]?.busy).toBe(true));
+  await vi.waitFor(()=>expect(aiWrite).toHaveBeenCalledTimes(1));
+  expect(store.getSnapshot().drafts[t.id]?.busy).toBe(true);
   write.mockClear();
   store.actions.setCh(t.id,'wa');
   expect(store.getSnapshot().drafts[t.id]?.ch).toBe('email');
