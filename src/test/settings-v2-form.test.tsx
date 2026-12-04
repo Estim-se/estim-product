@@ -4,7 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render } from '@testing-library/react';
 import { CompanyForm } from '@/components/estim/company-form';
 
-vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
+// Keep createMiddleware and createServerFn: the form's AI settings import the auto-reply server functions, which build their middleware when loaded.
+vi.mock('@tanstack/react-start', async (importOriginal) => ({ ...await importOriginal<typeof import('@tanstack/react-start')>(), useServerFn: (fn: unknown) => fn }));
 vi.mock('@/components/estim/company-logo', () => ({ CompanyLogo: () => null }));
 vi.mock('@/components/estim/company-auto-reply', () => ({ CompanyAutoReply: () => null }));
 const moment = (id: string, name: string) => ({ id, name, unit: 'st', hours_per_unit: 0.5, material_per_unit_ex_vat: 120, role: 'elektriker', rot_eligible: true, active: true, updated_at: '' });
