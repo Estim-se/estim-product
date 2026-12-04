@@ -5,15 +5,15 @@ import type { Draft } from '@/lib/estim-store';
 import { canSendDraft } from '@/lib/can-send-draft';
 import { daysSinceQuoteSent, sentAgoText } from '@/lib/hem';
 
-const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), editDraft: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> } }));
+const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), editDraft: vi.fn(), delAtt: vi.fn(), openDrawer: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> } }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => fx.navigate,
   Link: ({ to, children, className }: React.PropsWithChildren<{ to: string; className?: string }>) => <a href={to} className={className}>{children}</a>,
 }));
 vi.mock(import('@tanstack/react-start'), async (importOriginal) => ({ ...(await importOriginal()), useServerFn: ((fn: unknown) => fn) as never }));
 vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: [] }) }));
-vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: fx.state, actions: { send: fx.send, select: fx.select, editDraft: fx.editDraft } }) }));
-vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [] } }) }));
+vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: fx.state, actions: { send: fx.send, select: fx.select, editDraft: fx.editDraft, delAtt: fx.delAtt, openDrawer: fx.openDrawer } }) }));
+vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [], drafts: [], documentLibrary: [] } }) }));
 
 import { HemPage } from '@/components/estim/v2/hem-page';
 
@@ -119,6 +119,28 @@ describe('Hem: Svarsutkast', () => {
     show(thread({ deliveryError: 'WhatsApp-svaret kunde inte skickas.' }), draft({ busy: true, sending: true }));
     expect(screen.getByRole('button', { name: 'Godkänn till Anna Berg' }).textContent).toBe('Skickar…');
     expect(screen.getByRole('alert').textContent).toContain('kunde inte skickas');
+  });
+
+  it('shows an attached quote as an interactive card in review mode with open and detach controls', () => {
+    const q = { nr: '1004', owners: 1, addOn: false, prisform: 'fast' as const, lines: [{ t: 'Uttag', typ: 'material' as const, q: 1, u: 'st', p: 1500, rot: false }] };
+    show(thread({ q }), draft({ att: ['Offert #1004'] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    expect(screen.getByText('Bifogas med svaret')).toBeTruthy();
+    expect(screen.getByText('inkl. moms')).toBeTruthy();
+    expect(screen.getByText(/Skickas via e-post med Offert #1004/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Offert #1004.*Bifogas med svaret/ }));
+    expect(fx.openDrawer).toHaveBeenCalledExactlyOnceWith('t1');
+    fireEvent.click(screen.getByRole('button', { name: 'Ta bort Offert #1004' }));
+    expect(fx.delAtt).toHaveBeenCalledExactlyOnceWith('t1', 0);
+  });
+
+  it('shows AI working status in Granska mode while regenerating a draft and disables edit/detach', () => {
+    const q = { nr: '1004', owners: 1, addOn: false, prisform: 'fast' as const, lines: [{ t: 'Uttag', typ: 'material' as const, q: 1, u: 'st', p: 1500, rot: false }] };
+    show(thread({ q }), draft({ text: 'Gammalt utkast', att: ['Offert #1004'], busy: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    expect(screen.getByRole('status').textContent).toContain('AI uppdaterar svarsutkastet…');
+    expect((screen.getByRole('button', { name: 'Redigera svarsutkast till Anna Berg' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Ta bort Offert #1004' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('shows the empty state when nothing waits', () => {

@@ -272,8 +272,9 @@ export function createRealStore() {
   // Runs one AI reply for a thread; failures keep the thread usable for manual writing.
   const aiReply = async (id: string, v: Draft["v"]) => {
     const d = state.drafts[id];
-    if (!ai || !d || !canUseAiDraft(state.threads.find(t => t.id === id)?.msgs ?? [])) return;
+    if (!ai || !d || d.busy || !canUseAiDraft(state.threads.find(t => t.id === id)?.msgs ?? [])) return;
     const ch = d.ch === "sms" || d.ch === "wa" ? d.ch : "email";
+    activeAi.add(id);
     patchDraft(id, (x) => ({ ...x, busy: true }));
     try {
       // Saves pending text edits under the current variant; the new variant is shown once its reply exists.
@@ -287,6 +288,7 @@ export function createRealStore() {
       } | null;
       // Apply the generated reply immediately so the user sees it without waiting for a full reload.
       if (res && typeof res.text === "string") {
+        heldDrafts.delete(id);
         const warn = strings(res.warnings);
         patchDraft(id, (x) => ({
           ...x,
@@ -304,22 +306,44 @@ export function createRealStore() {
             if (t) t.why = nextWhy;
           });
         }
+        if (pendingAttFlush.delete(id)) {
+          flushDraft(id);
+          await queue;
+        }
         // Refresh full workspace quietly in the background without blocking the UI.
         void reload?.().catch(() => {});
       } else {
+        if (pendingAttFlush.delete(id)) {
+          flushDraft(id);
+          await queue;
+        }
         await reload?.();
       }
     } catch {
       await aiFailed(id);
+      if (pendingAttFlush.delete(id)) flushDraft(id);
     } finally {
+      activeAi.delete(id);
       patchDraft(id, (x) => (x.busy ? { ...x, busy: false } : x));
+      if (pendingAttFlush.delete(id)) flushDraft(id);
     }
   };
   let epoch = 0;
+  const activeAi = new Set<string>();
+  const pendingAttFlush = new Set<string>();
   const dirtyQuotes = new Set<string>();
   const draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const draftRevisions = new Map<string, number>();
   const dirtyDrafts = new Set<string>();
+  type DraftHold = { draft: Draft; until: number };
+  const heldDrafts = new Map<string, DraftHold>();
+  const draftMatches = (a: Draft, b: Draft) =>
+    a.text === b.text &&
+    a.v === b.v &&
+    a.ch === b.ch &&
+    a.edited === b.edited &&
+    a.att.length === b.att.length &&
+    a.att.every((v, i) => v === b.att[i]);
   const DRAFT_DEBOUNCE_MS = 450;
   // Optimistic thread fields (read, autopilot) are reapplied over polls that were read before the write landed.
   const OPTIMISTIC_HOLD_MS = 30_000;
@@ -402,17 +426,23 @@ export function createRealStore() {
     const rev = (draftRevisions.get(id) ?? 0) + 1;
     draftRevisions.set(id, rev);
     dirtyDrafts.add(id);
+    heldDrafts.delete(id);
     const snapshot = {
       ...draft,
+      att: draft.att.slice(),
       ch: draft.ch === "sms" ? ("sms" as const) : draft.ch === "wa" ? ("wa" as const) : ("email" as const),
     };
     void persist({ kind: "draft", id, draft: snapshot })
       .then(() => {
-        if (draftRevisions.get(id) === rev) dirtyDrafts.delete(id);
+        if (draftRevisions.get(id) === rev) {
+          dirtyDrafts.delete(id);
+          heldDrafts.set(id, { draft: snapshot, until: Date.now() + OPTIMISTIC_HOLD_MS });
+        }
       })
       .catch(() => {
         if (draftRevisions.get(id) === rev) {
           dirtyDrafts.delete(id);
+          heldDrafts.delete(id);
           onFailure?.();
         }
       });
@@ -569,14 +599,20 @@ export function createRealStore() {
       scheduleDraftSave(id);
     },
     addAtt(id: string, value: string) {
-      if (!value) return;
+      if (!value || state.drafts[id]?.sending) return;
       const before = state.drafts[id]?.att.slice();
       patchDraft(id, (d) => (d.att.includes(value) ? d : { ...d, att: [...d.att, value] }));
+      // If AI is rewriting this draft, defer the DB write until the new text lands so we never overwrite it with old text.
+      if (activeAi.has(id)) {
+        pendingAttFlush.add(id);
+        return;
+      }
       flushDraft(id, () => {
         if (before) patchDraft(id, (d) => ({ ...d, att: before }));
       });
     },
     delAtt(id: string, index: number) {
+      if (state.drafts[id]?.busy) return;
       const before = state.drafts[id]?.att.slice();
       patchDraft(id, (d) => ({ ...d, att: d.att.filter((_, i) => i !== index) }));
       flushDraft(id, () => {
@@ -584,6 +620,7 @@ export function createRealStore() {
       });
     },
     setCh(id: string, ch: string) {
+      if (state.drafts[id]?.busy) return;
       if (ch !== "email" && ch !== "sms" && ch !== "wa") return;
       const before = state.drafts[id]?.ch;
       patchDraft(id, (d) => ({ ...d, ch }));
@@ -766,6 +803,7 @@ export function createRealStore() {
           await queue;
           if (!delivery) throw new Error("Ingen anslutning.");
           const result = await delivery(id);
+          heldDrafts.delete(id);
           await reload?.();
           if (result.sent) {
             toast(
@@ -867,20 +905,37 @@ export function createRealStore() {
       const prevById = new Map(previous.threads.map((p) => [p.id, p]));
       state = workspaceState(next, state);
       // Preserve in-progress local draft edits and busy/sending flags while polling runs.
+      const now = Date.now();
       for (const id of dirtyDrafts) {
         if (previous.drafts[id]) state.drafts[id] = previous.drafts[id]!;
+      }
+      for (const [id, held] of heldDrafts) {
+        if (dirtyDrafts.has(id)) continue;
+        const server = state.drafts[id];
+        if (!server || draftMatches(server, held.draft) || now > held.until) {
+          heldDrafts.delete(id);
+          continue;
+        }
+        state.drafts[id] = {
+          ...server,
+          text: held.draft.text,
+          v: held.draft.v,
+          ch: held.draft.ch,
+          att: held.draft.att.slice(),
+          edited: held.draft.edited,
+        };
       }
       for (const [id, prevDraft] of Object.entries(previous.drafts)) {
         if ((prevDraft.busy || prevDraft.sending) && state.drafts[id]) {
           state.drafts[id] = {
             ...state.drafts[id]!,
+            ...(pendingAttFlush.has(id) ? { att: prevDraft.att.slice() } : {}),
             ...(prevDraft.busy ? { busy: true } : {}),
             ...(prevDraft.sending ? { sending: true } : {}),
           };
         }
       }
       let failed = false;
-      const now = Date.now();
       for (const t of state.threads) {
         const held = optimistic.get(t.id);
         if (held) {
@@ -914,6 +969,9 @@ export function createRealStore() {
       draftTimers.clear();
       draftRevisions.clear();
       dirtyDrafts.clear();
+      heldDrafts.clear();
+      activeAi.clear();
+      pendingAttFlush.clear();
       dirtyQuotes.clear();
       optimistic.clear();
       data = null;
@@ -931,7 +989,7 @@ export function createRealStore() {
     },
     async saveQuote() {
       const id = state.drawer;
-      if (!id || !dirtyQuotes.has(id)) return;
+      if (!id || !dirtyQuotes.has(id) || state.drafts[id]?.busy) return;
       const q = state.threads.find((t) => t.id === id)?.q;
       if (!q) return;
       const quote = {

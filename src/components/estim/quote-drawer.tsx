@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { calc, kr, type Quote } from '@/lib/quote';
@@ -11,6 +11,7 @@ import { useNewUi } from '@/lib/new-ui';
 export function QuoteDrawer() {
   const { state, actions } = useEstim();
   const [saving, setSaving] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
   const navigate = useNavigate();
   const workspace=useWorkspace(),real=workspace.mode==='real';
   const newUi = useNewUi(), v2 = newUi ? 'ui-v2 v2-drawer ' : '';
@@ -19,12 +20,52 @@ export function QuoteDrawer() {
   // Snapshot of the quote when the drawer opened: decides between "Spara" (changed) and "Bifoga" (unchanged).
   const [opened, setOpened] = useState<{ id: string; json: string } | null>(null);
   const [shownVersion, setShownVersion] = useState<string | null>(null);
+  useEffect(() => {
+    setJustSaved(false);
+    if (!state.drawer) setOpened(null);
+  }, [state.drawer]);
   if (t && q && opened?.id !== t.id) { setOpened({ id: t.id, json: JSON.stringify(q) }); setShownVersion(null); }
   if (!t || !q) return null;
   const dirty = opened?.id === t.id && opened.json !== JSON.stringify(q);
   const inInbox = pathname.startsWith('/inkorg');
   const quoteAtt = `Offert #${q.nr}`;
-  const attached = Boolean(state.drafts[t.id]?.att.includes(quoteAtt));
+  const draft = state.drafts[t.id];
+  const attached = Boolean(draft?.att.includes(quoteAtt));
+  const savedClean = justSaved && !dirty;
+  const hasDraft = Boolean(draft);
+  const draftBusy = Boolean(real && draft?.busy);
+  const draftSending = Boolean(real && draft?.sending);
+  const save = () => {
+    if (real) {
+      if (saving || draftBusy) return;
+      setSaving(true);
+      void workspace.realStore.saveQuote().then(() => {
+        setOpened(null);
+        setJustSaved(true);
+        actions.toast('Offerten är sparad');
+      }).catch(() => actions.toast('Offerten kunde inte sparas. Försök igen.')).finally(() => setSaving(false));
+    } else {
+      setOpened(null);
+      setJustSaved(true);
+      actions.toast('Offerten är sparad');
+    }
+  };
+  const statusOk = (attached && !dirty) || savedClean;
+  const statusText = draftBusy && dirty
+    ? (draftSending ? 'Svaret skickas…' : 'AI uppdaterar svarsutkastet…')
+    : attached && !dirty
+      ? (savedClean ? 'Sparad och bifogad i svaret' : 'Bifogad i svaret')
+      : savedClean && hasDraft
+        ? 'Sparad — bifoga till svaret?'
+        : savedClean
+          ? 'Offerten är sparad'
+          : real
+            ? 'Äldre versioner sparas'
+            : hasDraft
+              ? 'AI-svaret uppdateras med nya siffror'
+              : 'Ändringen syns i kundens länk direkt';
+  const primaryIsClose = (!dirty && hasDraft && attached) || (!dirty && !hasDraft && savedClean);
+  const showSecondary = !inInbox || !primaryIsClose;
   const c = calc(q, true), c0 = calc(q, false), hasAdd = q.lines.some(l => l.opt);
   return <><div className={`${v2}dr-ov`} onClick={actions.closeDrawer} /><section className={`${v2}drawer`} role="dialog" aria-modal="true" aria-labelledby="quote-heading">
     <div className="dr-h"><div><div className="eyebrow">Offert #{q.nr}</div><h2 id="quote-heading" className="overlay-heading">{t.job} · {t.name}</h2><div className="small muted mt4">{real?'Priser exkl. moms. Varje ändring sparas som en ny version.':'Priser exkl. moms. AI:n räknar om svaret till kunden när du ändrar.'}</div></div><Button variant="prototype" className="xbtn" aria-label="Stäng offert" onClick={actions.closeDrawer}><Icon name="x" /></Button></div>
@@ -37,7 +78,7 @@ export function QuoteDrawer() {
       {q.prisform !== 'fast' && <div className="flag mt8"><Icon name="info" /><span>Ungefärligt pris får enligt konsumenttjänstlagen överskridas med högst 15 %.</span></div>}
       <div className="card mt16 mini-q"><div className="r"><span>Kunden betalar utan tillval</span><span>{kr(c0.betala)}</span></div>{hasAdd && <div className="r"><span>Med tillval</span><span>{kr(c.betala)}</span></div>}<div className="r av"><span>ROT-avdrag {hasAdd ? 'med tillval' : ''}</span><span>−{kr(c.av)}</span></div><div className="xs muted mt8">ROT: 30 % av arbetet inkl. moms, max 50 000 kr per ägare och år.</div></div>
       {real&&<section className="mt16"><h3>Versionshistorik</h3>{workspace.data?.quotes.filter(v=>v.thread_id===t.id).map(v=><div key={v.id} className="quote-version-card small mt8"><button type="button" className="quote-version-btn" aria-expanded={shownVersion===v.id} onClick={()=>setShownVersion(x=>x===v.id?null:v.id)}><span>Version {v.version}</span><span className="quote-version-meta"><span>{new Date(v.created_at).toLocaleString('sv-SE')}</span><span className={`quote-version-chev${shownVersion===v.id?' open':''}`} aria-hidden="true"><Icon name="chev" /></span></span></button>{shownVersion===v.id&&<VersionView lines={(v.lines??[]) as Quote['lines']} owners={v.owners} />}</div>)}</section>}
-    </div><div className="dr-f"><span className="small muted">{attached && !dirty ? <><Icon name="check" /> Bifogad i svaret till {t.name}. Granska meddelandet innan du skickar.</> : real?'Äldre versioner sparas.':state.drafts[t.id] ? 'AI-svaret uppdateras med nya siffror' : 'Ändringen syns i kundens länk direkt'}</span><div className="row">{attached && !dirty ? null : inInbox ? <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={() => { const id = t.id; actions.closeDrawer(); actions.select(id); void navigate({ to: '/inkorg' }); }}><Icon name="chatt" />Gå till inkorgen</Button>}{!dirty && state.drafts[t.id] ? (attached ? <Button variant="prototype" className="btn btn-primary" onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-primary" disabled={saving} onClick={() => { actions.addAtt(t.id, quoteAtt); actions.closeDrawer(); actions.toast(`${quoteAtt} bifogad till utkastet`); }}><Icon name="plus" />Bifoga</Button>) : <Button variant="prototype" className="btn btn-primary" disabled={saving} onClick={() => { if(real){if(saving)return;setSaving(true);void workspace.realStore.saveQuote().then(()=>{actions.closeDrawer();actions.toast('Offerten är sparad');}).catch(()=>actions.toast('Offerten kunde inte sparas. Försök igen.')).finally(()=>setSaving(false));}else{actions.closeDrawer(); actions.toast('Offerten är sparad');} }}><Icon name="check" />{saving ? 'Sparar…' : 'Spara'}</Button>}</div></div>
+    </div><div className="dr-f"><span className={`dr-f-status small muted${statusOk && !(draftBusy && dirty) ? ' ok' : ''}`}>{draftBusy && dirty ? <span className="spin" aria-hidden="true" /> : statusOk ? <Icon name="check" /> : null}<span>{statusText}</span></span><div className="row dr-f-actions">{showSecondary && (inInbox ? <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={() => { const id = t.id; actions.closeDrawer(); actions.select(id); void navigate({ to: '/inkorg' }); }}><Icon name="chatt" />Gå till inkorgen</Button>)}{!dirty && hasDraft ? (attached ? <Button variant="prototype" className="btn btn-primary" onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className={`btn btn-primary${savedClean ? ' confirm-send armed' : ''}`} disabled={saving || draftSending} onClick={() => { actions.addAtt(t.id, quoteAtt); actions.closeDrawer(); actions.toast(`${quoteAtt} bifogad till utkastet`); }}><Icon name="plus" />Bifoga</Button>) : savedClean ? <Button variant="prototype" className="btn btn-primary" onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-primary" disabled={saving || draftBusy} onClick={save}><Icon name="check" />{saving ? 'Sparar…' : 'Spara'}</Button>}</div></div>
   </section></>;
 }
 

@@ -172,7 +172,7 @@ describe('Inkorg v2', () => {
     render(<InboxV2 />);
     const panel = within(document.querySelector('.v2-ib-reply-dark') as HTMLElement);
     expect((panel.getByRole('button', { name: 'Godkänn' }) as HTMLButtonElement).disabled).toBe(true);
-    if ('busy' in patch) expect(panel.getByText('AI skriver svaret…')).toBeTruthy();
+    if ('busy' in patch) expect(panel.getByText('AI uppdaterar svarsutkastet…')).toBeTruthy();
   });
 
   it('send is disabled in real mode until the sender is approved', () => {
