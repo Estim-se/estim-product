@@ -6,6 +6,12 @@ Object.defineProperty(window, "scrollTo", {
   writable: true,
   value: () => {},
 });
+// jsdom has no scrollIntoView either; the inbox scrolls the reply panel into view when a thread opens.
+Object.defineProperty(window.Element.prototype, "scrollIntoView", {
+  writable: true,
+  configurable: true,
+  value: () => {},
+});
 
 // Node 25+ ships its own Web Storage global, which shadows jsdom's and is
 // undefined without --localstorage-file. Give tests a working in-memory one.
