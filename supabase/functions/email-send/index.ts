@@ -14,7 +14,8 @@ import { createClient } from "npm:@supabase/supabase-js@2.119.0";
 import { json } from "../_shared/cors.ts";
 import { env, optNumber } from "../_shared/nylas.ts";
 import { sendReplyWithRfcId } from "../_shared/mail-provider.ts";
-import { renderHtml } from "../_shared/mail-format.ts";
+import { sendFailureReason } from "../_shared/email-send-error.ts";
+import { renderHtml, renderHtmlWithQuote } from "../_shared/mail-format.ts";
 
 // The local part may contain an apostrophe (o'brien@kund.se); separators that could add a recipient are refused.
 const EMAIL_RE = /^[^\s<>@,";:()]+@[^\s<>@,"';:()]+\.[^\s<>@,"';:()]+$/;
@@ -76,7 +77,7 @@ Deno.serve(async (req) => {
     // The customer's latest mail in this thread: the reply goes into the same mail thread.
     db
       .from("messages")
-      .select("provider_message_id,email_subject")
+      .select("provider_message_id,email_subject,text")
       .eq("company_id", companyId)
       .eq("thread_id", threadId)
       .eq("from", "kund")
@@ -129,11 +130,14 @@ Deno.serve(async (req) => {
     "Din förfrågan";
   const subject = /^(re|sv):/i.test(base) ? base : `Re: ${base}`;
   try {
+    const html = renderHtml(text);
+    const parentText = typeof parent.data?.text === "string" ? parent.data.text : null;
     const { id, rfcMessageId } = await sendReplyWithRfcId({
       grantId: mailbox,
       to: { email: to, ...(customer.data?.name ? { name: customer.data.name } : {}) },
       subject,
-      html: renderHtml(text),
+      html,
+      fallbackHtml: parentText ? renderHtmlWithQuote(text, parentText) : null,
       replyToMessageId: parent.data?.provider_message_id ?? null,
     });
     if (rfcMessageId) {
@@ -147,6 +151,6 @@ Deno.serve(async (req) => {
     return json({ ok: true, provider_message_id: id });
   } catch (e) {
     console.error("[email-send] send failed:", e instanceof Error ? e.message : "unknown"); // never log mail content
-    return json({ ok: false, reason: "send_failed" });
+    return json({ ok: false, reason: sendFailureReason(e) });
   }
 });
