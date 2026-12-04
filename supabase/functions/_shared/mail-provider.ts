@@ -9,6 +9,7 @@ import {
   sendReplyWithMeta as nylasSendReplyWithMeta,
 } from "./nylas.ts";
 import { deleteAccount, isUnipileAccount, normalizeMessageId, sendEmail } from "./unipile.ts";
+import type { LibraryEmailAttachment } from "./library-email-request.ts";
 
 export type ProviderName = "nylas" | "unipile";
 
@@ -50,6 +51,8 @@ export async function sendReplyWithRfcId(args: {
   html: string;
   replyToMessageId?: string | null | undefined;
   fallbackHtml?: string | null | undefined;
+  attachments?: LibraryEmailAttachment[] | undefined;
+  requireProviderId?: boolean | undefined;
 }): Promise<{ id: string; rfcMessageId: string | null }> {
   if (providerOf(args.grantId) === "unipile") {
     const id = await sendEmail({
@@ -59,6 +62,8 @@ export async function sendReplyWithRfcId(args: {
       html: args.html,
       replyToId: args.replyToMessageId ?? null,
       fallbackHtml: args.fallbackHtml ?? null,
+      attachments: args.attachments,
+      requireProviderId: args.requireProviderId,
     });
     return { id, rfcMessageId: normalizeMessageId(id) };
   }

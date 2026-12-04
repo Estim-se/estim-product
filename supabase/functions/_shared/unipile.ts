@@ -6,6 +6,7 @@
 import { env, MAX_ATTACHMENT_BYTES, readBounded, type Addr, type NylasMessage } from "./nylas.ts";
 import { headerValueLimit } from "./sender-auth.ts";
 import { parseUnipileErrorType, UnipileSendError } from "./email-send-error.ts";
+import { buildLibraryEmailRequest, type LibraryEmailAttachment } from "./library-email-request.ts";
 
 export { parseUnipileErrorType, UnipileSendError };
 
@@ -24,9 +25,15 @@ export function isUnipileAccount(id: string | null | undefined): boolean {
 /** One place for every Unipile call: API key header, JSON, hard timeout. */
 export async function unipileFetch(path: string, init: RequestInit & { timeoutMs?: number } = {}): Promise<Response> {
   const { timeoutMs = 15_000, headers, ...rest } = init;
+  const isForm = rest.body instanceof FormData;
   return await fetch(`${apiBase()}${path}`, {
     ...rest,
-    headers: { Accept: "application/json", "Content-Type": "application/json", "X-API-KEY": env("UNIPILE_API_KEY"), ...(headers as Record<string, string> | undefined) },
+    headers: {
+      Accept: "application/json",
+      ...(!isForm ? { "Content-Type": "application/json" } : {}),
+      "X-API-KEY": env("UNIPILE_API_KEY"),
+      ...(headers as Record<string, string> | undefined),
+    },
     signal: AbortSignal.timeout(timeoutMs),
   });
 }
@@ -319,7 +326,14 @@ async function readUnipileErrorType(res: Response): Promise<string | null> {
 /** Sends a reply in the same thread. `html` must already be safe (see mail-format.ts renderHtml). Returns a non-empty id. */
 export async function sendEmail(
   args: {
-    accountId: string; to: { email: string; name?: string | undefined }; subject: string; html: string; replyToId?: string | null | undefined; fallbackHtml?: string | null | undefined;
+    accountId: string;
+    to: { email: string; name?: string | undefined };
+    subject: string;
+    html: string;
+    replyToId?: string | null | undefined;
+    fallbackHtml?: string | null | undefined;
+    attachments?: LibraryEmailAttachment[] | undefined;
+    requireProviderId?: boolean | undefined;
   },
   request: typeof unipileFetch = unipileFetch,
 ): Promise<string> {
@@ -330,8 +344,17 @@ export async function sendEmail(
   };
   const post = (html: string, replyToId?: string | null) =>
     request(path, {
-      method: "POST", timeoutMs: 25_000,
-      body: JSON.stringify(replyToId ? { ...baseBody, html, reply_to_provider_id: replyToId } : { ...baseBody, html }),
+      method: "POST",
+      timeoutMs: 25_000,
+      body: args.attachments?.length
+        ? buildLibraryEmailRequest("unipile", {
+            to: args.to,
+            subject: args.subject,
+            html,
+            replyToMessageId: replyToId ?? null,
+            attachments: args.attachments,
+          }).body
+        : JSON.stringify(replyToId ? { ...baseBody, html, reply_to_provider_id: replyToId } : { ...baseBody, html }),
     });
 
   let res = await post(args.html, args.replyToId);
@@ -361,6 +384,7 @@ export async function sendEmail(
   const rfc = normalizeMessageId(json.message_id);
   if (rfc) return rfc;
   if (typeof json.id === "string" && json.id) return json.id.slice(0, 500);
+  if (args.requireProviderId) throw new UnipileSendError(502, "missing_provider_id");
   return `unipile_${crypto.randomUUID()}`;
 }
 

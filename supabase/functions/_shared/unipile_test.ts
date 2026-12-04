@@ -332,3 +332,42 @@ Deno.test("parseUnipileErrorType accepts structured codes only and drops prose o
   assertEquals(parseUnipileErrorType({ type: "https://unipile.com/errors/404" }), null);
   assertEquals(parseUnipileErrorType("not-an-object"), null);
 });
+
+Deno.test("sendEmail: sends multipart FormData when attachments are present and enforces requireProviderId", async () => {
+  let seenBody: BodyInit | null | undefined;
+  const id = await sendEmail(
+    {
+      accountId: "acc_1",
+      to: { email: "kund@example.com", name: "Kund" },
+      subject: "Re: Försäkring",
+      html: "<p>Här kommer beviset.</p>",
+      replyToId: "msg_1",
+      attachments: [{ filename: "bevis.pdf", contentType: "application/pdf", bytes: new Uint8Array([1, 2, 3]) }],
+      requireProviderId: true,
+    },
+    (_path: string, init?: RequestInit) => {
+      seenBody = init?.body;
+      return Promise.resolve(Response.json({ id: "em_att_1" }));
+    },
+  );
+  assertEquals(id, "em_att_1");
+  assert(seenBody instanceof FormData);
+
+  let missingErr: unknown;
+  try {
+    await sendEmail(
+      {
+        accountId: "acc_1",
+        to: { email: "kund@example.com" },
+        subject: "Re: Hej",
+        html: "<p>Hej</p>",
+        requireProviderId: true,
+      },
+      () => Promise.resolve(Response.json({})),
+    );
+  } catch (e) {
+    missingErr = e;
+  }
+  assert(missingErr instanceof UnipileSendError);
+  assertEquals(missingErr.errorType, "missing_provider_id");
+});

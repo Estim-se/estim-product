@@ -5,6 +5,7 @@
 
 import { headerValueLimit } from "./sender-auth.ts";
 import { resendEnabled, resendFromAddress } from "./resend.ts";
+import { buildLibraryEmailRequest, type LibraryEmailAttachment } from "./library-email-request.ts";
 
 const enc = new TextEncoder();
 
@@ -28,11 +29,12 @@ export async function nylasFetch(
   init: RequestInit & { timeoutMs?: number; auth?: boolean } = {},
 ): Promise<Response> {
   const { timeoutMs = 15_000, auth = true, headers, ...rest } = init;
+  const isForm = rest.body instanceof FormData;
   return await fetch(`${apiBase()}${path}`, {
     ...rest,
     headers: {
       Accept: "application/json",
-      "Content-Type": "application/json",
+      ...(!isForm ? { "Content-Type": "application/json" } : {}),
       ...(auth ? { Authorization: `Bearer ${env("NYLAS_API_KEY")}` } : {}),
       ...(headers as Record<string, string> | undefined),
     },
@@ -484,23 +486,33 @@ export async function sendReplyWithMeta(
     subject: string;
     html: string;
     replyToMessageId?: string | null | undefined;
+    attachments?: LibraryEmailAttachment[] | undefined;
   },
   resolveRfcId = true,
 ): Promise<{ id: string; rfcMessageId: string | null }> {
+  const body = args.attachments?.length
+    ? buildLibraryEmailRequest("nylas", {
+        to: args.to,
+        subject: args.subject,
+        html: args.html,
+        replyToMessageId: args.replyToMessageId ?? null,
+        attachments: args.attachments,
+      }).body
+    : JSON.stringify({
+        to: [
+          {
+            email: args.to.email,
+            ...(args.to.name ? { name: args.to.name.replace(/[\r\n]/g, " ").slice(0, 100) } : {}),
+          },
+        ],
+        subject: args.subject.replace(/[\r\n]/g, " ").slice(0, 300),
+        body: args.html,
+        ...(args.replyToMessageId ? { reply_to_message_id: args.replyToMessageId } : {}),
+      });
   const res = await nylasFetch(`/v3/grants/${encodeURIComponent(args.grantId)}/messages/send`, {
     method: "POST",
     timeoutMs: 25_000,
-    body: JSON.stringify({
-      to: [
-        {
-          email: args.to.email,
-          ...(args.to.name ? { name: args.to.name.replace(/[\r\n]/g, " ").slice(0, 100) } : {}),
-        },
-      ],
-      subject: args.subject.replace(/[\r\n]/g, " ").slice(0, 300),
-      body: args.html,
-      ...(args.replyToMessageId ? { reply_to_message_id: args.replyToMessageId } : {}),
-    }),
+    body,
   });
   if (!res.ok) throw new Error(`nylas_send_${res.status}`); // never log the body
   const json = (await res.json()) as { data?: { id?: unknown } };
