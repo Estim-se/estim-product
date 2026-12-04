@@ -27,11 +27,12 @@ export function SendHelp({ children, whatsapp, reason }: { children: ReactNode; 
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const keepOpen = () => { if (timer.current) clearTimeout(timer.current); setOpen(true); };
-  const closeLater = () => { if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => setOpen(false), 180); };
+  const openLater = () => { if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => setOpen(true), 650); };
+  const closeLater = () => { if (timer.current) clearTimeout(timer.current); if (open) timer.current = setTimeout(() => setOpen(false), 180); };
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   if (!whatsapp) return <span className="send-wrap" title={reason}>{children}</span>;
   return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild><span className="send-wrap" tabIndex={0} role="button" aria-label="Varför Godkänn är avstängd" onMouseEnter={keepOpen} onMouseLeave={closeLater} onFocus={keepOpen}>{children}</span></PopoverTrigger>
+    <PopoverTrigger asChild><span className="send-wrap" tabIndex={0} role="button" aria-label="Varför Godkänn är avstängd" onMouseEnter={openLater} onMouseLeave={closeLater} onFocus={keepOpen}>{children}</span></PopoverTrigger>
     <PopoverContent className="wa-window-pop" side="top" align="end" sideOffset={8} onMouseEnter={keepOpen} onMouseLeave={closeLater} onOpenAutoFocus={e => e.preventDefault()}><WaWindowText /></PopoverContent>
   </Popover>;
 }

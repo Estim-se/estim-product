@@ -20,6 +20,8 @@ import { useTenderReview } from './tenders-v2';
 import { Section } from './layout';
 import { useEffect, useRef, useState } from 'react';
 import { useConfirmSend } from '../use-confirm-send';
+import { Composer } from '../composer';
+import { DraftOpenedPointer } from './draft-opened-pointer';
 import { resumeOnboarding } from '@/lib/onboarding.functions';
 import { customerOnboardingOpen } from '@/lib/onboarding-customer';
 import { OnboardingHemCard } from './onboarding-hem-card';
@@ -117,9 +119,9 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
   const [view, setView] = useState<'reply' | 'received'>('reply');
   const [editing, setEditing] = useState(false);
   const confirm = useConfirmSend(onSend);
-  const editor = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => { if (editing && view === 'reply') editor.current?.focus(); }, [editing, view]);
   const panel = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (editing && view === 'reply') panel.current?.querySelector('textarea')?.focus(); }, [editing, view]);
+  const located = expanded && state.drawer === t.id;
   // On opening, bring the review panel to the middle of the screen (phones above all).
   useEffect(() => {
     if (!expanded) { setView('reply'); setEditing(false); return; }
@@ -141,7 +143,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       <Btn variant="tonal" onClick={onToggle} aria-expanded={expanded} aria-controls={panelId} aria-label={`Granska ${t.name}`}>{expanded ? 'Dölj' : 'Granska'}<span className={`v2-hem-chev${expanded ? ' up' : ''}`} aria-hidden="true"><Icon name="chev" /></span></Btn>
       <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Btn variant="primary" className={`confirm-send${confirm.armed ? " armed" : ""}`} onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.armed ? 'Skicka' : 'Godkänn'} till ${t.name}`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn></SendHelp>
     </div>
-    {expanded && <div id={panelId} ref={panel} className="v2-hem-review">
+    {expanded && <div id={panelId} ref={panel} className={`v2-hem-review${located ? ' v2-hem-review-located' : ''}`}>
       <div className="v2-hem-review-head">
       <div className="v2-hem-review-who">
         <b>{t.name}</b>
@@ -158,8 +160,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
         <p className="v2-hem-review-label">Senast mottaget från {t.name}</p>
         <p className="v2-hem-review-text">{lastIn.text?.trim() || 'Inget innehåll.'}</p>
       </> : <>
-      <p className="v2-hem-review-label">Meddelande som skickas</p>
-      {editing && d ? <textarea ref={editor} className="v2-hem-review-editor" aria-label={`Svarsutkast till ${t.name}`} value={d.text} rows={6} disabled={Boolean(d.busy)} onChange={e => actions.editDraft(t.id, e.target.value)} /> : <p className="v2-hem-review-text">{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
+      {editing && d ? <div className="v2-ib-reply v2-ib-reply-dark v2-hem-composer"><Composer thread={t} /></div> : <><p className="v2-hem-review-label">Meddelande som skickas</p><p className="v2-hem-review-text">{d?.text?.trim() || 'Inget utkast ännu.'}</p>
       {d?.att.length ? <><p className="v2-hem-review-label">Bilagor</p><ul className="v2-hem-review-att">{d.att.map(a => <li key={a}>{a}</li>)}</ul></> : null}
       {totals && <dl className="v2-hem-review-sum">
         <div><dt>Totalt inkl. moms</dt><dd>{kr(totals.inkl)}</dd></div>
@@ -167,13 +168,15 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       </dl>}
       {d?.warn?.length ? <ul className="v2-hem-review-warn">{d.warn.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
       </>}
-      {d && !(real && d.ch === 'sms') && <p className="v2-hem-review-recv v2-hem-muted m-0 text-sm"><Icon name={channelIcon(d.ch)} />Skickas via {d.ch === 'email' ? 'e-post' : channelName(d.ch)}</p>}
+      </>}
+      {!(editing && view === 'reply') && d && !(real && d.ch === 'sms') && <p className="v2-hem-review-recv v2-hem-muted m-0 text-sm"><Icon name={channelIcon(d.ch)} />Skickas via {d.ch === 'email' ? 'e-post' : channelName(d.ch)}</p>}
       <div className="v2-hem-review-actions">
         {t.q && <Btn variant="tonal" icon="offert" onClick={() => actions.openDrawer(t.id)}>Offertutkast</Btn>}
         <Btn variant="tonal" onClick={onReview}>Öppna<Icon name="chev" /></Btn>
-        <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Btn variant="primary" className={`confirm-send${confirm.armed ? " armed" : ""}`} onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.armed ? 'Skicka' : 'Godkänn'} till ${t.name} (granskat)`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn></SendHelp>
+        {!(editing && view === 'reply') && <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Btn variant="primary" className={`confirm-send${confirm.armed ? " armed" : ""}`} onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.armed ? 'Skicka' : 'Godkänn'} till ${t.name} (granskat)`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn></SendHelp>}
       </div>
     </div>}
+    {located && <DraftOpenedPointer target={panel} />}
     {real && t.deliveryError && <p className="v2-hem-error" role="alert"><Icon name="warn" />{t.deliveryError}</p>}
   </article>;
 }

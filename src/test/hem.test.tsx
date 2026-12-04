@@ -53,7 +53,7 @@ describe('Hem: Svarsutkast', () => {
     const page = show(thread(), d);
     fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
     fireEvent.click(screen.getByRole('button', { name: 'Redigera svarsutkast till Anna Berg' }));
-    const editor = screen.getByRole('textbox', { name: 'Svarsutkast till Anna Berg' });
+    const editor = screen.getByRole('textbox', { name: 'AI-förslag till svar' });
     expect(document.activeElement).toBe(editor);
     expect((editor as HTMLTextAreaElement).value).toBe(d.text);
     fireEvent.change(editor, { target: { value: 'Mitt ändrade svar' } });

@@ -1,5 +1,11 @@
 # Prototype rebuild
 
+## Luft och gemensam utkastredigering (2026-12-04)
+- [x] Luft under chattutkast vid öppning och återgång till senaste meddelandet.
+- [x] Hem Granska återanvänder Inkorgens Composer vid redigering, utan dubbel sändningsknapp i granskningspanelen.
+- [x] Godkänn-hjälpen väntar vid muspassage; offertöppning markerar det öppnade svarsutkastet på desktop.
+- [ ] Kontrollera lokala vyer och befintliga regressioner innan avslut.
+
 ## Kanalikonernas ordning och placering
 - [x] Fast ordning: e-post, telefon, SMS, WhatsApp efter vilka som finns; urkopplat SMS visas inte bland ikonerna.
 - [x] Två kolumner under initialerna: tredje ikonen centrerad, fyra ikoner i 2×2-rutnät; befintliga övriga kanaler kvar efter prioriterade kanaler.

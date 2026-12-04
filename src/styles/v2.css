@@ -1180,3 +1180,14 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .wa-window-pop { width: 280px; max-width: calc(100vw - 24px); }
 .wa-window-pop .wa-window-link { color: inherit; }
 .send-wrap[tabindex]:focus-visible { outline: 2px solid var(--help-background); outline-offset: 3px; border-radius: 8px; }
+
+/* Leave breathing room when scrollIntoView aligns the reply's bottom edge. */
+.ui-v2 .v2-ib-reply { scroll-margin-bottom: 56px; }
+.ui-v2 .v2-ib-stack { padding-bottom: 56px; }
+.ui-v2 .v2-hem-composer { min-width: 0; margin-bottom: 8px; }
+.ui-v2 .v2-hem-review-located { outline: 2px solid var(--v2-ink); outline-offset: 3px; }
+.ui-v2.v2-draft-locator { display: none; }
+@media (min-width: 1024px) {
+  .ui-v2.v2-draft-locator { position: fixed; right: 652px; z-index: 57; display: flex; align-items: center; gap: 8px; max-width: 220px; padding: 10px 14px; border-radius: 8px; background: var(--v2-card); color: var(--v2-ink); box-shadow: var(--v2-edge-shadow); font: 600 14px/1.4 var(--v2-font-body); pointer-events: none; }
+  .ui-v2.v2-draft-locator svg { width: 22px; height: 22px; flex: none; }
+}
