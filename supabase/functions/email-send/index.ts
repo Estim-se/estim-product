@@ -25,6 +25,8 @@ const DOC_MIME: Record<string, string> = {
 };
 
 function safeOriginalPath(companyId: string, path: string): boolean {
+  // Control characters are exactly what this refuses in a storage path.
+  // eslint-disable-next-line no-control-regex
   if (!path.startsWith(`${companyId}/`) || /[\\\u0000-\u001f?#]/.test(path)) return false;
   try {
     const decoded = decodeURIComponent(path);
