@@ -466,7 +466,7 @@
 }
 
 /* Inkorg thread view: draft in the flow, compact bar, summary card, sticky header */
-.ui-v2 .v2-ib-stack { padding-bottom: 16px; }
+.ui-v2 .v2-ib-stack { padding-bottom: 16px; container-type: inline-size; }
 .ui-v2 .v2-ib-reply, .ui-v2 .v2-ib-reply-dark { position: static; max-height: none; overflow: visible; }
 .ui-v2 .v2-ib-reply { scroll-margin-bottom: 16px; }
 .ui-v2 .v2-ib-reply-dark { background: var(--v2-card); color: var(--v2-ink); border-radius: 22px; padding: 16px 18px 18px; box-shadow: 0 0 0 1px var(--v2-tonal), 0 12px 32px -18px rgba(24, 24, 27, .25); }
@@ -479,7 +479,7 @@
 .ui-v2 .v2-ib-reply-dark .composer .btn-primary { background: var(--v2-ink); color: #fff; min-height: 44px; border-radius: 999px; padding: 0 20px; }
 .ui-v2 .v2-ib-reply-dark .composer .cmp-f { border-top: 1px solid var(--v2-tonal); }
 .ui-v2 .v2-ib-reply-dark .composer .tools { gap: 6px; }
-.ui-v2 .v2-ib-draftbar { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 30; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 16px; border: 0; border-radius: 999px; background: var(--v2-ink); color: #fff; text-align: left; font: 400 15px/1.3 var(--v2-font-body); cursor: pointer; box-shadow: 0 16px 40px -12px rgba(24, 24, 27, .45); }
+.ui-v2 .v2-ib-draftbar { position: fixed; left: auto; right: auto; justify-self: center; width: min(560px, 100cqw); bottom: calc(12px + env(safe-area-inset-bottom)); z-index: 30; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 16px; border: 0; border-radius: 999px; background: var(--v2-ink); color: var(--v2-card); text-align: left; font: 400 15px/1.3 var(--v2-font-body); cursor: pointer; box-shadow: 0 16px 40px -12px rgba(24, 24, 27, .45); }
 .ui-v2 .v2-ib-draftbar b { display: block; font-weight: 600; }
 .ui-v2 .v2-ib-draftbar-peek { display: block; opacity: .75; }
 .ui-v2 .v2-ib-draftbar-icon { display: inline-grid; place-items: center; width: 32px; height: 32px; border-radius: 999px; background: var(--v2-dark-tonal); }
@@ -508,7 +508,6 @@
   .ui-v2 .v2-ib-band-compact { padding-top: 12px; padding-bottom: 12px; box-shadow: 0 1px 0 var(--v2-tonal); border-radius: 0; }
   .ui-v2 .v2-ib-band-compact .v2-ib-band-title h2 { font-size: 22px; }
   .ui-v2 .v2-ib-thread .v2-ib-sum { background: var(--v2-tile); }
-  .ui-v2 .v2-ib-draftbar { left: auto; right: 40px; width: min(560px, calc(100vw - 500px)); }
 }
 
 /* Admin onboarding wizard (ONBOARDING_V2) */
