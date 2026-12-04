@@ -38,8 +38,11 @@ describe('company library email attachments', () => {
     await expect(prepareAutoReplyDocuments({ ...input, reservations: [{ documentId: 'doc', filePath: doc.file_path, state: 'unknown' }] }, port)).rejects.toThrow('invalid-selection');
     expect(port.open).not.toHaveBeenCalled();
   });
-  it('does not allow a promised attachment without a selected document', async () => {
-    await expect(prepareAutoReplyDocuments({ ...input, selected: [], reservations: [] }, setup())).rejects.toThrow('missing-attachment');
+  it.each(['Här är dokumentet.', 'Här är försäkringsbeviset.', 'Här är certifikatet.'])('does not allow a promised attachment without a selected document (%s)', async text => {
+    await expect(prepareAutoReplyDocuments({ ...input, text, selected: [], reservations: [] }, setup())).rejects.toThrow('missing-attachment');
+  });
+  it('still allows a factual answer that only mentions a document', async () => {
+    expect(await prepareAutoReplyDocuments({ ...input, text: 'Ja, dokumentet gäller hela 2027.', selected: [], reservations: [] }, setup())).toEqual([]);
   });
   it('bounds streamed bytes, not just the declared size', async () => {
     const port = setup(); port.open = vi.fn(async () => new Response(new Uint8Array(DOC_MAX_BYTES + 1), { headers: { 'content-length': '1' } }));

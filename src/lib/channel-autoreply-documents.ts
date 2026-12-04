@@ -32,12 +32,20 @@ const mimeTypes: Record<string, string> = {
 };
 
 function companyOriginalPath(companyId: string, path: string): boolean {
+  // Control characters are exactly what this refuses in a path.
+  // eslint-disable-next-line no-control-regex
   if (!path.startsWith(`${companyId}/`) || /[\\\u0000-\u001f?#]/.test(path)) return false;
   // Refuse encoded traversal/separators too; never reinterpret a private path as a URL.
   let decoded: string;
   try { decoded = decodeURIComponent(path); } catch { return false; }
   return !decoded.includes('\\') && decoded.split('/').every(segment => segment !== '..' && segment !== '.' && segment.length > 0)
     && decoded.startsWith(`${companyId}/`);
+}
+
+/** The shared rule only knows the bare nouns dokument, försäkringsbevis and certifikat; their definite forms promise the same attachment. */
+function promisesAttachment(text: string, count: number): boolean {
+  return documentPromiseWithoutAttachment(text, count) ||
+    (count === 0 && /\bhär är\s+(?:dokument|försäkringsbevis|certifikat)(?:et|en)\b/i.test(text));
 }
 
 async function readOriginal(response: Response, budget: number): Promise<Uint8Array> {
@@ -83,7 +91,7 @@ export async function prepareAutoReplyDocuments(input: {
       input.reservations.some(row => !ids.includes(row.documentId) || row.state !== 'reserved')) {
     throw new AutoReplyDocumentError('invalid-selection');
   }
-  if (documentPromiseWithoutAttachment(input.text, ids.length)) throw new AutoReplyDocumentError('missing-attachment');
+  if (promisesAttachment(input.text, ids.length)) throw new AutoReplyDocumentError('missing-attachment');
   const attachments: AutoReplyAttachment[] = [];
   let remaining = DOC_MAX_BYTES;
   for (const id of ids) {

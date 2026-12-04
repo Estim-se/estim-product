@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useSyncExternalStore, type ReactNode } from 'react';
 import { createEstimStore } from '@/lib/estim-store';
 import { filterThreads, waitingThreads } from '@/data/inbox';
@@ -272,7 +273,8 @@ describe('Inkorg v2', () => {
   });
 
   it('with the flag off the current inbox renders', () => {
-    render(<InboxScreen />);
+    // The thread header's auto-reply toggle reads its status with useQuery, so it needs a client like the app has.
+    render(<QueryClientProvider client={new QueryClient()}><InboxScreen /></QueryClientProvider>);
     expect(screen.queryAllByTestId('inbox-card')).toHaveLength(0);
     expect(screen.getByRole('region', { name: 'Förfrågningar' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Väntande' })).toBeTruthy();

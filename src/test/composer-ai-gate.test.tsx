@@ -20,6 +20,8 @@ afterEach(cleanup);
 describe('Composer customer-last AI controls', () => {
   it('hides all AI triggers after our reply, keeps manual writing, and restores AI after a new customer message', async () => {
     const store = createRealStore();
+    // The typed draft is saved when the store flushes, which needs a connected writer.
+    store.connect(vi.fn(async () => null), async () => {});
     fx.store = store;
     const t = initialThreads()[0];
     if (!t) throw new Error('Missing fixture');
@@ -33,7 +35,7 @@ describe('Composer customer-last AI controls', () => {
       return thread ? <Composer thread={thread} /> : null;
     }
     render(<LiveComposer />);
-    for (const name of ['AI-förslaget', 'Kortare', 'Mer formell', 'Försök igen']) expect(screen.queryByRole('button', { name })).toBeNull();
+    for (const name of ['AI-förslag', 'Kortare', 'Mer formell', 'Försök igen']) expect(screen.queryByRole('button', { name })).toBeNull();
     const editor = screen.getByRole('textbox');
     fireEvent.change(editor, { target: { value: 'Manuellt uppföljningsmeddelande' } });
     expect(store.getSnapshot().drafts[t.id]?.text).toBe('Manuellt uppföljningsmeddelande');
@@ -44,7 +46,7 @@ describe('Composer customer-last AI controls', () => {
       const draft = s.drafts[t.id];
       if (draft) draft.text = '';
     }));
-    for (const name of ['AI-förslaget', 'Kortare', 'Mer formell', 'Försök igen']) expect(screen.getByRole('button', { name })).toBeTruthy();
+    for (const name of ['AI-förslag', 'Kortare', 'Mer formell', 'Försök igen']) expect(screen.getByRole('button', { name })).toBeTruthy();
     await act(async () => { await store.flush(); });
   });
 });

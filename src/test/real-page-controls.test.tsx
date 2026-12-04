@@ -15,7 +15,8 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/email-client', () => ({ getEmailConnection: fixture.readEmail, startEmailConnect: fixture.connect, disconnectEmail: fixture.disconnect }));
 vi.mock('@/lib/channel.functions', () => ({ saveWhatsAppChannel: fixture.saveWhatsApp }));
-vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
+// Keep createMiddleware and createServerFn: the form's AI settings import the auto-reply server functions, which build their middleware when loaded.
+vi.mock('@tanstack/react-start', async (importOriginal) => ({ ...await importOriginal<typeof import('@tanstack/react-start')>(), useServerFn: (fn: unknown) => fn }));
 vi.mock('@/components/estim/top-header', () => ({ TopHeader: () => null }));
 vi.mock('@/components/estim/company-logo', () => ({ CompanyLogo: () => null }));
 vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({
