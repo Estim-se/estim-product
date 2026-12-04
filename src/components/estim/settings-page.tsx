@@ -16,6 +16,11 @@ import { DocumentLibrary } from './document-library';
 import demo from '@/data/demo.json';
 import { useNewUi } from '@/lib/new-ui';
 
+/** The company name is its own element so narrow screens can leave it out (styles.css, .title-detail). */
+function pageTitle(company: string) {
+  return <>Inställningar<span className="title-detail"> för {company}</span></>;
+}
+
 /** The section index on the left (a row of chips on narrow screens) and the open section's heading. */
 function SectionLayout({ visible, section, onSelect, children }: { visible: SettingsSection[]; section: SettingsSection; onSelect: (key: SettingsSection) => void; children: ReactNode }) {
   const list = SECTIONS.filter(s => visible.includes(s.key));
@@ -49,7 +54,7 @@ export function SettingsPage() {
   const real = workspace.mode === 'real';
   const newUi = useNewUi();
   const owner = real && workspace.data?.role === 'ägare' && Boolean(workspace.data.company);
-  const visible: SettingsSection[] = real ? ['Företag', 'Priser', 'AI', 'Dokument', ...(owner ? ['Team' as const] : []), 'Händelser'] : ['Företag', 'Priser', 'AI', 'Dokument'];
+  const visible: SettingsSection[] = real ? ['Företag', ...(owner ? ['Team' as const] : []), 'Priser', 'Dokument', 'AI', 'Händelser'] : ['Företag', 'Priser', 'Dokument', 'AI'];
   const asked = SECTIONS.find(s => s.slug === del)?.key;
   const section: SettingsSection = asked && visible.includes(asked) ? asked : 'Företag';
   // The open section lives in the address (?del=priser), so a reload or a link from elsewhere lands on it.
@@ -57,7 +62,7 @@ export function SettingsPage() {
 
   if (real) {
     const company = workspace.data?.company;
-    return <><TopHeader title={company?.name || 'Företaget'} subtitle="Det här gäller för hela företaget: uppgifter, priser, AI-inställningar och team." />
+    return <><TopHeader title={pageTitle(company?.name || 'Företaget')} subtitle="Det här gäller för hela företaget: uppgifter, priser, AI-inställningar och team." />
       <SectionLayout visible={visible} section={section} onSelect={select}>
         <div className="col settings-column settings-content">
           {/* Keep editable fields mounted across sections so unsaved values survive switching. */}
@@ -72,7 +77,7 @@ export function SettingsPage() {
     </>;
   }
 
-  return <><TopHeader title={demo.company.name} subtitle="Det här gäller för hela företaget: uppgifter, priser, AI-inställningar och dokument." />
+  return <><TopHeader title={pageTitle(demo.company.name)} subtitle="Det här gäller för hela företaget: uppgifter, priser, AI-inställningar och dokument." />
     <SectionLayout visible={visible} section={section} onSelect={select}>
       <div className="col settings-column settings-content">
         <div hidden={section !== 'Företag'} role="tabpanel" id="settings-panel-Företag" aria-labelledby="settings-tab-Företag" className="col settings-column">
