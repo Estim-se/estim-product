@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getEmailConnection } from '@/lib/email-client';
-import { useId, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Btn } from './v2/controls';
 import { electricianMoments } from '@/data/electrician-moments';
@@ -14,13 +14,14 @@ const MOMENT_PAGE = 25;
 import { CompanyAutoReply } from './company-auto-reply';
 import { useServerFn } from '@tanstack/react-start';
 import { getChannelAutoReply } from '@/lib/channel-autoreply.functions';
-import { ChannelAutoReplySettings } from './channel-autoreply-settings';
+import { ChannelAutoReplyRows } from './channel-autoreply-settings';
+import { settingFor, type AutoReplyChannel } from '@/lib/channel-autoreply';
 import { useChannelAutoReplySettings } from './use-channel-autoreply-settings';
 import { parseMutation } from '@/lib/real.schemas';
 import { assertBoundedInput } from '@/lib/input-limits';
 import { CompanyLogo } from './company-logo';
 import { FORM_SECTIONS, type SettingsSection } from './settings-sections';
-import { hasUnsavedChanges, matchMoments, saveBarVisible } from '@/lib/settings-v2';
+import { hasUnsavedChanges, matchMoments, SAVED_MESSAGE, saveBarState, saveBarVisible } from '@/lib/settings-v2';
 
 
 export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionChange,saveTarget}:{onboarding?:boolean;v2?:boolean;saveTarget?:HTMLElement|null;activeSection?:SettingsSection;onSectionChange?:(section:SettingsSection)=>void}){
@@ -28,7 +29,9 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
  const workspace=useWorkspace();const mailbox=useQuery({queryKey:['email-connection'],queryFn:()=>getEmailConnection(),enabled:workspace.mode==='real',retry:false,staleTime:30_000});const company=workspace.data?.company;
  const [values,setValues]=useState({name:company?.name??'',signature:company?.signature??'',reply_to_email:company?.reply_to_email??'',hourly_rate_ex_vat:company?.hourly_rate_ex_vat??650,travel_fee:company?.travel_fee??450,settings:Array.isArray(company?.settings)?company.settings.map(Boolean):[true,true,false,true,true,true,true]});
  const readChannelAuto=useServerFn(getChannelAutoReply);const channelAuto=useQuery({queryKey:['channel-autoreply',company?.id],queryFn:()=>readChannelAuto(),enabled:workspace.mode==='real'&&Boolean(company?.id),retry:false,staleTime:30_000});
- const channelDraft=useChannelAutoReplySettings(channelAuto.data,company?.id,workspace.data?.role==='ägare',async()=>{await channelAuto.refetch();});
+ const isOwner=workspace.data?.role==='ägare';
+ const channelDraft=useChannelAutoReplySettings(channelAuto.data,company?.id,isOwner,async()=>{await channelAuto.refetch();});
+ const moduleChannel=(c:AutoReplyChannel)=>channelAuto.data?.enabled===true&&channelAuto.data.channels.includes(c);
  const [name,setName]=useState(workspace.data?.profile?.display_name??'');
  const [moments,setMoments]=useState<(typeof electricianMoments[number]&{id?:string})[]>(onboarding?structuredClone(electricianMoments):(workspace.data?.moments??[]));
  const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
@@ -55,7 +58,7 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
    ]);
    snapshotRef.current={name,values:JSON.stringify(values),moments:new Map(moments.filter(m=>m.id).map(m=>[m.id!,momentKey(m)]))};
   }
-  await workspace.refresh();setMessage('Uppgifterna är sparade.');
+  await workspace.refresh();setMessage(SAVED_MESSAGE);
  }catch{setMessage('Kunde inte spara. Kontrollera uppgifterna och försök igen.');}finally{setBusy(false);}}
  function changeMoment(index:number,key:string,value:string|boolean){setMoments(all=>all.map((m,i)=>i===index?{...m,[key]:typeof value==='boolean'?value:['hours_per_unit','material_per_unit_ex_vat'].includes(key)?Number(value):value}:m));}
  // Keep the same form submission and field state; only group real settings into prototype cards.
@@ -80,10 +83,14 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
   {showAll&&!query&&moments.length>MOMENT_PAGE&&<Button variant="prototype" className="btn btn-ghost btn-sm mt12" type="button" onClick={()=>setShowAll(false)}>Visa färre</Button>}</div>;
  const dirty=hasUnsavedChanges(snapshotRef.current,{name,values,moments},momentKey)||channelDraft.dirty;
  const sectionOwned=!(activeSection !== undefined && !FORM_SECTIONS.includes(activeSection));
- const saveBar=<div hidden={!saveBarVisible({sectionOwned,v2:v2&&!onboarding,dirty,busy,message})} className={onboarding?"row wrap mt24":"row wrap settings-save"}><Button variant="prototype" className="btn btn-primary" type="submit" form={formId} disabled={busy}>{busy?'Sparar…':onboarding?'Skapa företag':'Spara inställningar'}</Button>{message&&<span role="status">{message}</span>}</div>;
+ const newLook=v2&&!onboarding;
+ const bar=saveBarState({v2:newLook,dirty,busy,message});
+ // New look: the confirmation alone stays a moment, then the bar goes until something changes again.
+ useEffect(()=>{if(!newLook||dirty||message!==SAVED_MESSAGE)return;const timer=setTimeout(()=>setMessage(''),4000);return()=>clearTimeout(timer);},[newLook,dirty,message]);
+ const saveBar=<div hidden={!saveBarVisible({sectionOwned,v2:newLook,dirty,busy,message})} className={onboarding?"row wrap mt24":"row wrap settings-save"}>{bar.showButton&&<Button variant="prototype" className="btn btn-primary" type="submit" form={formId} disabled={busy}>{busy?'Sparar…':onboarding?'Skapa företag':'Spara inställningar'}</Button>}{bar.text&&<span role="status">{bar.text}</span>}</div>;
  return <form id={formId} className={onboarding?'company-form':'col settings-column'} onSubmit={save}>
  {onboarding?<div className="grid2">{identityFields}{priceFields}</div>:<div className="settings-grid col settings-column">
- <div hidden={activeSection !== undefined && activeSection !== 'AI'} role="tabpanel" id="settings-panel-AI" aria-labelledby="settings-tab-AI"><div className="card"><h3>Det här får AI:n göra själv</h3><div className="mt8"><p className="small muted">{channelAuto.data?.enabled?'AI:n skriver svar och utkast. Automatiska utskick följer inställningarna för varje kanal; overifierade mejl kräver alltid ditt godkännande.':'AI:n skriver varje svar: prisavgörande följdfrågor, svar på frågor om offerten, prisintervall när kalkyl finns och förslag på platsbesök vid större jobb. Inget skickas utan ditt godkännande, utom när AI:n svarar själv på WhatsApp.'}</p>{channelAuto.data?.enabled&&<ChannelAutoReplySettings settings={channelDraft.settings} channels={channelAuto.data.channels} isOwner={workspace.data?.role==='ägare'} busy={busy} onChange={channelDraft.change} />}{!(channelAuto.data?.enabled&&channelAuto.data.channels.includes('whatsapp'))&&<CompanyAutoReply embedded />}{settings.map((setting,i)=>REAL_SETTINGS.includes(i)&&<label className="kop cursor-pointer" key={setting.label}><span className="grow"><b>{setting.label}</b></span><span className="relative"><input className="peer sr-only" type="checkbox" checked={values.settings[i]??false} onChange={e=>setValues({...values,settings:values.settings.map((v,index)=>index===i?e.target.checked:v)})}/><span aria-hidden="true" className={`toggle block peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-ring ${values.settings[i]?'on':''}`}/></span></label>)}</div></div></div>
+ <div hidden={activeSection !== undefined && activeSection !== 'AI'} role="tabpanel" id="settings-panel-AI" aria-labelledby="settings-tab-AI"><div className="card"><h3>Det här får AI:n göra själv</h3><div className="mt8"><p className="small muted">AI:n skriver varje svar: prisavgörande följdfrågor, svar på frågor om offerten, prisintervall när kalkyl finns och förslag på platsbesök vid större jobb. Inget skickas utan ditt godkännande, utom det du slår på för WhatsApp och Mejl nedan.</p>{settings.map((setting,i)=>REAL_SETTINGS.includes(i)&&<label className="kop cursor-pointer" key={setting.label}><span className="grow"><b>{setting.label}</b></span><span className="relative"><input className="peer sr-only" type="checkbox" checked={values.settings[i]??false} onChange={e=>setValues({...values,settings:values.settings.map((v,index)=>index===i?e.target.checked:v)})}/><span aria-hidden="true" className={`toggle block peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-ring ${values.settings[i]?'on':''}`}/></span></label>)}</div></div><section className="card" aria-labelledby={`${formId}-ai-wa`}><h3 id={`${formId}-ai-wa`}>WhatsApp</h3><div className="mt8">{moduleChannel('whatsapp')?<ChannelAutoReplyRows setting={settingFor(channelDraft.settings,'whatsapp')} isOwner={isOwner} busy={busy} onChange={channelDraft.change} />:<CompanyAutoReply embedded />}</div></section><section className="card" aria-labelledby={`${formId}-ai-mail`}><h3 id={`${formId}-ai-mail`}>Mejl</h3><div className="mt8">{moduleChannel('email')?<ChannelAutoReplyRows setting={settingFor(channelDraft.settings,'email')} isOwner={isOwner} busy={busy} onChange={channelDraft.change} />:<p className="small muted">AI:n skriver utkast till mejl. Du godkänner varje svar innan det skickas.</p>}</div></section></div>
  <div hidden={activeSection !== undefined && activeSection !== 'Priser'} role="tabpanel" id="settings-panel-Priser" aria-labelledby="settings-tab-Priser" onInvalidCapture={()=>onSectionChange?.('Priser')}><div className="col settings-column settings-single-column"><div className="card"><h3>Priser AI:n räknar med</h3><div className="col settings-column mt12">{priceFields}</div></div>{v2?momentsList:momentsCard}</div></div>
  <div hidden={activeSection !== undefined && activeSection !== 'Företag'} role="tabpanel" id="settings-panel-Företag" aria-labelledby="settings-tab-Företag" onInvalidCapture={()=>onSectionChange?.('Företag')}><div className="card"><div className="col settings-column">{identityFields}{company?.id && <CompanyLogo companyId={company.id} enabled={activeSection === undefined || activeSection === 'Företag'}/>}</div></div></div>
  </div>}
