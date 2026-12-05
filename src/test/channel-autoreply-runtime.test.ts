@@ -41,11 +41,17 @@ describe('durable autosend adapter', () => {
     expect(f.call).toHaveBeenCalledWith('estim_channel_autoreply_enqueue', { p_ai_job_id: id, p_trigger_message_id: triggerMessageId, p_due_at: '2026-12-04T06:00:00.000Z', p_expires_at: '2026-12-04T08:00:00.000Z' });
     expect(f.runtime.deliver).not.toHaveBeenCalled();
   });
-  it('does not queue unsafe drafts and requests human approval instead', async () => {
+  it('does not queue unsafe drafts and leaves them for the manual flow unchanged', async () => {
     const f = setup(); f.snapshot.draftSafe = false; f.responses['estim_channel_autoreply_source'] = f.snapshot;
     expect(await enqueueCompletedChannelAutoReply(f.runtime, id)).toEqual({ action: 'draft', reason: 'approval-required' });
-    expect(f.call).toHaveBeenCalledWith('estim_channel_autoreply_require_approval', { p_ai_job_id: id, p_trigger_message_id: triggerMessageId, p_reason: 'approval-required' });
+    expect(f.call).not.toHaveBeenCalledWith('estim_channel_autoreply_require_approval', expect.anything());
+    expect(f.call).not.toHaveBeenCalledWith('estim_channel_autoreply_enqueue', expect.anything());
     expect(f.runtime.deliver).not.toHaveBeenCalled();
+  });
+  it('mode off leaves the draft untouched so the existing manual send still accepts it', async () => {
+    const f = setup(); f.snapshot.setting.mode = 'off'; f.responses['estim_channel_autoreply_source'] = f.snapshot;
+    expect(await enqueueCompletedChannelAutoReply(f.runtime, id)).toEqual({ action: 'draft', reason: 'off' });
+    expect(f.call.mock.calls.map(c => c[0])).toEqual(['estim_channel_autoreply_capabilities', 'estim_channel_autoreply_source']);
   });
   it('does not access the database with the flag off', async () => {
     const f = setup(); f.runtime.enabled.mockReturnValue(false);
