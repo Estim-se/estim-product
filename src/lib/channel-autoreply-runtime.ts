@@ -65,12 +65,10 @@ export async function enqueueCompletedChannelAutoReply(runtime: Pick<ChannelAuto
     senderVerified: row.channel === 'whatsapp' || verifiedEmailForMessage(row.senderEvidence, row.job.triggerMessageId), now: runtime.now() });
   if (!runtime.enabled()) return { action: 'disabled' as const };
   if (plan.action === 'cancel') return plan;
-  if (plan.action === 'draft' || !row.draftSafe) {
-    const reason = plan.action === 'draft' ? plan.reason : 'approval-required';
-    await runtime.rpc.call('estim_channel_autoreply_require_approval', { p_ai_job_id: aiJobId,
-      p_trigger_message_id: row.job.triggerMessageId, p_reason: reason });
-    return { action: 'draft' as const, reason };
-  }
+  // A job that will not be sent automatically leaves the draft exactly as today's manual flow has it: an approval
+  // warning would make the existing manual send refuse the unedited draft (estim_prepare_send).
+  if (plan.action === 'draft') return plan;
+  if (!row.draftSafe) return { action: 'draft' as const, reason: 'approval-required' };
   const result = await runtime.rpc.call('estim_channel_autoreply_enqueue', { p_ai_job_id: aiJobId,
     p_trigger_message_id: row.job.triggerMessageId, p_due_at: plan.dueAt, p_expires_at: plan.expiresAt });
   if (result !== true) return { action: 'cancel' as const, reason: 'superseded' };
@@ -120,7 +118,8 @@ export function createChannelAutoReplyRunnerPort(runtime: ChannelAutoReplyRuntim
       await rpc.call('estim_channel_autoreply_finish', { p_job_id: job.id, p_lease: leaseFor(job),
         // The applied queue has no "draft" status. Keep the draft and terminate the job as cancelled.
         p_status: status === 'draft' ? 'cancelled' : status,
-        p_reason: status === 'draft' ? `approval:${reason ?? 'required'}` : reason ?? null });
+        // Mode off is not an approval request: it must not mark the draft for review.
+        p_reason: status === 'draft' ? (reason === 'off' ? 'off' : `approval:${reason ?? 'required'}`) : reason ?? null });
       leases.delete(job.id);
     },
     deliverIfCurrent: async job => {

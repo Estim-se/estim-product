@@ -82,7 +82,7 @@ Deno.test("enqueueCompletedChannelAutoReplyEdge enqueues verified email on deadl
   });
 });
 
-Deno.test("enqueueCompletedChannelAutoReplyEdge requires approval for unverified email sender", async () => {
+Deno.test("enqueueCompletedChannelAutoReplyEdge leaves an unverified sender's draft for the manual flow, unchanged", async () => {
   await withFlag("1", async () => {
     const { db, calls } = fakeDb({
       estim_channel_autoreply_capabilities: () => CAPS,
@@ -101,7 +101,31 @@ Deno.test("enqueueCompletedChannelAutoReplyEdge requires approval for unverified
     });
     const out = await enqueueCompletedChannelAutoReplyEdge(db, "job-1", NOW);
     assertEquals(out, { action: "draft", reason: "unverified-sender" });
-    assertEquals(calls.at(-1)?.name, "estim_channel_autoreply_require_approval");
+    assertEquals(calls.map((c) => c.name), ["estim_channel_autoreply_capabilities", "estim_channel_autoreply_source"]);
+  });
+});
+
+Deno.test("enqueueCompletedChannelAutoReplyEdge mode off touches no draft, verified or not", async () => {
+  await withFlag("email", async () => {
+    for (const evidence of [undefined, { message_id: "m1", checked: true, status: "verified", checked_at: "2026-12-04T11:55:01.000Z" }]) {
+      const { db, calls } = fakeDb({
+        estim_channel_autoreply_capabilities: () => CAPS,
+        estim_channel_autoreply_source: () => ({
+          job: { id: "job-1", companyId: "c1", threadId: "t1", triggerMessageId: "m1" },
+          channel: "email",
+          setting: { channel: "email", mode: "off", leadMinutes: null, waitMinutes: null },
+          threadOverride: null,
+          latestCustomerMessageId: "m1",
+          lastCustomerAt: "2026-12-04T11:55:00.000Z",
+          repliedSinceCustomer: false,
+          draftSafe: true,
+          senderEvidence: evidence,
+        }),
+      });
+      const out = await enqueueCompletedChannelAutoReplyEdge(db, "job-1", NOW);
+      assertEquals(out, { action: "draft", reason: "off" });
+      assertEquals(calls.map((c) => c.name), ["estim_channel_autoreply_capabilities", "estim_channel_autoreply_source"]);
+    }
   });
 });
 

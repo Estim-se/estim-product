@@ -154,30 +154,22 @@ export async function enqueueCompletedChannelAutoReplyEdge(
   }
   if (row.repliedSinceCustomer) return { action: "cancel", reason: "replied" };
 
-  const senderVerified = row.channel === "whatsapp" || verifiedEmailForMessage(row.senderEvidence, row.job.triggerMessageId);
-  if (row.channel === "email" && !senderVerified) {
-    await db.rpc("estim_channel_autoreply_require_approval", {
-      p_ai_job_id: aiJobId, p_trigger_message_id: row.job.triggerMessageId, p_reason: "unverified-sender",
-    });
-    return { action: "draft", reason: "unverified-sender" };
-  }
-
-  const windowCloses = addMin(lastCustomerAt, WHATSAPP_WINDOW_MINUTES);
-  if (row.channel === "whatsapp" && now >= windowCloses) return { action: "cancel", reason: "window-closed" };
-
+  // A job that will not be sent automatically leaves the draft exactly as today's manual flow has it. Adding an
+  // approval warning here would make the existing manual send refuse the unedited draft (estim_prepare_send).
   const mode = row.threadOverride === false
     ? "off"
     : row.threadOverride === true && row.setting.mode === "off"
     ? "always"
     : row.setting.mode;
+  if (mode === "off") return { action: "draft", reason: "off" };
 
-  if (mode === "off" || !row.draftSafe) {
-    const reason = mode === "off" ? "off" : "approval-required";
-    await db.rpc("estim_channel_autoreply_require_approval", {
-      p_ai_job_id: aiJobId, p_trigger_message_id: row.job.triggerMessageId, p_reason: reason,
-    });
-    return { action: "draft", reason };
-  }
+  const senderVerified = row.channel === "whatsapp" || verifiedEmailForMessage(row.senderEvidence, row.job.triggerMessageId);
+  if (row.channel === "email" && !senderVerified) return { action: "draft", reason: "unverified-sender" };
+
+  const windowCloses = addMin(lastCustomerAt, WHATSAPP_WINDOW_MINUTES);
+  if (row.channel === "whatsapp" && now >= windowCloses) return { action: "cancel", reason: "window-closed" };
+
+  if (!row.draftSafe) return { action: "draft", reason: "approval-required" };
 
   let dueAt = now;
   if (mode === "deadline") {
