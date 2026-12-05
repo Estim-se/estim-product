@@ -1,7 +1,9 @@
 import { roomsFromArea, exampleRoomRecipes, type RecipeRoom, type RoomRecipes } from './tender-room-recipes';
 // Resolve model-selected spreadsheet ranges against the original extracted cells.
 export type ObjectSelection = { sheet: string; range: string; operation: 'Antal' | 'Summa' | 'Unika' | 'Unika trapphusplan' | 'Avrunda upp per rad' | 'Rum per rad'; equals: string | null; divisor?: number | null | undefined; room?: RecipeRoom|null|undefined; room_count_range?: string | null | undefined; address_range?: string | null | undefined };
-export function decodeCellText(value: string) { return value.replace(/&#(x[0-9a-f]+|\d+);/gi, (_, n: string) => String.fromCodePoint(n.startsWith('x') ? parseInt(n.slice(1),16) : Number(n))).replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>').replace(/&quot;/g,'"').replace(/&apos;/g,"'"); }
+const NAMED_ENTITIES: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'" };
+/** Decodes XML entities in one pass, so decoded text (e.g. "&amp;lt;" -> "&lt;") is never decoded again. */
+export function decodeCellText(value: string) { return value.replace(/&(#x[0-9a-f]+|#\d+|amp|lt|gt|quot|apos);/gi, (whole, n: string) => { if (n[0] !== '#') return NAMED_ENTITIES[n] ?? whole; const code = n[1] === 'x' || n[1] === 'X' ? parseInt(n.slice(2), 16) : Number(n.slice(1)); return code <= 0x10ffff ? String.fromCodePoint(code) : whole; }); }
 export function objectSelectionEvidence(text: string, selection: ObjectSelection): string {
   const range = selection.range.match(/^([A-Z]+)(\d+):[A-Z]+(\d+)$/);
   if (!range) throw new Error('Objektlistans cellområde är ogiltigt.');

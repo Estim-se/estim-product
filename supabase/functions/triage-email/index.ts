@@ -70,7 +70,7 @@ Deno.serve(async (req) => {
   } catch (e) {
     await logAiCall({ companyId: body.company_id, step: "triage-email", promptVersion: TRIAGE_VERSION,
       input: { subject: "[ej sparat]" }, error: String(e) });
-    return json({ error: "Kunde inte sortera mejlet", detail: String(e) }, e instanceof AiError ? e.status : 500);
+    return json({ error: "Kunde inte sortera mejlet" }, e instanceof AiError ? e.status : 500);
   }
 });
 
