@@ -1,5 +1,7 @@
--- Inbox realtime (flag VITE_INBOX_REALTIME, off by default; PR "Realtime: Push workspace changes without polling delay").
--- NOT APPLIED. Reviewed here first; then ask Lovable to create a migration with exactly this SQL.
+-- Inbox realtime (flag VITE_INBOX_REALTIME, on in .env; PR "Realtime: Push workspace changes without polling delay").
+-- APPLIED by hand in the Supabase SQL Editor (Lovable did not create a migration for it). The script is idempotent,
+-- so a later Lovable migration with exactly this SQL changes nothing. Check it is live before enabling the flag:
+--   SELECT tablename FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND schemaname = 'public';
 -- Adds the company-scoped inbox tables to Supabase's realtime publication. Realtime checks each subscriber's RLS
 -- (my_company()) before delivering a change, and the app only uses an event as a signal to re-read the workspace.
 -- No table, column, policy or function changes. ai_jobs is left out: only service_role can read it.
