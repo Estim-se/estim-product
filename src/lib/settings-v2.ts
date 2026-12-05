@@ -27,6 +27,19 @@ export function hasUnsavedChanges<M extends { id?: string }>(
 }
 
 /** The save bar shows only on a section the form owns, and with the new look only while something has changed or a save is in progress or reported. */
+export const SAVED_MESSAGE = 'Uppgifterna är sparade.';
+export const UNSAVED_MESSAGE = 'Du har osparade ändringar.';
+
+/**
+ * New look: after a save the bar shows only the confirmation (and fades); a change shows "unsaved" and the button; an
+ * error keeps the button so the save can be retried. The old look always shows the button.
+ */
+export function saveBarState({ v2, dirty, busy, message }: { v2: boolean; dirty: boolean; busy: boolean; message: string }): { text: string; showButton: boolean } {
+  if (!v2 || busy) return { text: busy ? '' : message, showButton: true };
+  if (dirty) return { text: message && message !== SAVED_MESSAGE ? message : UNSAVED_MESSAGE, showButton: true };
+  return { text: message, showButton: Boolean(message) && message !== SAVED_MESSAGE };
+}
+
 export function saveBarVisible({ sectionOwned, v2, dirty, busy, message }: {
   sectionOwned: boolean; v2: boolean; dirty: boolean; busy: boolean; message: string;
 }): boolean {

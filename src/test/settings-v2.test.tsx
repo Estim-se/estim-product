@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasUnsavedChanges, matchMoments, saveBarVisible } from '@/lib/settings-v2';
+import { hasUnsavedChanges, matchMoments, SAVED_MESSAGE, saveBarState, saveBarVisible, UNSAVED_MESSAGE } from '@/lib/settings-v2';
 
 const moments = [
   { id: 'a', name: 'Byte till jordat uttag', unit: 'st', role: 'elektriker' },
@@ -33,4 +33,16 @@ describe('save bar visibility', () => {
   });
   it('old look: always shown on sections the form owns', () => expect(saveBarVisible({ sectionOwned: true, v2: false, dirty: false, busy: false, message: '' })).toBe(true));
   it('never shown on sections the form does not own', () => expect(saveBarVisible({ sectionOwned: false, v2: true, dirty: true, busy: false, message: '' })).toBe(false));
+});
+
+describe('save bar contents', () => {
+  const base = { v2: true, dirty: false, busy: false, message: '' };
+  it('after a save: the confirmation without a button', () => expect(saveBarState({ ...base, message: SAVED_MESSAGE })).toEqual({ text: SAVED_MESSAGE, showButton: false }));
+  it('a change after saving: unsaved text and the button', () => expect(saveBarState({ ...base, dirty: true, message: SAVED_MESSAGE })).toEqual({ text: UNSAVED_MESSAGE, showButton: true }));
+  it('a failed save keeps its message and the button', () => {
+    const error = 'Kunde inte spara. Kontrollera uppgifterna och försök igen.';
+    expect(saveBarState({ ...base, dirty: true, message: error })).toEqual({ text: error, showButton: true });
+    expect(saveBarState({ ...base, message: error })).toEqual({ text: error, showButton: true });
+  });
+  it('old look: the button always shows', () => expect(saveBarState({ ...base, v2: false, message: SAVED_MESSAGE })).toEqual({ text: SAVED_MESSAGE, showButton: true }));
 });

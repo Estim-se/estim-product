@@ -1091,6 +1091,8 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .channel-note-warn { background: var(--v2-warn-bg); color: var(--v2-warn); border-radius: 10px; padding: 8px 12px; }
 .prototype-control.wa-window-label { display: inline-flex; align-items: center; gap: 6px; min-height: 26px; height: auto; max-width: 100%; padding: 4px 10px; border-radius: 999px; background: var(--v2-card, var(--card)); border: 1px solid var(--v2-tonal, var(--border)); color: var(--v2-warn, var(--foreground)); font-size: 13px; font-weight: 500; cursor: pointer; align-self: flex-start; white-space: normal; text-align: left; line-height: 1.4; }
 .wa-window-label svg { width: 15px; height: 15px; }
+.prototype-control.info-note { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; min-height: 28px; padding: 0; border-radius: 999px; background: var(--v2-card, var(--card)); border: 1px solid var(--v2-tonal, var(--border)); color: var(--v2-muted, var(--muted)); cursor: pointer; }
+.info-note svg { width: 15px; height: 15px; margin: 0; }
 .wa-window-pop { font-size: 14px; line-height: 1.45; }
 .wa-window-pop p { margin: 0 0 6px; }
 .wa-window-pop p:last-child { margin: 0; }

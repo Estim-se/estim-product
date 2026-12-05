@@ -28,9 +28,12 @@ describe('Företaget with the new look', () => {
   });
   it('shows the save bar only after a change', () => {
     const view = renderForm({ v2: true, activeSection: 'Priser' });
-    const bar = view.getByRole('button', { name: 'Spara inställningar', hidden: true }).parentElement;
+    const bar = view.container.querySelector<HTMLElement>('.settings-save');
     expect(bar?.hidden).toBe(true);
+    expect(view.queryByRole('button', { name: 'Spara inställningar', hidden: true })).toBeNull();
     fireEvent.change(view.getByLabelText('Timpris exkl. moms'), { target: { value: '720' } });
     expect(bar?.hidden).toBe(false);
+    expect(view.getByRole('button', { name: 'Spara inställningar' })).toBeDefined();
+    expect(view.getByText('Du har osparade ändringar.')).toBeDefined();
   });
 });
