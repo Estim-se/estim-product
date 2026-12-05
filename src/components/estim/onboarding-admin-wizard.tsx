@@ -333,8 +333,10 @@ function AiStep({ data, companyId, register, applied }: StepProps) {
   const [send, setSend] = useState(Boolean(rec(rec(data?.draft)['ai'])['send_documents']));
   register(async () => { if (!applied) await saveStep('ai', { send_documents: send }); });
   return <div className="v2-tiles">
-    <Tile className="v2-ob-line"><label className="v2-ob-check"><input type="checkbox" checked={send} disabled={applied} onChange={e => setSend(e.target.checked)} /><span>Skicka dokument ur biblioteket</span></label></Tile>
-    <Tile className="v2-ob-line"><span>AI svarar själv på WhatsApp</span><span className="v2-ob-muted">Slås på av kunden själv</span></Tile>
+    <Tile className="v2-ob-line"><label className="v2-ob-check"><input type="checkbox" checked={send} disabled={applied} onChange={e => setSend(e.target.checked)} /><span>Skicka dokument ur biblioteket (WhatsApp och mejl)</span></label><span className="v2-ob-muted">Kan ställas in per kanal senare</span></Tile>
+    {/* Onboarding never turns on automatic sending: the customer chooses it after start. */}
+    <Tile className="v2-ob-line"><span>AI svarar själv på WhatsApp</span><span className="v2-ob-muted">Slås på av kunden själv under Inställningar → AI-inställningar</span></Tile>
+    <Tile className="v2-ob-line"><span>AI svarar själv på mejl</span><span className="v2-ob-muted">Slås på av kunden själv under Inställningar → AI-inställningar</span></Tile>
   </div>;
 }
 
