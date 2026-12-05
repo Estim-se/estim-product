@@ -27,16 +27,14 @@ export function ChannelAutoReplyRows({ setting, isOwner, busy = false, onChange 
   return <>
     {!isOwner && <p className="small muted">Bara ägaren kan ändra de här inställningarna.</p>}
     <div className="kop">
-      <span className="grow"><b>{t.toggle}</b></span>
-      <span className="inline-flex items-center gap-2"><InfoNote label={`Mer om ${t.toggle.toLowerCase()}`}><p>{t.toggleInfo}</p></InfoNote>
-        <Switch label={t.toggle} checked={on} disabled={disabled} onToggle={() => apply(on ? 'off' : 'always')} /></span>
+      <div className="grow"><div className="flex items-center gap-2"><b>{t.toggle}</b><InfoNote align="start" label={`Mer om ${t.toggle.toLowerCase()}`}><p>{t.toggleInfo}</p></InfoNote></div></div>
+      <Switch label={t.toggle} checked={on} disabled={disabled} onToggle={() => apply(on ? 'off' : 'always')} />
     </div>
     {on && <div className="kop">
-      <span className="grow"><b>{t.wait}</b>{waiting
+      <div className="grow"><div className="flex items-center gap-2"><b>{t.wait}</b><InfoNote align="start" label={`Mer om ${t.wait.toLowerCase()}`}><p>{t.info(minutes)}</p></InfoNote></div>{waiting
         ? <span className="inline-flex flex-wrap items-center gap-1">{t.waitBefore}{timeInput}{t.waitAfter}</span>
-        : <span>{t.waitOff}</span>}</span>
-      <span className="inline-flex items-center gap-2"><InfoNote label={`Mer om ${t.wait.toLowerCase()}`}><p>{t.info(minutes)}</p></InfoNote>
-        <Switch label={t.wait} checked={waiting} disabled={disabled} onToggle={() => apply(waiting ? 'always' : 'deadline')} /></span>
+        : <span>{t.waitOff}</span>}</div>
+      <Switch label={t.wait} checked={waiting} disabled={disabled} onToggle={() => apply(waiting ? 'always' : 'deadline')} />
     </div>}
   </>;
 }

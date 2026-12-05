@@ -42,6 +42,15 @@ describe('Mejl auto-reply rows', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Mer om ai svarar själv på mejl' }));
     expect(await screen.findByText(/skickas aldrig automatiskt/)).toBeDefined();
   });
+  it('each info button follows its label text, before the switch', () => {
+    render(<ChannelAutoReplyRows setting={email('always')} isOwner onChange={vi.fn()} />);
+    for (const [label, info] of ([['AI svarar själv på mejl', 'Mer om ai svarar själv på mejl'], ['Vänta in ett manuellt svar först', 'Mer om vänta in ett manuellt svar först']] as const)) {
+      const button = screen.getByRole('button', { name: info });
+      expect(button.previousElementSibling?.textContent).toBe(label);
+      expect(button.compareDocumentPosition(screen.getByRole('switch', { name: label })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      expect(button.closest('.grow')).not.toBeNull();
+    }
+  });
   it('a member sees the choices but cannot change them', () => {
     const onChange = vi.fn();
     render(<ChannelAutoReplyRows setting={email('always')} isOwner={false} onChange={onChange} />);

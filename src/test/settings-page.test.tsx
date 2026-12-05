@@ -54,4 +54,11 @@ describe('Inställningar page', () => {
     expect(heading().textContent).toBe('Inställningar för Volt Vision AB');
     expect(sectionNames()).toEqual(['Företagsuppgifter', 'Priser', 'Dokument', 'AI-inställningar']);
   });
+  it('has no company-wide subtitle under the heading', () => {
+    render(<SettingsPage />);
+    expect(screen.queryByText(/Det här gäller för hela företaget/)).toBeNull();
+    cleanup(); fixture.mode = 'demo';
+    render(<SettingsPage />);
+    expect(screen.queryByText(/Det här gäller för hela företaget/)).toBeNull();
+  });
 });

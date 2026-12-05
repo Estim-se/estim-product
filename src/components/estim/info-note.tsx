@@ -4,9 +4,9 @@ import { Button } from '@/components/ui/button';
 import { Icon } from './icon';
 
 /** Round info button; a click or tap opens the explanation in the same popover as the WhatsApp-window note on Hem. */
-export function InfoNote({ label, children }: { label: string; children: ReactNode }) {
+export function InfoNote({ label, align = 'end', children }: { label: string; align?: 'start' | 'center' | 'end'; children: ReactNode }) {
   return <Popover>
     <PopoverTrigger asChild><Button variant="prototype" type="button" className="info-note" aria-label={label}><Icon name="info" /></Button></PopoverTrigger>
-    <PopoverContent className="wa-window-pop" align="end">{children}</PopoverContent>
+    <PopoverContent className="wa-window-pop" align={align}>{children}</PopoverContent>
   </Popover>;
 }
