@@ -10,7 +10,9 @@ const snapshotSchema = z.object({
   job: jobSchema,
   channel: z.enum(['whatsapp', 'email']),
   setting: z.object({ channel: z.enum(['whatsapp', 'email']), mode: z.enum(['off', 'always', 'deadline']),
-    leadMinutes: z.number().int().min(60).max(180).nullable(), waitMinutes: z.number().int().min(15).max(10080).nullable() }),
+    leadMinutes: z.number().int().min(60).max(180).nullable(), waitMinutes: z.number().int().min(15).max(10080).nullable(),
+    // Absent until docs/channels/channel-autoreply-timing.sql is applied; absent or null means no quiet hours.
+    quietFrom: z.number().int().min(0).max(1439).nullable().optional(), quietTo: z.number().int().min(0).max(1439).nullable().optional() }),
   threadOverride: z.boolean().nullable(), latestCustomerMessageId: uuid,
   lastCustomerAt: timestamp, repliedSinceCustomer: z.boolean(), draftSafe: z.boolean(),
   senderEvidence: z.unknown().optional(),

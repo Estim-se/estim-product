@@ -11,6 +11,11 @@ BEGIN;
 
 -- 1. New module tables (all RLS-enabled, new tables only) ----------------------------------------
 
+-- Quiet hours on the module's settings table; the snapshot below reads them. Their checks and the save function are in
+-- docs/channels/channel-autoreply-timing.sql.
+ALTER TABLE public.company_channel_autoreply ADD COLUMN IF NOT EXISTS quiet_from smallint;
+ALTER TABLE public.company_channel_autoreply ADD COLUMN IF NOT EXISTS quiet_to smallint;
+
 -- Active claim leases and send reservations for channel_autoreply_jobs. Server/service_role only.
 CREATE TABLE IF NOT EXISTS public.channel_autoreply_leases (
   job_id uuid PRIMARY KEY REFERENCES public.channel_autoreply_jobs(id) ON DELETE CASCADE,
@@ -228,8 +233,12 @@ BEGIN
     'setting', jsonb_build_object(
       'channel', v_channel,
       'mode', COALESCE(s.mode, 'off'),
-      'leadMinutes', CASE WHEN v_channel = 'whatsapp' THEN COALESCE(s.lead_minutes, 120) ELSE NULL END,
-      'waitMinutes', CASE WHEN v_channel = 'email' THEN s.wait_minutes ELSE NULL END
+      -- WhatsApp waits like email once wait_minutes is set (docs/channels/channel-autoreply-timing.sql); until then the
+      -- older "minutes before the window closes" timing applies.
+      'leadMinutes', CASE WHEN v_channel = 'whatsapp' AND s.wait_minutes IS NULL THEN COALESCE(s.lead_minutes, 120) ELSE NULL END,
+      'waitMinutes', s.wait_minutes,
+      'quietFrom', s.quiet_from,
+      'quietTo', s.quiet_to
     ),
     'threadOverride', v_override,
     'latestCustomerMessageId', latest_in.id,

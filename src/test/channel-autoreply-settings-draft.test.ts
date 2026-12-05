@@ -10,11 +10,16 @@ describe('form-owned channel settings changes', () => {
   it('changing WhatsApp deadline mode does not include the unchanged email setting in a save', () => {
     const settings = normalizedChannelAutoReplySettings([]);
     const edited = settings.map(setting => setting.channel === 'whatsapp' ? { ...setting, mode: 'deadline' as const } : setting);
-    expect(changedChannelAutoReplySettings(settings, edited)).toEqual([{ channel: 'whatsapp', mode: 'deadline', leadMinutes: 120, waitMinutes: null }]);
+    expect(changedChannelAutoReplySettings(settings, edited)).toEqual([{ channel: 'whatsapp', mode: 'deadline', leadMinutes: null, waitMinutes: 120, quietFrom: null, quietTo: null }]);
   });
   it('a changed company email wait is included in the save', () => {
     const settings = normalizedChannelAutoReplySettings([]);
     const edited = settings.map(setting => setting.channel === 'email' ? { ...setting, waitMinutes: 180 } : setting);
-    expect(changedChannelAutoReplySettings(settings, edited)).toEqual([{ channel: 'email', mode: 'off', leadMinutes: null, waitMinutes: 180 }]);
+    expect(changedChannelAutoReplySettings(settings, edited)).toEqual([{ channel: 'email', mode: 'off', leadMinutes: null, waitMinutes: 180, quietFrom: null, quietTo: null }]);
+  });
+  it('changed quiet hours are included in the save', () => {
+    const settings = normalizedChannelAutoReplySettings([]);
+    const edited = settings.map(setting => setting.channel === 'email' ? { ...setting, quietFrom: 1260, quietTo: 420 } : setting);
+    expect(changedChannelAutoReplySettings(settings, edited).map(s => s.channel)).toEqual(['email']);
   });
 });

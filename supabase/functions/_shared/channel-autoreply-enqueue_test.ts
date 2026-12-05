@@ -186,3 +186,26 @@ Deno.test("channelAutoReplyHandlesThread: only a listed channel with a live work
     assertEquals(await channelAutoReplyHandlesThread(threadDb("wa", true).db, "t1", "c1"), true);
   });
 });
+
+Deno.test("enqueueCompletedChannelAutoReplyEdge moves a night-time reply to the end of the quiet hours", async () => {
+  await withFlag("email", async () => {
+    const { db, calls } = fakeDb({
+      estim_channel_autoreply_capabilities: () => CAPS,
+      estim_channel_autoreply_source: () => ({
+        job: { id: "job-1", companyId: "c1", threadId: "t1", triggerMessageId: "m1" },
+        channel: "email",
+        setting: { channel: "email", mode: "always", leadMinutes: null, waitMinutes: 120, quietFrom: 1260, quietTo: 420 },
+        threadOverride: null,
+        latestCustomerMessageId: "m1",
+        lastCustomerAt: "2026-12-06T22:00:00.000Z",
+        repliedSinceCustomer: false,
+        draftSafe: true,
+        senderEvidence: { message_id: "m1", checked: true, status: "verified", checked_at: "2026-12-06T22:00:01.000Z" },
+      }),
+      estim_channel_autoreply_enqueue: () => true,
+    });
+    const out = await enqueueCompletedChannelAutoReplyEdge(db, "job-1", new Date("2026-12-06T22:05:00.000Z"));
+    assertEquals(out, { action: "enqueue", dueAt: "2026-12-07T06:00:00.000Z", expiresAt: null });
+    assertEquals(calls.at(-1)?.args["p_due_at"], "2026-12-07T06:00:00.000Z");
+  });
+});

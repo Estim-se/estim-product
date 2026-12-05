@@ -9,12 +9,13 @@ import {
   parseChannelAutoReplyFlag,
   type ChannelAutoReplyFlagChannel,
 } from "./channel-autoreply-flag.ts";
+import { dueTime, latestSendTime, planSendTime, quietHours, WHATSAPP_WAIT_MAX_MINUTES } from "./channel-autoreply-timing.ts";
 
 declare const Deno: { env: { get(name: string): string | undefined } };
 
 const WHATSAPP_WINDOW_MINUTES = 24 * 60;
 const DEFAULT_LEAD_MINUTES = 120;
-const DEFAULT_WAIT_MINUTES = 60;
+const DEFAULT_WAIT_MINUTES = 120; // Same default as src/lib/channel-autoreply.ts.
 const LEAD_MIN = 60, LEAD_MAX = 180;
 const WAIT_MIN = 15, WAIT_MAX = 7 * 24 * 60;
 
@@ -69,6 +70,8 @@ interface SourceSnapshot {
     mode: "off" | "always" | "deadline";
     leadMinutes: number | null;
     waitMinutes: number | null;
+    quietFrom: number | null;
+    quietTo: number | null;
   };
   threadOverride: boolean | null;
   latestCustomerMessageId: string;
@@ -111,6 +114,8 @@ function parseSnapshot(raw: unknown): SourceSnapshot | null {
       mode: setting["mode"],
       leadMinutes: typeof setting["leadMinutes"] === "number" ? setting["leadMinutes"] : null,
       waitMinutes: typeof setting["waitMinutes"] === "number" ? setting["waitMinutes"] : null,
+      quietFrom: typeof setting["quietFrom"] === "number" ? setting["quietFrom"] : null,
+      quietTo: typeof setting["quietTo"] === "number" ? setting["quietTo"] : null,
     },
     threadOverride: override ?? null,
     latestCustomerMessageId: raw["latestCustomerMessageId"],
@@ -171,13 +176,18 @@ export async function enqueueCompletedChannelAutoReplyEdge(
 
   if (!row.draftSafe) return { action: "draft", reason: "approval-required" };
 
-  let dueAt = now;
-  if (mode === "deadline") {
-    const target = row.channel === "whatsapp"
-      ? addMin(windowCloses, -clamp(row.setting.leadMinutes ?? DEFAULT_LEAD_MINUTES, LEAD_MIN, LEAD_MAX))
-      : addMin(lastCustomerAt, clamp(row.setting.waitMinutes ?? DEFAULT_WAIT_MINUTES, WAIT_MIN, WAIT_MAX));
-    if (now < target) dueAt = target;
-  }
+  // Same timing as the sending worker (channel-autoreply-timing.ts): wait, quiet hours, WhatsApp window.
+  const waitLimit = row.channel === "whatsapp" ? WHATSAPP_WAIT_MAX_MINUTES : WAIT_MAX;
+  const due = dueTime({
+    channel: row.channel, mode, lastCustomerAt, now,
+    waitMinutes: clamp(row.setting.waitMinutes ?? DEFAULT_WAIT_MINUTES, WAIT_MIN, waitLimit),
+    leadMinutes: row.channel === "whatsapp" && row.setting.waitMinutes === null
+      ? clamp(row.setting.leadMinutes ?? DEFAULT_LEAD_MINUTES, LEAD_MIN, LEAD_MAX) : null,
+  });
+  const dueAt = planSendTime({
+    due, now, quiet: quietHours(row.setting.quietFrom, row.setting.quietTo), latest: latestSendTime(row.channel, lastCustomerAt),
+  });
+  if (!dueAt) return { action: "draft", reason: "quiet-hours" };
 
   const dueIso = dueAt.toISOString();
   const expiresIso = row.channel === "whatsapp" ? windowCloses.toISOString() : null;

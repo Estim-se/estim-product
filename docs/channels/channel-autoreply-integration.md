@@ -30,6 +30,17 @@ reply only get drafts.
 - Private company-library original validation, bounded streaming reads (10 MB aggregate), reservation checks and both providers' multipart request builders. Every library document type is eligible.
 - `/api/public/channel-autoreply-worker` requires a dedicated credential and never accepts job/company/recipient data. Flag off means no database operation. Missing runtime capabilities means 503 before any claim.
 
+## Timing
+
+`supabase/functions/_shared/channel-autoreply-timing.ts` is shared by the Edge enqueue hook and the worker's `decideAutoSend`:
+
+- Wait: email 15 minutes to 7 days; WhatsApp 15 minutes to 22 hours after the customer's latest message. Older
+  WhatsApp rows with only `lead_minutes` keep "lead minutes before the window closes".
+- Quiet hours per channel (Swedish time, 30 minutes to 12 hours, may cross midnight): a reply due inside them goes when
+  they end. For WhatsApp, if the window would close first (last send time 30 minutes before it closes), the reply goes
+  15 minutes before the quiet hours start instead; if they have already started it stays a draft.
+- SQL: `docs/channels/channel-autoreply-timing.sql` (columns, checks, `estim_save_channel_autoreply`, snapshot).
+
 ## Database
 
 The runtime functions are in `docs/channels/channel-autoreply-runtime.sql` (new tables and functions only, one transaction, safe to rerun). It does not replace `estim_prepare_send`. The schedule is `docs/channels/channel-autoreply-worker-cron.sql`.
