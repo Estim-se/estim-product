@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { parseMutation } from "./real.schemas";
 import { saveCompanyAutoReply } from "./company-auto-reply";
+import { WORKSPACE_AUDIT_COLUMNS, WORKSPACE_THREAD_COLUMNS, slimAudit } from "./workspace-columns";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -58,7 +59,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       db.from("companies").select("*").eq("id", cid).single(),
       db
         .from("threads")
-        .select("*")
+        .select(WORKSPACE_THREAD_COLUMNS)
         .eq("company_id", cid)
         .order("last_message_at", { ascending: false }),
       db.from("customers").select("*").eq("company_id", cid),
@@ -68,7 +69,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       db.from("moments").select("*").eq("company_id", cid).order("created_at"),
       db
         .from("audit_log")
-        .select("*")
+        .select(WORKSPACE_AUDIT_COLUMNS)
         .eq("company_id", cid)
         .order("created_at", { ascending: false }),
       db.from("channels").select("*").eq("company_id", cid),
@@ -100,7 +101,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       quotes: quotes.data ?? [],
       drafts: drafts.data ?? [],
       moments: moments.data ?? [],
-      audit: audit.data ?? [],
+      audit: slimAudit(audit.data ?? []),
       channels: channels.data ?? [],
       documentLibrary: library.data ?? [],
       documentDeliveries: documents.data ?? [],
