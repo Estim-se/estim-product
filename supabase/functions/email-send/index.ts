@@ -16,7 +16,7 @@ import { env, MAX_ATTACHMENT_BYTES, optNumber, readBounded } from "../_shared/ny
 import { sendReplyWithRfcId } from "../_shared/mail-provider.ts";
 import { sendFailureReason } from "../_shared/email-send-error.ts";
 import { renderHtml, renderHtmlWithQuote } from "../_shared/mail-format.ts";
-import { documentFilename, documentsEnabled, documentPromiseWithoutAttachment } from "../_shared/document-policy.ts";
+import { documentFilename, emailDocumentsEnabled, documentPromiseWithoutAttachment } from "../_shared/document-policy.ts";
 import type { LibraryEmailAttachment } from "../_shared/library-email-request.ts";
 import { parseChannelAutoReplyFlag } from "../_shared/channel-autoreply-flag.ts";
 
@@ -54,7 +54,7 @@ async function loadReservedEmailAttachments(
   ]);
   if (companyRow.error || resRows.error) return { ok: false, reason: "lookup_failed" };
   const rows = (resRows.data ?? []) as { id: string; document_id: string; file_path: string; state: string }[];
-  if (!documentsEnabled(companyRow.data?.settings) && (rows.length > 0 || ids.length > 0)) {
+  if (!emailDocumentsEnabled(companyRow.data?.settings) && (rows.length > 0 || ids.length > 0)) {
     return { ok: false, reason: "document_unavailable" };
   }
   if (ids.length !== rows.length || new Set(ids).size !== ids.length) {

@@ -22,7 +22,7 @@ import { factSheet, findUnknownAmounts, usesFixedPriceWording } from "../_shared
 import { continueReply, firstCompanyReply, visitNeeded, priceNeeded } from '../_shared/reply-policy.ts';
 import { loadConversation, formatConversation } from '../_shared/conversation.ts';
 import { normaliseInterpretation } from '../_shared/interpretation-shape.ts';
-import { documentsEnabled, selectDocuments, requestedDocuments, documentPromiseWithoutAttachment, type LibraryDocument } from '../_shared/document-policy.ts';
+import { documentsEnabled, emailDocumentsEnabled, selectDocuments, requestedDocuments, documentPromiseWithoutAttachment, type LibraryDocument } from '../_shared/document-policy.ts';
 import { parseChannelAutoReplyFlag } from '../_shared/channel-autoreply-flag.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
 
@@ -79,7 +79,7 @@ Deno.serve(async (req) => {
   let library: LibraryDocument[] = [];
   const used: string[] = [];
   let latestDocumentGroup: string[] = [];
-  const enabled = docChannel && documentsEnabled(company.data.settings);
+  const enabled = docChannel && (channel === "email" ? emailDocumentsEnabled(company.data.settings) : documentsEnabled(company.data.settings));
   if (docChannel) {
     const docs = await db.from('company_documents').select('id,name,doc_type,description,file_path,file_name').eq('company_id', companyId);
     if (docs.error) return json({ error: 'Dokumentbiblioteket kunde inte läsas' }, 500);
