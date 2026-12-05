@@ -1,0 +1,106 @@
+import { assertEquals } from "jsr:@std/assert@1";
+import type { SupabaseClient } from "npm:@supabase/supabase-js@2.119.0";
+import { enqueueCompletedChannelAutoReplyEdge } from "./channel-autoreply-enqueue.ts";
+
+function fakeDb(handlers: Record<string, (args: Record<string, unknown>) => unknown>) {
+  const calls: { name: string; args: Record<string, unknown> }[] = [];
+  const db = {
+    rpc(name: string, args: Record<string, unknown> = {}) {
+      calls.push({ name, args });
+      if (!(name in handlers)) return Promise.resolve({ data: null, error: { message: `missing ${name}` } });
+      return Promise.resolve({ data: handlers[name]!(args), error: null });
+    },
+  } as unknown as SupabaseClient;
+  return { db, calls };
+}
+
+const CAPS = {
+  version: 1,
+  atomicSend: true,
+  senderVerification: true,
+  threadPermissions: true,
+  documentReservations: true,
+};
+
+const NOW = new Date("2026-12-04T12:00:00.000Z");
+
+async function withFlag(value: string | undefined, fn: () => Promise<void>) {
+  const prev = Deno.env.get("CHANNEL_AUTOREPLY");
+  if (value === undefined) Deno.env.delete("CHANNEL_AUTOREPLY");
+  else Deno.env.set("CHANNEL_AUTOREPLY", value);
+  try {
+    await fn();
+  } finally {
+    if (prev === undefined) Deno.env.delete("CHANNEL_AUTOREPLY");
+    else Deno.env.set("CHANNEL_AUTOREPLY", prev);
+  }
+}
+
+Deno.test("enqueueCompletedChannelAutoReplyEdge does nothing when flag is off", async () => {
+  await withFlag(undefined, async () => {
+    const { db, calls } = fakeDb({});
+    const out = await enqueueCompletedChannelAutoReplyEdge(db, "job-1", NOW);
+    assertEquals(out, { action: "disabled" });
+    assertEquals(calls.length, 0);
+  });
+});
+
+Deno.test("enqueueCompletedChannelAutoReplyEdge fails closed when runtime SQL is absent", async () => {
+  await withFlag("1", async () => {
+    const { db, calls } = fakeDb({});
+    const out = await enqueueCompletedChannelAutoReplyEdge(db, "job-1", NOW);
+    assertEquals(out, { action: "unavailable" });
+    assertEquals(calls.map((c) => c.name), ["estim_channel_autoreply_capabilities"]);
+  });
+});
+
+Deno.test("enqueueCompletedChannelAutoReplyEdge enqueues verified email on deadline schedule", async () => {
+  await withFlag("1", async () => {
+    const { db, calls } = fakeDb({
+      estim_channel_autoreply_capabilities: () => CAPS,
+      estim_channel_autoreply_source: () => ({
+        job: { id: "job-1", companyId: "c1", threadId: "t1", triggerMessageId: "m1" },
+        channel: "email",
+        setting: { channel: "email", mode: "deadline", leadMinutes: null, waitMinutes: 45 },
+        threadOverride: null,
+        latestCustomerMessageId: "m1",
+        lastCustomerAt: "2026-12-04T11:50:00.000Z",
+        repliedSinceCustomer: false,
+        draftSafe: true,
+        senderEvidence: {
+          message_id: "m1",
+          checked: true,
+          status: "verified",
+          checked_at: "2026-12-04T11:50:01.000Z",
+        },
+      }),
+      estim_channel_autoreply_enqueue: () => true,
+    });
+    const out = await enqueueCompletedChannelAutoReplyEdge(db, "job-1", NOW);
+    assertEquals(out, { action: "enqueue", dueAt: "2026-12-04T12:35:00.000Z", expiresAt: null });
+    assertEquals(calls.at(-1)?.name, "estim_channel_autoreply_enqueue");
+  });
+});
+
+Deno.test("enqueueCompletedChannelAutoReplyEdge requires approval for unverified email sender", async () => {
+  await withFlag("1", async () => {
+    const { db, calls } = fakeDb({
+      estim_channel_autoreply_capabilities: () => CAPS,
+      estim_channel_autoreply_source: () => ({
+        job: { id: "job-1", companyId: "c1", threadId: "t1", triggerMessageId: "m1" },
+        channel: "email",
+        setting: { channel: "email", mode: "always", leadMinutes: null, waitMinutes: null },
+        threadOverride: true,
+        latestCustomerMessageId: "m1",
+        lastCustomerAt: "2026-12-04T11:55:00.000Z",
+        repliedSinceCustomer: false,
+        draftSafe: true,
+        senderEvidence: { message_id: "m1", checked: false, status: "unknown", checked_at: "2026-12-04T11:55:01.000Z" },
+      }),
+      estim_channel_autoreply_require_approval: () => null,
+    });
+    const out = await enqueueCompletedChannelAutoReplyEdge(db, "job-1", NOW);
+    assertEquals(out, { action: "draft", reason: "unverified-sender" });
+    assertEquals(calls.at(-1)?.name, "estim_channel_autoreply_require_approval");
+  });
+});
