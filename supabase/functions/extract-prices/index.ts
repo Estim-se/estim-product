@@ -70,6 +70,6 @@ Deno.serve(async (req) => {
   } catch (e) {
     await logAiCall({ companyId: body?.company_id, step: "extract-prices",
       promptVersion: EXTRACT_PRICES_VERSION, input, error: String(e) });
-    return json({ error: "Kunde inte läsa dokumentet", detail: String(e) }, e instanceof AiError ? e.status : 500);
+    return json({ error: "Kunde inte läsa dokumentet" }, e instanceof AiError ? e.status : 500);
   }
 });

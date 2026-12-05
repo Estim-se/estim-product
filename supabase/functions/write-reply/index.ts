@@ -224,7 +224,7 @@ Deno.serve(async (req) => {
     await db.from("threads").update({ status: "svar" }).eq("id", threadId);
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
       promptVersion: WRITE_REPLY_VERSION, input: body, error: String(e) });
-    return json({ error: "Kunde inte skriva svaret", detail: String(e) }, e instanceof AiError ? e.status : 500);
+    return json({ error: "Kunde inte skriva svaret" }, e instanceof AiError ? e.status : 500);
   }
 });
 
