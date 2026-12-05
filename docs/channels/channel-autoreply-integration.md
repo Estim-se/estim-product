@@ -1,6 +1,27 @@
 # Channel auto-reply integration contract
 
-Implementation status: prepared, disabled, **not ready for activation**. This is an implementation contract, not the conversational plan.
+Implementation status: merged and switched off. Each channel is switched on separately, and only once the scheduled
+worker runs. This is an implementation contract, not the conversational plan.
+
+## Flag and activation guard
+
+`CHANNEL_AUTOREPLY` lists the channels the module handles (`supabase/functions/_shared/channel-autoreply-flag.ts`):
+
+| Value | Email | WhatsApp |
+| --- | --- | --- |
+| unset, empty, `0` | today's behaviour (drafts for approval) | today's automatic send and setting (`companies.whatsapp_auto_reply`) |
+| `email` | module | today's automatic send and setting |
+| `email,whatsapp` or `1` | module | module |
+
+A listed channel is handled by the module only while the scheduled worker has run within 10 minutes
+(`estim_channel_autoreply_worker_live`, written by the worker after each run against ready runtime SQL). Until then,
+and whenever the schedule stops, every channel keeps today's behaviour: the completed-job hook keeps the existing
+automatic send, the settings screen keeps the existing WhatsApp switch, and conversations keep the existing toggle.
+A reserved job for a channel no longer listed is aborted before dispatch and its draft kept.
+
+The module's WhatsApp settings live in `company_channel_autoreply`, not in `companies.whatsapp_auto_reply`. Before
+listing `whatsapp`, carry over each company's current choice, or companies relying on today's automatic WhatsApp
+reply only get drafts.
 
 ## Present code
 
@@ -9,9 +30,9 @@ Implementation status: prepared, disabled, **not ready for activation**. This is
 - Private company-library original validation, bounded streaming reads (10 MB aggregate), reservation checks and both providers' multipart request builders. Every library document type is eligible.
 - `/api/public/channel-autoreply-worker` requires a dedicated credential and never accepts job/company/recipient data. Flag off means no database operation. Missing runtime capabilities means 503 before any claim.
 
-## Database dependencies — absent, not applied
+## Database
 
-Read-only inspection on 2026-12-03 found `estim_set_channel_autoreply`, `estim_prepare_send` and `estim_prepare_auto_send`, but no `estim_channel_autoreply_*` runtime functions. The existing settings/queue SQL alone is insufficient. Do not set the capability marker until all invariants exist.
+The runtime functions are in `docs/channels/channel-autoreply-runtime.sql` (new tables and functions only, one transaction, safe to rerun). It does not replace `estim_prepare_send`. The schedule is `docs/channels/channel-autoreply-worker-cron.sql`.
 
 The prepared adapter uses these service-role-only operations:
 
@@ -47,28 +68,25 @@ Additional database invariants:
 - Pending/pre-dispatch expired leases may be reclaimed within bounded attempts; attempted/ambiguous sends require reconciliation, not automatic resend.
 - Queue jobs are not automatically backfilled. Existing pending work requires explicit reviewed handling before activation.
 
-SQL implementation/application is blocked in this draft. No SQL proposal or migration was created by this change.
+## Channel connections
 
-## Protected channel connections — approval required
+The completed message-job hook, trusted email intake (sender proof), `write-reply` email documents, `email-send` for
+server-reserved AI email and the nullable thread override are wired (PR #198) and gated per channel as above. With no
+channel listed, every call list is unchanged. No n8n flow changes: WhatsApp replies use the existing send webhook.
 
-These have **not** been changed:
+## Activation (email first)
 
-1. Existing completed message-job hook: when the new flag is on, call `enqueueCompletedChannelAutoReply` rather than the legacy immediate autosend path; with it off, preserve the previous call list exactly.
-2. Trusted email intake: persist positive/negative/unknown sender evidence bound to the actual incoming message, without changing delivery/routing when the flag is off.
-3. `write-reply` document selection for email: add library IDs only behind the new flag, preserve prompts outside that narrowly approved document addition, and refuse attachment promises without valid selections.
-4. Existing manual send reservation: coordinate with module reservations atomically; never cancel solely because a draft was edited.
-5. `email-send`: accept server-reserved AI email only after validating the durable queue reservation and exact sender proof. Existing human-approved behavior stays unchanged. Load originals and reservations before attempting provider delivery.
-6. Nylas/Unipile sending helpers: wire `buildLibraryEmailRequest` into the existing connection-selected provider path for library attachments. Existing fetch helpers must not set JSON Content-Type on FormData. Require real provider acknowledgement for the automatic path.
-7. Nullable thread override reads/writes: switch new flag-on controls to the approved DB operation once available. Existing draft controls still use the legacy fields until that support exists; do not enable the feature meanwhile.
+1. Run `docs/channels/channel-autoreply-runtime.sql` in the Supabase SQL editor.
+2. Run `docs/channels/channel-autoreply-worker-cron.sql`; copy the worker secret it shows.
+3. Lovable -> Secrets (one store for the app server and Edge Functions): `CHANNEL_AUTOREPLY=email` and
+   `CHANNEL_AUTOREPLY_WORKER_SECRET=<secret from step 2>`. Publish, so the live app gets them.
+4. Within a few minutes `SELECT last_run_at FROM public.channel_autoreply_worker_heartbeat;` shows a recent time and
+   Settings -> AI shows the email choices. The owner picks the email mode.
 
-No n8n changes, provider calls, secret writes, schedule creation, deployments or publication were performed.
+WhatsApp later: carry over the WhatsApp settings, then set `CHANNEL_AUTOREPLY=email,whatsapp`.
 
-## Verification and activation
+Real SQL concurrency and end-to-end delivery against the main project are not yet verified.
 
-`bun run test` remains the approved isolated command; its sandbox run refused root execution. No bypass or claimed passing suite. New tests cover actual prepared module behavior, not unapplied SQL. Real SQL concurrency and authenticated save/read-back remain unverified.
-
-Local fixture browser checks cover desktop/mobile time selection and read-only member controls without real data. The worker returned 401 without credentials. Automatic compilation succeeded.
-
-Release requires approved protected-hook implementation, main-project SQL support and isolated verification first; then explicit approvals for deployments, dedicated secret/scheduler, publication and company enablement. No action is authorized by this document.
-
-Emergency stop: disable `CHANNEL_AUTOREPLY` in both relevant runtimes and pause the approved schedule. This stops future claims/dispatch, not an already attempted external request. Preserve jobs/drafts and reconcile attempted sends; do not delete data or blindly rerun them.
+Emergency stop: set `CHANNEL_AUTOREPLY` to empty (and publish), or unschedule `channel-autoreply-worker`; within
+10 minutes every channel is back to today's behaviour. This stops future claims and dispatch, not an already attempted
+external request. Preserve jobs and drafts and reconcile attempted sends; do not delete data or blindly rerun them.

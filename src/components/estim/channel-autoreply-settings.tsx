@@ -1,4 +1,4 @@
-// AI settings per channel (flag CHANNEL_AUTOREPLY): WhatsApp and Mejl, one choice each. Owners edit; others read.
+// AI settings per channel (flag CHANNEL_AUTOREPLY): one choice for each channel the module handles. Owners edit; others read.
 import { Info } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
@@ -29,8 +29,7 @@ function ChannelBlock({ setting, isOwner, busy, onChange }: { setting: ChannelAu
   </fieldset>;
 }
 
-export function ChannelAutoReplySettings({ settings, isOwner, busy = false, onChange }: { settings: ChannelAutoReplySetting[]; isOwner: boolean; busy?: boolean; onChange: (setting: ChannelAutoReplySetting) => void }) {
-  const channels: AutoReplyChannel[] = ['whatsapp', 'email'];
+export function ChannelAutoReplySettings({ settings, channels = ['whatsapp', 'email'], isOwner, busy = false, onChange }: { settings: ChannelAutoReplySetting[]; channels?: AutoReplyChannel[]; isOwner: boolean; busy?: boolean; onChange: (setting: ChannelAutoReplySetting) => void }) {
   return <TooltipProvider>
     {!isOwner && <p className="small muted">Bara ägaren kan ändra de här inställningarna.</p>}
     {channels.map(c => { const s = settingFor(settings, c); return <ChannelBlock key={c} setting={s} isOwner={isOwner} busy={busy} onChange={onChange} />; })}

@@ -23,6 +23,7 @@ import { continueReply, firstCompanyReply, visitNeeded, priceNeeded } from '../_
 import { loadConversation, formatConversation } from '../_shared/conversation.ts';
 import { normaliseInterpretation } from '../_shared/interpretation-shape.ts';
 import { documentsEnabled, selectDocuments, requestedDocuments, documentPromiseWithoutAttachment, type LibraryDocument } from '../_shared/document-policy.ts';
+import { parseChannelAutoReplyFlag } from '../_shared/channel-autoreply-flag.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
 
 // Saved on the thread by interpret-request (save_interpretation); only the fields this reply reads.
@@ -73,7 +74,7 @@ Deno.serve(async (req) => {
   const quote: Quote | null = body.quote ?? null;
   const fixedPrice = quote?.prisform === "fast";
   const channel = body.channel ?? "email";
-  const emailDocs = channel === "email" && Deno.env.get("CHANNEL_AUTOREPLY") === "1";
+  const emailDocs = channel === "email" && parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes("email");
   const docChannel = channel === "wa" || emailDocs;
   let library: LibraryDocument[] = [];
   const used: string[] = [];

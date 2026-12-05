@@ -1,7 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.119.0';
 import { json } from './cors.ts';
 import { autoSend } from './auto-send.ts';
-import { enqueueCompletedChannelAutoReplyEdge, isChannelAutoReplyEnabled } from './channel-autoreply-enqueue.ts';
+import { channelAutoReplyHandlesThread, enqueueCompletedChannelAutoReplyEdge } from './channel-autoreply-enqueue.ts';
 import { incomingAiSteps } from './reply-policy.ts';
 
 // Supabase Edge runtime global; declared for the type checker.
@@ -38,7 +38,9 @@ export async function startMessageJob(req: Request): Promise<Response | null> {
       }
       clearTimeout(timer);
       // Delivery failure is separate from AI failure: keep the completed draft for manual sending.
-      if (isChannelAutoReplyEnabled()) {
+      // The new module takes a job only for a channel listed in CHANNEL_AUTOREPLY whose scheduled worker is live;
+      // every other job keeps the existing automatic send unchanged.
+      if (await channelAutoReplyHandlesThread(db, j.thread_id, j.company_id)) {
         try { await enqueueCompletedChannelAutoReplyEdge(db, j.id); } catch {
           console.error('Channel auto-reply enqueue failed');
         }

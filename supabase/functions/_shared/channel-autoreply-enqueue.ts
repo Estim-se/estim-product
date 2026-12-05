@@ -1,8 +1,14 @@
-// Edge Function enqueue hook for CHANNEL_AUTOREPLY=1.
+// Edge Function enqueue hook for the channels listed in CHANNEL_AUTOREPLY (see channel-autoreply-flag.ts).
 // Zero external dependencies so Deno Edge Functions import it directly.
 // Matches src/lib/channel-autoreply.ts + src/lib/channel-autoreply-schedule.ts + src/lib/channel-autoreply-runtime.ts.
 
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.119.0";
+import {
+  autoReplyChannelOfThread,
+  channelAutoReplyWorkerLive,
+  parseChannelAutoReplyFlag,
+  type ChannelAutoReplyFlagChannel,
+} from "./channel-autoreply-flag.ts";
 
 declare const Deno: { env: { get(name: string): string | undefined } };
 
@@ -12,8 +18,29 @@ const DEFAULT_WAIT_MINUTES = 60;
 const LEAD_MIN = 60, LEAD_MAX = 180;
 const WAIT_MIN = 15, WAIT_MAX = 7 * 24 * 60;
 
+/** True when the flag lists at least one channel; the listed channel and worker liveness decide per job. */
 export function isChannelAutoReplyEnabled(): boolean {
-  return Deno.env.get("CHANNEL_AUTOREPLY") === "1";
+  return parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).length > 0;
+}
+
+export function isChannelAutoReplyChannelEnabled(channel: ChannelAutoReplyFlagChannel): boolean {
+  return parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes(channel);
+}
+
+/**
+ * Decides whether a completed AI job goes to the new module instead of the existing automatic send: only when the
+ * flag lists the thread's channel AND the scheduled worker has run recently. Every failure keeps the existing path.
+ */
+export async function channelAutoReplyHandlesThread(db: SupabaseClient, threadId: string, companyId: string): Promise<boolean> {
+  if (!isChannelAutoReplyEnabled()) return false;
+  try {
+    const thread = await db.from("threads").select("channel").eq("id", threadId).eq("company_id", companyId).maybeSingle();
+    const channel = thread.error ? null : autoReplyChannelOfThread((thread.data as { channel?: unknown } | null)?.channel);
+    if (!channel || !isChannelAutoReplyChannelEnabled(channel)) return false;
+    return await channelAutoReplyWorkerLive((name, args) => db.rpc(name, args));
+  } catch {
+    return false;
+  }
 }
 
 function clamp(v: number, lo: number, hi: number): number {
@@ -119,6 +146,7 @@ export async function enqueueCompletedChannelAutoReplyEdge(
   if (!row || row.job.id !== aiJobId || row.latestCustomerMessageId !== row.job.triggerMessageId) {
     return { action: "cancel", reason: "superseded" };
   }
+  if (!isChannelAutoReplyChannelEnabled(row.channel)) return { action: "disabled" };
 
   const lastCustomerAt = new Date(row.lastCustomerAt);
   if (!Number.isFinite(lastCustomerAt.getTime()) || !Number.isFinite(now.getTime()) || lastCustomerAt > now) {

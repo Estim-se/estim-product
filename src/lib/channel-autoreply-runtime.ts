@@ -30,6 +30,8 @@ export interface ChannelAutoReplyRpc {
 export type ReservedChannelAutoReply = Extract<z.infer<typeof reservationSchema>, { action: 'reserved' }>;
 export interface ChannelAutoReplyRuntime {
   enabled(): boolean;
+  /** Optional per-channel gate: a reserved job for a channel no longer listed is aborted and its draft kept. */
+  channelEnabled?(channel: 'whatsapp' | 'email'): boolean;
   now(): Date;
   rpc: ChannelAutoReplyRpc;
   deliver(reserved: ReservedChannelAutoReply): Promise<{ sent: boolean; providerId: string | null }>;
@@ -131,7 +133,7 @@ export function createChannelAutoReplyRunnerPort(runtime: ChannelAutoReplyRuntim
         throw new Error('send-binding-mismatch');
       }
       // Revocation is still allowed after reservation; the DB abort keeps the draft and prevents dispatch.
-      if (!runtime.enabled()) {
+      if (!runtime.enabled() || (runtime.channelEnabled && !runtime.channelEnabled(result.channel))) {
         await rpc.call('estim_channel_autoreply_abort_send', { p_job_id: job.id, p_lease: leaseFor(job), p_reservation: result.reservation });
         return 'cancelled';
       }

@@ -1,4 +1,4 @@
-// Channel auto-reply (server flag CHANNEL_AUTOREPLY, off unless set to 1): browser-safe types, texts and the pure
+// Channel auto-reply (server flag CHANNEL_AUTOREPLY lists the channels, e.g. "email"): browser-safe types, texts and the pure
 // decision rules shared by the settings screen, the Inbox toggle and the sending worker.
 
 export type AutoReplyChannel = 'whatsapp' | 'email';
@@ -11,7 +11,8 @@ export interface ChannelAutoReplySetting {
   waitMinutes: number | null;
 }
 
-export type ChannelAutoReplyStatus = { enabled: false } | { enabled: true; settings: ChannelAutoReplySetting[] };
+/** channels: the channels the module handles now; the others keep their existing settings. */
+export type ChannelAutoReplyStatus = { enabled: false } | { enabled: true; channels: AutoReplyChannel[]; settings: ChannelAutoReplySetting[] };
 
 export const WHATSAPP_WINDOW_MINUTES = 24 * 60;
 export const DEFAULT_LEAD_MINUTES = 120;
