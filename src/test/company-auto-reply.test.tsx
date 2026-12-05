@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { CompanyAutoReply } from '@/components/estim/company-auto-reply';
 
 const fixture = vi.hoisted(() => ({ enabled: false, mutate: vi.fn(), refresh: vi.fn() }));
@@ -28,6 +28,14 @@ describe('company WhatsApp setting persistence', () => {
     await waitFor(() => expect(fixture.refresh).toHaveBeenCalledTimes(2));
     expect(fixture.mutate).toHaveBeenLastCalledWith({ kind: 'whatsapp-auto', enabled: false });
     expect(fixture.mutate).toHaveBeenCalledTimes(2);
+  });
+  it('has an info button right after the label that explains the setting', async () => {
+    const view = render(<CompanyAutoReply embedded />);
+    const button = view.getByRole('button', { name: 'Mer om AI som svarar själv på WhatsApp' });
+    expect(button.previousElementSibling?.textContent).toBe('AI svarar själv på alla WhatsApp-meddelanden');
+    expect(button.closest('.grow')).not.toBeNull();
+    fireEvent.click(button);
+    expect(await screen.findByText(/utan att du godkänner det först/)).toBeDefined();
   });
   it('does not reload or claim a saved setting when the write fails', async () => {
     fixture.mutate.mockRejectedValueOnce(new Error('Test failure'));

@@ -62,7 +62,7 @@ export function SettingsPage() {
 
   if (real) {
     const company = workspace.data?.company;
-    return <><TopHeader title={pageTitle(company?.name || 'Företaget')} subtitle="Det här gäller för hela företaget: uppgifter, priser, AI-inställningar och team." />
+    return <><TopHeader title={pageTitle(company?.name || 'Företaget')} />
       <SectionLayout visible={visible} section={section} onSelect={select}>
         <div className="col settings-column settings-content">
           {/* Keep editable fields mounted across sections so unsaved values survive switching. */}
@@ -77,7 +77,7 @@ export function SettingsPage() {
     </>;
   }
 
-  return <><TopHeader title={pageTitle(demo.company.name)} subtitle="Det här gäller för hela företaget: uppgifter, priser, AI-inställningar och dokument." />
+  return <><TopHeader title={pageTitle(demo.company.name)} />
     <SectionLayout visible={visible} section={section} onSelect={select}>
       <div className="col settings-column settings-content">
         <div hidden={section !== 'Företag'} role="tabpanel" id="settings-panel-Företag" aria-labelledby="settings-tab-Företag" className="col settings-column">
