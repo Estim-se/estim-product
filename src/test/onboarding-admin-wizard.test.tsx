@@ -91,7 +91,8 @@ describe('admin onboarding wizard', () => {
     await goTo(view, 'Endast för estim');
     expect(view.getByText('Visas aldrig för kunden')).toBeDefined();
     await goTo(view, 'Vad estim får göra');
-    expect(view.getByText('Slås på av kunden själv')).toBeDefined();
+    expect(view.getAllByText('Slås på av kunden själv under Inställningar → AI-inställningar')).toHaveLength(2);
+    expect(view.getByText('AI svarar själv på mejl')).toBeDefined();
     expect(view.queryByRole('checkbox', { name: /AI svarar/ })).toBeNull();
   });
 
