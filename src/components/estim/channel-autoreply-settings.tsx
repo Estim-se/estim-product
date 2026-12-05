@@ -1,7 +1,9 @@
-// AI settings for one channel the auto-reply module handles (flag CHANNEL_AUTOREPLY): a switch for automatic replies
-// and, when on, a switch to wait for a manual reply first. Owners edit; others read. Rendered inside the channel's card.
+// AI settings for one channel the auto-reply module handles (flag CHANNEL_AUTOREPLY): a switch for automatic replies;
+// when on, a wait for a manual reply first and quiet hours. Owners edit; others read. Rendered inside the channel's card.
+import { useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
-import { AUTO_REPLY_TEXTS, clampLead, clampWait, LEAD_LIMITS, WAIT_LIMITS, type AutoReplyMode, type ChannelAutoReplySetting } from '@/lib/channel-autoreply';
+import { AUTO_REPLY_TEXTS, clampWaitFor, DEFAULT_QUIET, minutesFromTime, timeFromMinutes, waitLimitsFor, type AutoReplyMode, type ChannelAutoReplySetting } from '@/lib/channel-autoreply';
+import { quietHours } from '../../../supabase/functions/_shared/channel-autoreply-timing';
 import { InfoNote } from './info-note';
 
 function Switch({ label, checked, disabled, onToggle }: { label: string; checked: boolean; disabled: boolean; onToggle: () => void }) {
@@ -9,32 +11,66 @@ function Switch({ label, checked, disabled, onToggle }: { label: string; checked
     className={`toggle ${checked ? 'on' : ''}`} onClick={onToggle} />;
 }
 
+function Row({ title, info, checked, disabled, onToggle, children }: { title: string; info: ReactNode; checked: boolean; disabled: boolean; onToggle: () => void; children?: ReactNode }) {
+  return <div className="kop">
+    <div className="grow"><div className="flex items-center gap-2"><b>{title}</b><InfoNote align="start" label={`Mer om ${title.toLowerCase()}`}><p>{info}</p></InfoNote></div>{children}</div>
+    <Switch label={title} checked={checked} disabled={disabled} onToggle={onToggle} />
+  </div>;
+}
+
 export function ChannelAutoReplyRows({ setting, isOwner, busy = false, onChange }: { setting: ChannelAutoReplySetting; isOwner: boolean; busy?: boolean; onChange: (setting: ChannelAutoReplySetting) => void }) {
   const t = AUTO_REPLY_TEXTS[setting.channel];
-  const whatsapp = setting.channel === 'whatsapp';
-  const minutes = whatsapp ? clampLead(setting.leadMinutes) : clampWait(setting.waitMinutes);
+  const q = AUTO_REPLY_TEXTS.quiet;
+  const limits = waitLimitsFor(setting.channel);
+  const minutes = clampWaitFor(setting.channel, setting.waitMinutes);
   const disabled = busy || !isOwner;
   const on = setting.mode !== 'off';
   const waiting = setting.mode === 'deadline';
-  function apply(mode: AutoReplyMode, m = minutes) {
+  const quiet = quietHours(setting.quietFrom, setting.quietTo);
+  const [capped, setCapped] = useState(false);
+  // Typed times stay local until they form a valid period, so an unfinished value is never saved.
+  const [times, setTimes] = useState<{ from: string; to: string } | null>(null);
+  const shownTimes = times ?? { from: timeFromMinutes(quiet?.from ?? DEFAULT_QUIET.from), to: timeFromMinutes(quiet?.to ?? DEFAULT_QUIET.to) };
+  const timesInvalid = times !== null && quietHours(minutesFromTime(times.from), minutesFromTime(times.to)) === null;
+
+  function save(next: Partial<ChannelAutoReplySetting>) {
     if (disabled) return;
-    onChange({ channel: setting.channel, mode, leadMinutes: whatsapp ? m : null, waitMinutes: whatsapp ? null : m });
+    onChange({ channel: setting.channel, mode: setting.mode, leadMinutes: null, waitMinutes: minutes,
+      quietFrom: quiet?.from ?? null, quietTo: quiet?.to ?? null, ...next });
   }
-  const timeInput = <input type="number" aria-label={t.timeLabel} className="w-20 rounded border border-input px-2 py-0.5"
-    min={whatsapp ? LEAD_LIMITS.min / 60 : WAIT_LIMITS.min} max={whatsapp ? LEAD_LIMITS.max / 60 : WAIT_LIMITS.max} step={whatsapp ? 1 : 15}
-    value={whatsapp ? minutes / 60 : minutes} disabled={disabled}
-    onChange={e => apply('deadline', whatsapp ? clampLead(Number(e.target.value) * 60) : clampWait(Number(e.target.value)))} />;
+  const setMode = (mode: AutoReplyMode) => save({ mode });
+  function setWait(raw: number) {
+    if (!Number.isFinite(raw)) return;
+    setCapped(raw > limits.max);
+    save({ mode: 'deadline', waitMinutes: clampWaitFor(setting.channel, raw) });
+  }
+  function setTime(key: 'from' | 'to', value: string) {
+    const next = { ...shownTimes, [key]: value };
+    setTimes(next);
+    const period = quietHours(minutesFromTime(next.from), minutesFromTime(next.to));
+    if (period) save({ quietFrom: period.from, quietTo: period.to });
+  }
+  function toggleQuiet() {
+    setTimes(null);
+    save(quiet ? { quietFrom: null, quietTo: null } : { quietFrom: DEFAULT_QUIET.from, quietTo: DEFAULT_QUIET.to });
+  }
+
+  const waitInput = <input type="number" aria-label={t.timeLabel} className="w-20 rounded border border-input px-2 py-0.5"
+    min={limits.min} max={limits.max} step={15} value={minutes} disabled={disabled} onChange={e => setWait(Number(e.target.value))} />;
+  const clockInput = (key: 'from' | 'to', label: string) => <input type="time" aria-label={label} className="rounded border border-input px-2 py-0.5"
+    value={shownTimes[key]} disabled={disabled} onChange={e => setTime(key, e.target.value)} />;
   return <>
     {!isOwner && <p className="small muted">Bara ägaren kan ändra de här inställningarna.</p>}
-    <div className="kop">
-      <div className="grow"><div className="flex items-center gap-2"><b>{t.toggle}</b><InfoNote align="start" label={`Mer om ${t.toggle.toLowerCase()}`}><p>{t.toggleInfo}</p></InfoNote></div></div>
-      <Switch label={t.toggle} checked={on} disabled={disabled} onToggle={() => apply(on ? 'off' : 'always')} />
-    </div>
-    {on && <div className="kop">
-      <div className="grow"><div className="flex items-center gap-2"><b>{t.wait}</b><InfoNote align="start" label={`Mer om ${t.wait.toLowerCase()}`}><p>{t.info(minutes)}</p></InfoNote></div>{waiting
-        ? <span className="inline-flex flex-wrap items-center gap-1">{t.waitBefore}{timeInput}{t.waitAfter}</span>
-        : <span>{t.waitOff}</span>}</div>
-      <Switch label={t.wait} checked={waiting} disabled={disabled} onToggle={() => apply(waiting ? 'always' : 'deadline')} />
-    </div>}
+    <Row title={t.toggle} info={t.toggleInfo} checked={on} disabled={disabled} onToggle={() => setMode(on ? 'off' : 'always')} />
+    {on && <Row title={t.wait} info={t.info(minutes)} checked={waiting} disabled={disabled} onToggle={() => setMode(waiting ? 'always' : 'deadline')}>
+      {waiting ? <span className="inline-flex flex-wrap items-center gap-1">{t.waitBefore}{waitInput}{t.waitAfter}</span> : <span>{t.waitOff}</span>}
+      {waiting && capped && <span role="status">{t.waitMaxNote}</span>}
+    </Row>}
+    {on && <Row title={q.toggle} info={t.quietInfo} checked={Boolean(quiet)} disabled={disabled} onToggle={toggleQuiet}>
+      {quiet || times
+        ? <span className="inline-flex flex-wrap items-center gap-1">{q.between}{clockInput('from', q.fromLabel)}{q.and}{clockInput('to', q.toLabel)}</span>
+        : <span>{q.off}</span>}
+      {timesInvalid && <span role="alert">{q.invalid}</span>}
+    </Row>}
   </>;
 }
