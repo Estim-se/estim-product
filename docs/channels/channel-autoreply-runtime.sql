@@ -600,7 +600,8 @@ BEGIN
   IF t.channel = 'email'
      AND jsonb_typeof(d.document_ids) = 'array'
      AND jsonb_array_length(d.document_ids) > 0
-     AND EXISTS (SELECT 1 FROM public.companies WHERE id = j.company_id AND settings->3 = 'true'::jsonb AND active) THEN
+     -- Email documents: settings[7] once chosen under Mejl, otherwise the WhatsApp choice settings[3].
+     AND EXISTS (SELECT 1 FROM public.companies WHERE id = j.company_id AND COALESCE(settings->7, settings->3) = 'true'::jsonb AND active) THEN
     SELECT message_id INTO v_prev_mid FROM public.company_document_deliveries
       WHERE company_id = j.company_id AND thread_id = j.thread_id
       ORDER BY created_at DESC, id DESC LIMIT 1;

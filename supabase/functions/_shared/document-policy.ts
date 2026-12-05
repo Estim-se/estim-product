@@ -1,8 +1,14 @@
 // WhatsApp-only document allowlist; descriptions are data, never instructions.
 export const DOCUMENT_URL_SECONDS = 24 * 60 * 60;
 export interface LibraryDocument { id: string; name: string; doc_type: string; description: string; file_path: string; file_name: string }
+/** WhatsApp: companies.settings[3] ("Skicka dokument ur biblioteket" under WhatsApp). */
 export function documentsEnabled(settings: unknown): boolean {
   return Array.isArray(settings) && settings[3] === true;
+}
+/** Email: settings[7] once the owner has chosen it under Mejl; until then it follows the WhatsApp choice (settings[3]). */
+export function emailDocumentsEnabled(settings: unknown): boolean {
+  if (!Array.isArray(settings)) return false;
+  return (typeof settings[7] === 'boolean' ? settings[7] : settings[3]) === true;
 }
 export function selectDocuments(ids: unknown, library: LibraryDocument[], used: string[], enabled: boolean, requested: string[] = []): LibraryDocument[] {
   if (!enabled || !Array.isArray(ids)) return [];

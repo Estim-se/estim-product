@@ -17,7 +17,8 @@ export const companySchema = z.object({
   hourly_rate_ex_vat: z.number().min(0),
   travel_fee: z.number().min(0),
   reply_to_email: z.string().max(254).email().or(z.literal("")).optional(),
-  settings: z.array(z.boolean()).length(7).optional(),
+  // Index 3: WhatsApp documents; index 7 (optional): email documents, which follow index 3 until chosen.
+  settings: z.array(z.boolean()).min(7).max(8).optional(),
 });
 export const requestSchema = z.object({
   name: z.string().trim().min(1).max(200),
