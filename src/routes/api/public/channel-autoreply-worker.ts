@@ -8,7 +8,8 @@ export const Route = createFileRoute('/api/public/channel-autoreply-worker')({
       return Response.json({ error: 'Åtkomst nekad.' }, { status: 401 });
     }
     // The scheduler supplies no job/company/recipient data. Do not decode attacker-controlled request bodies.
-    if (process.env['CHANNEL_AUTOREPLY'] !== '1') return Response.json({ enabled: false, processed: 0 });
+    const { channelAutoReplyFlagChannels } = await import('@/lib/channel-autoreply-flag.server');
+    if (channelAutoReplyFlagChannels().length === 0) return Response.json({ enabled: false, processed: 0 });
     try {
       const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
       const { runConfiguredChannelAutoReplies } = await import('@/lib/channel-autoreply-worker.server');

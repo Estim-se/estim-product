@@ -1,5 +1,11 @@
--- Channel auto-reply runtime SQL (flag CHANNEL_AUTOREPLY, off by default).
--- Proposal only: review in PR, then ask Lovable to apply on the MAIN project.
+-- Channel auto-reply runtime SQL (flag CHANNEL_AUTOREPLY lists the channels, e.g. "email"; off by default).
+-- Adds only new tables and new functions. Runs as one transaction; safe to run again.
+-- It does NOT replace estim_prepare_send: an earlier draft did (old section 7), and that version updated
+-- channel_autoreply_jobs as the signed-in user, who has no rights on that table, so every manual send would fail.
+-- A manual reply still wins without it: the worker re-reads the thread and cancels when anyone has replied.
+-- Section 8 is the activation guard: nothing changes for any channel until the scheduled worker has run.
+BEGIN;
+
 -- Builds on docs/channels/channel-autoreply.sql (company_channel_autoreply, channel_autoreply_jobs,
 -- estim_set_channel_autoreply) without altering existing tables or breaking flag-off flows.
 
@@ -757,35 +763,6 @@ $$;
 REVOKE ALL ON FUNCTION public.estim_channel_autoreply_verify_email_send(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.estim_channel_autoreply_verify_email_send(uuid) TO service_role;
 
--- 7. Coordinate manual send with pending auto-reply jobs -----------------------------------------
--- Existing estim_prepare_send already serializes on threads FOR UPDATE and rejects if a message is
--- currently delivery_status='sending'. Cancelling pending jobs on the same thread ensures a manual
--- reply that wins prevents any later automatic dispatch.
-CREATE OR REPLACE FUNCTION public.estim_prepare_send(tid uuid)
-RETURNS uuid LANGUAGE plpgsql SET search_path = public AS $$
-DECLARE cid uuid = public.my_company(); d public.drafts; mid uuid; BEGIN
-  PERFORM 1 FROM public.threads WHERE id = tid AND company_id = cid FOR UPDATE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'Not allowed'; END IF;
-  SELECT * INTO d FROM public.drafts WHERE thread_id = tid AND company_id = cid FOR UPDATE;
-  IF NOT FOUND OR length(trim(d.text)) = 0 OR (d.needs_review AND NOT d.edited AND jsonb_array_length(d.warnings) > 0) THEN
-    RAISE EXCEPTION 'Draft required';
-  END IF;
-  IF EXISTS (SELECT 1 FROM public.messages WHERE thread_id = tid AND delivery_status = 'sending') THEN
-    RAISE EXCEPTION 'Already sending';
-  END IF;
-  INSERT INTO public.messages(company_id, thread_id, "from", channel, text, attachments, document_ids, approved_by, delivery_status)
-  VALUES (cid, tid, 'vv', d.channel, d.text, d.attachments, COALESCE(d.document_ids, '[]'::jsonb), auth.uid(), 'sending')
-  RETURNING id INTO mid;
-  UPDATE public.channel_autoreply_jobs
-    SET status = 'cancelled', last_error = 'manual-reply'
-    WHERE thread_id = tid AND company_id = cid AND status = 'pending';
-  INSERT INTO public.audit_log(company_id, user_id, event, "after")
-  VALUES (cid, auth.uid(), 'Svar godkänt', jsonb_build_object('thread_id', tid, 'message_id', mid, 'delivered', false));
-  RETURN mid;
-END $$;
-REVOKE ALL ON FUNCTION public.estim_prepare_send(uuid) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.estim_prepare_send(uuid) TO authenticated, service_role;
-
 -- Rollback:
 -- DROP FUNCTION IF EXISTS public.estim_channel_autoreply_verify_email_send(uuid);
 -- DROP FUNCTION IF EXISTS public.estim_channel_autoreply_record_delivery(uuid, uuid, uuid, boolean, text, text);
@@ -807,3 +784,37 @@ GRANT EXECUTE ON FUNCTION public.estim_prepare_send(uuid) TO authenticated, serv
 -- DROP TABLE IF EXISTS public.channel_autoreply_thread_overrides;
 -- DROP TABLE IF EXISTS public.channel_autoreply_sender_proof;
 -- DROP TABLE IF EXISTS public.channel_autoreply_leases;
+
+
+-- 8. Worker heartbeat (activation guard) ----------------------------------------------------------
+-- The scheduled worker (pg_cron -> /api/public/channel-autoreply-worker, docs/channels/channel-autoreply-worker-cron.sql)
+-- records each run against ready runtime SQL here. A channel listed in CHANNEL_AUTOREPLY is handled by the module only
+-- while the worker has run within the last 10 minutes; otherwise today's behaviour stays (existing automatic WhatsApp
+-- send and settings, email drafts for approval). Service role only; new objects only.
+CREATE TABLE IF NOT EXISTS public.channel_autoreply_worker_heartbeat (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  last_run_at timestamptz NOT NULL DEFAULT now()
+);
+ALTER TABLE public.channel_autoreply_worker_heartbeat ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.channel_autoreply_worker_heartbeat FROM PUBLIC, anon, authenticated;
+GRANT ALL ON public.channel_autoreply_worker_heartbeat TO service_role;
+
+CREATE OR REPLACE FUNCTION public.estim_channel_autoreply_heartbeat()
+RETURNS void
+LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
+  INSERT INTO public.channel_autoreply_worker_heartbeat (id, last_run_at) VALUES (true, now())
+  ON CONFLICT (id) DO UPDATE SET last_run_at = excluded.last_run_at;
+$$;
+REVOKE ALL ON FUNCTION public.estim_channel_autoreply_heartbeat() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.estim_channel_autoreply_heartbeat() TO service_role;
+
+CREATE OR REPLACE FUNCTION public.estim_channel_autoreply_worker_live()
+RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT coalesce((SELECT last_run_at > now() - interval '10 minutes'
+                   FROM public.channel_autoreply_worker_heartbeat WHERE id), false);
+$$;
+REVOKE ALL ON FUNCTION public.estim_channel_autoreply_worker_live() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.estim_channel_autoreply_worker_live() TO service_role;
+
+COMMIT;

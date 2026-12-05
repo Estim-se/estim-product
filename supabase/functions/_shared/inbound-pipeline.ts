@@ -10,6 +10,7 @@ import { notifyDraftReady } from "./notify.ts";
 import { pickAttachments, safeFileName } from "./mail-format.ts";
 import { aiBudgetLeft, FLOOD_WARNING, floodDecision, floodGuardV2 } from "./mail-flood.ts";
 import { type SenderVerdict, withUnverifiedWarning } from "./sender-auth.ts";
+import { parseChannelAutoReplyFlag } from "./channel-autoreply-flag.ts";
 import {
   type CandidateMessage,
   decideQuarantine,
@@ -646,9 +647,9 @@ export async function ingestMail(
     if (audit.error) console.error(`[${tag}] could not log unverified sender`);
   }
 
-  // CHANNEL_AUTOREPLY=1: persist durable sender verification evidence bound to the exact stored message.
+  // CHANNEL_AUTOREPLY lists email: persist durable sender verification evidence bound to the exact stored message.
   // Missing/failed proof safely fails closed to human approval. Flag off keeps the golden call list unchanged.
-  if (Deno.env.get("CHANNEL_AUTOREPLY") === "1") {
+  if (parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes("email")) {
     const storedMsg = await db
       .from("messages")
       .select("id")

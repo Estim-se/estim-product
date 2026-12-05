@@ -18,6 +18,7 @@ import { sendFailureReason } from "../_shared/email-send-error.ts";
 import { renderHtml, renderHtmlWithQuote } from "../_shared/mail-format.ts";
 import { documentFilename, documentsEnabled, documentPromiseWithoutAttachment } from "../_shared/document-policy.ts";
 import type { LibraryEmailAttachment } from "../_shared/library-email-request.ts";
+import { parseChannelAutoReplyFlag } from "../_shared/channel-autoreply-flag.ts";
 
 const DOC_MIME: Record<string, string> = {
   pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg",
@@ -118,7 +119,7 @@ Deno.serve(async (req) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const autoReplyFlag = Deno.env.get("CHANNEL_AUTOREPLY") === "1";
+  const autoReplyFlag = parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes("email");
   const msgQuery = db
     .from("messages")
     .select("id,company_id,thread_id,text,from,approved_by,document_ids")

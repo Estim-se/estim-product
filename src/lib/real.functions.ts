@@ -295,8 +295,11 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
         }
         break;
       }
-      case "thread":
-        if (data.autopilot !== undefined && process.env['CHANNEL_AUTOREPLY'] === '1') {
+      case "thread": {
+        // A channel the auto-reply module handles now goes through its owner rule; other channels keep the old update.
+        const moduleAutopilot = data.autopilot !== undefined
+          && await (await import('./channel-autoreply-flag.server')).threadUsesChannelAutoReply(db, data.id, cid);
+        if (moduleAutopilot && data.autopilot !== undefined) {
           // The legacy mutation must not bypass the new owner rule.
           const { saveThreadAutoReply } = await import('./channel-autoreply-thread.server');
           await saveThreadAutoReply(db, context.userId, data.id, data.autopilot);
@@ -306,7 +309,7 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
           .from("threads")
           .update({
             ...(data.read !== undefined ? { read: data.read } : {}),
-            ...(data.autopilot !== undefined && process.env['CHANNEL_AUTOREPLY'] !== '1'
+            ...(data.autopilot !== undefined && !moduleAutopilot
               ? { autopilot: data.autopilot, whatsapp_auto_override: data.autopilot }
               : {}),
             ...(data.status ? { status: data.status } : {}),
@@ -314,6 +317,7 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
           .eq("id", data.id)
           .eq("company_id", cid);
         break;
+      }
       case "won": {
         // Manual win marking until customer approval is connected. estim_set_won locks the thread,
         // checks the current status, derives the restored status from stored messages and writes

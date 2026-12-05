@@ -3,6 +3,7 @@ import type { Database } from '@/integrations/supabase/types';
 import { deliverChannel } from './channel-delivery';
 import { deliverDocumentReply } from '../../supabase/functions/_shared/document-delivery';
 import { runChannelAutoReplyBatch, type ChannelAutoReplyRpc, type ReservedChannelAutoReply } from './channel-autoreply-runtime';
+import { channelAutoReplyFlagChannels } from './channel-autoreply-flag.server';
 
 /** Extension RPCs are intentionally isolated from generated types; missing SQL fails the capability check closed. */
 export function channelAutoReplyDatabaseRpc(db: SupabaseClient<Database>): ChannelAutoReplyRpc {
@@ -43,8 +44,17 @@ async function deliverReserved(db: SupabaseClient<Database>, reservation: Reserv
 }
 
 export async function runConfiguredChannelAutoReplies(db: SupabaseClient<Database>) {
-  return runChannelAutoReplyBatch({
-    enabled: () => process.env['CHANNEL_AUTOREPLY'] === '1', now: () => new Date(),
-    rpc: channelAutoReplyDatabaseRpc(db), deliver: reserved => deliverReserved(db, reserved),
+  const rpc = channelAutoReplyDatabaseRpc(db);
+  const result = await runChannelAutoReplyBatch({
+    enabled: () => channelAutoReplyFlagChannels().length > 0,
+    channelEnabled: channel => channelAutoReplyFlagChannels().includes(channel),
+    now: () => new Date(), rpc, deliver: reserved => deliverReserved(db, reserved),
   });
+  // The heartbeat is what lets new AI jobs enter the queue (estim_channel_autoreply_worker_live). Record it only after
+  // a run against ready runtime SQL; a failed write keeps the existing automatic send and is not a batch failure.
+  if (result.ready) {
+    try { await rpc.call('estim_channel_autoreply_heartbeat', {}); }
+    catch { console.error('[channel-autoreply-worker]', { code: 'heartbeat-failed' }); }
+  }
+  return result;
 }
