@@ -106,6 +106,8 @@ triage-email may be called in system mode (requireSystem in _shared/system-auth.
 
 Approved e-mail replies are delivered by deliverChannel -> the email-send edge function (internal key; recipient always from the database; escaped HTML from mail-format.ts); delivery status is saved by estim_finish_send and by Nylas status events.
 
+Manually approved email replies carry the draft's library documents: triggers on messages copy the eligible draft documents into document_ids and reserve them for email-send (docs/channels/manual-email-documents.sql); the email choice is companies.settings[7], falling back to [3].
+
 Received attachments (PDF/images, max 10 MB) are stored in the private bucket mail-attachments and referenced from messages.attachment_files.
 
 A notification mail (link only, no customer text) is sent when the AI job is done. Email drafts require human approval.

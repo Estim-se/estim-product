@@ -116,9 +116,9 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
   const quoteAttIndex = d?.att.findIndex(a => a.startsWith('Offert')) ?? -1;
   const withQuote = Boolean(t.q && quoteAttIndex >= 0);
   const otherAtts = (d?.att ?? []).map((label, index) => ({ label, index })).filter(({ index }) => !(withQuote && index === quoteAttIndex));
-  const waDocIds = real && d?.ch === 'wa' ? workspace.data?.drafts?.find(row => row.thread_id === t.id)?.document_ids : null;
-  const waDocs = Array.isArray(waDocIds)
-    ? (waDocIds as string[]).map(id => ({ id, name: workspace.data?.documentLibrary?.find(doc => doc.id === id)?.name ?? 'Dokument borttaget' }))
+  const draftDocIds = real && (d?.ch === 'wa' || d?.ch === 'email') ? workspace.data?.drafts?.find(row => row.thread_id === t.id)?.document_ids : null;
+  const waDocs = Array.isArray(draftDocIds)
+    ? (draftDocIds as string[]).map(id => ({ id, name: workspace.data?.documentLibrary?.find(doc => doc.id === id)?.name ?? 'Dokument borttaget' }))
     : [];
   const panelId = `hem-review-${t.id}`;
   const hoursLeft = real && (d?.ch ?? t.ch) === 'wa' ? waHoursLeft(t.waLast) : null;

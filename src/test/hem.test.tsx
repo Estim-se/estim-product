@@ -5,7 +5,7 @@ import type { Draft } from '@/lib/estim-store';
 import { canSendDraft } from '@/lib/can-send-draft';
 import { daysSinceQuoteSent, sentAgoText } from '@/lib/hem';
 
-const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), editDraft: vi.fn(), delAtt: vi.fn(), openDrawer: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> } }));
+const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), editDraft: vi.fn(), delAtt: vi.fn(), openDrawer: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> }, ws: { drafts: [] as unknown[], documentLibrary: [] as unknown[] } }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => fx.navigate,
   Link: ({ to, children, className }: React.PropsWithChildren<{ to: string; className?: string }>) => <a href={to} className={className}>{children}</a>,
@@ -13,7 +13,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock(import('@tanstack/react-start'), async (importOriginal) => ({ ...(await importOriginal()), useServerFn: ((fn: unknown) => fn) as never }));
 vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: [] }) }));
 vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: fx.state, actions: { send: fx.send, select: fx.select, editDraft: fx.editDraft, delAtt: fx.delAtt, openDrawer: fx.openDrawer } }) }));
-vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [], drafts: [], documentLibrary: [] } }) }));
+vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [], drafts: fx.ws.drafts, documentLibrary: fx.ws.documentLibrary } }) }));
 
 import { HemPage } from '@/components/estim/v2/hem-page';
 
@@ -24,7 +24,7 @@ const thread = (o: Partial<Thread> = {}): Thread => ({
 const draft = (o: Partial<Draft> = {}): Draft => ({ text: 'Hej!', v: 'std', ch: 'email', att: [], edited: false, ...o });
 const show = (t: Thread, d: Draft) => { fx.state = { threads: [t], drafts: { [t.id]: d } }; return render(<HemPage />); };
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); fx.ws = { drafts: [], documentLibrary: [] }; });
 
 describe('Hem: Svarsutkast', () => {
   it('sends nothing without a click, and exactly once per click on Skicka', () => {
@@ -194,5 +194,14 @@ describe('Hem: brådskande WhatsApp först', () => {
     expect(pendingDraftThreads(threads, drafts, now).map((x: { id: string }) => x.id)).toEqual(['wa20', 'wa2', 'mail', 'waOld']);
     expect(waHoursLeft(h(20), now)).toBe(4);
     expect(waHoursLeft(h(30), now)).toBeNull();
+  });
+});
+
+describe('Hem: library documents on an email draft', () => {
+  it('shows the documents the AI chose, so the person approving sees what is attached', () => {
+    fx.ws = { drafts: [{ thread_id: 't1', document_ids: ['d1'] }], documentLibrary: [{ id: 'd1', name: 'Ansvarsförsäkring' }] };
+    show(thread(), draft());
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    expect(screen.getByText('Ansvarsförsäkring')).toBeDefined();
   });
 });
