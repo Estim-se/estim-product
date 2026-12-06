@@ -63,4 +63,32 @@ describe('Offerter v2', () => {
     expect(view.getAllByTestId('quote-card')).toHaveLength(1);
     expect(view.queryByRole('button', { name: 'Följ upp' })).toBeNull();
   });
+
+  it('opens the conversation in Inkorgen from a card', () => {
+    fx.threads = threads;
+    const view = render(<OfferterV2 />);
+    fireEvent.click(within(view.getAllByTestId('quote-card')[0]!).getByRole('button', { name: 'Inkorgen' }));
+    expect(fx.select).toHaveBeenCalledWith('1');
+    expect(fx.navigate).toHaveBeenCalledWith({ to: '/inkorg' });
+    expect(fx.openDrawer).not.toHaveBeenCalled();
+  });
+
+  it('lays out cards automatically until a person steps to 1, 2 or 3 per row, and stepping back to Automatiskt forgets it', () => {
+    window.localStorage.removeItem('estim.offerter.cols');
+    fx.threads = threads;
+    const view = render(<OfferterV2 />);
+    fireEvent.click(view.getByRole('tab', { name: /Skickade/ }));
+    const grid = () => view.getAllByTestId('quote-card')[0]!.parentElement!;
+    const button = () => view.getByRole('button', { name: /^Kort per rad:/ });
+    expect(grid().getAttribute('data-cols')).toBe('auto');
+    expect(button().getAttribute('aria-label')).toBe('Kort per rad: Automatiskt, byt till 1 kort per rad');
+    fireEvent.click(button());
+    fireEvent.click(button());
+    expect(grid().getAttribute('data-cols')).toBe('2');
+    expect(window.localStorage.getItem('estim.offerter.cols')).toBe('2');
+    fireEvent.click(button());
+    fireEvent.click(button());
+    expect(grid().getAttribute('data-cols')).toBe('auto');
+    expect(window.localStorage.getItem('estim.offerter.cols')).toBeNull();
+  });
 });

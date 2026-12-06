@@ -156,13 +156,19 @@
   .ui-v2 .v2-quote-grid[data-cols="1"], .ui-v2 .v2-tender-grid[data-cols="1"] { grid-template-columns: minmax(0, 1fr); }
   .ui-v2 .v2-quote-grid[data-cols="2"], .ui-v2 .v2-tender-grid[data-cols="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ui-v2 .v2-quote-grid[data-cols="3"], .ui-v2 .v2-tender-grid[data-cols="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  /* Automatiskt: as many columns as keep each card at least --card-min wide, at most 3; with fewer cards they share
+     the row. Follows the grid's own width, so the menu and side panels are accounted for. */
+  .ui-v2 .v2-quote-grid[data-cols="auto"], .ui-v2 .v2-tender-grid[data-cols="auto"] { grid-template-columns: repeat(auto-fit, minmax(min(100%, max(var(--card-min), (100% - 2 * var(--card-gap)) / 3)), 1fr)); }
 }
+.ui-v2 .v2-quote-grid { --card-min: 340px; --card-gap: 20px; }
+.ui-v2 .v2-tender-grid { --card-min: 360px; --card-gap: 16px; }
 .ui-v2 .v2-quote-toolbar { display: flex; align-items: center; gap: 12px; }
 .ui-v2 .v2-quote-toolbar > .v2-tabs { flex: 1 1 auto; min-width: 0; }
 .ui-v2 .v2-cols-btn { display: none; flex-shrink: 0; align-items: center; justify-content: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: 999px; background: var(--v2-card); color: var(--v2-ink); box-shadow: var(--v2-shadow); cursor: pointer; }
 @media (min-width: 768px) { .ui-v2 .v2-cols-btn { display: inline-flex; } }
 .ui-v2 .v2-cols-icon { display: inline-flex; align-items: center; justify-content: center; gap: 3px; width: 28px; }
 .ui-v2 .v2-cols-icon span { width: 8px; height: 8px; border-radius: 2px; background: currentColor; }
+.ui-v2 .v2-cols-auto { width: 20px; height: 20px; }
 .ui-v2 .v2-quote-card { display: grid; gap: 14px; align-content: start; cursor: pointer; padding: 22px; }
 .ui-v2 .v2-quote-card { grid-template-rows: auto 1fr auto; align-content: stretch; }
 .ui-v2 .v2-quote-card > .v2-quote-meta { align-self: end; }
@@ -345,7 +351,8 @@
 }
 /* Hem (M6) */
 .ui-v2 .v2-hem-grid { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); max-width: 1280px; }
-@media (min-width: 1024px) { .ui-v2 .v2-hem-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: start; } }
+/* Hem's side column (Offertutkast, Anbud) sits beside the drafts only from 1280px; below it stacks under them. */
+@media (min-width: 1280px) { .ui-v2 .v2-hem-grid { grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); align-items: start; } }
 .ui-v2 .v2-hem-side { display: grid; gap: 20px; }
 .ui-v2 .v2-hem-approve { background: var(--v2-card); color: var(--v2-ink); border: 1px solid var(--v2-tonal); border-radius: 20px; box-shadow: var(--v2-shadow); overflow: hidden; }
 .ui-v2 .v2-count-light { background: #fff; color: var(--v2-ink); }
@@ -474,7 +481,9 @@
 .ui-v2.v2-menu [role="separator"] { margin: 6px 4px; background: var(--v2-tonal); }
 .ui-v2 .v2-ib-open .v2-ib-list { display: none; }
 .ui-v2 .v2-ib-open .v2-ib-thread { display: block; }
-@media (min-width: 1024px) {
+/* Inkorg shows list and conversation side by side only from 1280px: below that the conversation pane got too narrow
+   beside the menu. Keep in step with MOBILE_QUERY in inbox-v2.tsx. */
+@media (min-width: 1280px) {
   .ui-v2 .v2-ib { grid-template-columns: 380px minmax(0, 1fr); align-items: start; padding: 32px 40px; }
   .ui-v2 .v2-ib-list, .ui-v2 .v2-ib-open .v2-ib-list { display: block; }
   .ui-v2 .v2-ib-thread { display: block; background: var(--v2-card); border-radius: 24px; box-shadow: var(--v2-shadow); padding: 32px; }
@@ -530,7 +539,7 @@
 .ui-v2 .v2-ib-prep .v2-ib-prepared { margin: 10px 0 14px; gap: 8px; font-size: 15px; }
 .ui-v2 .v2-ib-prep .v2-ib-tick { width: 20px; height: 20px; background: var(--v2-ok, #2f7d4f); }
 .ui-v2 .v2-ib-prep .v2-ib-tick svg { width: 12px; height: 12px; }
-@media (min-width: 1024px) {
+@media (min-width: 1280px) {
   .ui-v2 .v2-ib-band { position: sticky; top: 0; z-index: 15; background: var(--v2-card); margin: -32px -32px 0; padding: 20px 32px 16px; border-radius: 24px 24px 0 0; }
   .ui-v2 .v2-ib-band-compact { padding-top: 12px; padding-bottom: 12px; box-shadow: 0 1px 0 var(--v2-tonal); border-radius: 0; }
   .ui-v2 .v2-ib-band-compact .v2-ib-band-title h2 { font-size: 22px; }
@@ -919,9 +928,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-hem-review-decision { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px; }
 .ui-v2 .v2-hem-review-actions .v2-btn { min-width: 0; border-radius: 12px; min-height: 44px; padding: 0 12px; font-size: 14px; gap: 6px; white-space: nowrap; }
 .ui-v2 .v2-hem-review-actions .v2-btn svg { width: 16px; height: 16px; flex-shrink: 0; }
-.ui-v2 .v2-hem-review-edit:not(.is-done) { width: 44px; padding: 0; }
-.ui-v2 .v2-hem-review-edit:not(.is-done) .v2-hem-edit-label { display: none; }
-.ui-v2 .v2-hem-review-edit.is-done { grid-column: 1 / -1; width: 100%; }
+.ui-v2 .v2-hem-review-actions .v2-hem-review-edit { padding: 0 16px; }
 .ui-v2 .v2-hem-review-decision > .send-wrap { display: flex; width: 100%; min-width: 0; }
 .ui-v2 .v2-hem-review-decision > .send-wrap > .v2-btn { width: 100%; min-width: 0; }
 @media (min-width: 768px) {
@@ -929,13 +936,11 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .v2-hem-review-nav, .ui-v2 .v2-hem-review-decision { display: flex; align-items: center; gap: 8px; }
   .ui-v2 .v2-hem-review-decision { margin-left: auto; }
   .ui-v2 .v2-hem-review-actions .v2-btn { padding: 0 16px; font-size: 15px; }
-  .ui-v2 .v2-hem-review-edit:not(.is-done), .ui-v2 .v2-hem-review-edit.is-done { width: auto; padding: 0 16px; }
-  .ui-v2 .v2-hem-review-edit:not(.is-done) .v2-hem-edit-label { display: inline; }
   .ui-v2 .v2-hem-review-decision > .send-wrap { width: auto; }
   .ui-v2 .v2-hem-review-decision > .send-wrap > .v2-btn { width: auto; min-width: 8.5em; }
 }
 @media (min-width: 1024px) and (pointer: fine) {
-  .ui-v2 .v2-hem-review-actions .v2-btn, .ui-v2 .v2-hem-review-edit:not(.is-done), .ui-v2 .v2-hem-review-edit.is-done { min-height: 36px; padding: 0 14px; font-size: 14px; border-radius: 10px; }
+  .ui-v2 .v2-hem-review-actions .v2-btn, .ui-v2 .v2-hem-review-actions .v2-hem-review-edit { min-height: 36px; padding: 0 14px; font-size: 14px; border-radius: 10px; }
 }
 .ui-v2 .v2-hem-jump { position: sticky; top: 0; z-index: 20; display: flex; gap: 8px; overflow-x: auto; padding: 10px 16px; margin: -12px 0 12px; background: var(--v2-bg, #f6f5f2); }
 .ui-v2 .v2-hem-jump a { flex: none; display: inline-flex; gap: 6px; align-items: center; min-height: 36px; padding: 0 14px; border-radius: 999px; background: var(--v2-card, #fff); color: var(--v2-ink); text-decoration: none; font-size: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.1); }
@@ -943,7 +948,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-hem-approve > .v2-section-head { padding: 18px 20px 14px; margin-bottom: 0; }
 @media (min-width: 1024px) { .ui-v2 .v2-hem-jump { padding: 10px 6px 12px; margin-left: -6px; margin-right: -6px; } }
 /* Thread band on phones: actions get their own row so they never cover 'Inkorg' */
-@media (max-width: 1023px) {
+@media (max-width: 1279px) {
   .ui-v2 .v2-ib-band-actions { grid-column: 1 / -1; grid-row: 2; justify-content: flex-start; }
   .ui-v2 .v2-ib-band-title { grid-row: 3; }
 }
@@ -953,6 +958,9 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-hem-review-head .v2-hem-review-who { min-width: 0; overflow-wrap: anywhere; }
 .ui-v2 .v2-hem-review-who b { font-size: 15px; }
 .ui-v2 .v2-hem-review-who span { color: var(--v2-muted); }
+.ui-v2 .v2-hem-review-tabrow { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.ui-v2 .v2-hem-review-pencil { flex: none; margin-left: auto; border-radius: 12px; }
+.ui-v2 .v2-hem-review-pencil svg { width: 18px; height: 18px; }
 .ui-v2 .v2-hem-review-tabs { border: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--v2-tonal, rgba(0,0,0,.06)); justify-self: start; }
 .ui-v2 .v2-hem-review-tabs span { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border: 0; border-radius: 9px; background: transparent; font: inherit; font-size: 14px; cursor: pointer; color: inherit; }
 .ui-v2 .v2-hem-review-tabs span[data-on="true"] { background: var(--v2-card, #fff); font-weight: 600; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
@@ -962,7 +970,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-hem-chev.up { transform: rotate(90deg); }
 .ui-v2 .v2-ib-band-job { margin: 4px 0 0; color: rgba(255, 255, 255, .86); font-size: 17px; }
 .ui-v2 .v2-ib-band-handle { display: none; }
-@media (max-width: 1023px) {
+@media (max-width: 1279px) {
   .ui-v2 .v2-ib-band { position: sticky; top: 0; z-index: 20; }
   .ui-v2 .v2-ib-band-title h2 { font-size: 22px; overflow-wrap: anywhere; }
   .ui-v2 .v2-ib-band-actions { width: 100%; }
@@ -973,10 +981,10 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .v2-ib-band-handle { display: flex; grid-column: 1 / -1; justify-content: center; width: 100%; min-height: 28px; border: 0; background: transparent; color: rgba(255, 255, 255, .7); cursor: pointer; }
   .ui-v2 .v2-ib-band-handle svg { width: 22px; height: 22px; }
 }
-@media (min-width: 1024px) { .ui-v2 .v2-ib-band-job { color: var(--v2-ink); } }
+@media (min-width: 1280px) { .ui-v2 .v2-ib-band-job { color: var(--v2-ink); } }
 .ui-v2 .v2-ib-band-chev { display: inline-flex; transform: rotate(90deg); } .ui-v2 .v2-ib-band-chev.up { transform: rotate(-90deg); }
 /* Phones: thread actions share the 'Inkorg' row at one height; customer overview gets the same dark header */
-@media (max-width: 1023px) {
+@media (max-width: 1279px) {
   .ui-v2 .v2-ib-band-actions { grid-column: 2; grid-row: 1; width: auto; flex-wrap: nowrap; }
   .ui-v2 .v2-ib-band-title { grid-row: 2; }
   .ui-v2 .v2-ib-band-actions .v2-btn { height: 44px; min-height: 44px; }
@@ -987,7 +995,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .customer-hub-head .chip { color: #fff; border-color: rgba(255, 255, 255, .3); background: transparent; }
   .ui-v2 .customer-hub-head .new-request-button { background: var(--v2-dark-tonal); color: #fff; border-color: transparent; }
 }
-@media (max-width: 1023px) {
+@media (max-width: 1279px) {
   .ui-v2 .v2-ib-hubcard { background: transparent; box-shadow: none; padding: 0; border-radius: 0; }
   .ui-v2 .v2-ib-hubcard > .v2-ib-back { display: flex; width: calc(100% + 32px); margin: -16px -16px 0; padding: 12px 20px 0; background: var(--v2-ink); color: #fff; }
   .ui-v2 .v2-ib-hubcard .customer-hub-head { margin: 0 -16px; padding: 12px 20px 16px; }
@@ -1009,7 +1017,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-hem-review-recv { display: inline-flex; align-items: center; gap: 6px; }
 .ui-v2 .v2-hem-review-recv svg { width: 15px; height: 15px; }
 /* Phones: compact, matching header actions; overview header joins the Inkorg row with a larger name */
-@media (max-width: 1023px) {
+@media (max-width: 1279px) {
   .ui-v2 .v2-ib-band-actions { gap: 6px; align-items: center; }
   .ui-v2 .v2-ib-band-actions .v2-btn { height: 36px; min-height: 36px; padding: 0 12px; font-size: 14px; border-radius: 10px; gap: 4px; }
   .ui-v2 .v2-ib-band-actions .v2-btn-icon, .ui-v2 .v2-ib-band-actions .v2-ib-menu { width: 36px; padding: 0; }
@@ -1028,7 +1036,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .v2-ib-reply-dark .composer .cmp-grip { top: -12px; width: calc(100% + 48px); min-height: 56px; margin-top: -12px; margin-left: -24px; margin-right: -24px; padding: 12px 24px 0; }
 }
 /* Phones: header fold arrow sits right-aligned on the name row */
-@media (max-width: 1023px) {
+@media (max-width: 1279px) {
   .ui-v2 .v2-ib-band:has(.v2-ib-band-handle) .v2-ib-band-title { grid-column: 1 / -1; grid-row: 2; padding-right: 44px; }
   .ui-v2 .v2-ib-band-handle { grid-column: 2; grid-row: 2; align-self: start; width: 36px; min-height: 32px; justify-content: flex-end; padding: 0; }
 }
@@ -1039,7 +1047,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-ib-band-actions { align-items: center; }
 .ui-v2 .v2-ib-band-actions .v2-btn { height: 40px; min-height: 40px; margin: 0; }
 .ui-v2 .v2-ib-band-actions .v2-btn-icon, .ui-v2 .v2-ib-band-actions .v2-ib-menu { width: 40px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
-@media (max-width: 1023px) { .ui-v2 .v2-ib-band-actions .v2-btn { height: 36px; min-height: 36px; } .ui-v2 .v2-ib-band-actions .v2-btn-icon, .ui-v2 .v2-ib-band-actions .v2-ib-menu { width: 36px; } }
+@media (max-width: 1279px) { .ui-v2 .v2-ib-band-actions .v2-btn { height: 36px; min-height: 36px; } .ui-v2 .v2-ib-band-actions .v2-btn-icon, .ui-v2 .v2-ib-band-actions .v2-ib-menu { width: 36px; } }
 /* Bifoga: a round + button */
 .ui-v2 .composer .attachment-select { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; min-height: 36px; padding: 0; border-radius: 999px; }
 .ui-v2 .composer .attachment-select .attach-label { display: none; }
@@ -1050,11 +1058,11 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 /* Initials badge sits on the name row at the name's height */
 .ui-v2 .v2-ib-name { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .ui-v2 .v2-ib-name .v2-avatar { width: 30px; height: 30px; font-size: 12px; }
-@media (min-width: 1024px) { .ui-v2 .v2-ib-name .v2-avatar { width: 38px; height: 38px; font-size: 14px; } }
+@media (min-width: 1280px) { .ui-v2 .v2-ib-name .v2-avatar { width: 38px; height: 38px; font-size: 14px; } }
 .ui-v2 .v2-ib-hubcard .customer-hub-head, .ui-v2 .customer-hub-head { align-items: center; }
 .ui-v2 .v2-ib-hubcard .customer-hub-head .avatar, .ui-v2 .customer-hub-head .avatar { width: 30px; height: 30px; font-size: 12px; align-self: flex-start; margin-top: 0; }
 .ui-v2 .customer-hub-title { align-items: center; min-height: 30px; }
-@media (max-width: 1023px) { .ui-v2 .v2-ib-band .v2-ib-band-handle { justify-self: end; margin-left: auto; padding-right: 0; } }
+@media (max-width: 1279px) { .ui-v2 .v2-ib-band .v2-ib-band-handle { justify-self: end; margin-left: auto; padding-right: 0; } }
 /* Composer: left-aligned title and centred, broad fold arrow on the same row. */
 .ui-v2 .composer .cmp-grip { display: grid; grid-template-columns: minmax(0, 1fr) 64px minmax(0, 1fr); gap: 8px; min-height: 44px; margin: 0 0 12px; opacity: 1; text-align: left; }
 .ui-v2 .composer .cmp-grip-title { grid-column: 1; grid-row: 1; min-width: 0; font: 600 18px/1.2 var(--v2-font-body); }
@@ -1105,7 +1113,7 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 /* Light draft panel: the fold handle matches the card */
 .ui-v2 .v2-ib-reply-dark .composer .cmp-grip { background: var(--v2-card); color: var(--v2-ink); }
 .ui-v2 .v2-ib-reply-dark .composer .cmp-grip svg { stroke: currentColor; }
-@media (min-width: 1024px) { .ui-v2 .v2-ib-band-compact .v2-ib-band-more { display: none; } }
+@media (min-width: 1280px) { .ui-v2 .v2-ib-band-compact .v2-ib-band-more { display: none; } }
 /* Integrated reply draft: part of the conversation, no raised card, no shadow over the newest message. */
 .ui-v2 .v2-ib-reply.v2-ib-reply-dark, .ui-v2 .v2-ib-reply-dark { position: static; max-height: none; overflow: visible; box-shadow: none; background: transparent; padding: 16px 0 0; border-radius: 0; border-top: 1px solid var(--v2-tonal); }
 .ui-v2 .v2-ib-reply-dark .composer { max-width: 100%; min-width: 0; overflow-x: clip; }
@@ -1329,3 +1337,59 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
   .ui-v2 .v2-hem-review:has(.v2-hem-composer) { padding: 10px 8px; }
   .ui-v2 .v2-quote-att { gap: 4px; padding: 8px 6px 8px 10px; }
 }
+
+/* Attachment chips sit on the white text box: an outline keeps them visible, and long file names are cut short. */
+.ui-v2 .composer .draft-attachments .att { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: min(100%, 280px); }
+.ui-v2 .composer .draft-attachments .att .truncate { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-v2 .composer .draft-attachments .att svg, .ui-v2 .composer .draft-attachments .att button { flex: none; }
+.ui-v2 .v2-ib-reply-dark .composer .draft-attachments .att { border: 1px solid var(--v2-tonal); padding: 0 6px 0 12px; }
+/* The attached quote card inside the text box, under the text. */
+.ui-v2 .composer .cmp-quote-in-box { margin-top: 8px; }
+
+/* Hem's edit box: 📎, AI variant, channel choice and Klar share one row, wrapping only when they do not fit. */
+.ui-v2 .composer .cmp-embedded-end { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: 1 1 auto; min-width: 0; margin-left: auto; }
+.ui-v2 .composer .cmp-embedded-end .chpills { margin-left: auto; }
+.ui-v2 .composer .cmp-embedded-end .v2-hem-review-decision { display: flex; }
+/* The reply composer's narrow-container rules put the tools and the channels on rows of their own; here they wrap only
+ * when they do not fit. */
+.ui-v2 .v2-hem-composer.v2-ib-reply-dark .composer .cmp-f .cmp-v2-tools { flex-basis: auto; margin-right: 0; }
+.ui-v2 .v2-hem-composer.v2-ib-reply-dark .composer .cmp-f .chpills { flex: none; width: auto; flex-wrap: nowrap; }
+.ui-v2 .v2-hem-composer.v2-ib-reply-dark .composer .cmp-f .chpills .chpill-wrap { flex: none; }
+.ui-v2 .v2-hem-composer.v2-ib-reply-dark .composer .cmp-f .chpills .chpill { width: auto; padding: 0 8px; }
+.ui-v2 .v2-hem-composer.v2-ib-reply-dark .composer .cmp-f { gap: 8px; }
+.ui-v2 .composer .cmp-embedded-end .v2-hem-review-edit { min-height: 44px; padding: 0 12px; border-radius: 12px; font-size: 14px; gap: 6px; white-space: nowrap; }
+.ui-v2 .composer .cmp-embedded-end .v2-hem-review-edit svg { width: 16px; height: 16px; }
+/* An opened draft on Hem is framed in black, so the review, the edit box and its buttons read as one. */
+.ui-v2 .v2-hem-item.is-open { outline: 2px solid var(--v2-ink); outline-offset: -2px; border-radius: 16px; }
+.ui-v2 .v2-hem-item.is-open .v2-hem-review-located { outline: none; }
+/* Hem's review is read-only: the quote card and attachment chips are grey and have no remove buttons. */
+.ui-v2 .v2-hem-review .v2-hem-review-pill { background: var(--v2-tonal); border-color: transparent; color: var(--v2-muted); }
+.ui-v2 .v2-quote-att-readonly { background: var(--v2-tonal); border-color: transparent; }
+.ui-v2 .v2-quote-att-readonly .v2-quote-att-icon { background: var(--v2-card); }
+.ui-v2 .v2-quote-att-readonly .v2-quote-att-open:hover { background: rgba(24, 24, 27, .05); }
+/* A tap on a Hem row opens its review; the open review keeps the normal cursor. */
+.ui-v2 .v2-hem-item { cursor: pointer; }
+.ui-v2 .v2-hem-item .v2-hem-review { cursor: auto; }
+
+/* Offerter: the conversation read-only beside the open quote. It tucks under the quote drawer's rounded edge; below
+   1080px there is no room beside it, so it covers the quote until closed ("Till offerten"). */
+.ui-v2.v2-quote-conv { position: fixed; top: 0; bottom: 0; right: calc(min(640px, 100vw) - 22px); z-index: 56; width: min(462px, calc(100vw - 618px)); display: flex; flex-direction: column; padding-right: 22px; background: var(--v2-ground); color: var(--v2-ink); font-family: var(--v2-font-body); border-radius: 22px 0 0 22px; box-shadow: var(--v2-shadow); }
+.ui-v2 .v2-quote-conv-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 20px 20px 12px 24px; }
+.ui-v2 .v2-quote-conv-h h2 { margin: 2px 0 0; font: 600 20px/1.2 var(--v2-font-head); }
+.ui-v2 .v2-quote-conv-close { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 40px; height: 40px; padding: 0; border: 0; border-radius: 12px; background: var(--v2-tonal); color: var(--v2-ink); font: 600 14px/1 var(--v2-font-body); cursor: pointer; }
+.ui-v2 .v2-quote-conv-close svg { width: 16px; height: 16px; }
+.ui-v2 .v2-quote-conv-b { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 4px 20px 24px 24px; }
+.ui-v2 .v2-quote-conv-f { display: none; flex: none; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--v2-card); border-top: 1px solid var(--v2-tonal); }
+.ui-v2 .v2-quote-conv-back { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; min-height: 44px; border: 0; border-radius: 12px; background: var(--v2-ink); color: #fff; font: 600 15px/1 var(--v2-font-body); cursor: pointer; }
+.ui-v2 .v2-quote-conv-back svg { width: 16px; height: 16px; }
+@media (max-width: 1079px) {
+  .ui-v2.v2-quote-conv { right: 0; z-index: 57; width: min(640px, 100vw); padding-right: 0; }
+  .ui-v2 .v2-quote-conv-f { display: block; }
+}
+@media (max-width: 767px) { .ui-v2.v2-quote-conv { border-radius: 0; } }
+
+/* While a quote is open (its overlay is present) the page behind does not scroll: the wheel or a swipe over the quote
+   or the conversation beside it, scrolled to the end or not, stays in the panels. The reserved scrollbar space keeps
+   the page from shifting. */
+html:has(.dr-ov), html:has(.ui-v2.v2-shell):has(.dr-ov) { overflow: hidden; }
+.dr-b, .ui-v2 .v2-quote-conv-b { overscroll-behavior: contain; }

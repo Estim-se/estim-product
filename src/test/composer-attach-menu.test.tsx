@@ -24,14 +24,14 @@ import { Composer } from '@/components/estim/composer';
 
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
-function mount(newUi: boolean) {
+function mount(newUi: boolean, att: string[] = []) {
   fx.newUi = newUi;
   const store = createRealStore();
   store.connect(vi.fn(async () => null), async () => {});
   fx.store = store;
   const base = initialThreads()[0]!;
   const t = { ...base, q: base.q ?? { nr: 101, owners: 1, addOn: false, prisform: 'ungefar', lines: [] } as never, msgs: [{ from: 'kund', text: 'Fråga', time: '10:00' }] };
-  store.actions.update(s => { s.threads = [t]; s.drafts[t.id] = { text: 'Hej', v: 'std', ch: 'email', att: [], edited: false }; });
+  store.actions.update(s => { s.threads = [t]; s.drafts[t.id] = { text: 'Hej', v: 'std', ch: 'email', att, edited: false }; });
   render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><Composer thread={t} /></QueryClientProvider>);
   return t;
 }
@@ -59,5 +59,20 @@ describe.each([['new look', true], ['old look', false]])('composer Bifoga menu (
     expect(await screen.findByRole('menuitem', { name: /Offert #/ })).toBeDefined();
     expect(screen.queryByRole('menuitem', { name: 'Dokument' })).toBeNull();
     expect(screen.queryByRole('menuitem', { name: 'Filhanterare' })).toBeNull();
+  });
+});
+
+describe('attached quote in the new-look composer', () => {
+  it('shows the quote card inside the text box, under the text, and no second chip for it', async () => {
+    fx.read.mockResolvedValue({ enabled: true, items: [], library: [] });
+    const t = mount(true, ['Offert #101']);
+    await waitFor(() => expect(fx.read).toHaveBeenCalled());
+    const card = screen.getByRole('button', { name: /Offert #101.*Bifogas med svaret/ });
+    expect(card.closest('.cmp-b')).not.toBeNull();
+    expect(screen.queryByRole('button', { name: 'Öppna Offert #101' })).toBeNull();
+    fireEvent.click(card);
+    expect(fx.store!.getSnapshot().drawer).toBe(t.id);
+    fireEvent.click(screen.getByRole('button', { name: 'Ta bort Offert #101' }));
+    expect(fx.store!.getSnapshot().drafts[t.id]!.att).toEqual([]);
   });
 });

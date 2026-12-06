@@ -45,3 +45,16 @@ export function daysSinceQuoteSent(threadId: string, messages: MessageRow[], now
 export function sentAgoText(days: number) {
   return days === 0 ? 'Skickad i dag' : days === 1 ? 'Skickad för 1 dag sedan' : `Skickad för ${days} dagar sedan`;
 }
+
+/** Movement (px) between press and release above which a press on a Hem row is a swipe or scroll, not a tap. */
+export const ROW_TAP_SLOP = 10;
+/** Controls and areas inside a Hem row that handle their own presses, so a press there never toggles the row. */
+export const ROW_TAP_IGNORE = 'button, a, input, textarea, select, label, summary, [role="button"], [role="menuitem"], [contenteditable="true"], .v2-hem-review';
+
+/** True when a press on a Hem row should open (or close) its review: released near where it started (a swipe or scroll
+ * moves further), with no text selected. Without a recorded start (keyboard, synthetic clicks) it counts as a tap. */
+export function isRowTap(start: { x: number; y: number } | null, end: { x: number; y: number }, selectedText = ''): boolean {
+  if (selectedText.trim()) return false;
+  const moved = start ? Math.hypot(end.x - start.x, end.y - start.y) : 0;
+  return !Number.isFinite(moved) || moved <= ROW_TAP_SLOP;
+}
