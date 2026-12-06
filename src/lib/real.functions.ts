@@ -257,7 +257,9 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
             throw new Error("Tråden har en offert eller ett samtal och kan inte slås ihop.");
           throw new Error("Trådarna kunde inte slås ihop.");
         }
-        return { id: data.targetId };
+        // MERGE_REDRAFT (off by default): the browser then writes a new AI draft for the kept thread unless a person
+        // wrote it (src/lib/merge-redraft.ts); the merge itself is unchanged.
+        return { id: data.targetId, redraft: process.env["MERGE_REDRAFT"] === "1" };
       }
       case "quote":
         result = await db.rpc("estim_quote", { tid: data.id, payload: data.quote });
