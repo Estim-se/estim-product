@@ -1,7 +1,7 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.119.0';
 import { DOCUMENT_URL_SECONDS, documentFilename, documentsEnabled, documentPromiseWithoutAttachment } from './document-policy.ts';
 import { deliverWhatsApp, PHONE_NUMBER_ID, WA_SENDER_MISSING, type WhatsAppInput } from './whatsapp.ts';
-import { libraryFileCurrent, loadManualAttachments, manualAttachmentBucket, manualAttachmentFilename, markManualAttachment } from './manual-attachments.ts';
+import { claimManualAttachment, libraryFileCurrent, loadManualAttachments, manualAttachmentBucket, manualAttachmentFilename, markManualAttachment } from './manual-attachments.ts';
 
 // Exactly one WhatsApp channel row per company (UNIQUE(company_id,type)); a failed lookup or invalid id blocks delivery.
 export async function resolveWhatsAppSender(db: SupabaseClient, companyId: string): Promise<string | null> {
@@ -62,7 +62,7 @@ export async function deliverDocumentReply(db: SupabaseClient, messageId: string
     const signed = await db.storage.from(manualAttachmentBucket(a.kind)).createSignedUrl(a.filePath, DOCUMENT_URL_SECONDS);
     if (signed.error || !signed.data?.signedUrl) return fail('Bilagans länk kunde inte skapas.');
     documents.push({ name: a.fileName, url: signed.data.signedUrl, filename: manualAttachmentFilename(a),
-      claim: () => markManualAttachment(db, a.id, 'attempted'),
+      claim: () => claimManualAttachment(db, a.id),
       settle: (sent, providerId) => markManualAttachment(db, a.id, sent ? 'sent' : 'unknown', providerId) });
   }
   let providerId: string | null = null;

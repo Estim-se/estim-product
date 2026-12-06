@@ -19,7 +19,7 @@ import { renderHtml, renderHtmlWithQuote } from "../_shared/mail-format.ts";
 import { documentFilename, emailDocumentsEnabled, documentPromiseWithoutAttachment } from "../_shared/document-policy.ts";
 import type { LibraryEmailAttachment } from "../_shared/library-email-request.ts";
 import {
-  libraryFileCurrent, loadManualAttachments, manualAttachmentBucket, manualAttachmentFilename, markManualAttachment,
+  claimManualAttachment, libraryFileCurrent, loadManualAttachments, manualAttachmentBucket, manualAttachmentFilename, markManualAttachment,
   MANUAL_ATTACHMENT_TYPES, type ManualAttachment,
 } from "../_shared/manual-attachments.ts";
 import { parseChannelAutoReplyFlag } from "../_shared/channel-autoreply-flag.ts";
@@ -275,7 +275,10 @@ Deno.serve(async (req) => {
       if (!extra.ok) return json({ ok: false, reason: extra.reason });
       const all = [...library.attachments, ...extra.attachments];
       if (all.length > 0) attachments = all;
-      for (const a of manualRows) await markManualAttachment(db, a.id, "attempted");
+      // Claim each reserved attachment once; another delivery that took one already must not send it again.
+      for (const a of manualRows) {
+        if (!(await claimManualAttachment(db, a.id))) return json({ ok: false, reason: "document_unavailable" });
+      }
     }
   }
 

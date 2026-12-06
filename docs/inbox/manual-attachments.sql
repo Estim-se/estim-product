@@ -2,7 +2,8 @@
 -- from their device to an email or WhatsApp draft; they go out with the approved reply.
 -- New objects only: a private bucket with company-folder policies, two new tables, functions and triggers.
 -- estim_prepare_send, the WhatsApp/email document reservations and existing rows are not touched.
--- A sent attachment lives as long as its message; an unsent draft attachment 30 days. Files nothing points at are
+-- A sent attachment lives as long as its message; an unsent one as long as its draft, at most 30 days after the
+-- draft last changed. Files nothing points at are
 -- removed by the daily retention call (estim_draft_attachment_cleanup), and with the company's other files.
 -- One transaction; safe to run again.
 BEGIN;
@@ -109,10 +110,11 @@ BEGIN
   IF p_document IS NOT NULL THEN
     SELECT * INTO doc FROM public.company_documents WHERE id = p_document AND company_id = cid;
     IF NOT FOUND THEN RAISE EXCEPTION 'not_allowed' USING ERRCODE = '42501'; END IF;
-    v_mime := CASE lower(substring(doc.file_name from '\.([A-Za-z0-9]+)$'))
+    -- Only types email and WhatsApp can both carry (email-send's DOC_MIME); a GIF or SVG would stop the whole reply.
+    v_mime := CASE lower(substring(COALESCE(NULLIF(doc.file_name, ''), doc.file_path) from '\.([A-Za-z0-9]+)$'))
       WHEN 'pdf' THEN 'application/pdf' WHEN 'jpg' THEN 'image/jpeg' WHEN 'jpeg' THEN 'image/jpeg'
-      WHEN 'png' THEN 'image/png' WHEN 'webp' THEN 'image/webp' WHEN 'heic' THEN 'image/heic'
-      ELSE 'application/octet-stream' END;
+      WHEN 'png' THEN 'image/png' WHEN 'webp' THEN 'image/webp' WHEN 'heic' THEN 'image/heic' END;
+    IF v_mime IS NULL THEN RAISE EXCEPTION 'invalid_file' USING ERRCODE = '22023'; END IF;
     INSERT INTO public.draft_attachments(company_id, thread_id, kind, document_id, file_path, file_name, mime, added_by)
     VALUES (cid, p_thread, 'library', doc.id, doc.file_path, left(COALESCE(NULLIF(doc.name, ''), doc.file_name), 200), v_mime, auth.uid())
     ON CONFLICT (thread_id, file_path) DO UPDATE SET file_name = EXCLUDED.file_name
@@ -171,22 +173,15 @@ DROP TRIGGER IF EXISTS move_draft_attachments ON public.messages;
 CREATE TRIGGER move_draft_attachments AFTER INSERT ON public.messages
   FOR EACH ROW EXECUTE FUNCTION public.estim_move_draft_attachments();
 
--- 6. A message moved to another conversation (merging email threads, "Flytta till nytt ärende") keeps its attachments
--- readable there. When the old conversation has no messages left (a merge), its unsent draft attachments move along
--- instead of being lost with the deleted conversation. AFTER ROW triggers run once the whole UPDATE is done.
+-- 6. A sent message moved to another conversation (merging email threads, "Flytta till nytt ärende") keeps its
+-- attachments readable there. Unsent attachments belong to their draft and stay with it: a merge discards the old
+-- conversation's draft, so they go with it (cascade from threads) and the daily cleanup removes their files; they are
+-- never added to the other conversation's draft, whose text was written for something else.
 CREATE OR REPLACE FUNCTION public.estim_follow_moved_message()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
   UPDATE public.message_attachments SET thread_id = NEW.thread_id, updated_at = now()
   WHERE message_id = NEW.id AND company_id = NEW.company_id;
-  IF NOT EXISTS (SELECT 1 FROM public.messages WHERE thread_id = OLD.thread_id AND company_id = NEW.company_id)
-     AND EXISTS (SELECT 1 FROM public.threads WHERE id = NEW.thread_id AND company_id = NEW.company_id) THEN
-    -- The same library document on both drafts is kept once.
-    DELETE FROM public.draft_attachments s WHERE s.thread_id = OLD.thread_id AND s.company_id = NEW.company_id
-      AND EXISTS (SELECT 1 FROM public.draft_attachments t WHERE t.thread_id = NEW.thread_id AND t.file_path = s.file_path);
-    UPDATE public.draft_attachments SET thread_id = NEW.thread_id
-    WHERE thread_id = OLD.thread_id AND company_id = NEW.company_id;
-  END IF;
   RETURN NULL;
 END $$;
 REVOKE ALL ON FUNCTION public.estim_follow_moved_message() FROM PUBLIC, anon, authenticated;
@@ -196,7 +191,8 @@ CREATE TRIGGER follow_moved_message AFTER UPDATE OF thread_id ON public.messages
   EXECUTE FUNCTION public.estim_follow_moved_message();
 
 -- 7. Daily cleanup (service role, called by /api/public/account-retention while MANUAL_ATTACHMENTS=1): drops unsent
--- draft attachments older than p_draft_days and returns the storage paths to remove: those uploads plus files in the
+-- draft attachments when neither they nor their draft changed for p_draft_days (a draft still being worked on keeps
+-- them) and returns the storage paths to remove: those uploads plus files in the
 -- bucket older than p_orphan_hours that no draft or message points at (a failed confirm, a deleted message).
 -- Storage objects are removed through the Storage API by the caller; a failed removal is found again the next day.
 CREATE OR REPLACE FUNCTION public.estim_draft_attachment_cleanup(p_draft_days integer DEFAULT 30, p_orphan_hours integer DEFAULT 24, p_limit integer DEFAULT 500)
@@ -205,7 +201,10 @@ BEGIN
   IF p_draft_days < 1 OR p_orphan_hours < 1 OR p_limit NOT BETWEEN 1 AND 1000 THEN
     RAISE EXCEPTION 'invalid_arguments' USING ERRCODE = '22023';
   END IF;
-  DELETE FROM public.draft_attachments WHERE created_at < now() - make_interval(days => p_draft_days);
+  DELETE FROM public.draft_attachments a
+  WHERE a.created_at < now() - make_interval(days => p_draft_days)
+    AND NOT EXISTS (SELECT 1 FROM public.drafts d WHERE d.thread_id = a.thread_id AND d.company_id = a.company_id
+                    AND d.updated_at >= now() - make_interval(days => p_draft_days));
   RETURN QUERY
     SELECT o.name FROM storage.objects o
     WHERE o.bucket_id = 'draft-attachments' AND o.created_at < now() - make_interval(hours => p_orphan_hours)

@@ -6,8 +6,21 @@ export type DraftAttachmentsStatus = { enabled: false } | { enabled: true; items
 export interface SentAttachmentItem { id: string; messageId: string; name: string; mime: string; size: number | null }
 export type SentAttachmentsStatus = { enabled: false } | { enabled: true; items: SentAttachmentItem[] };
 
-/** The file picker's accept list. */
-export const DRAFT_UPLOAD_ACCEPT = Object.keys(MANUAL_ATTACHMENT_TYPES).join(',');
+/** The file picker's accept list: types and extensions, since some systems know no type for .heic or Office files. */
+export const DRAFT_UPLOAD_ACCEPT = [...Object.keys(MANUAL_ATTACHMENT_TYPES), '.jpeg', ...Object.values(MANUAL_ATTACHMENT_TYPES).map(e => `.${e}`)].join(',');
+
+const EXTENSION_TYPES: Record<string, string> = { ...Object.fromEntries(Object.entries(MANUAL_ATTACHMENT_TYPES).map(([mime, ext]) => [ext, mime])), jpeg: 'image/jpeg' };
+const extension = (name: string) => /\.([A-Za-z0-9]{1,8})$/.exec(name.trim())?.[1]?.toLowerCase() ?? '';
+
+/** The file's type, or the one its extension names when the browser reports none (HEIC on Windows, some Office files). */
+export function uploadMime(file: { type: string; name: string }): string {
+  if (file.type && file.type !== 'application/octet-stream') return file.type;
+  return EXTENSION_TYPES[extension(file.name)] ?? file.type;
+}
+
+/** Library documents both email and WhatsApp can carry (email-send's DOC_MIME; the SQL refuses the rest). */
+export const SENDABLE_LIBRARY_EXTENSIONS = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'heic'] as const;
+export const isSendableLibraryFile = (fileName: string) => (SENDABLE_LIBRARY_EXTENSIONS as readonly string[]).includes(extension(fileName));
 
 export function isAllowedUpload(mime: string, size: number): boolean {
   return mime in MANUAL_ATTACHMENT_TYPES && Number.isInteger(size) && size > 0 && size <= MANUAL_ATTACHMENT_MAX_BYTES;

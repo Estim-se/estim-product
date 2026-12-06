@@ -5,22 +5,23 @@ import { QueryClientContext, useQuery, useQueryClient } from '@tanstack/react-qu
 import { useServerFn } from '@tanstack/react-start';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { addLibraryAttachment, confirmDraftUpload, getDraftAttachments, prepareDraftUpload, removeDraftAttachment } from '@/lib/draft-attachments.functions';
-import { DRAFT_UPLOAD_ACCEPT, fileSha256, isAllowedUpload, nextFreeName, overLimits, uploadConflict, type DraftAttachmentItem } from '@/lib/draft-attachments';
+import { DRAFT_UPLOAD_ACCEPT, fileSha256, isAllowedUpload, nextFreeName, overLimits, uploadConflict, uploadMime, type DraftAttachmentItem } from '@/lib/draft-attachments';
 import { Icon } from './icon';
 import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
 
 type Props = { threadId: string; channel: string; look?: 'composer' | 'hem'; disabled?: boolean };
 // A file whose name is already on the draft (other content): replace that attachment or keep both under a new name.
-type Pending = { file: File; sha256: string; clash: DraftAttachmentItem; naming: boolean; name: string };
+type Pending = { file: File; mime: string; sha256: string; clash: DraftAttachmentItem; naming: boolean; name: string };
 
 const sameName = (a: string, b: string) => a.trim().toLocaleLowerCase('sv') === b.trim().toLocaleLowerCase('sv');
 
-/** Renders only inside the app's query provider (isolated component tests of the composer have none). */
+/** Renders only inside the app's query provider (isolated component tests of the composer have none). Keyed by
+ * conversation, so a pending choice never carries over when the same composer shows another conversation. */
 export function DraftAttachments(props: Props) {
-  return useContext(QueryClientContext) ? <DraftAttachmentsInner {...props} /> : null;
+  return useContext(QueryClientContext) ? <DraftAttachmentsInner key={props.threadId} {...props} /> : null;
 }
 
 function DraftAttachmentsInner({ threadId, channel, look = 'composer', disabled = false }: Props) {
@@ -36,6 +37,8 @@ function DraftAttachmentsInner({ threadId, channel, look = 'composer', disabled 
   const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
+  // The Bifoga menu first asks where from; "Dokument" then lists the library in the same menu.
+  const [view, setView] = useState<'start' | 'library'>('start');
   // Sending moves the attachments to the message; a short refetch keeps the list in step with the draft.
   const status = useQuery({ queryKey: ['draft-attachments', workspace.data?.company?.id, threadId], queryFn: () => read({ data: { threadId } }),
     enabled: supported, retry: false, staleTime: 0, refetchInterval: 20_000 });
@@ -55,23 +58,24 @@ function DraftAttachmentsInner({ threadId, channel, look = 'composer', disabled 
     catch (error) { actions.toast(error instanceof Error ? error.message : 'Bilagan kunde inte sparas.'); return false; }
     finally { setBusy(false); }
   }
-  async function send(file: File, sha256: string, name: string, replaceId: string | null) {
+  async function send(file: File, mime: string, sha256: string, name: string, replaceId: string | null) {
     const ok = await run(async () => {
-      const { path } = await prepare({ data: { threadId, fileName: name, mime: file.type, size: file.size } });
-      const up = await supabase.storage.from('draft-attachments').upload(path, file, { contentType: file.type, upsert: false });
+      const { path } = await prepare({ data: { threadId, fileName: name, mime, size: file.size } });
+      const up = await supabase.storage.from('draft-attachments').upload(path, file, { contentType: mime, upsert: false });
       if (up.error) throw new Error('Filen kunde inte laddas upp. Försök igen.');
-      await confirm({ data: { threadId, path, fileName: name, mime: file.type, size: file.size, sha256, replaceId } });
+      await confirm({ data: { threadId, path, fileName: name, mime, size: file.size, sha256, replaceId } });
     });
     if (ok) setPending(null);
   }
   async function choose(file: File) {
-    if (!isAllowedUpload(file.type, file.size)) { actions.toast('Välj en PDF, bild, Word- eller Excelfil på högst 10 MB.'); return; }
+    const mime = uploadMime(file);
+    if (!isAllowedUpload(mime, file.size)) { actions.toast('Välj en PDF, bild, Word- eller Excelfil på högst 10 MB.'); return; }
     let sha256: string;
     try { sha256 = await fileSha256(file); } catch { actions.toast('Filen kunde inte läsas.'); return; }
     const conflict = uploadConflict(items, file.name, sha256);
     if (conflict?.kind === 'duplicate') { actions.toast(`Filen är redan bifogad som ${conflict.item.name}.`); return; }
-    if (conflict) { setPending({ file, sha256, clash: conflict.item, naming: false, name: nextFreeName(file.name, items.map(i => i.name)) }); return; }
-    await send(file, sha256, file.name, null);
+    if (conflict) { setPending({ file, mime, sha256, clash: conflict.item, naming: false, name: nextFreeName(file.name, items.map(i => i.name)) }); return; }
+    await send(file, mime, sha256, file.name, null);
   }
 
   const chips = items.map(item => <span key={item.id} className={hem ? 'v2-hem-review-pill' : 'att'}>
@@ -79,14 +83,18 @@ function DraftAttachmentsInner({ threadId, channel, look = 'composer', disabled 
     <button type="button" className={hem ? 'v2-hem-review-att-del' : 'att-del'} title="Ta bort" aria-label={`Ta bort ${item.name}`} disabled={off}
       onClick={() => void run(() => remove({ data: { id: item.id } }))}><Icon name="x" /></button>
   </span>);
-  const menu = <DropdownMenu>
+  const menu = <DropdownMenu onOpenChange={open => { if (!open) setView('start'); }}>
     <DropdownMenuTrigger asChild><Button variant="prototype" type="button" className="tchip" disabled={off || items.length >= 5 || pending !== null}><Icon name="clip" />{busy ? 'Bifogar…' : 'Bifoga'}</Button></DropdownMenuTrigger>
     <DropdownMenuContent align="start">
-      <DropdownMenuLabel>Från biblioteket</DropdownMenuLabel>
-      {library.length === 0 && <DropdownMenuItem disabled>Inga dokument i biblioteket</DropdownMenuItem>}
-      {library.map(doc => <DropdownMenuItem key={doc.id} disabled={attached.has(doc.id)} onSelect={() => void run(() => addLibrary({ data: { threadId, documentId: doc.id } }))}>{doc.name}</DropdownMenuItem>)}
-      <DropdownMenuSeparator />
-      <DropdownMenuItem onSelect={() => fileInput.current?.click()}>Från enheten…</DropdownMenuItem>
+      {view === 'start' ? <>
+        <DropdownMenuItem onSelect={e => { e.preventDefault(); setView('library'); }}>Dokument</DropdownMenuItem>
+        <DropdownMenuItem onSelect={() => fileInput.current?.click()}>Filhanterare</DropdownMenuItem>
+      </> : <>
+        <DropdownMenuItem onSelect={e => { e.preventDefault(); setView('start'); }}>‹ Tillbaka</DropdownMenuItem>
+        <DropdownMenuSeparator />
+        {library.length === 0 && <DropdownMenuItem disabled>Inga dokument i biblioteket</DropdownMenuItem>}
+        {library.map(doc => <DropdownMenuItem key={doc.id} disabled={attached.has(doc.id)} onSelect={() => void run(() => addLibrary({ data: { threadId, documentId: doc.id } }))}>{doc.name}</DropdownMenuItem>)}
+      </>}
     </DropdownMenuContent>
   </DropdownMenu>;
 
@@ -97,13 +105,13 @@ function DraftAttachmentsInner({ threadId, channel, look = 'composer', disabled 
     clash = <div className="draft-att-clash" role="group" aria-label="Filen finns redan">
       <p className="small">Det finns redan en bilaga som heter <b>{pending.clash.name}</b>.</p>
       {!pending.naming ? <div className="row wrap gap-2 mt8">
-        <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => void send(pending.file, pending.sha256, pending.file.name, pending.clash.id)}>Ersätt</Button>
+        <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => void send(pending.file, pending.mime, pending.sha256, pending.file.name, pending.clash.id)}>Ersätt</Button>
         <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => setPending({ ...pending, naming: true })}>Behåll båda</Button>
         <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => setPending(null)}>Avbryt</Button>
-      </div> : <form className="row wrap gap-2 mt8" onSubmit={e => { e.preventDefault(); if (name && !taken) void send(pending.file, pending.sha256, name, null); }}>
+      </div> : <form className="row wrap gap-2 mt8" onSubmit={e => { e.preventDefault(); if (name && !taken) void send(pending.file, pending.mime, pending.sha256, name, null); }}>
         <input className="input sm grow" aria-label="Namn på den nya bilagan" value={pending.name} maxLength={200} autoFocus
           onChange={e => setPending({ ...pending, name: e.target.value })} />
-        <Button variant="prototype" type="submit" className="tchip" disabled={off || !name || taken}>Bifoga som ny</Button>
+        <Button variant="prototype" type="submit" className="tchip" disabled={off || !name || taken}>Spara</Button>
         <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => setPending(null)}>Avbryt</Button>
         {taken && <p className="xs muted w-full">Välj ett namn som inte redan finns på svaret.</p>}
       </form>}

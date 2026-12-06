@@ -6,7 +6,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import { assertBoundedInput } from './input-limits';
 import { manualAttachmentFilename, safeCompanyPath } from '../../supabase/functions/_shared/manual-attachments';
-import { draftUploadPath, isAllowedUpload, type DraftAttachmentsStatus, type DraftAttachmentItem, type SentAttachmentsStatus } from './draft-attachments';
+import { draftUploadPath, isAllowedUpload, isSendableLibraryFile, type DraftAttachmentsStatus, type DraftAttachmentItem, type SentAttachmentsStatus } from './draft-attachments';
 
 const enabled = () => process.env['MANUAL_ATTACHMENTS'] === '1';
 const BUCKET = 'draft-attachments';
@@ -18,7 +18,7 @@ function rpcError(code: string | undefined, message: string | undefined): Error 
   if (m.includes('duplicate')) return new Error('Filen är redan bifogad.');
   if (m.includes('too_many')) return new Error('Högst 5 bilagor per svar.');
   if (m.includes('too_large')) return new Error('Bilagorna får vara högst 10 MB tillsammans.');
-  if (m.includes('invalid_file')) return new Error('Filtypen stöds inte. Välj PDF, bild, Word eller Excel.');
+  if (m.includes('invalid_file')) return new Error('Filtypen kan inte skickas. Välj PDF, bild, Word eller Excel.');
   if (m.includes('file_missing')) return new Error('Filen hann inte laddas upp. Försök igen.');
   if (code === '42501') return new Error('Konversationen eller dokumentet hittades inte.');
   return new Error('Bilagan kunde inte läggas till. Försök igen.');
@@ -40,11 +40,14 @@ export const getDraftAttachments = createServerFn({ method: 'POST' }).middleware
       if (missingSql(rows.error.code)) return { enabled: false };
       throw new Error('Bilagorna kunde inte läsas.');
     }
-    const library = await db.from('company_documents').select('id,name').order('name');
+    const library = await db.from('company_documents').select('id,name,file_name,file_path').order('name');
     if (library.error) throw new Error('Dokumentbiblioteket kunde inte läsas.');
+    // Only documents every channel can send; a GIF or SVG would stop the whole email.
+    const sendable = ((library.data ?? []) as { id: string; name: string; file_name: string | null; file_path: string }[])
+      .filter(d => isSendableLibraryFile(d.file_name || d.file_path));
     const items: DraftAttachmentItem[] = ((rows.data ?? []) as { id: string; kind: 'library' | 'upload'; document_id: string | null; file_name: string; mime: string; size_bytes: number | null; content_sha256: string | null }[])
       .map(r => ({ id: r.id, kind: r.kind, documentId: r.document_id, name: r.file_name, mime: r.mime, size: r.size_bytes, sha256: r.content_sha256 }));
-    return { enabled: true, items, library: ((library.data ?? []) as { id: string; name: string }[]).map(d => ({ id: d.id, name: d.name })) };
+    return { enabled: true, items, library: sendable.map(d => ({ id: d.id, name: d.name })) };
   });
 
 export const addLibraryAttachment = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])

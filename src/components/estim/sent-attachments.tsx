@@ -19,9 +19,10 @@ export function SentAttachments(props: Props) {
 
 function SentAttachmentsInner({ threadId, messageId, sentAt }: Props) {
   const read = useServerFn(getSentAttachments);
-  const recent = sentAt ? Date.now() - Date.parse(sentAt) < RECENT_MS : false;
+  // Evaluated before every refetch, so the polling stops two minutes after sending even without a re-render.
+  const recent = () => Boolean(sentAt) && Date.now() - Date.parse(sentAt!) < RECENT_MS;
   const status = useQuery({ queryKey: ['sent-attachments', threadId], queryFn: () => read({ data: { threadId } }),
-    retry: false, staleTime: 60_000, refetchInterval: recent ? 10_000 : false });
+    retry: false, staleTime: 60_000, refetchInterval: () => (recent() ? 10_000 : false) });
   if (!status.data?.enabled) return null;
   return <>{status.data.items.filter(i => i.messageId === messageId).map(item => <SentAttachment key={item.id} item={item} />)}</>;
 }

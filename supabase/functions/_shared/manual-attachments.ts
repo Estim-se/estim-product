@@ -47,6 +47,12 @@ export async function libraryFileCurrent(db: SupabaseClient, companyId: string, 
   return !doc.error && Boolean(doc.data);
 }
 
+/** Moves a reserved attachment to attempted; false when another delivery already took it, so it is never sent twice. */
+export async function claimManualAttachment(db: SupabaseClient, id: string): Promise<boolean> {
+  const res = await db.from('message_attachments').update({ state: 'attempted' }).eq('id', id).eq('state', 'reserved').select('id').maybeSingle();
+  return !res.error && Boolean(res.data);
+}
+
 export async function markManualAttachment(db: SupabaseClient, id: string, state: 'attempted' | 'sent' | 'unknown', providerId: string | null = null) {
   const res = await db.from('message_attachments').update({ state, provider_message_id: providerId }).eq('id', id);
   return !res.error;

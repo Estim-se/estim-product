@@ -29,7 +29,12 @@ function fixture(docs: LibraryDocument[], enabled = true, manual: Manual[] = [],
       if (table === 'drafts') return { data: { document_ids: docs.map(d => d.id) }, error: null };
       if (table === 'company_documents') return { data: filters['id'] ? docs.find(d => d.id === filters['id']) : manual.find(m => m.kind === 'library' && m.file_path === filters['file_path']) ? { id: 'doc' } : null, error: null };
       if (table === 'message_attachments') {
-        if (patch) { states[String(filters['id'])] = String(patch['state']); return { data: null, error: null }; }
+        if (patch) {
+          const id = String(filters['id']);
+          // A conditional claim (state = reserved) finds no row once another delivery took it.
+          if (filters['state'] && states[id] !== filters['state']) return { data: null, error: null };
+          states[id] = String(patch['state']); return { data: { id }, error: null };
+        }
         return manualError ? { data: null, error: manualError } : { data: manual.map(m => ({ ...m, state: states[m.id] })), error: null };
       }
       if (patch) { const id = String(filters['id']); if (filters['state'] && states[id] !== filters['state']) return { data: null, error: true }; states[id] = String(patch['state']); return { data: { id }, error: null }; }
@@ -118,6 +123,16 @@ describe('WhatsApp document rules', () => {
     const lib: Manual = { id: 'lib1', kind: 'library', file_path: 'company/insurance.pdf', file_name: 'Försäkringsbevis', mime: 'application/pdf' };
     const f = fixture([], false, [lib]); vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, phone_number_id: SENDER, message_id: 'id' })));
     try { expect((await deliverDocumentReply(f.db, 'm', input)).sent).toBe(true); expect(f.buckets).toContain('company-documents'); expect(f.states['lib1']).toBe('sent'); } finally { vi.unstubAllGlobals(); }
+  });
+  it('an attachment another delivery took after it was read is not sent again', async () => {
+    const upload: Manual = { id: 'up1', kind: 'upload', file_path: 'company/thread/r1/offert.pdf', file_name: 'Offert', mime: 'application/pdf' };
+    const f = fixture([], true, [upload]); const request = vi.fn(); vi.stubGlobal('fetch', request);
+    // The other delivery claims it between this one's read and its claim.
+    f.signed.mockImplementation(async () => { f.states['up1'] = 'attempted'; return { data: { signedUrl: 'https://storage.example.test/signed' }, error: null }; });
+    try {
+      expect((await deliverDocumentReply(f.db, 'm', { ...input, text: 'Här.' })).sent).toBe(false);
+      expect(request).not.toHaveBeenCalled(); expect(f.states['up1']).toBe('attempted');
+    } finally { vi.unstubAllGlobals(); }
   });
   it('a failed attachment lookup blocks the send instead of dropping what was chosen', async () => {
     const f = fixture([], true, [], { code: '500' }), request = vi.fn(); vi.stubGlobal('fetch', request);

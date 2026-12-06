@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { draftUploadPath, fileSha256, isAllowedUpload, nextFreeName, overLimits, uploadConflict, type DraftAttachmentItem } from '@/lib/draft-attachments';
+import { DRAFT_UPLOAD_ACCEPT, draftUploadPath, fileSha256, isAllowedUpload, isSendableLibraryFile, nextFreeName, overLimits, uploadConflict, uploadMime, type DraftAttachmentItem } from '@/lib/draft-attachments';
 import { manualAttachmentFilename, safeCompanyPath } from '../../supabase/functions/_shared/manual-attachments';
 
 const f = vi.hoisted(() => ({ read: vi.fn(), add: vi.fn(), prepare: vi.fn(), confirm: vi.fn(), remove: vi.fn(), toast: vi.fn(), upload: vi.fn(), sent: vi.fn(), open: vi.fn() }));
@@ -13,9 +13,10 @@ vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ actions
 import { DraftAttachments } from '@/components/estim/draft-attachments';
 import { SentAttachments } from '@/components/estim/sent-attachments';
 
-const T = '33333333-3333-4333-8333-333333333333';
+const T = '33333333-3333-4333-8333-333333333333', T2 = '44444444-4444-4444-8444-444444444444';
 afterEach(() => { cleanup(); vi.resetAllMocks(); });
-const mount = (channel = 'email') => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><DraftAttachments threadId={T} channel={channel} /></QueryClientProvider>);
+const client = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
+const mount = (channel = 'email') => render(<QueryClientProvider client={client()}><DraftAttachments threadId={T} channel={channel} /></QueryClientProvider>);
 const item = (over: Partial<DraftAttachmentItem> = {}): DraftAttachmentItem => ({ id: 'a1', kind: 'upload', documentId: null, name: 'Offert.pdf', mime: 'application/pdf', size: 4, sha256: 'a'.repeat(64), ...over });
 const pdf = (name = 'Offert.pdf', body = '%PDF') => new File([body], name, { type: 'application/pdf' });
 const choose = async (file: File) => fireEvent.change(await screen.findByLabelText('Välj fil att bifoga'), { target: { files: [file] } });
@@ -58,6 +59,18 @@ describe('upload rules', () => {
     expect(overLimits([item()])).toBe(false);
     expect(overLimits(Array.from({ length: 6 }, (_, i) => item({ id: `a${i}` })))).toBe(true);
     expect(overLimits([item({ size: 6 * 1024 * 1024 }), item({ id: 'a2', size: 5 * 1024 * 1024 })])).toBe(true);
+  });
+  it('takes the type from the extension when the browser reports none', () => {
+    expect(uploadMime({ type: '', name: 'IMG_1234.HEIC' })).toBe('image/heic');
+    expect(uploadMime({ type: 'application/octet-stream', name: 'Kalkyl.xlsx' })).toBe('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    expect(uploadMime({ type: '', name: 'bild.jpeg' })).toBe('image/jpeg');
+    expect(uploadMime({ type: 'application/pdf', name: 'x.heic' })).toBe('application/pdf');
+    expect(uploadMime({ type: '', name: 'program.exe' })).toBe('');
+    expect(DRAFT_UPLOAD_ACCEPT).toContain('.heic');
+  });
+  it('offers only library documents every channel can send', () => {
+    expect(['a.pdf', 'b.JPG', 'c.jpeg', 'd.png', 'e.webp', 'f.heic'].every(isSendableLibraryFile)).toBe(true);
+    expect(['logo.gif', 'ritning.svg', 'scan.tiff', 'utan-andelse'].some(isSendableLibraryFile)).toBe(false);
   });
 });
 
@@ -115,11 +128,42 @@ describe('attach on a draft', () => {
     const name = await screen.findByLabelText('Namn på den nya bilagan') as HTMLInputElement;
     expect(name.value).toBe('Offert (1).pdf');
     fireEvent.change(name, { target: { value: 'offert.pdf' } });
-    expect((screen.getByRole('button', { name: 'Bifoga som ny' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Spara' }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(name, { target: { value: 'Offert reviderad.pdf' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Bifoga som ny' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Spara' }));
     await waitFor(() => expect(f.confirm).toHaveBeenCalledWith({ data: expect.objectContaining({ fileName: 'Offert reviderad.pdf', replaceId: null }) }));
     expect(f.prepare).toHaveBeenCalledWith({ data: expect.objectContaining({ fileName: 'Offert reviderad.pdf' }) });
+  });
+  it('uploads a HEIC file the browser gives no type, with the type from its extension', async () => {
+    f.read.mockResolvedValue({ enabled: true, items: [], library: [] });
+    f.prepare.mockResolvedValue({ path: `c1/${T}/r1/img.heic` }); f.upload.mockResolvedValue({ error: null }); f.confirm.mockResolvedValue({ ok: true });
+    mount();
+    const file = new File(['heic'], 'IMG_1234.HEIC', { type: '' });
+    await choose(file);
+    await waitFor(() => expect(f.confirm).toHaveBeenCalledWith({ data: expect.objectContaining({ mime: 'image/heic' }) }));
+    expect(f.upload).toHaveBeenCalledWith(`c1/${T}/r1/img.heic`, file, { contentType: 'image/heic', upsert: false });
+  });
+  it('a pending name clash does not follow the composer to another conversation', async () => {
+    f.read.mockResolvedValue({ enabled: true, items: [item({ sha256: 'b'.repeat(64) })], library: [] });
+    const qc = client();
+    const view = render(<QueryClientProvider client={qc}><DraftAttachments threadId={T} channel="email" /></QueryClientProvider>);
+    await choose(pdf());
+    expect(await screen.findByRole('button', { name: 'Behåll båda' })).toBeDefined();
+    view.rerender(<QueryClientProvider client={qc}><DraftAttachments threadId={T2} channel="email" /></QueryClientProvider>);
+    await waitFor(() => expect(f.read).toHaveBeenCalledWith({ data: { threadId: T2 } }));
+    expect(screen.queryByRole('button', { name: 'Behåll båda' })).toBeNull();
+  });
+  it('Bifoga asks Dokument or Filhanterare, and Dokument lists the library in the same menu', async () => {
+    f.read.mockResolvedValue({ enabled: true, items: [], library: [{ id: 'd1', name: 'Försäkringsbevis' }] });
+    f.add.mockResolvedValue({ ok: true });
+    mount();
+    const bifoga = await screen.findByRole('button', { name: 'Bifoga' });
+    fireEvent.keyDown(bifoga, { key: 'Enter' });
+    expect(await screen.findByRole('menuitem', { name: 'Filhanterare' })).toBeDefined();
+    expect(screen.queryByRole('menuitem', { name: 'Försäkringsbevis' })).toBeNull();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Dokument' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Försäkringsbevis' }));
+    await waitFor(() => expect(f.add).toHaveBeenCalledWith({ data: { threadId: T, documentId: 'd1' } }));
   });
   it('refuses a file type that cannot be sent, without uploading', async () => {
     f.read.mockResolvedValue({ enabled: true, items: [], library: [] });
