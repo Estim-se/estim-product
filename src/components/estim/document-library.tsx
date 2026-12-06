@@ -1,27 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
-import { DOC_TYPES, documentFileError, documentPath, type DocType } from '@/lib/documents';
+import { DOC_TYPES, docTypeLabel, documentFileError, documentPath, filterDocuments, type DocType, type DocTypeFilter } from '@/lib/documents';
 import { Icon } from './icon';
 import { useWorkspace } from './workspace-provider';
 
 type Doc = { id: string; name: string; doc_type: DocType; description: string; file_path: string; file_name: string; uploaded_at: string };
 type Draft = { name: string; doc_type: DocType; description: string; file: File | null };
 const empty: Draft = { name: '', doc_type: 'forsakring', description: '', file: null };
+const DOC_PAGE = 25;
 const docs = () => supabase.from('company_documents');
 const bucket = () => supabase.storage.from('company-documents');
 
 // Company document library (real mode only). Files live in a private bucket under
-// <company_id>/. With "AI får bifoga dokument ur biblioteket" on, the AI may attach them to WhatsApp replies.
+// <company_id>/. With "AI får bifoga dokument ur biblioteket" on, the AI may attach them to replies.
 export function DocumentLibrary({ enabled = true }: { enabled?: boolean }) {
   const ws = useWorkspace();
   const cid = ws.data?.company?.id;
   const [list, setList] = useState<Doc[]>([]);
-  const [draft, setDraft] = useState<Draft>(empty);
+  const [addDraft, setAddDraft] = useState<Draft>(empty);
   const [editing, setEditing] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<Draft | null>(null);
+  const [query, setQuery] = useState('');
+  const [docType, setDocType] = useState<DocTypeFilter>('all');
+  const [showAll, setShowAll] = useState(false);
   const [busy, setBusy] = useState(false);
   const [openingId, setOpeningId] = useState<string | null>(null);
-  const [msg, setMsg] = useState('');
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [addMsg, setAddMsg] = useState('');
+  const [listMsg, setListMsg] = useState('');
+  const addFileRef = useRef<HTMLInputElement>(null);
+  const editFileRef = useRef<HTMLInputElement>(null);
   const loadedForRef = useRef<string | null>(null);
 
   const load = useCallback(async () => {
@@ -34,15 +41,15 @@ export function DocumentLibrary({ enabled = true }: { enabled?: boolean }) {
     void load();
   }, [enabled, cid, load]);
 
-  const reset = () => { setDraft(empty); setEditing(null); if (fileRef.current) fileRef.current.value = ''; };
+  const resetAdd = () => { setAddDraft(empty); if (addFileRef.current) addFileRef.current.value = ''; };
+  const closeEdit = () => { setEditing(null); setEditDraft(null); if (editFileRef.current) editFileRef.current.value = ''; };
 
-  async function save(e: React.FormEvent) {
-    e.preventDefault(); if (!cid) return;
-    const current = list.find(d => d.id === editing);
-    if (!draft.name.trim()) return setMsg('Ge dokumentet ett namn.');
-    if (!current && !draft.file) return setMsg('Välj en fil.');
-    if (draft.file) { const err = documentFileError(draft.file); if (err) return setMsg(err); }
-    setBusy(true); setMsg('');
+  async function persist(draft: Draft, current: Doc | undefined, onStatus: (text: string) => void) {
+    if (!cid) return;
+    if (!draft.name.trim()) return onStatus('Ge dokumentet ett namn.');
+    if (!current && !draft.file) return onStatus('Välj en fil.');
+    if (draft.file) { const err = documentFileError(draft.file); if (err) return onStatus(err); }
+    setBusy(true); onStatus('');
     try {
       let stored: Pick<Doc, 'file_path' | 'file_name' | 'uploaded_at'> | undefined = current;
       if (draft.file) {
@@ -59,16 +66,38 @@ export function DocumentLibrary({ enabled = true }: { enabled?: boolean }) {
       if (r.error) { if (draft.file) await bucket().remove([file_path]); throw r.error; }
       // Replaced file: remove the old original after the row points to the new one.
       if (current && draft.file && current.file_path !== file_path) await bucket().remove([current.file_path]);
-      reset(); await load(); setMsg(current ? 'Dokumentet är uppdaterat.' : 'Dokumentet är sparat.');
-    } catch { setMsg('Dokumentet kunde inte sparas. Försök igen.'); }
+      if (current) closeEdit(); else resetAdd();
+      await load();
+      onStatus(current ? 'Dokumentet är uppdaterat.' : 'Dokumentet är sparat.');
+    } catch { onStatus('Dokumentet kunde inte sparas. Försök igen.'); }
     setBusy(false);
+  }
+
+  async function saveAdd(e: React.FormEvent) {
+    e.preventDefault();
+    await persist(addDraft, undefined, setAddMsg);
+  }
+
+  async function saveEdit(e: React.FormEvent) {
+    e.preventDefault();
+    const current = list.find(d => d.id === editing);
+    if (!current || !editDraft) return;
+    await persist(editDraft, current, setListMsg);
+  }
+
+  function toggleEdit(d: Doc) {
+    if (editing === d.id) { closeEdit(); return; }
+    setEditing(d.id);
+    setEditDraft({ name: d.name, doc_type: d.doc_type, description: d.description, file: null });
+    setListMsg('');
   }
 
   async function remove(d: Doc) {
     if (!confirm(`Ta bort "${d.name}"?`)) return;
     setBusy(true);
     const r = await docs().delete().eq('id', d.id);
-    if (r.error) setMsg('Dokumentet kunde inte tas bort.'); else { await bucket().remove([d.file_path]); if (editing === d.id) reset(); await load(); setMsg('Dokumentet är borttaget.'); }
+    if (r.error) setListMsg('Dokumentet kunde inte tas bort.');
+    else { await bucket().remove([d.file_path]); if (editing === d.id) closeEdit(); await load(); setListMsg('Dokumentet är borttaget.'); }
     setBusy(false);
   }
 
@@ -78,33 +107,88 @@ export function DocumentLibrary({ enabled = true }: { enabled?: boolean }) {
     const w = window.open('', '_blank');
     try {
       const r = await bucket().createSignedUrl(d.file_path, 60);
-      if (r.data?.signedUrl && w) w.location.href = r.data.signedUrl; else { w?.close(); setMsg('Filen kunde inte öppnas.'); }
+      if (r.data?.signedUrl && w) w.location.href = r.data.signedUrl; else { w?.close(); setListMsg('Filen kunde inte öppnas.'); }
     } finally { setOpeningId(null); }
   }
 
-  const label = (t: DocType) => DOC_TYPES.find(x => x.id === t)?.label ?? t;
-  return <div className="card">
-    <h3>Dokument</h3>
-    <div className="sub">Filer som kan bifogas i svar till kunder, t.ex. försäkringsbevis, F-skatt och certifikat. Du kan bifoga dem själv, och AI:n föreslår dem i svaren när kunden frågar efter dem (enligt ”När ska AI:n skicka detta?”). Bara ert företag ser filerna.</div>
-    {list.length > 0 && <div className="col mt12 settings-docs">{list.map(d => <div key={d.id} className="row between settings-doc">
-      <span className="col"><span className="row small"><Icon name="doc" /><button type="button" className="linkbtn" onClick={() => void open(d)}>{d.name}</button><span className="chip">{label(d.doc_type)}</span></span>
-        {d.description && <span className="xs muted">När: {d.description}</span>}
-        <span className="xs muted">{d.file_name} · Uppladdad {new Date(d.uploaded_at).toLocaleDateString('sv-SE')}</span></span>
-      <span className="row"><button type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={() => { setEditing(d.id); setDraft({ name: d.name, doc_type: d.doc_type, description: d.description, file: null }); }}>Ändra</button>
-        <button type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={() => void remove(d)}>Ta bort</button></span>
-    </div>)}</div>}
-    {list.length === 0 && <div className="xs muted mt12">Inga dokument uppladdade än.</div>}
-    <form className="col mt16 doc-form" onSubmit={save}>
-      <b className="small">{editing ? 'Ändra dokument' : 'Lägg till dokument'}</b>
-      <label className="field"><span>Namn</span><input value={draft.name} maxLength={120} onChange={e => setDraft({ ...draft, name: e.target.value })} placeholder="T.ex. Försäkringsbevis 2026" /></label>
-      <label className="field"><span>Typ</span><select value={draft.doc_type} onChange={e => setDraft({ ...draft, doc_type: e.target.value as DocType })}>{DOC_TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select></label>
-      <label className="field"><span>När ska AI:n skicka detta?</span><input value={draft.description} maxLength={500} onChange={e => setDraft({ ...draft, description: e.target.value })} placeholder="T.ex. när kunden frågar om försäkring" /></label>
-      <label className="field"><span>{editing ? 'Byt fil (valfritt)' : 'Fil'} · PDF eller bild, max 10 MB</span><input ref={fileRef} type="file" accept="application/pdf,image/*" onChange={e => setDraft({ ...draft, file: e.target.files?.[0] ?? null })} /></label>
-      <span className="row">
-        <button className="btn btn-primary btn-sm" type="submit" disabled={busy}>{busy ? 'Sparar…' : editing ? 'Spara ändringar' : 'Ladda upp'}</button>
-        {editing && <button className="btn btn-ghost btn-sm" type="button" onClick={reset}>Avbryt</button>}
-      </span>
-      {msg && <span className="small" role="status">{msg}</span>}
-    </form>
+  const filtered = filterDocuments(list, { query, docType });
+  const isFiltered = Boolean(query.trim()) || docType !== 'all';
+  const visibleDocs = showAll || isFiltered ? filtered : filtered.slice(0, DOC_PAGE);
+  const hiddenCount = filtered.length - visibleDocs.length;
+
+  return <div className="col settings-column settings-single-column">
+    <div className="card">
+      <h3>Lägg till dokument</h3>
+      <div className="sub">Filer som kan bifogas i svar till kunder, t.ex. försäkringsbevis, F-skatt och certifikat. Du kan bifoga dem själv, och AI:n föreslår dem i svaren när kunden frågar efter dem (enligt ”När ska AI:n skicka detta?”). Bara ert företag ser filerna.</div>
+      <form className="col mt16 doc-form" onSubmit={saveAdd}>
+        <label className="field"><span>Namn</span><input className="input" value={addDraft.name} maxLength={120} onChange={e => setAddDraft({ ...addDraft, name: e.target.value })} placeholder="T.ex. Försäkringsbevis 2026" /></label>
+        <label className="field"><span>Typ</span><select className="input" value={addDraft.doc_type} onChange={e => setAddDraft({ ...addDraft, doc_type: e.target.value as DocType })}>{DOC_TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select></label>
+        <label className="field"><span>När ska AI:n skicka detta?</span><input className="input" value={addDraft.description} maxLength={500} onChange={e => setAddDraft({ ...addDraft, description: e.target.value })} placeholder="T.ex. när kunden frågar om försäkring" /></label>
+        <label className="field"><span>Fil · PDF eller bild, max 10 MB</span><input ref={addFileRef} type="file" accept="application/pdf,image/*" onChange={e => setAddDraft({ ...addDraft, file: e.target.files?.[0] ?? null })} /></label>
+        <span className="row">
+          <button className="btn btn-primary btn-sm" type="submit" disabled={busy}>{busy ? 'Sparar…' : 'Ladda upp'}</button>
+        </span>
+        {addMsg && <span className="small" role="status">{addMsg}</span>}
+      </form>
+    </div>
+
+    {/* Bottom card: searchable and filterable list, matching Arbetsmoment under Priser. */}
+    <div className="card v2-docs">
+      <div className="row between wrap">
+        <h3>Dokument</h3>
+        {list.length > 0 && <span className="xs muted">{filtered.length === list.length ? `${list.length} st` : `${filtered.length} av ${list.length} st`}</span>}
+      </div>
+      <div className="sub">Uppladdade filer som du och AI:n kan bifoga i svar till kunder.</div>
+      <div className="settings-filter-bar mt12">
+        <label className="field">Sök dokument<input className="input" type="search" value={query} onChange={e => setQuery(e.target.value)} placeholder="Namn, filnamn eller när AI:n skickar" /></label>
+        <div className="settings-filter-chips" role="group" aria-label="Filtrera på dokumenttyp">
+          <button type="button" className={`fchip${docType === 'all' ? ' on' : ''}`} aria-pressed={docType === 'all'} onClick={() => setDocType('all')}>Alla</button>
+          {DOC_TYPES.map(t => <button key={t.id} type="button" className={`fchip${docType === t.id ? ' on' : ''}`} aria-pressed={docType === t.id} onClick={() => setDocType(t.id)}>{t.label}</button>)}
+        </div>
+      </div>
+      {listMsg && <p className="small mt12" role="status">{listMsg}</p>}
+      {list.length > 0 && filtered.length > 0 && <>
+        <div className="v2-doc-head" aria-hidden="true"><span>Namn</span><span>Typ</span><span>Uppladdad</span></div>
+        <ul className="v2-moment-list" aria-label="Dokument">
+          {visibleDocs.map(d => {
+            const isOpen = editing === d.id;
+            return <li key={d.id} className="v2-moment">
+              <div className={`v2-doc-row${isOpen ? ' is-open' : ''}`}>
+                <span className="v2-doc-main">
+                  <span className="v2-doc-title"><Icon name="doc" /><button type="button" className="linkbtn" onClick={() => void open(d)}>{d.name}</button></span>
+                  {d.description && <span className="xs muted">När: {d.description}</span>}
+                  <span className="xs muted">{d.file_name}</span>
+                </span>
+                <span className="v2-doc-type"><span className="chip">{docTypeLabel(d.doc_type)}</span></span>
+                <span className="v2-doc-date">{new Date(d.uploaded_at).toLocaleDateString('sv-SE')}</span>
+                <span className="v2-doc-actions row">
+                  <button type="button" className="btn btn-ghost btn-xs" aria-expanded={isOpen} disabled={busy} onClick={() => toggleEdit(d)}>Ändra</button>
+                  <button type="button" className="btn btn-ghost btn-xs" disabled={busy} onClick={() => void remove(d)}>Ta bort</button>
+                </span>
+              </div>
+              {isOpen && editDraft && <div className="v2-doc-edit">
+                <form className="col doc-form" onSubmit={saveEdit}>
+                  <label className="field"><span>Namn</span><input className="input" value={editDraft.name} maxLength={120} onChange={e => setEditDraft({ ...editDraft, name: e.target.value })} /></label>
+                  <label className="field"><span>Typ</span><select className="input" value={editDraft.doc_type} onChange={e => setEditDraft({ ...editDraft, doc_type: e.target.value as DocType })}>{DOC_TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select></label>
+                  <label className="field"><span>När ska AI:n skicka detta?</span><input className="input" value={editDraft.description} maxLength={500} onChange={e => setEditDraft({ ...editDraft, description: e.target.value })} placeholder="T.ex. när kunden frågar om försäkring" /></label>
+                  <label className="field"><span>Byt fil (valfritt) · PDF eller bild, max 10 MB</span><input ref={editFileRef} type="file" accept="application/pdf,image/*" onChange={e => setEditDraft({ ...editDraft, file: e.target.files?.[0] ?? null })} /></label>
+                  <span className="row">
+                    <button className="btn btn-primary btn-sm" type="submit" disabled={busy}>{busy ? 'Sparar…' : 'Spara ändringar'}</button>
+                    <button className="btn btn-ghost btn-sm" type="button" onClick={closeEdit}>Avbryt</button>
+                  </span>
+                </form>
+              </div>}
+            </li>;
+          })}
+        </ul>
+        {hiddenCount > 0 && <button type="button" className="btn btn-ghost btn-sm mt12" onClick={() => setShowAll(true)}>Visa alla ({hiddenCount} till)</button>}
+        {showAll && !isFiltered && list.length > DOC_PAGE && <button type="button" className="btn btn-ghost btn-sm mt12" onClick={() => setShowAll(false)}>Visa färre</button>}
+      </>}
+      {list.length > 0 && filtered.length === 0 && <div className="row between wrap mt12">
+        <p className="small muted" role="status">Inga dokument matchar filtret.</p>
+        <button type="button" className="btn btn-ghost btn-xs" onClick={() => { setQuery(''); setDocType('all'); }}>Rensa filter</button>
+      </div>}
+      {list.length === 0 && <p className="small muted mt12">Inga dokument uppladdade än.</p>}
+    </div>
   </div>;
 }

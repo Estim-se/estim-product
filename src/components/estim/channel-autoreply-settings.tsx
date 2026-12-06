@@ -23,15 +23,22 @@ export function ChannelAutoReplyRows({ setting, isOwner, busy = false, onChange 
   const q = AUTO_REPLY_TEXTS.quiet;
   const limits = waitLimitsFor(setting.channel);
   const minutes = clampWaitFor(setting.channel, setting.waitMinutes);
+  const waitHours = Math.floor(minutes / 60);
+  const waitMins = minutes % 60;
+  const maxHours = Math.floor(limits.max / 60);
   const disabled = busy || !isOwner;
   const on = setting.mode !== 'off';
   const waiting = setting.mode === 'deadline';
   const quiet = quietHours(setting.quietFrom, setting.quietTo);
   const [capped, setCapped] = useState(false);
-  // Typed times stay local until they form a valid period, so an unfinished value is never saved.
+  const [waitDraft, setWaitDraft] = useState<{ hours?: string; minutes?: string }>({});
+  // Typed times stay local until they form a valid 24h period, so an unfinished value is never saved.
   const [times, setTimes] = useState<{ from: string; to: string } | null>(null);
   const shownTimes = times ?? { from: timeFromMinutes(quiet?.from ?? DEFAULT_QUIET.from), to: timeFromMinutes(quiet?.to ?? DEFAULT_QUIET.to) };
-  const timesInvalid = times !== null && quietHours(minutesFromTime(times.from), minutesFromTime(times.to)) === null;
+  const fromMin = times ? minutesFromTime(times.from) : null;
+  const toMin = times ? minutesFromTime(times.to) : null;
+  const timeFormatInvalid = times !== null && (fromMin === null || toMin === null);
+  const timeRangeInvalid = times !== null && !timeFormatInvalid && quietHours(fromMin, toMin) === null;
 
   function save(next: Partial<ChannelAutoReplySetting>) {
     if (disabled) return;
@@ -44,11 +51,26 @@ export function ChannelAutoReplyRows({ setting, isOwner, busy = false, onChange 
     setCapped(raw > limits.max);
     save({ mode: 'deadline', waitMinutes: clampWaitFor(setting.channel, raw) });
   }
+  function changeWaitPart(part: 'hours' | 'minutes', value: string) {
+    if (value.trim() === '') { setWaitDraft(d => ({ ...d, [part]: '' })); return; }
+    const raw = Number(value);
+    if (!Number.isFinite(raw)) return;
+    const clampedPart = Math.max(0, Math.floor(raw));
+    const h = part === 'hours' ? clampedPart : waitDraft.hours === '' ? 0 : waitHours;
+    const m = part === 'minutes' ? clampedPart : waitDraft.minutes === '' ? 0 : waitMins;
+    setWaitDraft({});
+    setWait(h * 60 + m);
+  }
   function setTime(key: 'from' | 'to', value: string) {
     const next = { ...shownTimes, [key]: value };
     setTimes(next);
     const period = quietHours(minutesFromTime(next.from), minutesFromTime(next.to));
     if (period) save({ quietFrom: period.from, quietTo: period.to });
+  }
+  function normalizeTime(key: 'from' | 'to') {
+    if (!times) return;
+    const parsed = minutesFromTime(times[key]);
+    if (parsed !== null) setTimes(prev => prev ? { ...prev, [key]: timeFromMinutes(parsed) } : prev);
   }
   function toggleQuiet() {
     setTimes(null);
@@ -56,22 +78,29 @@ export function ChannelAutoReplyRows({ setting, isOwner, busy = false, onChange 
   }
 
   // Same field style as the rest of the settings form (.input.sm), sized for the value.
-  const waitInput = <input type="number" aria-label={t.timeLabel} className="input sm autoreply-num"
-    min={limits.min} max={limits.max} step={15} value={minutes} disabled={disabled} onChange={e => setWait(Number(e.target.value))} />;
-  const clockInput = (key: 'from' | 'to', label: string) => <input type="time" aria-label={label} className="input sm autoreply-clock"
-    value={shownTimes[key]} disabled={disabled} onChange={e => setTime(key, e.target.value)} />;
+  const hoursInput = <input type="number" inputMode="numeric" aria-label={t.hoursLabel} className="input sm autoreply-num"
+    min={0} max={maxHours} step={1} value={waitDraft.hours ?? String(waitHours)} disabled={disabled}
+    onChange={e => changeWaitPart('hours', e.target.value)} onBlur={() => setWaitDraft({})} />;
+  const minutesInput = <input type="number" inputMode="numeric" aria-label={t.minutesLabel} className="input sm autoreply-num"
+    min={0} max={59} step={1} value={waitDraft.minutes ?? String(waitMins)} disabled={disabled}
+    onChange={e => changeWaitPart('minutes', e.target.value)} onBlur={() => setWaitDraft({})} />;
+  // Text input enforces Swedish 24h HH:MM regardless of browser/OS locale (native type="time" shows AM/PM on en-US).
+  const clockInput = (key: 'from' | 'to', label: string) => <input type="text" inputMode="numeric" autoComplete="off"
+    placeholder="HH:MM" maxLength={5} aria-label={label} className="input sm autoreply-clock"
+    value={shownTimes[key]} disabled={disabled} onChange={e => setTime(key, e.target.value)} onBlur={() => normalizeTime(key)} />;
   return <>
     {!isOwner && <p className="small muted">Bara ägaren kan ändra de här inställningarna.</p>}
     <Row title={t.toggle} info={t.toggleInfo} checked={on} disabled={disabled} onToggle={() => setMode(on ? 'off' : 'always')} />
     {on && <Row title={t.wait} info={t.info()} checked={waiting} disabled={disabled} onToggle={() => setMode(waiting ? 'always' : 'deadline')}>
-      {waiting ? <span className="inline-flex flex-wrap items-center gap-1">{t.waitBefore}{waitInput}{t.waitAfter}</span> : <span>{t.waitOff}</span>}
+      {waiting ? <span className="inline-flex flex-wrap items-center gap-1"><span>{t.waitBefore}</span><span className="inline-flex items-center gap-1 whitespace-nowrap">{hoursInput}<span>{t.waitHours}</span>{minutesInput}<span>{t.waitMinutes}</span></span></span> : <span>{t.waitOff}</span>}
       {waiting && capped && <span role="status">{t.waitMaxNote}</span>}
     </Row>}
     {on && <Row title={q.toggle} info={t.quietInfo} checked={Boolean(quiet)} disabled={disabled} onToggle={toggleQuiet}>
       {quiet || times
-        ? <span className="inline-flex flex-wrap items-center gap-1">{q.between}{clockInput('from', q.fromLabel)}{q.and}{clockInput('to', q.toLabel)}</span>
+        ? <span className="inline-flex flex-wrap items-center gap-1"><span>{q.between}</span><span className="inline-flex items-center gap-1 whitespace-nowrap">{clockInput('from', q.fromLabel)}<span>{q.and}</span>{clockInput('to', q.toLabel)}</span></span>
         : <span>{q.off}</span>}
-      {timesInvalid && <span role="alert">{q.invalid}</span>}
+      {timeFormatInvalid && <span role="alert">{q.invalidFormat}</span>}
+      {timeRangeInvalid && <span role="alert">{q.invalid}</span>}
     </Row>}
   </>;
 }

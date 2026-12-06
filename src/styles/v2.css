@@ -719,6 +719,17 @@
 .ui-v2 .v2-moment-name small { font-weight: 400; color: var(--v2-muted-2); }
 .ui-v2 .v2-moment-edit .moment-row { margin-top: 8px; border: 0; background: var(--v2-tile); border-radius: 15px; }
 .ui-v2 .v2-moment-edit .moment-row .input { background: var(--v2-card); }
+/* Dokument as a searchable/filterable list, matching Arbetsmoment */
+.ui-v2 .v2-restyle .doc-form .input { border: 1px solid transparent; background: var(--v2-tile); border-radius: 12px; padding: 0 14px; }
+.ui-v2 .v2-restyle .v2-doc-head { padding: 0 16px 6px; color: var(--v2-muted-2); font-size: 13px; font-weight: 400; }
+.ui-v2 .v2-restyle .v2-doc-row { min-height: 52px; padding: 10px 16px; border: 0; border-radius: 15px; background: var(--v2-tile); color: var(--v2-ink); }
+.ui-v2 .v2-restyle .v2-doc-row.is-open { background: var(--v2-tonal); }
+.ui-v2 .v2-restyle .v2-doc-date { color: var(--v2-muted); }
+.ui-v2 .v2-restyle .v2-doc-edit { border: 0; border-radius: 15px; background: var(--v2-tile); padding: 16px; }
+.ui-v2 .v2-restyle .v2-doc-edit .input { background: var(--v2-card); }
+.ui-v2 .v2-restyle .settings-filter-chips .fchip { min-height: 36px; height: auto; padding: 0 14px; border: 0; border-radius: 999px; background: var(--v2-tile); color: var(--v2-ink); font-size: 14px; font-weight: 600; cursor: pointer; }
+.ui-v2 .v2-restyle .settings-filter-chips .fchip.on { background: var(--v2-ink); color: #fff; }
+.ui-v2 .v2-restyle .settings-filter-chips .fchip:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
 /* Auto-reply time fields sit on a tile row: card background so they stand out, like the moment editor. */
 .ui-v2 .v2-restyle .kop .input { background: var(--v2-card); min-height: 38px; }
 @media (max-width: 640px) {
