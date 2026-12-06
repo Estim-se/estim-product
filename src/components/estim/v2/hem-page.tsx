@@ -13,6 +13,7 @@ import { pendingDraftThreads, quoteDraftThreads, unreadThreads } from '@/lib/hem
 import { calc, kr } from '@/lib/quote';
 import { Icon } from '../icon';
 import { WaWindowNote, SendHelp } from '../wa-window-note';
+import { DraftAttachments } from '../draft-attachments';
 import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
 import { Avatar, Btn, EmptyState, Pill, Progress } from './controls';
@@ -184,6 +185,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
           </span>)}
         </div>
       </div>}
+      {real && d && <DraftAttachments threadId={t.id} channel={d.ch} look="hem" disabled={Boolean(d.busy || d.sending)} />}
       {d?.warn?.length ? <ul className="v2-hem-review-warn">{d.warn.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
       </>}
       </>}

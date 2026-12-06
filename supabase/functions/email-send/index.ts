@@ -18,6 +18,10 @@ import { sendFailureReason } from "../_shared/email-send-error.ts";
 import { renderHtml, renderHtmlWithQuote } from "../_shared/mail-format.ts";
 import { documentFilename, emailDocumentsEnabled, documentPromiseWithoutAttachment } from "../_shared/document-policy.ts";
 import type { LibraryEmailAttachment } from "../_shared/library-email-request.ts";
+import {
+  libraryFileCurrent, loadManualAttachments, manualAttachmentBucket, manualAttachmentFilename, markManualAttachment,
+  MANUAL_ATTACHMENT_TYPES, type ManualAttachment,
+} from "../_shared/manual-attachments.ts";
 import { parseChannelAutoReplyFlag } from "../_shared/channel-autoreply-flag.ts";
 
 const DOC_MIME: Record<string, string> = {
@@ -80,6 +84,33 @@ async function loadReservedEmailAttachments(
     const contentType = DOC_MIME[ext];
     if (!contentType) return { ok: false, reason: "document_unavailable" };
     const signed = await db.storage.from("company-documents").createSignedUrl(doc.data.file_path, 60);
+    if (signed.error || !signed.data?.signedUrl) return { ok: false, reason: "document_unavailable" };
+    const fetched = await fetch(signed.data.signedUrl, { signal: AbortSignal.timeout(15_000) });
+    if (!fetched.ok) return { ok: false, reason: "document_unavailable" };
+    const bytes = await readBounded(fetched, remaining);
+    if (!bytes || bytes.byteLength === 0) return { ok: false, reason: "document_unavailable" };
+    remaining -= bytes.byteLength;
+    attachments.push({ filename, contentType, bytes });
+  }
+  return { ok: true, attachments };
+}
+
+/** Files a person attached to the draft, within the bytes the library documents left. */
+async function loadManualEmailAttachments(
+  db: SupabaseClient,
+  companyId: string,
+  rows: ManualAttachment[],
+  remainingBytes: number,
+): Promise<{ ok: true; attachments: LibraryEmailAttachment[] } | { ok: false; reason: string }> {
+  const attachments: LibraryEmailAttachment[] = [];
+  let remaining = remainingBytes;
+  for (const a of rows) {
+    if (a.state !== "reserved" || !(await libraryFileCurrent(db, companyId, a))) return { ok: false, reason: "document_unavailable" };
+    const filename = manualAttachmentFilename(a);
+    const ext = filename.split(".").at(-1)?.toLowerCase() ?? "";
+    const contentType = a.kind === "library" ? DOC_MIME[ext] : (MANUAL_ATTACHMENT_TYPES[a.mime] ? a.mime : undefined);
+    if (!contentType) return { ok: false, reason: "document_unavailable" };
+    const signed = await db.storage.from(manualAttachmentBucket(a.kind)).createSignedUrl(a.filePath, 60);
     if (signed.error || !signed.data?.signedUrl) return { ok: false, reason: "document_unavailable" };
     const fetched = await fetch(signed.data.signedUrl, { signal: AbortSignal.timeout(15_000) });
     if (!fetched.ok) return { ok: false, reason: "document_unavailable" };
@@ -222,10 +253,30 @@ Deno.serve(async (req) => {
   if (!to || !EMAIL_RE.test(to)) return json({ ok: false, reason: "no_recipient" });
 
   let attachments: LibraryEmailAttachment[] | undefined;
+  let manualRows: ManualAttachment[] = [];
   if (isAutoReply) {
     const loaded = await loadReservedEmailAttachments(db, companyId, messageId, text, documentIds);
     if (!loaded.ok) return json({ ok: false, reason: loaded.reason });
     if (loaded.attachments.length > 0) attachments = loaded.attachments;
+  } else {
+    // An approved reply carries the library documents reserved from its draft and the files a person attached.
+    // Without either, nothing is loaded and the send is exactly as before.
+    const manual = await loadManualAttachments(db, companyId, messageId);
+    if (!manual.ok) return json({ ok: false, reason: "lookup_failed" }, 500);
+    manualRows = manual.rows;
+    const libraryIds = Array.isArray(documentIds) ? documentIds.filter((x) => typeof x === "string" && x.length > 0) : [];
+    if (libraryIds.length > 0 || manualRows.length > 0) {
+      const library = libraryIds.length > 0
+        ? await loadReservedEmailAttachments(db, companyId, messageId, text, documentIds)
+        : { ok: true as const, attachments: [] as LibraryEmailAttachment[] };
+      if (!library.ok) return json({ ok: false, reason: library.reason });
+      const used = library.attachments.reduce((sum, a) => sum + a.bytes.byteLength, 0);
+      const extra = await loadManualEmailAttachments(db, companyId, manualRows, MAX_ATTACHMENT_BYTES - used);
+      if (!extra.ok) return json({ ok: false, reason: extra.reason });
+      const all = [...library.attachments, ...extra.attachments];
+      if (all.length > 0) attachments = all;
+      for (const a of manualRows) await markManualAttachment(db, a.id, "attempted");
+    }
   }
 
   const base =
@@ -253,8 +304,10 @@ Deno.serve(async (req) => {
         .eq("company_id", companyId);
       if (savedRfc.error) console.error("[email-send] could not save rfc_message_id");
     }
+    for (const a of manualRows) await markManualAttachment(db, a.id, "sent", id ?? null);
     return json({ ok: true, provider_message_id: id });
   } catch (e) {
+    for (const a of manualRows) await markManualAttachment(db, a.id, "unknown");
     console.error("[email-send] send failed:", e instanceof Error ? e.message : "unknown"); // never log mail content
     return json({ ok: false, reason: sendFailureReason(e) });
   }

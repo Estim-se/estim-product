@@ -1,6 +1,7 @@
 import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.119.0';
 import { DOCUMENT_URL_SECONDS, documentFilename, documentsEnabled, documentPromiseWithoutAttachment } from './document-policy.ts';
 import { deliverWhatsApp, PHONE_NUMBER_ID, WA_SENDER_MISSING, type WhatsAppInput } from './whatsapp.ts';
+import { libraryFileCurrent, loadManualAttachments, manualAttachmentBucket, manualAttachmentFilename, markManualAttachment } from './manual-attachments.ts';
 
 // Exactly one WhatsApp channel row per company (UNIQUE(company_id,type)); a failed lookup or invalid id blocks delivery.
 export async function resolveWhatsAppSender(db: SupabaseClient, companyId: string): Promise<string | null> {
@@ -28,24 +29,41 @@ export async function deliverDocumentReply(db: SupabaseClient, messageId: string
   if (setting.error || reservations.error) throw new Error('Document lookup failed');
   const rows = reservations.data ?? [];
   const fail = (error: string) => ({ sent: false, error, providerId: null });
+  // Attachments a person chose (docs/inbox/manual-attachments.sql); none before that SQL is applied.
+  const manual = await loadManualAttachments(db, cid, messageId);
+  if (!manual.ok) return fail('Bilagorna kunde inte läsas. Försök igen.');
   if (!documentsEnabled(setting.data?.settings) && (rows.length || company.data.document_ids?.length)) {
     return fail('Dokumentutskick är avstängt. Skapa ett nytt AI-svar innan du skickar.');
   }
-  if (!rows.length) {
+  if (!rows.length && !manual.rows.length) {
     if (company.data.document_ids?.length) return fail('Dokumentet är borttaget eller redan skickat. Skapa ett nytt AI-svar.');
     if (documentPromiseWithoutAttachment(input.text, 0)) return fail('Svaret lovar ett dokument utan bilaga. Skapa ett nytt AI-svar.');
     return deliverWhatsApp(input);
   }
-  if (rows.length !== new Set(company.data.document_ids ?? []).size) return fail('Alla valda dokument kunde inte reserveras. Skapa ett nytt AI-svar.');
+  if (!rows.length && company.data.document_ids?.length) return fail('Dokumentet är borttaget eller redan skickat. Skapa ett nytt AI-svar.');
+  if (rows.length && rows.length !== new Set(company.data.document_ids ?? []).size) return fail('Alla valda dokument kunde inte reserveras. Skapa ett nytt AI-svar.');
   // Resolve all originals before sending anything; do not send stale/replaced files.
-  const documents = [];
+  type Outgoing = { name: string; url: string; filename: string; claim: () => Promise<boolean>; settle: (sent: boolean, providerId: string | null) => Promise<boolean> };
+  const documents: Outgoing[] = [];
   for (const row of rows) {
     if (row.state !== 'reserved') return fail('Dokumentutskicket har redan behandlats.');
     const original = await db.from('company_documents').select('*').eq('id', row.document_id).eq('company_id', cid).maybeSingle();
     if (original.error || !original.data || original.data.file_path !== row.file_path) return fail('Dokumentet har ändrats eller tagits bort. Skapa ett nytt AI-svar.');
     const signed = await db.storage.from('company-documents').createSignedUrl(row.file_path, DOCUMENT_URL_SECONDS);
     if (signed.error || !signed.data?.signedUrl) return fail('Dokumentlänken kunde inte skapas.');
-    documents.push({ row, url: signed.data.signedUrl, filename: documentFilename(original.data) });
+    documents.push({ name: row.name, url: signed.data.signedUrl, filename: documentFilename(original.data),
+      // Persist the attempted state before the request, including ambiguous failures.
+      claim: async () => { const a = await db.from('company_document_deliveries').update({ state: 'attempted' }).eq('id', row.id).eq('state', 'reserved').select('id').single(); return !a.error && Boolean(a.data); },
+      settle: async (sent, providerId) => !(await db.from('company_document_deliveries').update({ state: sent ? 'sent' : 'unknown', provider_message_id: providerId }).eq('id', row.id)).error });
+  }
+  for (const a of manual.rows) {
+    if (a.state !== 'reserved') return fail('Bilagan har redan behandlats.');
+    if (!await libraryFileCurrent(db, cid, a)) return fail('Ett bifogat dokument har ändrats eller tagits bort. Bifoga det igen.');
+    const signed = await db.storage.from(manualAttachmentBucket(a.kind)).createSignedUrl(a.filePath, DOCUMENT_URL_SECONDS);
+    if (signed.error || !signed.data?.signedUrl) return fail('Bilagans länk kunde inte skapas.');
+    documents.push({ name: a.fileName, url: signed.data.signedUrl, filename: manualAttachmentFilename(a),
+      claim: () => markManualAttachment(db, a.id, 'attempted'),
+      settle: (sent, providerId) => markManualAttachment(db, a.id, sent ? 'sent' : 'unknown', providerId) });
   }
   let providerId: string | null = null;
   if (documents.length > 1) {
@@ -54,12 +72,9 @@ export async function deliverDocumentReply(db: SupabaseClient, messageId: string
     providerId = result.providerId;
   }
   for (const doc of documents) {
-    // Persist the attempted state before the request, including ambiguous failures.
-    const attempted = await db.from('company_document_deliveries').update({ state: 'attempted' }).eq('id', doc.row.id).eq('state', 'reserved').select('id').single();
-    if (attempted.error || !attempted.data) return fail('Dokumentutskicket kunde inte reserveras.');
-    const result = await deliverWhatsApp({ ...input, text: documents.length === 1 ? input.text : doc.row.name, documentUrl: doc.url, documentFilename: doc.filename });
-    const saved = await db.from('company_document_deliveries').update({ state: result.sent ? 'sent' : 'unknown', provider_message_id: result.providerId }).eq('id', doc.row.id);
-    if (saved.error) return fail('Dokumentets leveransstatus kunde inte sparas.');
+    if (!await doc.claim()) return fail('Dokumentutskicket kunde inte reserveras.');
+    const result = await deliverWhatsApp({ ...input, text: documents.length === 1 ? input.text : doc.name, documentUrl: doc.url, documentFilename: doc.filename });
+    if (!await doc.settle(result.sent, result.providerId)) return fail('Dokumentets leveransstatus kunde inte sparas.');
     if (!result.sent) return result;
     providerId ??= result.providerId;
   }
