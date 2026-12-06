@@ -1,5 +1,6 @@
 import { hideSmsThreads } from "./hide-sms";
 import { canUseAiDraft } from "./can-use-ai-draft";
+import { MERGE_KEPT_EDITED_TOAST, MERGE_REDRAFT_TOAST, mergeRedraft } from "./merge-redraft";
 import { initial, type EstimState, type Draft, type DesktopPath } from "./estim-store";
 import type { WorkspaceData } from "./real.functions";
 import type { RealMutation } from "./real.schemas";
@@ -497,6 +498,15 @@ export function createRealStore() {
       /* a failed refresh keeps the local state; the next reload catches up */
     }
   }
+  // "Försök igen": rewrite the reply (a quoted thread) or rerun the request flow. Writes a draft, never sends.
+  const retryAi = (id: string) => {
+    const t = state.threads.find((t) => t.id === id);
+    if (!t || !canUseAiDraft(t.msgs)) return;
+    if (t.q) {
+      const d = state.drafts[id];
+      if (d && !d.busy) void aiReply(id, d.v);
+    } else void actions_runRequest(id);
+  };
   const actions = {
     update,
     toast,
@@ -769,9 +779,19 @@ export function createRealStore() {
     // Merges a new email thread into the suggested existing open thread.
     mergeEmailThread(sourceId: string, targetId: string) {
       return persist({ kind: "merge-email-thread", sourceId, targetId }, true, true)
-        .then(() => {
+        .then((out) => {
           actions.select(targetId);
-          toast("Trådarna är sammanslagna.");
+          if (!(out && typeof out === "object" && (out as { redraft?: unknown }).redraft === true)) {
+            toast("Trådarna är sammanslagna.");
+            return;
+          }
+          // The kept draft may answer only part of the merged conversation (src/lib/merge-redraft.ts).
+          const kept = state.threads.find((t) => t.id === targetId);
+          const decision = kept ? mergeRedraft(kept.msgs, state.drafts[targetId], Boolean(kept.q)) : "none";
+          if (decision === "redraft") {
+            toast(MERGE_REDRAFT_TOAST);
+            retryAi(targetId);
+          } else toast(decision === "keep-edited" ? MERGE_KEPT_EDITED_TOAST : "Trådarna är sammanslagna.");
         })
         .catch((error) => {
           toast(serverMessage(error));
@@ -885,14 +905,7 @@ export function createRealStore() {
       delivery = next;
     },
     // "Försök igen": rerun only the missing steps (a saved quote means interpretation already ran).
-    retryAi(id: string) {
-      const t = state.threads.find((t) => t.id === id);
-      if (!t || !canUseAiDraft(t.msgs)) return;
-      if (t.q) {
-        const d = state.drafts[id];
-        if (d && !d.busy) void aiReply(id, d.v);
-      } else void actions_runRequest(id);
-    },
+    retryAi,
     // New request flow: analys -> interpret -> code-built quote -> reply draft -> svar. Never sends.
     runRequest: actions_runRequest,
     connect(write: (input: RealMutation) => Promise<unknown>, read: () => Promise<void>) {

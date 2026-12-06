@@ -5,6 +5,7 @@ import { ConfirmDialog } from "./confirm-dialog";
 import { Icon } from "./icon";
 import { useEstim } from "./store-provider";
 import { useWorkspace } from "./workspace-provider";
+import { personWroteDraft } from "@/lib/merge-redraft";
 
 const HEADINGS = {
   form: "Godkänn avsändare (formulärmejl)",
@@ -172,7 +173,7 @@ export function EmailIdentityCard({ thread: t }: { thread: Thread }) {
             open={confirmMerge}
             onOpenChange={setConfirmMerge}
             title={`Slå ihop med "${mergeTarget.job}"?`}
-            description="Meddelandena i den här tråden flyttas till den befintliga tråden och den här tråden tas bort."
+            description={`Meddelandena i den här tråden flyttas till den befintliga tråden och den här tråden tas bort.${personWroteDraft(state.drafts[t.id]) ? " Ditt redigerade utkast i den här tråden tas också bort." : ""}`}
             confirmLabel="Slå ihop"
             onConfirm={() => {
               setConfirmMerge(false);
