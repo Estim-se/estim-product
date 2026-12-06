@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EmailChannelCard } from '@/components/estim/email-channel-card';
 import { RealChannels } from '@/components/estim/real-channels';
 import { CompanyForm } from '@/components/estim/company-form';
@@ -162,5 +162,21 @@ describe('real page actions after presentation changes', () => {
     await waitFor(() => expect(fixture.refresh).toHaveBeenCalledTimes(1));
     expect(fixture.mutate).toHaveBeenCalledWith({ kind: 'profile', display_name: 'Abdikarim' });
     expect(fixture.mutate).toHaveBeenCalledWith({ kind: 'company', company: expect.objectContaining({ name: 'farax', hourly_rate_ex_vat: 720, settings: [true, true, false, false, true, true, false] }) });
+  });
+  it('shows an info button after each field label in Företagsuppgifter', async () => {
+    const view = renderForm({ activeSection: 'Företag' });
+    expect(view.queryByText(/Mejl skickas alltid från brevlådan under Kanaler/)).toBeNull();
+    for (const [label, buttonName, expected] of [
+      ['Företagsnamn', 'Mer om företagsnamn', /Visas på offerter, i anbudsexporter/],
+      ['Visningsnamn', 'Mer om visningsnamn', /Ditt eget namn i estim/],
+      ['Signatur', 'Mer om signatur', /Avslutar AI:ns första svar/],
+      ['E-post på offerter', 'Mer om e-post på offerter', 'Visas på offerter. Lämnas fältet tomt används den kopplade brevlådan. Mejl skickas alltid från brevlådan under Kanaler.'],
+    ] as const) {
+      const button = view.getByRole('button', { name: buttonName });
+      expect(button.previousElementSibling?.textContent).toBe(label);
+      fireEvent.click(button);
+      expect(await screen.findByText(expected)).toBeDefined();
+      fireEvent.click(button);
+    }
   });
 });
