@@ -153,6 +153,14 @@ describe('attach on a draft', () => {
     await waitFor(() => expect(f.read).toHaveBeenCalledWith({ data: { threadId: T2 } }));
     expect(screen.queryByRole('button', { name: 'Behåll båda' })).toBeNull();
   });
+  it("read-only (Hem's review) lists the attachments without Bifoga or remove buttons", async () => {
+    f.read.mockResolvedValue({ enabled: true, items: [{ id: 'a1', kind: 'upload', documentId: null, name: 'Ritning.pdf', mime: 'application/pdf', size: 10 }], library: [] });
+    render(<QueryClientProvider client={client()}><DraftAttachments threadId={T} channel="email" look="hem" readOnly /></QueryClientProvider>);
+    expect(await screen.findByText('Ritning.pdf')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Bifoga' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Ta bort Ritning.pdf' })).toBeNull();
+  });
+
   it('Bifoga asks Dokument or Filhanterare, and Dokument lists the library in the same menu', async () => {
     f.read.mockResolvedValue({ enabled: true, items: [], library: [{ id: 'd1', name: 'Försäkringsbevis' }] });
     f.add.mockResolvedValue({ ok: true });

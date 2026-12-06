@@ -1,7 +1,8 @@
 // Manual attachments on a reply draft (server flag MANUAL_ATTACHMENTS): attach library documents or files from the
 // device; they go out with the approved email or WhatsApp reply. Nothing renders while the flag or SQL is missing.
 // The composer puts "Dokument" and "Filhanterare" in its own Bifoga menu (useDraftAttachMenu) and shows the chips with
-// DraftAttachmentsPanel; Hem uses DraftAttachments, which has its own Bifoga button.
+// DraftAttachmentsPanel; DraftAttachments has its own Bifoga button, and Hem's review uses it readOnly (changes happen
+// in Redigera).
 import { useContext, useRef, useState, type ReactNode } from 'react';
 import { DraftAttachmentsContext, type DraftAttachmentsState } from './draft-attachments-context';
 import { QueryClientContext, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -33,14 +34,15 @@ export function DraftAttachmentsPanel({ look = 'composer' }: { look?: 'composer'
   return state?.active ? <>{state.panel(look)}</> : null;
 }
 
-/** Hem's review: the panel with its own Bifoga button. */
-export function DraftAttachments(props: Props & { look?: 'composer' | 'hem' }) {
-  return <DraftAttachmentsProvider {...props}><HemAttachments look={props.look ?? 'composer'} /></DraftAttachmentsProvider>;
+/** The panel with its own Bifoga button; `readOnly` (Hem's review) lists the chips with no Bifoga or remove buttons. */
+export function DraftAttachments({ look = 'composer', readOnly = false, ...props }: Props & { look?: 'composer' | 'hem'; readOnly?: boolean }) {
+  return <DraftAttachmentsProvider {...props}><StandaloneAttachments look={look} readOnly={readOnly} /></DraftAttachmentsProvider>;
 }
 
-function HemAttachments({ look }: { look: 'composer' | 'hem' }) {
+function StandaloneAttachments({ look, readOnly }: { look: 'composer' | 'hem'; readOnly: boolean }) {
   const menu = useContext(DraftAttachmentsContext);
   if (!menu?.active) return null;
+  if (readOnly) return <>{menu.panel(look, undefined, true)}</>;
   const button = <DropdownMenu onOpenChange={menu.onMenuOpenChange}>
     <DropdownMenuTrigger asChild><Button variant="prototype" type="button" className="tchip" disabled={menu.full}><Icon name="clip" />Bifoga</Button></DropdownMenuTrigger>
     <DropdownMenuContent align="start">{menu.libraryView ? menu.libraryItems : menu.startItems}</DropdownMenuContent>
@@ -113,12 +115,12 @@ function Inner({ threadId, channel, disabled = false, children }: Props & { chil
     {library.map(doc => <DropdownMenuItem key={doc.id} disabled={full || attached.has(doc.id)} onSelect={() => void run(() => addLibrary({ data: { threadId, documentId: doc.id } }))}>{doc.name}</DropdownMenuItem>)}
   </>;
 
-  const panel = (look: 'composer' | 'hem', button?: ReactNode) => {
+  const panel = (look: 'composer' | 'hem', button?: ReactNode, readOnly = false) => {
     const hem = look === 'hem';
     const chips = items.map(item => <span key={item.id} className={hem ? 'v2-hem-review-pill' : 'att'}>
       <Icon name="clip" /><span className="truncate">{item.name}</span>
-      <button type="button" className={hem ? 'v2-hem-review-att-del' : 'att-del'} title="Ta bort" aria-label={`Ta bort ${item.name}`} disabled={off}
-        onClick={() => void run(() => remove({ data: { id: item.id } }))}><Icon name="x" /></button>
+      {!readOnly && <button type="button" className={hem ? 'v2-hem-review-att-del' : 'att-del'} title="Ta bort" aria-label={`Ta bort ${item.name}`} disabled={off}
+        onClick={() => void run(() => remove({ data: { id: item.id } }))}><Icon name="x" /></button>}
     </span>);
     let clash = null;
     if (pending) {
@@ -139,6 +141,7 @@ function Inner({ threadId, channel, disabled = false, children }: Props & { chil
         </form>}
       </div>;
     }
+    if (readOnly && items.length === 0) return null;
     const show = items.length > 0 || pending !== null || Boolean(button);
     return <div className={hem ? 'v2-hem-review-atts' : 'tools draft-attachments'} hidden={!show}>
       {hem && <p className="v2-hem-review-label">Egna bilagor</p>}

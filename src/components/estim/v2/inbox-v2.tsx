@@ -132,8 +132,8 @@ export function InboxV2() {
   </AppShell>;
 }
 
-// Same breakpoint as the Inkorg two-column layout in v2.css (1024px).
-const MOBILE_QUERY = '(max-width: 1023px)';
+// Same breakpoint as the Inkorg two-column layout in v2.css (1280px).
+const MOBILE_QUERY = '(max-width: 1279px)';
 function useInboxMobile() {
   return useSyncExternalStore(
     cb => { const m = window.matchMedia(MOBILE_QUERY); m.addEventListener('change', cb); return () => m.removeEventListener('change', cb); },

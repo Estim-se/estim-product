@@ -22,7 +22,7 @@ export function OfferterV2() {
   const summary = quoteSummary(state.threads, meta);
   const counts = tabCounts(state.threads);
   const list = filterQuotes(state.threads, tab);
-  const { cols, button: colsButton } = useCardCols(COLS_KEY, list.length);
+  const { cols, button: colsButton } = useCardCols(COLS_KEY);
   const firstFollowUp = list.find(t => quoteTab(t) === 'skickade')?.id;
 
   const followUp = (id: string) => { actions.select(id); void navigate({ to: '/inkorg' }); };
@@ -53,7 +53,7 @@ export function OfferterV2() {
           </div>
           <div className="v2-quote-meta"><Pill tone={status.tone}>{status.label}</Pill><span>#{t.q.nr}{sent ? `, ${sentLabel(t, meta.get(t.id))}` : ''}</span></div>
           <div className="v2-quote-actions" onClick={e => e.stopPropagation()}>
-            <Btn variant="tonal" icon="chatt" onClick={() => { actions.select(t.id); void navigate({ to: '/inkorg' }); }}>Inkorg</Btn>
+            <Btn variant="tonal" icon="inbox" onClick={() => { actions.select(t.id); void navigate({ to: '/inkorg' }); }}>Inkorgen</Btn>
             <Btn variant="tonal" onClick={() => actions.openDrawer(t.id)}>Öppna</Btn>
             {quoteTab(t) === 'skickade' && <Btn variant={t.id === firstFollowUp ? 'primary' : 'tonal'} onClick={() => followUp(t.id)}>Följ upp</Btn>}
           </div>

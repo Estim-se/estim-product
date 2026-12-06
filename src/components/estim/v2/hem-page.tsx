@@ -9,7 +9,7 @@ import demo from '@/data/demo.json';
 import { channelIcon, type Thread } from '@/data/inbox';
 import { canSendDraft } from '@/lib/can-send-draft';
 import { waHoursLeft } from '@/lib/channel-rules';
-import { pendingDraftThreads, quoteDraftThreads, unreadThreads } from '@/lib/hem';
+import { isRowTap, pendingDraftThreads, quoteDraftThreads, ROW_TAP_IGNORE, unreadThreads } from '@/lib/hem';
 import { calc, kr } from '@/lib/quote';
 import { Icon } from '../icon';
 import { WaWindowNote, SendHelp } from '../wa-window-note';
@@ -19,7 +19,7 @@ import { useWorkspace } from '../workspace-provider';
 import { Avatar, Btn, EmptyState, Pill, Progress } from './controls';
 import { useTenderReview } from './tenders-v2';
 import { Section } from './layout';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useConfirmSend } from '../use-confirm-send';
 import { Composer } from '../composer';
 import { AttachedQuoteCard } from './attached-quote-card';
@@ -128,6 +128,18 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
   const [view, setView] = useState<'reply' | 'received'>('reply');
   const [editing, setEditing] = useState(false);
   const confirm = useConfirmSend(onSend);
+  const startEditing = () => { setView('reply'); setEditing(true); };
+  // A tap anywhere on the row opens or closes the review, like Granska/Dölj. Swipes and scrolls (the press moved),
+  // text selection, the row's own controls, the open review and portalled menus are left alone.
+  const pressStart = useRef<{ x: number; y: number } | null>(null);
+  function onRowClick(e: ReactMouseEvent<HTMLElement>) {
+    const start = pressStart.current;
+    pressStart.current = null;
+    const target = e.target as Element;
+    if (!e.currentTarget.contains(target) || target.closest(ROW_TAP_IGNORE)) return;
+    if (!isRowTap(start, { x: e.clientX, y: e.clientY }, window.getSelection()?.toString() ?? '')) return;
+    onToggle();
+  }
   const panel = useRef<HTMLDivElement>(null);
   useEffect(() => { if (editing && view === 'reply') panel.current?.querySelector('textarea')?.focus(); }, [editing, view]);
   const located = expanded && state.drawer === t.id;
@@ -138,7 +150,14 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [expanded]);
   const contact = [t.email, t.phone].filter(v => v && v !== '—').join(' · ');
-  return <article className="v2-hem-item">
+  // While editing, only Klar remains, inside the edit box beside the channel choice; Godkänn, Offertutkast and Inkorgen
+  // return after Klar (the quote opens from its card meanwhile).
+  const inEditor = editing && view === 'reply' && Boolean(d);
+  const decision = <div className="v2-hem-review-decision">
+    <Btn variant="tonal" className={`v2-hem-review-edit${editing ? ' is-done' : ''}`} {...(editing ? { icon: 'check' } : {})} aria-label={editing ? `Avsluta redigering till ${t.name}` : `Redigera svarsutkast till ${t.name}`} title={editing ? 'Klar' : 'Redigera svarsutkast'} disabled={!d || Boolean(d.busy)} onClick={() => editing ? setEditing(false) : startEditing()}><span className="v2-hem-edit-label">{editing ? 'Klar' : 'Redigera'}</span></Btn>
+    {!editing && <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Btn variant="primary" className={`confirm-send${confirm.armed ? " armed" : ""}`} onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.armed ? 'Skicka' : 'Godkänn'} till ${t.name} (granskat)`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn></SendHelp>}
+  </div>;
+  return <article className={`v2-hem-item${expanded ? ' is-open' : ''}`} onPointerDown={e => { pressStart.current = { x: e.clientX, y: e.clientY }; }} onClick={onRowClick}>
     <Avatar name={t.name || '?'} />
     <div className="v2-hem-item-body">
       <div className="v2-hem-item-line">
@@ -159,25 +178,27 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
         {t.addr && t.addr !== '—' && <span>{t.addr}</span>}
         {lastIn && <span className="v2-hem-review-recv"><Icon name={channelIcon(lastIn.ch ?? t.ch)} />Mottaget {receivedAt(lastIn)}</span>}
       </div>
-      {lastIn && <button type="button" className="v2-hem-review-tabs" aria-label={view === 'reply' ? 'Visa mottaget' : 'Visa svarsutkast'} onClick={() => setView(v => v === 'reply' ? 'received' : 'reply')}>
-        <span data-on={view === 'received'}>Mottaget</span><span data-on={view === 'reply'}>Svarsutkast</span>
-      </button>}
+      {(lastIn || (d && !editing)) && <div className="v2-hem-review-tabrow">
+        {lastIn && <button type="button" className="v2-hem-review-tabs" aria-label={view === 'reply' ? 'Visa mottaget' : 'Visa svarsutkast'} onClick={() => setView(v => v === 'reply' ? 'received' : 'reply')}>
+          <span data-on={view === 'received'}>Mottaget</span><span data-on={view === 'reply'}>Svarsutkast</span>
+        </button>}
+        {d && !editing && <Btn variant="tonal" icon="edit" className="v2-hem-review-pencil" aria-label={`Redigera svaret till ${t.name}`} title="Redigera svarsutkast" disabled={Boolean(d.busy)} onClick={startEditing} />}
+      </div>}
       {view === 'received' && lastIn ? <>
         <p className="v2-hem-review-label">Senast mottaget från {t.name}</p>
         <p className="v2-hem-review-text">{lastIn.text?.trim() || 'Inget innehåll.'}</p>
       </> : <>
-      {editing && d ? <div className="v2-ib-reply v2-ib-reply-dark v2-hem-composer"><Composer thread={t} /></div> : <>
+      {editing && d ? <div className="v2-ib-reply v2-ib-reply-dark v2-hem-composer"><Composer thread={t} embedded footer={decision} /></div> : <>
       <p className="v2-hem-review-label">Meddelande som skickas</p>
       {aiBusy && <p className="v2-hem-review-busy" role="status"><span className="spin" aria-hidden="true" /><span>AI uppdaterar svarsutkastet…</span></p>}
       {(d?.text?.trim() || !aiBusy) && <p className={`v2-hem-review-text${aiBusy ? ' is-busy' : ''}`}>{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
-      {withQuote && t.q && d && <AttachedQuoteCard label={d.att[quoteAttIndex]!} quote={t.q} disabled={Boolean(real && d.busy)} onOpen={() => actions.openDrawer(t.id)} onRemove={() => actions.delAtt(t.id, quoteAttIndex)} />}
+      {withQuote && t.q && d && <AttachedQuoteCard label={d.att[quoteAttIndex]!} quote={t.q} onOpen={() => actions.openDrawer(t.id)} />}
       {(otherAtts.length > 0 || waDocs.length > 0) && <div className="v2-hem-review-atts">
         <p className="v2-hem-review-label">Bilagor</p>
         <div className="v2-hem-review-pills">
           {otherAtts.map(({ label, index }) => <span className="v2-hem-review-pill" key={`${label}-${index}`}>
             <Icon name={label.startsWith('Offert') ? 'offert' : 'clip'} />
             <span className="truncate">{label}</span>
-            <button type="button" className="v2-hem-review-att-del" title="Ta bort" aria-label={`Ta bort ${label}`} disabled={Boolean(real && d?.busy)} onClick={() => actions.delAtt(t.id, index)}><Icon name="x" /></button>
           </span>)}
           {waDocs.map(doc => <span className="v2-hem-review-pill" key={doc.id}>
             <Icon name="clip" />
@@ -185,23 +206,20 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
           </span>)}
         </div>
       </div>}
-      {real && d && <DraftAttachments threadId={t.id} channel={d.ch} look="hem" disabled={Boolean(d.busy || d.sending)} />}
+      {real && d && <DraftAttachments threadId={t.id} channel={d.ch} look="hem" readOnly />}
       {d?.warn?.length ? <ul className="v2-hem-review-warn">{d.warn.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
       </>}
       </>}
-      <div className="v2-hem-review-foot">
-        {!(editing && view === 'reply') && d && !(real && d.ch === 'sms') && <p className="v2-hem-review-recv v2-hem-muted m-0 text-sm"><Icon name={channelIcon(d.ch)} />Skickas via {d.ch === 'email' ? 'e-post' : channelName(d.ch)}{withQuote && t.q ? ` med Offert #${t.q.nr}` : ''}</p>}
+      {!inEditor && <div className="v2-hem-review-foot">
+        {d && !(real && d.ch === 'sms') && <p className="v2-hem-review-recv v2-hem-muted m-0 text-sm"><Icon name={channelIcon(d.ch)} />Skickas via {d.ch === 'email' ? 'e-post' : channelName(d.ch)}{withQuote && t.q ? ` med Offert #${t.q.nr}` : ''}</p>}
         <div className="v2-hem-review-actions">
           <div className="v2-hem-review-nav">
             {t.q && <Btn variant="tonal" icon="offert" onClick={() => actions.openDrawer(t.id)}>Offertutkast</Btn>}
-            <Btn variant="tonal" onClick={onReview}>Öppna<Icon name="chev" /></Btn>
+            <Btn variant="tonal" icon="inbox" onClick={onReview}>Inkorgen</Btn>
           </div>
-          <div className="v2-hem-review-decision">
-            <Btn variant="tonal" className={`v2-hem-review-edit${editing ? ' is-done' : ''}`} icon={editing ? 'check' : 'edit'} aria-label={editing ? `Avsluta redigering till ${t.name}` : `Redigera svarsutkast till ${t.name}`} title={editing ? 'Klar' : 'Redigera svarsutkast'} disabled={!d || Boolean(d.busy)} onClick={() => { setView('reply'); setEditing(e => !e); }}><span className="v2-hem-edit-label">{editing ? 'Klar' : 'Redigera'}</span></Btn>
-            {!(editing && view === 'reply') && <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Btn variant="primary" className={`confirm-send${confirm.armed ? " armed" : ""}`} onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.armed ? 'Skicka' : 'Godkänn'} till ${t.name} (granskat)`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn></SendHelp>}
-          </div>
+          {decision}
         </div>
-      </div>
+      </div>}
     </div>}
     {located && <DraftOpenedPointer target={panel} />}
     {real && t.deliveryError && <p className="v2-hem-error" role="alert"><Icon name="warn" />{t.deliveryError}</p>}

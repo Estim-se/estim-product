@@ -80,7 +80,7 @@ function TenderCardV2({ tender, company, real, onOpen }: { tender: Tender; compa
 }
 
 function TenderList({ w, onNavigate }: { w: TenderWorkspace; onNavigate: (s: TenderSearch) => void }) {
-  const { cols, button: colsButton } = useCardCols('estim.anbud.cols', w.rows.length);
+  const { cols, button: colsButton } = useCardCols('estim.anbud.cols');
   const newBtn = <Btn variant="primary" className="v2-new-quote" icon="plus" onClick={() => w.setDialogOpen(true)}>Nytt anbud</Btn>;
   return <Page title="Anbud" actions={newBtn}>
     <NewTenderDialog w={w} />

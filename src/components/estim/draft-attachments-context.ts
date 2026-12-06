@@ -17,7 +17,7 @@ export interface DraftAttachMenu {
   onMenuOpenChange: (open: boolean) => void;
 }
 
-export interface DraftAttachmentsState extends DraftAttachMenu { panel: (look: 'composer' | 'hem', button?: ReactNode) => ReactNode }
+export interface DraftAttachmentsState extends DraftAttachMenu { panel: (look: 'composer' | 'hem', button?: ReactNode, readOnly?: boolean) => ReactNode }
 export const DraftAttachmentsContext = createContext<DraftAttachmentsState | null>(null);
 
 /** The composer's Bifoga menu items, or null while manual attachments are off. */

@@ -26,8 +26,7 @@ export function TenderWatch({ company, onStart, v2 = false }: { company: string 
   // Hits that were new when the list was opened keep their "Ny" mark on this visit; in the database they become seen.
   const [newIds, setNewIds] = useState<Set<string>>(new Set());
   const refreshed = useRef(false);
-  const colsHits = watch.data && watch.data.enabled && watch.data.ready ? watch.data.hits.length : 0;
-  const { cols, button: colsButton } = useCardCols('estim.bevakning.cols', colsHits);
+  const { cols, button: colsButton } = useCardCols('estim.bevakning.cols');
   const data = watch.data && watch.data.enabled && watch.data.ready ? watch.data : null;
   async function fetchNow(force: boolean) {
     setBusy(true); setMessage('');

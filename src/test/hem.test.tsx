@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Thread } from '@/data/inbox';
 import type { Draft } from '@/lib/estim-store';
 import { canSendDraft } from '@/lib/can-send-draft';
-import { daysSinceQuoteSent, sentAgoText } from '@/lib/hem';
+import { daysSinceQuoteSent, isRowTap, sentAgoText } from '@/lib/hem';
 
 const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), editDraft: vi.fn(), delAtt: vi.fn(), openDrawer: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> }, ws: { drafts: [] as unknown[], documentLibrary: [] as unknown[] } }));
 vi.mock('@tanstack/react-router', () => ({
@@ -14,6 +14,8 @@ vi.mock(import('@tanstack/react-start'), async (importOriginal) => ({ ...(await 
 // No query provider here, so the draft's own-attachments row (draft-attachments.tsx) renders nothing.
 vi.mock('@tanstack/react-query', async () => ({ useQuery: () => ({ data: [] }), QueryClientContext: (await import('react')).createContext(undefined) }));
 vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: fx.state, actions: { send: fx.send, select: fx.select, editDraft: fx.editDraft, delAtt: fx.delAtt, openDrawer: fx.openDrawer } }) }));
+// Hem exists only in the new look; its embedded composer must render that look whatever VITE_NEW_UI the run has.
+vi.mock('@/lib/new-ui', async orig => ({ ...(await orig<typeof import('@/lib/new-ui')>()), useNewUi: () => true }));
 vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [], drafts: fx.ws.drafts, documentLibrary: fx.ws.documentLibrary } }) }));
 
 import { HemPage } from '@/components/estim/v2/hem-page';
@@ -38,12 +40,12 @@ describe('Hem: Svarsutkast', () => {
     expect(fx.send).toHaveBeenCalledWith('t1');
   });
 
-  it('Granska expands the draft; only "Öppna" opens Inkorg, nothing is sent', () => {
+  it('Granska expands the draft; only "Inkorgen" opens Inkorg, nothing is sent', () => {
     show(thread(), draft());
     fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
     expect(fx.navigate).not.toHaveBeenCalled();
     expect(fx.select).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: /^Öppna$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Inkorgen$/ }));
     expect(fx.select).toHaveBeenCalledWith('t1');
     expect(fx.navigate).toHaveBeenCalledWith({ to: '/inkorg' });
     expect(fx.send).not.toHaveBeenCalled();
@@ -69,6 +71,7 @@ describe('Hem: Svarsutkast', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
     expect(screen.getByText('Mitt ändrade svar')).toBeTruthy();
     expect(screen.getByText('Offert #1007')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Ta bort Offert #1007' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Godkänn till Anna Berg (granskat)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg (granskat)' }));
     expect(fx.send).toHaveBeenCalledExactlyOnceWith('t1');
@@ -122,7 +125,7 @@ describe('Hem: Svarsutkast', () => {
     expect(screen.getByRole('alert').textContent).toContain('kunde inte skickas');
   });
 
-  it('shows an attached quote as an interactive card in review mode with open and detach controls', () => {
+  it('shows an attached quote as a read-only card in review mode: it opens the quote but cannot be removed', () => {
     const q = { nr: '1004', owners: 1, addOn: false, prisform: 'fast' as const, lines: [{ t: 'Uttag', typ: 'material' as const, q: 1, u: 'st', p: 1500, rot: false }] };
     show(thread({ q }), draft({ att: ['Offert #1004'] }));
     fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
@@ -131,17 +134,80 @@ describe('Hem: Svarsutkast', () => {
     expect(screen.getByText(/Skickas via e-post med Offert #1004/)).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: /Offert #1004.*Bifogas med svaret/ }));
     expect(fx.openDrawer).toHaveBeenCalledExactlyOnceWith('t1');
-    fireEvent.click(screen.getByRole('button', { name: 'Ta bort Offert #1004' }));
-    expect(fx.delAtt).toHaveBeenCalledExactlyOnceWith('t1', 0);
+    expect(screen.queryByRole('button', { name: 'Ta bort Offert #1004' })).toBeNull();
+    expect(fx.delAtt).not.toHaveBeenCalled();
   });
 
-  it('shows AI working status in Granska mode while regenerating a draft and disables edit/detach', () => {
+  it('offers Redigera in words and as a pencil beside Mottaget/Svarsutkast; editing keeps only Klar and Godkänn', () => {
+    const q = { nr: '1004', owners: 1, addOn: false, prisform: 'fast' as const, lines: [{ t: 'Uttag', typ: 'material' as const, q: 1, u: 'st', p: 1500, rot: false }] };
+    show(thread({ q, msgs: [{ from: 'kund', text: 'Hej, kan ni komma?', time: '10:00' }] }), draft({ att: ['Offert #1004'] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    const edit = screen.getByRole('button', { name: 'Redigera svarsutkast till Anna Berg' });
+    expect(edit.textContent).toBe('Redigera');
+    expect(edit.querySelector('svg')).toBeNull();
+    expect(edit.closest('article')!.className).toContain('is-open');
+    const pencil = screen.getByRole('button', { name: 'Redigera svaret till Anna Berg' });
+    expect(pencil.closest('.v2-hem-review-tabrow')?.querySelector('.v2-hem-review-tabs')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Visa mottaget' }));
+    fireEvent.click(pencil);
+    expect(screen.getByRole('textbox', { name: 'AI-förslag till svar' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Redigera svaret till Anna Berg' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Inkorgen$/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Offertutkast/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Godkänn$/ })).toBeNull();
+    const done = screen.getByRole('button', { name: 'Avsluta redigering till Anna Berg' });
+    expect(done.textContent).toBe('Klar');
+    // Only Klar remains, inside the edit box in the button row with the channel choice; Godkänn returns after Klar.
+    expect(done.closest('.composer')).not.toBeNull();
+    expect(done.closest('.cmp-f')!.contains(screen.getByRole('button', { name: 'Bifoga' }))).toBe(true);
+    expect(done.closest('.cmp-embedded-end')!.contains(screen.getByRole('group', { name: 'Skicka via' }))).toBe(true);
+    expect(screen.getAllByRole('group', { name: 'Skicka via' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Godkänn till Anna Berg (granskat)' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Avsluta redigering till Anna Berg' }));
+    expect(screen.getByRole('button', { name: /^Inkorgen$/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Godkänn till Anna Berg (granskat)' })).toBeTruthy();
+    expect(fx.send).not.toHaveBeenCalled();
+  });
+
+  it('a tap on the row opens and closes the review; a swipe, the row buttons and the open review do not toggle it', () => {
+    show(thread(), draft({ text: 'Utkast för raden' }));
+    const title = screen.getByRole('heading', { name: 'Svara Anna Berg' });
+    // jsdom's pointer events carry no coordinates; a mouse event of the same type does.
+    const press = (x: number, y: number) => title.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: x, clientY: y }));
+    // A swipe or scroll: the press moved before release.
+    press(10, 10);
+    fireEvent.click(title, { clientX: 10, clientY: 60 });
+    expect(screen.queryByText('Meddelande som skickas')).toBeNull();
+    // A tap opens the review.
+    press(10, 10);
+    fireEvent.click(title, { clientX: 12, clientY: 11 });
+    expect(screen.getByText('Meddelande som skickas')).toBeTruthy();
+    // Presses inside the open review stay there.
+    fireEvent.click(screen.getByText('Utkast för raden'));
+    expect(screen.getByText('Meddelande som skickas')).toBeTruthy();
+    // Godkänn on the row arms sending without toggling the review.
+    fireEvent.click(screen.getByRole('button', { name: 'Godkänn till Anna Berg' }));
+    expect(screen.getByText('Meddelande som skickas')).toBeTruthy();
+    expect(fx.send).not.toHaveBeenCalled();
+    // A second tap on the row closes it.
+    fireEvent.click(title);
+    expect(screen.queryByText('Meddelande som skickas')).toBeNull();
+  });
+
+  it('counts a press as a tap only when it barely moved and no text is selected', () => {
+    expect(isRowTap({ x: 0, y: 0 }, { x: 6, y: 6 })).toBe(true);
+    expect(isRowTap({ x: 0, y: 0 }, { x: 0, y: 30 })).toBe(false);
+    expect(isRowTap(null, { x: 100, y: 100 })).toBe(true);
+    expect(isRowTap({ x: Number.NaN, y: 0 }, { x: 0, y: 0 })).toBe(true);
+    expect(isRowTap({ x: 0, y: 0 }, { x: 0, y: 0 }, 'Anna')).toBe(false);
+  });
+
+  it('shows AI working status in Granska mode while regenerating a draft and disables edit', () => {
     const q = { nr: '1004', owners: 1, addOn: false, prisform: 'fast' as const, lines: [{ t: 'Uttag', typ: 'material' as const, q: 1, u: 'st', p: 1500, rot: false }] };
     show(thread({ q }), draft({ text: 'Gammalt utkast', att: ['Offert #1004'], busy: true }));
     fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
     expect(screen.getByRole('status').textContent).toContain('AI uppdaterar svarsutkastet…');
     expect((screen.getByRole('button', { name: 'Redigera svarsutkast till Anna Berg' }) as HTMLButtonElement).disabled).toBe(true);
-    expect((screen.getByRole('button', { name: 'Ta bort Offert #1004' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('shows the empty state when nothing waits', () => {
