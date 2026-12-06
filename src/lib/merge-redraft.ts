@@ -7,7 +7,7 @@ import { canUseAiDraft } from './can-use-ai-draft';
 export type MergeRedraft = 'redraft' | 'keep-edited' | 'none';
 
 export const MERGE_REDRAFT_TOAST = 'Trådarna är sammanslagna. AI:n skriver ett nytt utkast för hela konversationen.';
-export const MERGE_KEPT_EDITED_TOAST = 'Trådarna är sammanslagna. Ditt redigerade utkast behölls – kontrollera att det svarar på hela konversationen.';
+export const MERGE_KEPT_EDITED_TOAST = 'Trådarna är sammanslagna. Ditt redigerade utkast behölls – kontrollera att det stämmer överens med den hopslagna konversationen.';
 
 /** A draft a person wrote or changed is theirs: it is never replaced. */
 export const personWroteDraft = (draft: { text: string; edited: boolean; manual?: boolean | undefined } | undefined) =>
