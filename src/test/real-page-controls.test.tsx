@@ -151,7 +151,7 @@ describe('real page actions after presentation changes', () => {
     // Only the documents setting (index 3) is read by the server, so it is the only one shown.
     const checkboxes = view.getAllByRole('checkbox').filter(box => box.closest('#settings-panel-AI'));
     expect(checkboxes).toHaveLength(1);
-    expect(view.getByText('Skicka dokument ur biblioteket')).toBeDefined();
+    expect(view.getByText('AI får bifoga dokument ur biblioteket')).toBeDefined();
     expect(view.queryByText('Boka platsbesök i kalendern')).toBeNull();
     const checkbox = checkboxes[0];
     if (!checkbox) throw new Error('Expected a company setting checkbox');

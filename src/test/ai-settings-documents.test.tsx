@@ -31,15 +31,15 @@ describe('document sending per channel', () => {
     fixture.readAuto.mockResolvedValue({ enabled: false });
     const view = renderAi();
     await waitFor(() => expect(fixture.readAuto).toHaveBeenCalled());
-    expect(view.getByLabelText('Skicka dokument ur biblioteket (WhatsApp)')).toBeDefined();
-    expect(view.queryByLabelText('Skicka dokument ur biblioteket (Mejl)')).toBeNull();
+    expect(view.getByLabelText('AI får bifoga dokument ur biblioteket (WhatsApp)')).toBeDefined();
+    expect(view.queryByLabelText('AI får bifoga dokument ur biblioteket (Mejl)')).toBeNull();
   });
   it('Mejl gets its own switch, and changing it saves only the email choice', async () => {
     fixture.readAuto.mockResolvedValue({ enabled: true, channels: ['email'], settings: [] });
     fixture.mutate.mockResolvedValue({}); fixture.refresh.mockResolvedValue(undefined);
     const view = renderAi();
-    const mail = await view.findByLabelText('Skicka dokument ur biblioteket (Mejl)') as HTMLInputElement;
-    const wa = view.getByLabelText('Skicka dokument ur biblioteket (WhatsApp)') as HTMLInputElement;
+    const mail = await view.findByLabelText('AI får bifoga dokument ur biblioteket (Mejl)') as HTMLInputElement;
+    const wa = view.getByLabelText('AI får bifoga dokument ur biblioteket (WhatsApp)') as HTMLInputElement;
     expect(mail.checked).toBe(true); expect(wa.checked).toBe(true);
     fireEvent.click(mail);
     expect(mail.checked).toBe(false); expect(wa.checked).toBe(true);

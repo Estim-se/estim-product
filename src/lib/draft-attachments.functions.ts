@@ -14,6 +14,7 @@ const missingSql = (code: string | undefined) => code === '42P01' || code === 'P
 
 function rpcError(code: string | undefined, message: string | undefined): Error {
   const m = message ?? '';
+  if (m.includes('duplicate')) return new Error('Filen är redan bifogad.');
   if (m.includes('too_many')) return new Error('Högst 5 bilagor per svar.');
   if (m.includes('too_large')) return new Error('Bilagorna får vara högst 10 MB tillsammans.');
   if (m.includes('invalid_file')) return new Error('Filtypen stöds inte. Välj PDF, bild, Word eller Excel.');

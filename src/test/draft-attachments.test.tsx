@@ -66,6 +66,13 @@ describe('attach on a draft', () => {
     await waitFor(() => expect(f.confirm).toHaveBeenCalledWith({ data: { threadId: T, path: `c1/${T}/r1/offert.pdf`, fileName: 'Offert.pdf', mime: 'application/pdf', size: 4 } }));
     expect(f.upload).toHaveBeenCalledWith(`c1/${T}/r1/offert.pdf`, file, { contentType: 'application/pdf', upsert: false });
   });
+  it('does not upload the same file twice on one draft', async () => {
+    f.read.mockResolvedValue({ enabled: true, items: [{ id: 'a1', kind: 'upload', documentId: null, name: 'Offert.pdf', mime: 'application/pdf', size: 4 }], library: [] });
+    mount();
+    fireEvent.change(await screen.findByLabelText('Välj fil att bifoga'), { target: { files: [new File(['%PDF'], 'Offert.pdf', { type: 'application/pdf' })] } });
+    expect(f.toast).toHaveBeenCalledWith('Filen är redan bifogad.');
+    expect(f.prepare).not.toHaveBeenCalled();
+  });
   it('refuses a file type that cannot be sent, without uploading', async () => {
     f.read.mockResolvedValue({ enabled: true, items: [], library: [] });
     mount();

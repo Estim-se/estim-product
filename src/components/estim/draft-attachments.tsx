@@ -46,6 +46,8 @@ function DraftAttachmentsInner({ threadId, channel, look = 'composer', disabled 
   }
   async function upload(file: File) {
     if (!isAllowedUpload(file.type, file.size)) { actions.toast('Välj en PDF, bild, Word- eller Excelfil på högst 10 MB.'); return; }
+    // Same name and size already on the draft: don't upload the same file again.
+    if (items.some(i => i.kind === 'upload' && i.name === file.name && i.size === file.size)) { actions.toast('Filen är redan bifogad.'); return; }
     await run(async () => {
       const { path } = await prepare({ data: { threadId, fileName: file.name, mime: file.type, size: file.size } });
       const up = await supabase.storage.from('draft-attachments').upload(path, file, { contentType: file.type, upsert: false });

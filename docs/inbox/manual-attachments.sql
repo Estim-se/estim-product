@@ -77,7 +77,8 @@ DROP POLICY IF EXISTS company_read ON public.message_attachments;
 CREATE POLICY company_read ON public.message_attachments FOR SELECT TO authenticated USING (company_id = public.my_company());
 
 -- 4. Add an attachment to the caller's own draft. Library: any document of the company. Upload: an object the caller
--- uploaded into the company/thread folder. At most 5 attachments and 10 MB of uploads per draft.
+-- uploaded into the company/thread folder. At most 5 attachments and 10 MB of uploads per draft, no file twice.
+-- Library attachments reference the library's own file, so they take no extra space.
 CREATE OR REPLACE FUNCTION public.estim_add_draft_attachment(
   p_thread uuid, p_document uuid, p_path text, p_name text, p_mime text, p_size integer
 ) RETURNS public.draft_attachments
@@ -114,6 +115,11 @@ BEGIN
        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') THEN
     RAISE EXCEPTION 'invalid_file' USING ERRCODE = '22023';
+  END IF;
+  -- The same file (name and size) twice on one draft is a mistake and only takes space.
+  IF EXISTS (SELECT 1 FROM public.draft_attachments WHERE thread_id = p_thread AND company_id = cid AND kind = 'upload'
+             AND file_name = left(p_name, 200) AND size_bytes = p_size) THEN
+    RAISE EXCEPTION 'duplicate' USING ERRCODE = '22023';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM storage.objects WHERE bucket_id = 'draft-attachments' AND name = p_path) THEN
     RAISE EXCEPTION 'file_missing' USING ERRCODE = '22023';

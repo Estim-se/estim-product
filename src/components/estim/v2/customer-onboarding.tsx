@@ -268,7 +268,7 @@ function AiView({ onboarding, register, saveStep }: ViewProps) {
   const [send, setSend] = useState(Boolean(rec(rec(onboarding.draft)['ai'])['send_documents']));
   register(() => saveStep('ai', { send_documents: send }));
   return <Card><div className="v2-tiles">
-    <Tile className="v2-co-value"><label className="v2-ob-check"><input type="checkbox" checked={send} onChange={e => setSend(e.target.checked)} /><span>Skicka dokument ur biblioteket (WhatsApp och mejl)</span></label><span className="v2-co-muted">Du kan ställa in det per kanal senare</span></Tile>
+    <Tile className="v2-co-value"><label className="v2-ob-check"><input type="checkbox" checked={send} onChange={e => setSend(e.target.checked)} /><span>AI får bifoga dokument ur biblioteket (WhatsApp och mejl)</span></label><span className="v2-co-muted">Du kan ställa in det per kanal senare</span></Tile>
     {/* Onboarding never turns on automatic sending: the customer chooses it after start. */}
     <Tile className="v2-co-value"><span>AI svarar själv på WhatsApp och mejl</span><span className="v2-co-muted">Du slår på det själv efter start under Inställningar → AI-inställningar. Där väljer du också hur länge AI:n väntar och tider då den inte ska svara.</span></Tile>
   </div></Card>;

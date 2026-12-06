@@ -31,11 +31,11 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
  const isOwner=workspace.data?.role==='ägare';
  const channelDraft=useChannelAutoReplySettings(channelAuto.data,company?.id,isOwner,async()=>{await channelAuto.refetch();});
  const moduleChannel=(c:AutoReplyChannel)=>channelAuto.data?.enabled===true&&channelAuto.data.channels.includes(c);
- // "Skicka dokument ur biblioteket" per channel: WhatsApp is settings[3]; email is settings[7], which follows [3] until chosen.
+ // "AI får bifoga dokument ur biblioteket" per channel: WhatsApp is settings[3]; email is settings[7], which follows [3] until chosen.
  const docIndex=(c:AutoReplyChannel)=>c==='whatsapp'?3:7;
  const docOn=(c:AutoReplyChannel)=>c==='whatsapp'?values.settings[3]??false:values.settings[7]??values.settings[3]??false;
  const setDoc=(c:AutoReplyChannel,on:boolean)=>setValues(v=>{const next=[...v.settings];while(next.length<=docIndex(c))next.push(next[3]??false);next[docIndex(c)]=on;return {...v,settings:next};});
- const docLabel=settings[3]?.label??'Skicka dokument ur biblioteket';
+ const docLabel=settings[3]?.label??'AI får bifoga dokument ur biblioteket';
  const docToggle=(c:AutoReplyChannel)=><label className="kop cursor-pointer"><span className="grow"><b>{docLabel}</b></span><span className="relative"><input className="peer sr-only" type="checkbox" aria-label={`${docLabel} (${c==='whatsapp'?'WhatsApp':'Mejl'})`} checked={docOn(c)} onChange={e=>setDoc(c,e.target.checked)}/><span aria-hidden="true" className={`toggle block peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-ring ${docOn(c)?'on':''}`}/></span></label>;
  const [name,setName]=useState(workspace.data?.profile?.display_name??'');
  const [moments,setMoments]=useState<(typeof electricianMoments[number]&{id?:string})[]>(onboarding?structuredClone(electricianMoments):(workspace.data?.moments??[]));
