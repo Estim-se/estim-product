@@ -1,9 +1,10 @@
 // Manual attachments on a reply draft (server flag MANUAL_ATTACHMENTS): attach library documents or files from the
 // device; they go out with the approved email or WhatsApp reply. Nothing renders while the flag or SQL is missing.
-// The composer puts "Dokument" and "Filhanterare" in its own Bifoga menu (useDraftAttachMenu) and shows the chips with
+// The composer puts "Dokument" and "Ladda upp" in its own Bifoga menu (useDraftAttachMenu) and shows the chips with
 // DraftAttachmentsPanel; DraftAttachments has its own Bifoga button, and Hem's review uses it readOnly (changes happen
 // in Redigera).
 import { useContext, useRef, useState, type ReactNode } from 'react';
+import { Link } from '@tanstack/react-router';
 import { DraftAttachmentsContext, type DraftAttachmentsState } from './draft-attachments-context';
 import { QueryClientContext, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
@@ -106,12 +107,16 @@ function Inner({ threadId, channel, disabled = false, children }: Props & { chil
   const full = off || items.length >= 5 || pending !== null;
   const startItems = <>
     <DropdownMenuItem disabled={full} onSelect={e => { e.preventDefault(); setLibraryView(true); }}><Icon name="doc" />Dokument</DropdownMenuItem>
-    <DropdownMenuItem disabled={full} onSelect={() => fileInput.current?.click()}><Icon name="clip" />Filhanterare</DropdownMenuItem>
+    <DropdownMenuItem disabled={full} onSelect={() => fileInput.current?.click()}><Icon name="upload" />Ladda upp</DropdownMenuItem>
   </>;
   const libraryItems = <>
     <DropdownMenuItem onSelect={e => { e.preventDefault(); setLibraryView(false); }}>‹ Tillbaka</DropdownMenuItem>
     <DropdownMenuSeparator />
-    {library.length === 0 && <DropdownMenuItem disabled>Inga dokument i biblioteket</DropdownMenuItem>}
+    {library.length === 0 && (
+      <div className="draft-att-empty">
+        Ladda upp dokument i <Link to="/installningar" search={{ del: 'dokument' }} className="draft-att-settings-link">inställningar</Link>
+      </div>
+    )}
     {library.map(doc => <DropdownMenuItem key={doc.id} disabled={full || attached.has(doc.id)} onSelect={() => void run(() => addLibrary({ data: { threadId, documentId: doc.id } }))}>{doc.name}</DropdownMenuItem>)}
   </>;
 

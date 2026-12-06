@@ -10,6 +10,7 @@ const fixture = vi.hoisted(() => ({
     { id: 'd3', name: 'Elsäkerhetscertifikat', doc_type: 'certifikat' as const, description: 'Vid brf-förfrågningar', file_path: 'c1/c.pdf', file_name: 'elsak.pdf', uploaded_at: '2026-12-04T10:00:00Z' },
   ],
   update: vi.fn(),
+  insert: vi.fn(),
 }));
 
 vi.mock('@/components/estim/workspace-provider', () => ({
@@ -20,14 +21,14 @@ vi.mock('@/integrations/supabase/client', () => ({
     from: () => ({
       select: () => ({ order: async () => ({ data: fixture.rows, error: null }) }),
       update: (row: unknown) => ({ eq: (_col: string, id: string) => ({ select: () => ({ single: async () => { fixture.update(id, row); return { data: row, error: null }; } }) }) }),
-      insert: () => ({ select: () => ({ single: async () => ({ data: {}, error: null }) }) }),
+      insert: (row: unknown) => ({ select: () => ({ single: async () => { fixture.insert(row); return { data: row, error: null }; } }) }),
       delete: () => ({ eq: async () => ({ error: null }) }),
     }),
     storage: { from: () => ({ upload: async () => ({ error: null }), remove: async () => ({ error: null }), createSignedUrl: async () => ({ data: { signedUrl: 'https://example.test/doc.pdf' } }) }) },
   },
 }));
 
-afterEach(() => { cleanup(); fixture.update.mockReset(); });
+afterEach(() => { cleanup(); fixture.update.mockReset(); fixture.insert.mockReset(); });
 
 describe('DocumentLibrary', () => {
   it('places the document list card below the add-document card, like Arbetsmoment under Priser', async () => {
@@ -72,6 +73,37 @@ describe('DocumentLibrary', () => {
     fireEvent.change(nameInput, { target: { value: 'F-skattsedel 2026' } });
     fireEvent.click(saveBtn);
     await waitFor(() => expect(fixture.update).toHaveBeenCalledWith('d2', expect.objectContaining({ name: 'F-skattsedel 2026' })));
+  });
+
+  it('turns Välj fil into Ladda upp once a file is chosen, shows a removable file chip, and uploads it', async () => {
+    render(<DocumentLibrary />);
+    await screen.findByText('Försäkringsbevis 2026');
+
+    expect(screen.getByRole('button', { name: 'Välj fil' })).toBeDefined();
+    expect(screen.getByText('Ingen fil vald.')).toBeDefined();
+    expect(screen.queryByRole('button', { name: 'Ladda upp' })).toBeNull();
+
+    const fileInput = screen.getByLabelText('Välj fil') as HTMLInputElement;
+    const pdf = new File(['%PDF-1.7'], 'intyg.pdf', { type: 'application/pdf' });
+    fireEvent.change(fileInput, { target: { files: [pdf] } });
+
+    expect(screen.queryByRole('button', { name: 'Välj fil' })).toBeNull();
+    expect(screen.queryByText('Ingen fil vald.')).toBeNull();
+    expect(screen.getByText('intyg.pdf')).toBeDefined();
+    expect(screen.getByRole('button', { name: 'Ladda upp' })).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Ta bort intyg.pdf' }));
+    expect(screen.getByRole('button', { name: 'Välj fil' })).toBeDefined();
+    expect(screen.getByText('Ingen fil vald.')).toBeDefined();
+    expect(screen.queryByText('intyg.pdf')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Namn'), { target: { value: 'Nytt intyg' } });
+    fireEvent.change(fileInput, { target: { files: [pdf] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ladda upp' }));
+
+    await waitFor(() => expect(fixture.insert).toHaveBeenCalledWith(expect.objectContaining({ name: 'Nytt intyg', file_name: 'intyg.pdf' })));
+    await screen.findByRole('button', { name: 'Välj fil' });
+    expect(screen.getByText('Ingen fil vald.')).toBeDefined();
   });
 
   it('filterDocuments matches Swedish text across name, filename, description and type label', () => {

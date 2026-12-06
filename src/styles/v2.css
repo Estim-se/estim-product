@@ -479,6 +479,8 @@
 .ui-v2.v2-menu [role^="menuitem"] { min-height: 44px; padding: 0 12px; border-radius: 10px; font-size: 16px; color: var(--v2-ink); cursor: pointer; }
 .ui-v2.v2-menu [role^="menuitem"][data-highlighted] { background: var(--v2-tile); color: var(--v2-ink); }
 .ui-v2.v2-menu [role="separator"] { margin: 6px 4px; background: var(--v2-tonal); }
+.ui-v2.v2-menu .draft-att-empty { padding: 10px 12px; font-size: 14px; line-height: 1.45; color: var(--v2-muted); }
+.ui-v2.v2-menu .draft-att-settings-link { color: var(--v2-ink); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
 .ui-v2 .v2-ib-open .v2-ib-list { display: none; }
 .ui-v2 .v2-ib-open .v2-ib-thread { display: block; }
 /* Inkorg shows list and conversation side by side only from 1280px: below that the conversation pane got too narrow
@@ -736,6 +738,12 @@
 .ui-v2 .v2-restyle .v2-doc-date { color: var(--v2-muted); }
 .ui-v2 .v2-restyle .v2-doc-edit { border: 0; border-radius: 15px; background: var(--v2-tile); padding: 16px; }
 .ui-v2 .v2-restyle .v2-doc-edit .input { background: var(--v2-card); }
+.ui-v2 .v2-restyle .doc-file-chip { border: 1px solid rgba(24, 24, 27, .12); border-radius: 12px; background: var(--v2-tile); color: var(--v2-ink); padding: 10px 10px 10px 14px; font-size: 14px; }
+.ui-v2 .v2-restyle .v2-doc-edit .doc-file-chip { background: var(--v2-card); }
+.ui-v2 .v2-restyle .doc-file-size { color: var(--v2-muted); }
+.ui-v2 .v2-restyle .doc-file-clear { color: var(--v2-muted); }
+.ui-v2 .v2-restyle .doc-file-clear:hover { background: var(--v2-tonal); color: var(--v2-ink); }
+.ui-v2 .v2-restyle .doc-file-clear:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 1px; }
 .ui-v2 .v2-restyle .settings-filter-chips .fchip { min-height: 36px; height: auto; padding: 0 14px; border: 0; border-radius: 999px; background: var(--v2-tile); color: var(--v2-ink); font-size: 14px; font-weight: 600; cursor: pointer; }
 .ui-v2 .v2-restyle .settings-filter-chips .fchip.on { background: var(--v2-ink); color: #fff; }
 .ui-v2 .v2-restyle .settings-filter-chips .fchip:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 2px; }

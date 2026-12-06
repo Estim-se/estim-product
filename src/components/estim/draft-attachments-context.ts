@@ -9,7 +9,7 @@ export interface DraftAttachMenu {
   full: boolean;
   /** The menu shows the library list instead of its first level. */
   libraryView: boolean;
-  /** Menu items for the first level: Dokument (opens the library list in the same menu) and Filhanterare. */
+  /** Menu items for the first level: Dokument (opens the library list in the same menu) and Ladda upp. */
   startItems: ReactNode;
   /** Menu items for the library list, with a way back. */
   libraryItems: ReactNode;

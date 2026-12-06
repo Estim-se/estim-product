@@ -6,8 +6,14 @@ import { createRealStore } from '@/lib/real-store';
 import { initialThreads } from '@/data/inbox';
 
 // The composer has one Bifoga button: its own items (the quote) and, with manual attachments on, Dokument and
-// Filhanterare in the same menu. No second Bifoga button appears in the draft.
+// Ladda upp in the same menu. No second Bifoga button appears in the draft.
 const fx = vi.hoisted(() => ({ store: null as ReturnType<typeof createRealStore> | null, read: vi.fn(), add: vi.fn(), newUi: true }));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ children, to, search, className }: { children?: React.ReactNode; to: string; search?: Record<string, string>; className?: string }) => {
+    const qs = search ? new URLSearchParams(search).toString() : '';
+    return <a href={qs ? `${to}?${qs}` : to} className={className}>{children}</a>;
+  },
+}));
 vi.mock('@/components/estim/store-provider', () => ({
   useEstim: () => {
     const store = fx.store;
@@ -37,7 +43,7 @@ function mount(newUi: boolean, att: string[] = []) {
 }
 
 describe.each([['new look', true], ['old look', false]])('composer Bifoga menu (%s)', (_name, newUi) => {
-  it('shows the quote, Dokument and Filhanterare in one menu, and Dokument lists the library there', async () => {
+  it('shows the quote, Dokument and Ladda upp in one menu, and Dokument lists the library there', async () => {
     fx.read.mockResolvedValue({ enabled: true, items: [], library: [{ id: 'd1', name: 'Försäkringsbevis' }] });
     fx.add.mockResolvedValue({ ok: true });
     const t = mount(newUi);
@@ -46,7 +52,7 @@ describe.each([['new look', true], ['old look', false]])('composer Bifoga menu (
     expect(buttons).toHaveLength(1);
     fireEvent.keyDown(buttons[0]!, { key: 'Enter' });
     expect(await screen.findByRole('menuitem', { name: /Offert #/ })).toBeDefined();
-    expect(await screen.findByRole('menuitem', { name: 'Filhanterare' })).toBeDefined();
+    expect(await screen.findByRole('menuitem', { name: 'Ladda upp' })).toBeDefined();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Dokument' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Försäkringsbevis' }));
     await waitFor(() => expect(fx.add).toHaveBeenCalledWith({ data: { threadId: t.id, documentId: 'd1' } }));
@@ -58,7 +64,7 @@ describe.each([['new look', true], ['old look', false]])('composer Bifoga menu (
     fireEvent.keyDown(screen.getByRole('button', { name: 'Bifoga' }), { key: 'Enter' });
     expect(await screen.findByRole('menuitem', { name: /Offert #/ })).toBeDefined();
     expect(screen.queryByRole('menuitem', { name: 'Dokument' })).toBeNull();
-    expect(screen.queryByRole('menuitem', { name: 'Filhanterare' })).toBeNull();
+    expect(screen.queryByRole('menuitem', { name: 'Ladda upp' })).toBeNull();
   });
 });
 
