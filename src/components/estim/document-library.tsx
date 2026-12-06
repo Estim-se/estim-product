@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { DOC_TYPES, docTypeLabel, documentFileError, documentPath, filterDocuments, type DocType, type DocTypeFilter } from '@/lib/documents';
+import { formatAttachmentSize } from '@/lib/mail-attachments';
 import { Icon } from './icon';
 import { useWorkspace } from './workspace-provider';
 
@@ -42,7 +43,9 @@ export function DocumentLibrary({ enabled = true }: { enabled?: boolean }) {
   }, [enabled, cid, load]);
 
   const resetAdd = () => { setAddDraft(empty); if (addFileRef.current) addFileRef.current.value = ''; };
+  const clearAddFile = () => { setAddDraft(d => ({ ...d, file: null })); if (addFileRef.current) addFileRef.current.value = ''; };
   const closeEdit = () => { setEditing(null); setEditDraft(null); if (editFileRef.current) editFileRef.current.value = ''; };
+  const clearEditFile = () => { setEditDraft(d => d ? { ...d, file: null } : d); if (editFileRef.current) editFileRef.current.value = ''; };
 
   async function persist(draft: Draft, current: Doc | undefined, onStatus: (text: string) => void) {
     if (!cid) return;
@@ -124,10 +127,25 @@ export function DocumentLibrary({ enabled = true }: { enabled?: boolean }) {
         <label className="field"><span>Namn</span><input className="input" value={addDraft.name} maxLength={120} onChange={e => setAddDraft({ ...addDraft, name: e.target.value })} placeholder="T.ex. Försäkringsbevis 2026" /></label>
         <label className="field"><span>Typ</span><select className="input" value={addDraft.doc_type} onChange={e => setAddDraft({ ...addDraft, doc_type: e.target.value as DocType })}>{DOC_TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select></label>
         <label className="field"><span>När ska AI:n skicka detta?</span><input className="input" value={addDraft.description} maxLength={500} onChange={e => setAddDraft({ ...addDraft, description: e.target.value })} placeholder="T.ex. när kunden frågar om försäkring" /></label>
-        <label className="field"><span>Fil · PDF eller bild, max 10 MB</span><input ref={addFileRef} type="file" accept="application/pdf,image/*" onChange={e => setAddDraft({ ...addDraft, file: e.target.files?.[0] ?? null })} /></label>
-        <span className="row">
-          <button className="btn btn-primary btn-sm" type="submit" disabled={busy}>{busy ? 'Sparar…' : 'Ladda upp'}</button>
-        </span>
+        <div className="field">
+          <span>Fil · PDF eller bild, max 10 MB</span>
+          <input ref={addFileRef} type="file" className="sr-only" accept="application/pdf,image/*" aria-label="Välj fil" disabled={busy}
+            onChange={e => { const file = e.target.files?.[0] ?? null; if (file) setAddDraft(d => ({ ...d, file })); }} />
+          {addDraft.file && <div className="doc-file-chip">
+            <Icon name="doc" />
+            <span className="doc-file-name">{addDraft.file.name}</span>
+            {formatAttachmentSize(addDraft.file.size) && <span className="doc-file-size">{formatAttachmentSize(addDraft.file.size)}</span>}
+            <button type="button" className="doc-file-clear" aria-label={`Ta bort ${addDraft.file.name}`} title="Ta bort vald fil" disabled={busy} onClick={clearAddFile}><Icon name="x" /></button>
+          </div>}
+          <span className="row doc-file-actions">
+            {addDraft.file ? (
+              <button key="upload" className="btn btn-primary btn-sm" type="submit" disabled={busy}><Icon name="upload" />{busy ? 'Sparar…' : 'Ladda upp'}</button>
+            ) : <>
+              <button key="pick" className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => addFileRef.current?.click()}><Icon name="upload" />Välj fil</button>
+              <span className="small muted">Ingen fil vald.</span>
+            </>}
+          </span>
+        </div>
         {addMsg && <span className="small" role="status">{addMsg}</span>}
       </form>
     </div>
@@ -171,7 +189,20 @@ export function DocumentLibrary({ enabled = true }: { enabled?: boolean }) {
                   <label className="field"><span>Namn</span><input className="input" value={editDraft.name} maxLength={120} onChange={e => setEditDraft({ ...editDraft, name: e.target.value })} /></label>
                   <label className="field"><span>Typ</span><select className="input" value={editDraft.doc_type} onChange={e => setEditDraft({ ...editDraft, doc_type: e.target.value as DocType })}>{DOC_TYPES.map(t => <option key={t.id} value={t.id}>{t.label}</option>)}</select></label>
                   <label className="field"><span>När ska AI:n skicka detta?</span><input className="input" value={editDraft.description} maxLength={500} onChange={e => setEditDraft({ ...editDraft, description: e.target.value })} placeholder="T.ex. när kunden frågar om försäkring" /></label>
-                  <label className="field"><span>Byt fil (valfritt) · PDF eller bild, max 10 MB</span><input ref={editFileRef} type="file" accept="application/pdf,image/*" onChange={e => setEditDraft({ ...editDraft, file: e.target.files?.[0] ?? null })} /></label>
+                  <div className="field">
+                    <span>Byt fil (valfritt) · PDF eller bild, max 10 MB</span>
+                    <input ref={editFileRef} type="file" className="sr-only" accept="application/pdf,image/*" aria-label="Byt fil" disabled={busy}
+                      onChange={e => { const file = e.target.files?.[0] ?? null; if (file) setEditDraft(d => d ? { ...d, file } : d); }} />
+                    {editDraft.file ? <div className="doc-file-chip">
+                      <Icon name="doc" />
+                      <span className="doc-file-name">{editDraft.file.name}</span>
+                      {formatAttachmentSize(editDraft.file.size) && <span className="doc-file-size">{formatAttachmentSize(editDraft.file.size)}</span>}
+                      <button type="button" className="doc-file-clear" aria-label={`Ta bort ${editDraft.file.name}`} title="Ta bort vald fil" disabled={busy} onClick={clearEditFile}><Icon name="x" /></button>
+                    </div> : <span className="row doc-file-actions">
+                      <button className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => editFileRef.current?.click()}><Icon name="upload" />Välj fil</button>
+                      <span className="small muted">Ingen fil vald.</span>
+                    </span>}
+                  </div>
                   <span className="row">
                     <button className="btn btn-primary btn-sm" type="submit" disabled={busy}>{busy ? 'Sparar…' : 'Spara ändringar'}</button>
                     <button className="btn btn-ghost btn-sm" type="button" onClick={closeEdit}>Avbryt</button>

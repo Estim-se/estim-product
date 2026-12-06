@@ -79,7 +79,7 @@ export function Composer({ thread: t, embedded = false, footer }: { thread: Thre
   const quoteAttIndex = d.att.findIndex(a => a.startsWith('Offert'));
   const hasQuoteCard = Boolean(newUi && t.q && quoteAttIndex >= 0);
   const otherAtts = d.att.map((label, index) => ({ label, index })).filter(({ index }) => !(hasQuoteCard && index === quoteAttIndex));
-  // The Bifoga menu: the quote (and demo documents) plus, with manual attachments on, Dokument and Filhanterare.
+  // The Bifoga menu: the quote (and demo documents) plus, with manual attachments on, Dokument and Ladda upp.
   const ownItems = <>
     {t.q && <DropdownMenuItem onSelect={() => actions.addAtt(t.id, `Offert #${t.q!.nr}`)}><Icon name="offert" />Offert #{t.q.nr}</DropdownMenuItem>}
     {!real && docs.map(doc => <DropdownMenuItem key={doc} onSelect={() => actions.addAtt(t.id, doc)}><Icon name="clip" />{doc}</DropdownMenuItem>)}
@@ -118,7 +118,7 @@ export function Composer({ thread: t, embedded = false, footer }: { thread: Thre
   </div></DraftAttachmentsProvider>;
 }
 
-/** One Bifoga button (paperclip): the composer's own items, then Dokument and Filhanterare when manual attachments are on. */
+/** One Bifoga button (paperclip): the composer's own items, then Dokument and Ladda upp when manual attachments are on. */
 function AttachMenu({ own, hasOwn, disabled, label = false, menuClassName }: { own: ReactNode; hasOwn: boolean; disabled: boolean; label?: boolean; menuClassName?: string }) {
   const manual = useDraftAttachMenu();
   const any = hasOwn || Boolean(manual);

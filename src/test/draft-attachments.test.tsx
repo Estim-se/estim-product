@@ -5,6 +5,12 @@ import { DRAFT_UPLOAD_ACCEPT, draftUploadPath, fileSha256, isAllowedUpload, isSe
 import { manualAttachmentFilename, safeCompanyPath } from '../../supabase/functions/_shared/manual-attachments';
 
 const f = vi.hoisted(() => ({ read: vi.fn(), add: vi.fn(), prepare: vi.fn(), confirm: vi.fn(), remove: vi.fn(), toast: vi.fn(), upload: vi.fn(), sent: vi.fn(), open: vi.fn() }));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ children, to, search, className }: { children?: React.ReactNode; to: string; search?: Record<string, string>; className?: string }) => {
+    const qs = search ? new URLSearchParams(search).toString() : '';
+    return <a href={qs ? `${to}?${qs}` : to} className={className}>{children}</a>;
+  },
+}));
 vi.mock('@tanstack/react-start', async (importOriginal) => ({ ...await importOriginal<typeof import('@tanstack/react-start')>(), useServerFn: (fn: unknown) => fn }));
 vi.mock('@/lib/draft-attachments.functions', () => ({ getDraftAttachments: f.read, addLibraryAttachment: f.add, prepareDraftUpload: f.prepare, confirmDraftUpload: f.confirm, removeDraftAttachment: f.remove, getSentAttachments: f.sent, openSentAttachment: f.open }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { storage: { from: () => ({ upload: f.upload }) } } }));
@@ -161,17 +167,27 @@ describe('attach on a draft', () => {
     expect(screen.queryByRole('button', { name: 'Ta bort Ritning.pdf' })).toBeNull();
   });
 
-  it('Bifoga asks Dokument or Filhanterare, and Dokument lists the library in the same menu', async () => {
+  it('Bifoga asks Dokument or Ladda upp, and Dokument lists the library in the same menu', async () => {
     f.read.mockResolvedValue({ enabled: true, items: [], library: [{ id: 'd1', name: 'Försäkringsbevis' }] });
     f.add.mockResolvedValue({ ok: true });
     mount();
     const bifoga = await screen.findByRole('button', { name: 'Bifoga' });
     fireEvent.keyDown(bifoga, { key: 'Enter' });
-    expect(await screen.findByRole('menuitem', { name: 'Filhanterare' })).toBeDefined();
+    expect(await screen.findByRole('menuitem', { name: 'Ladda upp' })).toBeDefined();
     expect(screen.queryByRole('menuitem', { name: 'Försäkringsbevis' })).toBeNull();
     fireEvent.click(screen.getByRole('menuitem', { name: 'Dokument' }));
     fireEvent.click(await screen.findByRole('menuitem', { name: 'Försäkringsbevis' }));
     await waitFor(() => expect(f.add).toHaveBeenCalledWith({ data: { threadId: T, documentId: 'd1' } }));
+  });
+  it('shows a link to settings when Dokument is opened and the library is empty', async () => {
+    f.read.mockResolvedValue({ enabled: true, items: [], library: [] });
+    mount();
+    const bifoga = await screen.findByRole('button', { name: 'Bifoga' });
+    fireEvent.keyDown(bifoga, { key: 'Enter' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Dokument' }));
+    const link = await screen.findByRole('link', { name: 'inställningar' });
+    expect(link.getAttribute('href')).toBe('/installningar?del=dokument');
+    expect(link.parentElement?.textContent).toBe('Ladda upp dokument i inställningar');
   });
   it('refuses a file type that cannot be sent, without uploading', async () => {
     f.read.mockResolvedValue({ enabled: true, items: [], library: [] });
