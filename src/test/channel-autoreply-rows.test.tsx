@@ -23,13 +23,25 @@ describe('Mejl auto-reply rows', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Vänta in ett manuellt svar först' }));
     expect(onChange).toHaveBeenCalledWith({ channel: 'email', mode: 'deadline', leadMinutes: null, waitMinutes: 120, quietFrom: null, quietTo: null });
   });
-  it('timed mode shows the minutes and saves a changed value', () => {
+  it('timed mode shows hours and minutes under Vänta and saves changed values', () => {
     const onChange = vi.fn();
     render(<ChannelAutoReplyRows setting={email('deadline', 90)} isOwner onChange={onChange} />);
-    const input = screen.getByLabelText('Minuter utan svar') as HTMLInputElement;
-    expect(input.value).toBe('90');
-    fireEvent.change(input, { target: { value: '180' } });
-    expect(onChange).toHaveBeenCalledWith({ channel: 'email', mode: 'deadline', leadMinutes: null, waitMinutes: 180, quietFrom: null, quietTo: null });
+    const hours = screen.getByLabelText('Timmar utan svar') as HTMLInputElement;
+    const mins = screen.getByLabelText('Minuter utan svar') as HTMLInputElement;
+    expect(hours.value).toBe('1');
+    expect(mins.value).toBe('30');
+    expect(screen.getByText('Vänta')).toBeDefined();
+    expect(screen.queryByText('Om ingen har svarat inom')).toBeNull();
+    // Hours and minutes stay wrapped together inside one nowrap group.
+    const group = hours.closest('.whitespace-nowrap');
+    expect(group).not.toBeNull();
+    expect(group?.contains(mins)).toBe(true);
+    expect(group?.textContent).toContain('timmar');
+    expect(group?.textContent).toContain('minuter');
+    fireEvent.change(hours, { target: { value: '3' } });
+    expect(onChange).toHaveBeenCalledWith({ channel: 'email', mode: 'deadline', leadMinutes: null, waitMinutes: 210, quietFrom: null, quietTo: null });
+    fireEvent.change(mins, { target: { value: '45' } });
+    expect(onChange).toHaveBeenLastCalledWith({ channel: 'email', mode: 'deadline', leadMinutes: null, waitMinutes: 105, quietFrom: null, quietTo: null });
   });
   it('turning the main switch off from the timed mode turns auto-reply off', () => {
     const onChange = vi.fn();
@@ -71,6 +83,24 @@ describe('Mejl auto-reply rows', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Inga autosvar mellan vissa tider' }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ quietFrom: 1260, quietTo: 420 }));
   });
+  it('quiet hours: uses Tysta mellan with 24h Swedish clocks wrapped with och', () => {
+    const onChange = vi.fn();
+    render(<ChannelAutoReplyRows setting={{ ...email('always'), quietFrom: 1260, quietTo: 420 }} isOwner onChange={onChange} />);
+    expect(screen.getByText('Tysta mellan')).toBeDefined();
+    const from = screen.getByLabelText('Inga autosvar från') as HTMLInputElement;
+    const to = screen.getByLabelText('Inga autosvar till') as HTMLInputElement;
+    expect(from.type).toBe('text');
+    expect(to.type).toBe('text');
+    expect(from.value).toBe('21:00');
+    expect(to.value).toBe('07:00');
+    const group = from.closest('.whitespace-nowrap');
+    expect(group).not.toBeNull();
+    expect(group?.contains(to)).toBe(true);
+    expect(group?.textContent).toContain('och');
+    fireEvent.change(from, { target: { value: '25:00' } });
+    expect(screen.getByRole('alert').textContent).toContain('24-timmarsformat');
+    expect(onChange).not.toHaveBeenCalled();
+  });
   it('quiet hours: a period outside 30 minutes to 12 hours is shown as an error and not saved', () => {
     const onChange = vi.fn();
     render(<ChannelAutoReplyRows setting={{ ...email('always'), quietFrom: 1260, quietTo: 420 }} isOwner onChange={onChange} />);
@@ -84,16 +114,16 @@ describe('Mejl auto-reply rows', () => {
 
 describe('WhatsApp auto-reply rows', () => {
   const wa = (o: Partial<ChannelAutoReplySetting> = {}): ChannelAutoReplySetting => ({ channel: 'whatsapp', mode: 'deadline', leadMinutes: null, waitMinutes: 120, ...o });
-  it('waits like email, in minutes', () => {
+  it('waits like email, in hours and minutes', () => {
     const onChange = vi.fn();
     render(<ChannelAutoReplyRows setting={wa()} isOwner onChange={onChange} />);
-    fireEvent.change(screen.getByLabelText('Minuter utan svar'), { target: { value: '600' } });
+    fireEvent.change(screen.getByLabelText('Timmar utan svar'), { target: { value: '10' } });
     expect(onChange).toHaveBeenCalledWith({ channel: 'whatsapp', mode: 'deadline', leadMinutes: null, waitMinutes: 600, quietFrom: null, quietTo: null });
   });
   it('more than 22 hours becomes 22 hours, with the reason', () => {
     const onChange = vi.fn();
     render(<ChannelAutoReplyRows setting={wa()} isOwner onChange={onChange} />);
-    fireEvent.change(screen.getByLabelText('Minuter utan svar'), { target: { value: '2000' } });
+    fireEvent.change(screen.getByLabelText('Timmar utan svar'), { target: { value: '25' } });
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ waitMinutes: 1320 }));
     expect(screen.getByRole('status').textContent).toContain('24 timmar');
   });
