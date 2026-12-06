@@ -7,6 +7,7 @@ import type { RealMutation } from "./real.schemas";
 import type { PendingSender, Thread } from "@/data/inbox";
 import type { Quote } from "./quote";
 import { auditTimeline } from "./real-presentation";
+import { formatSwedishTimestamp } from "./format-time";
 import { waWindowOpen } from "./channel-rules";
 import { whatsappAutoReply } from "./whatsapp-auto";
 import { toAttachmentItems } from "./mail-attachments";
@@ -17,8 +18,6 @@ export interface RealAi {
   write(id: string, v: Draft["v"], ch: "email" | "sms" | "wa"): Promise<unknown>;
 }
 
-const TIME_FMT = new Intl.DateTimeFormat("sv-SE", { hour: "2-digit", minute: "2-digit" });
-const time = (value: string) => TIME_FMT.format(new Date(value));
 const strings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : [];
 const rows = (value: unknown): string[][] =>
@@ -123,6 +122,7 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
   }
 
   const now = Date.now();
+  const nowDate = new Date(now);
   const allThreads: Thread[] = data.threads.map((t) => {
     const c = customersById.get(t.customer_id);
     const q = quoteByThread.get(t.id);
@@ -134,7 +134,7 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
         from: m.from,
         auto: m.from === "ai",
         ch: m.channel ?? t.channel,
-        time: time(m.sent_at),
+        time: formatSwedishTimestamp(m.sent_at, nowDate),
         sentAt: m.sent_at,
         text: m.delivery_status === "sent" ? m.text : "Dokument skickat",
         att,
@@ -144,11 +144,11 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
       };
     });
     const threadAudit = auditByThread.get(t.id);
-    const events: [string, string][] = [];
+    const events: string[][] = [];
     if (threadAudit) {
       for (let i = threadAudit.length - 1; i >= 0; i--) {
         const a = threadAudit[i]!;
-        events.push([time(a.created_at), auditTimeline(a)]);
+        events.push([formatSwedishTimestamp(a.created_at, nowDate), auditTimeline(a), a.created_at]);
       }
     }
     return {
@@ -175,7 +175,8 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
         .join(""),
       ch: t.channel,
       chs: [...new Set([t.channel, ...msgs.map((m) => m.ch)])],
-      time: time(t.last_message_at),
+      time: formatSwedishTimestamp(t.last_message_at, nowDate),
+      lastMessageAt: t.last_message_at,
       place: c?.place ?? t.place ?? "",
       addr: c?.address ?? "—",
       phone: c?.phone || "—",

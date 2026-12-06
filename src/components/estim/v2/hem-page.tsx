@@ -11,6 +11,7 @@ import { canSendDraft } from '@/lib/can-send-draft';
 import { waHoursLeft } from '@/lib/channel-rules';
 import { isRowTap, pendingDraftThreads, quoteDraftThreads, ROW_TAP_IGNORE, unreadThreads } from '@/lib/hem';
 import { calc, kr } from '@/lib/quote';
+import { formatFullSwedishDateTime, formatSwedishTimestamp } from '@/lib/format-time';
 import { Icon } from '../icon';
 import { WaWindowNote, SendHelp } from '../wa-window-note';
 import { DraftAttachments } from '../draft-attachments';
@@ -91,7 +92,7 @@ export function HemPage() {
             {unread.slice(0, 5).map(t => <button key={t.id} type="button" className="v2-tile v2-hem-row" onClick={() => open(t.id)}>
               <Avatar name={t.name || '?'} />
               <span className="min-w-0"><b className="truncate">{t.job || t.name}</b><span className="v2-hem-muted truncate">{t.name}, {channelName(t.ch).toLowerCase()}</span></span>
-              <span className="v2-hem-muted">{t.time}</span>
+              <span className="v2-hem-muted whitespace-nowrap tabular-nums">{t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</span>
             </button>)}
           </Section>}
           {quotes.length > 0 && <Section id="hem-quotes" label="Offertutkast" count={quotes.length} action={<Link to="/offerter" className="v2-hem-link">Visa alla</Link>}>
@@ -176,7 +177,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
         <b>{t.name}</b>
         {contact && <span>{contact}</span>}
         {t.addr && t.addr !== '—' && <span>{t.addr}</span>}
-        {lastIn && <span className="v2-hem-review-recv"><Icon name={channelIcon(lastIn.ch ?? t.ch)} />Mottaget {receivedAt(lastIn)}</span>}
+        {lastIn && <span className="v2-hem-review-recv"><Icon name={channelIcon(lastIn.ch ?? t.ch)} />Mottaget {lastIn.sentAt ? <time dateTime={lastIn.sentAt} title={formatFullSwedishDateTime(lastIn.sentAt)}>{receivedAt(lastIn)}</time> : receivedAt(lastIn)}</span>}
       </div>
       {(lastIn || (d && !editing)) && <div className="v2-hem-review-tabrow">
         {lastIn && <button type="button" className="v2-hem-review-tabs" aria-label={view === 'reply' ? 'Visa mottaget' : 'Visa svarsutkast'} onClick={() => setView(v => v === 'reply' ? 'received' : 'reply')}>
@@ -237,9 +238,7 @@ function TenderItem({ tender, company }: { tender: Tender; company: string | und
   </Link>;
 }
 
-const RECV_FMT = new Intl.DateTimeFormat('sv-SE', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-/** Full date and time when known (real mode), otherwise the stored clock time. */
+/** Full relative date and time when known (real mode), otherwise the stored clock time. */
 function receivedAt(m: { time: string; sentAt?: string }): string {
-  const d = m.sentAt ? new Date(m.sentAt) : null;
-  return d && !Number.isNaN(d.getTime()) ? RECV_FMT.format(d) : m.time;
+  return formatSwedishTimestamp(m.sentAt, undefined, { lowercase: true }) || m.time;
 }

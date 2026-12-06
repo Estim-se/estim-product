@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { channelIcon, filterThreads, threadStatus, type InboxFilter, type Thread } from '@/data/inbox';
 import { Icon } from './icon';
 import { realSentStatus } from '@/lib/real-presentation';
+import { formatFullSwedishDateTime } from '@/lib/format-time';
 import { customerKeyOf, opensCustomerOverview } from '@/lib/inbox-layout';
 
 const filters: [InboxFilter, string][] = [['alla', 'Alla'], ['mig', 'Väntande']];
@@ -87,7 +88,7 @@ function CustomerThreadItem({ group, selected, onSelect, real }: {
       {hasMultiple && <div className="avatar-card-back" aria-hidden="true" />}
       <div className="avatar">{group.ini}</div>
     </div>
-    <div className="grow"><div className="row between thread-top"><b>{group.name}</b><span className="xs muted">{t.time}</span></div>
+    <div className="grow"><div className="row between thread-top"><b>{group.name}</b><span className="xs muted">{t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</span></div>
       <div className="snip">{who + (last?.text ?? '').replace(/\n/g, ' ')}</div>
       <div className="row between mt8 thread-bottom"><span className="thread-pills"><span className={`chip ${status[1]}`}>{status[0]}</span>{t.autopilot && <span className="ai-tag"><Icon name="spark" />Auto</span>}</span><span className="chans">{t.chs.map(c => <Icon key={c} name={channelIcon(c)} />)}</span></div>
     </div>

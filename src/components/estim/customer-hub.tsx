@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Icon } from './icon';
 import { avatarTone } from './v2/controls';
 import { realSentStatus } from '@/lib/real-presentation';
+import { formatFullSwedishDateTime } from '@/lib/format-time';
 import { calc, kr } from '@/lib/quote';
 
 export function CustomerHub({
@@ -71,7 +72,7 @@ export function CustomerHub({
                     <b className="customer-hub-job">{t.job || 'Ny förfrågan'}</b>
                     {isWaiting && <span className="hub-waiting-dot" title="Väntar på dig" />}
                   </div>
-                  <span className="xs muted">{t.time}</span>
+                  <span className="xs muted">{t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</span>
                 </div>
                 <div className="snip">
                   {who + (last?.text ?? 'Inga meddelanden').replace(/\n/g, ' ')}

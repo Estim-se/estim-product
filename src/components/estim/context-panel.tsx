@@ -1,6 +1,7 @@
 import demo from "@/data/demo.json";
 import { channelIcon, type Thread } from "@/data/inbox";
 import { calc, calcAdd, kr } from "@/lib/quote";
+import { formatFullSwedishDateTime } from "@/lib/format-time";
 import { Button } from "@/components/ui/button";
 import { Icon } from "./icon";
 import { useEstim } from "./store-provider";
@@ -151,7 +152,13 @@ export function ContextPanel({ thread: t }: { thread: Thread }) {
           {t.events.map((e, i) => (
             <div className="tli done" key={i}>
               <i />
-              <span className="t">{e[0]}</span>
+              {e[2] ? (
+                <time className="t" dateTime={e[2]} title={formatFullSwedishDateTime(e[2])}>
+                  {e[0]}
+                </time>
+              ) : (
+                <span className="t">{e[0]}</span>
+              )}
               <span>{e[1]}</span>
             </div>
           ))}

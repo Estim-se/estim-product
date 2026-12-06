@@ -7,6 +7,7 @@ import { channelIcon, filterThreads, waitingThreads, type Thread } from '@/data/
 import { customerKeyOf, latestActivityOrder } from '@/lib/inbox-layout';
 import { collapsedCount, nextDraftCompact, visibleRecent } from '@/lib/inbox-thread-view';
 import { telHref } from '@/lib/real-presentation';
+import { formatFullSwedishDateTime } from '@/lib/format-time';
 import { calc, kr } from '@/lib/quote';
 import { threadUiStatus } from '@/lib/ui-status';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
@@ -101,7 +102,7 @@ export function InboxV2() {
                 </span>
               </span>
               <span className="v2-ib-card-body">
-                <span className="v2-ib-card-top"><b className="truncate">{t.name}</b><span className="v2-ib-time">{!t.read && <span className="v2-ib-dot" aria-label="Oläst" />}{t.time}</span></span>
+                <span className="v2-ib-card-top"><b className="truncate">{t.name}</b><span className="v2-ib-time">{!t.read && <span className="v2-ib-dot" aria-label="Oläst" />}{t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</span></span>
                 <span className="v2-ib-card-job truncate">{t.job}</span>
                 <span className="v2-ib-card-meta"><Pill tone={st.tone}>{st.label}</Pill>{g.all.length > 1 && <span className="v2-ib-many" title={`${g.all.length} konversationer`}><List aria-hidden="true" /><span>{g.all.length}</span><span className="v2-ib-many-label"> konversationer</span></span>}</span>
               </span>
@@ -232,7 +233,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
         <h2 className="v2-ib-name"><Avatar name={t.name || '?'} /><span className="min-w-0 truncate">{t.name}</span></h2>
         <div className="v2-ib-band-more">
           {t.job && <p className="v2-ib-band-job">{t.job}</p>}
-          <p className="v2-ib-band-sub"><Icon name={channelIcon(t.ch)} />{chLabel(t.ch)}, {t.time}</p>
+          <p className="v2-ib-band-sub"><Icon name={channelIcon(t.ch)} />{chLabel(t.ch)} · {t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</p>
         </div>
       </div>
       {compact && <button type="button" className="v2-ib-band-handle" aria-expanded={bandOpen} aria-label={bandOpen ? 'Minimera rubriken' : 'Visa hela rubriken'} onClick={() => setBandOpen(o => !o)}><span className={`v2-ib-band-chev${bandOpen ? ' up' : ''}`} aria-hidden="true"><Icon name="chev" /></span></button>}
