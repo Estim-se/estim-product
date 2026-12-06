@@ -51,6 +51,12 @@ describe('Mejl auto-reply rows', () => {
       expect(button.closest('.grow')).not.toBeNull();
     }
   });
+  it('the wait explanation names no fixed time, since it is read before the time is chosen', async () => {
+    render(<ChannelAutoReplyRows setting={email('always', 150)} isOwner onChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Mer om vänta in ett manuellt svar först' }));
+    const text = (await screen.findByText(/den tid du väljer/)).textContent ?? '';
+    expect(text).not.toMatch(/\d/);
+  });
   it('a member sees the choices but cannot change them', () => {
     const onChange = vi.fn();
     render(<ChannelAutoReplyRows setting={email('always')} isOwner={false} onChange={onChange} />);

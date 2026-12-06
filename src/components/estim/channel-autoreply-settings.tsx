@@ -55,14 +55,15 @@ export function ChannelAutoReplyRows({ setting, isOwner, busy = false, onChange 
     save(quiet ? { quietFrom: null, quietTo: null } : { quietFrom: DEFAULT_QUIET.from, quietTo: DEFAULT_QUIET.to });
   }
 
-  const waitInput = <input type="number" aria-label={t.timeLabel} className="w-20 rounded border border-input px-2 py-0.5"
+  // Same field style as the rest of the settings form (.input.sm), sized for the value.
+  const waitInput = <input type="number" aria-label={t.timeLabel} className="input sm autoreply-num"
     min={limits.min} max={limits.max} step={15} value={minutes} disabled={disabled} onChange={e => setWait(Number(e.target.value))} />;
-  const clockInput = (key: 'from' | 'to', label: string) => <input type="time" aria-label={label} className="rounded border border-input px-2 py-0.5"
+  const clockInput = (key: 'from' | 'to', label: string) => <input type="time" aria-label={label} className="input sm autoreply-clock"
     value={shownTimes[key]} disabled={disabled} onChange={e => setTime(key, e.target.value)} />;
   return <>
     {!isOwner && <p className="small muted">Bara ägaren kan ändra de här inställningarna.</p>}
     <Row title={t.toggle} info={t.toggleInfo} checked={on} disabled={disabled} onToggle={() => setMode(on ? 'off' : 'always')} />
-    {on && <Row title={t.wait} info={t.info(minutes)} checked={waiting} disabled={disabled} onToggle={() => setMode(waiting ? 'always' : 'deadline')}>
+    {on && <Row title={t.wait} info={t.info()} checked={waiting} disabled={disabled} onToggle={() => setMode(waiting ? 'always' : 'deadline')}>
       {waiting ? <span className="inline-flex flex-wrap items-center gap-1">{t.waitBefore}{waitInput}{t.waitAfter}</span> : <span>{t.waitOff}</span>}
       {waiting && capped && <span role="status">{t.waitMaxNote}</span>}
     </Row>}
