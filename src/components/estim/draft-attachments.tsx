@@ -1,6 +1,9 @@
 // Manual attachments on a reply draft (server flag MANUAL_ATTACHMENTS): attach library documents or files from the
-// device; they go out with the approved email or WhatsApp reply. Renders nothing while the flag or SQL is missing.
-import { useContext, useRef, useState } from 'react';
+// device; they go out with the approved email or WhatsApp reply. Nothing renders while the flag or SQL is missing.
+// The composer puts "Dokument" and "Filhanterare" in its own Bifoga menu (useDraftAttachMenu) and shows the chips with
+// DraftAttachmentsPanel; Hem uses DraftAttachments, which has its own Bifoga button.
+import { useContext, useRef, useState, type ReactNode } from 'react';
+import { DraftAttachmentsContext, type DraftAttachmentsState } from './draft-attachments-context';
 import { QueryClientContext, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
 import { supabase } from '@/integrations/supabase/client';
@@ -12,19 +15,40 @@ import { Icon } from './icon';
 import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
 
-type Props = { threadId: string; channel: string; look?: 'composer' | 'hem'; disabled?: boolean };
+type Props = { threadId: string; channel: string; disabled?: boolean };
 // A file whose name is already on the draft (other content): replace that attachment or keep both under a new name.
 type Pending = { file: File; mime: string; sha256: string; clash: DraftAttachmentItem; naming: boolean; name: string };
 
 const sameName = (a: string, b: string) => a.trim().toLocaleLowerCase('sv') === b.trim().toLocaleLowerCase('sv');
 
-/** Renders only inside the app's query provider (isolated component tests of the composer have none). Keyed by
- * conversation, so a pending choice never carries over when the same composer shows another conversation. */
-export function DraftAttachments(props: Props) {
-  return useContext(QueryClientContext) ? <DraftAttachmentsInner key={props.threadId} {...props} /> : null;
+/** Renders its children with the draft's attachment state. Without the app's query provider (isolated composer tests)
+ * or with the flag off, children render alone. Keyed by conversation, so a pending choice never carries over. */
+export function DraftAttachmentsProvider({ children, ...props }: Props & { children: ReactNode }) {
+  return useContext(QueryClientContext) ? <Inner key={props.threadId} {...props}>{children}</Inner> : <>{children}</>;
 }
 
-function DraftAttachmentsInner({ threadId, channel, look = 'composer', disabled = false }: Props) {
+/** Chips, a name clash, the limit warning and the hidden file picker. */
+export function DraftAttachmentsPanel({ look = 'composer' }: { look?: 'composer' | 'hem' }) {
+  const state = useContext(DraftAttachmentsContext);
+  return state?.active ? <>{state.panel(look)}</> : null;
+}
+
+/** Hem's review: the panel with its own Bifoga button. */
+export function DraftAttachments(props: Props & { look?: 'composer' | 'hem' }) {
+  return <DraftAttachmentsProvider {...props}><HemAttachments look={props.look ?? 'composer'} /></DraftAttachmentsProvider>;
+}
+
+function HemAttachments({ look }: { look: 'composer' | 'hem' }) {
+  const menu = useContext(DraftAttachmentsContext);
+  if (!menu?.active) return null;
+  const button = <DropdownMenu onOpenChange={menu.onMenuOpenChange}>
+    <DropdownMenuTrigger asChild><Button variant="prototype" type="button" className="tchip" disabled={menu.full}><Icon name="clip" />Bifoga</Button></DropdownMenuTrigger>
+    <DropdownMenuContent align="start">{menu.libraryView ? menu.libraryItems : menu.startItems}</DropdownMenuContent>
+  </DropdownMenu>;
+  return <>{menu.panel(look, button)}</>;
+}
+
+function Inner({ threadId, channel, disabled = false, children }: Props & { children: ReactNode }) {
   const workspace = useWorkspace();
   const { actions } = useEstim();
   const queryClient = useQueryClient();
@@ -37,16 +61,15 @@ function DraftAttachmentsInner({ threadId, channel, look = 'composer', disabled 
   const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
-  // The Bifoga menu first asks where from; "Dokument" then lists the library in the same menu.
-  const [view, setView] = useState<'start' | 'library'>('start');
+  const [libraryView, setLibraryView] = useState(false);
   // Sending moves the attachments to the message; a short refetch keeps the list in step with the draft.
   const status = useQuery({ queryKey: ['draft-attachments', workspace.data?.company?.id, threadId], queryFn: () => read({ data: { threadId } }),
     enabled: supported, retry: false, staleTime: 0, refetchInterval: 20_000 });
-  if (!supported || !status.data?.enabled) return null;
-  const { items, library } = status.data;
+  const data = supported && status.data?.enabled ? status.data : null;
+  if (!data) return <DraftAttachmentsContext.Provider value={null}>{children}</DraftAttachmentsContext.Provider>;
+  const { items, library } = data;
   const attached = new Set(items.map(i => i.documentId).filter(Boolean));
   const off = disabled || busy;
-  const hem = look === 'hem';
 
   async function run(work: () => Promise<unknown>): Promise<boolean> {
     setBusy(true);
@@ -78,51 +101,56 @@ function DraftAttachmentsInner({ threadId, channel, look = 'composer', disabled 
     await send(file, mime, sha256, file.name, null);
   }
 
-  const chips = items.map(item => <span key={item.id} className={hem ? 'v2-hem-review-pill' : 'att'}>
-    <Icon name="clip" /><span className="truncate">{item.name}</span>
-    <button type="button" className={hem ? 'v2-hem-review-att-del' : 'att-del'} title="Ta bort" aria-label={`Ta bort ${item.name}`} disabled={off}
-      onClick={() => void run(() => remove({ data: { id: item.id } }))}><Icon name="x" /></button>
-  </span>);
-  const menu = <DropdownMenu onOpenChange={open => { if (!open) setView('start'); }}>
-    <DropdownMenuTrigger asChild><Button variant="prototype" type="button" className="tchip" disabled={off || items.length >= 5 || pending !== null}><Icon name="clip" />{busy ? 'Bifogar…' : 'Bifoga'}</Button></DropdownMenuTrigger>
-    <DropdownMenuContent align="start">
-      {view === 'start' ? <>
-        <DropdownMenuItem onSelect={e => { e.preventDefault(); setView('library'); }}>Dokument</DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => fileInput.current?.click()}>Filhanterare</DropdownMenuItem>
-      </> : <>
-        <DropdownMenuItem onSelect={e => { e.preventDefault(); setView('start'); }}>‹ Tillbaka</DropdownMenuItem>
-        <DropdownMenuSeparator />
-        {library.length === 0 && <DropdownMenuItem disabled>Inga dokument i biblioteket</DropdownMenuItem>}
-        {library.map(doc => <DropdownMenuItem key={doc.id} disabled={attached.has(doc.id)} onSelect={() => void run(() => addLibrary({ data: { threadId, documentId: doc.id } }))}>{doc.name}</DropdownMenuItem>)}
-      </>}
-    </DropdownMenuContent>
-  </DropdownMenu>;
+  const full = off || items.length >= 5 || pending !== null;
+  const startItems = <>
+    <DropdownMenuItem disabled={full} onSelect={e => { e.preventDefault(); setLibraryView(true); }}><Icon name="doc" />Dokument</DropdownMenuItem>
+    <DropdownMenuItem disabled={full} onSelect={() => fileInput.current?.click()}><Icon name="clip" />Filhanterare</DropdownMenuItem>
+  </>;
+  const libraryItems = <>
+    <DropdownMenuItem onSelect={e => { e.preventDefault(); setLibraryView(false); }}>‹ Tillbaka</DropdownMenuItem>
+    <DropdownMenuSeparator />
+    {library.length === 0 && <DropdownMenuItem disabled>Inga dokument i biblioteket</DropdownMenuItem>}
+    {library.map(doc => <DropdownMenuItem key={doc.id} disabled={full || attached.has(doc.id)} onSelect={() => void run(() => addLibrary({ data: { threadId, documentId: doc.id } }))}>{doc.name}</DropdownMenuItem>)}
+  </>;
 
-  let clash = null;
-  if (pending) {
-    const name = pending.name.trim();
-    const taken = items.some(i => sameName(i.name, name));
-    clash = <div className="draft-att-clash" role="group" aria-label="Filen finns redan">
-      <p className="small">Det finns redan en bilaga som heter <b>{pending.clash.name}</b>.</p>
-      {!pending.naming ? <div className="row wrap gap-2 mt8">
-        <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => void send(pending.file, pending.mime, pending.sha256, pending.file.name, pending.clash.id)}>Ersätt</Button>
-        <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => setPending({ ...pending, naming: true })}>Behåll båda</Button>
-        <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => setPending(null)}>Avbryt</Button>
-      </div> : <form className="row wrap gap-2 mt8" onSubmit={e => { e.preventDefault(); if (name && !taken) void send(pending.file, pending.mime, pending.sha256, name, null); }}>
-        <input className="input sm grow" aria-label="Namn på den nya bilagan" value={pending.name} maxLength={200} autoFocus
-          onChange={e => setPending({ ...pending, name: e.target.value })} />
-        <Button variant="prototype" type="submit" className="tchip" disabled={off || !name || taken}>Spara</Button>
-        <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => setPending(null)}>Avbryt</Button>
-        {taken && <p className="xs muted w-full">Välj ett namn som inte redan finns på svaret.</p>}
-      </form>}
+  const panel = (look: 'composer' | 'hem', button?: ReactNode) => {
+    const hem = look === 'hem';
+    const chips = items.map(item => <span key={item.id} className={hem ? 'v2-hem-review-pill' : 'att'}>
+      <Icon name="clip" /><span className="truncate">{item.name}</span>
+      <button type="button" className={hem ? 'v2-hem-review-att-del' : 'att-del'} title="Ta bort" aria-label={`Ta bort ${item.name}`} disabled={off}
+        onClick={() => void run(() => remove({ data: { id: item.id } }))}><Icon name="x" /></button>
+    </span>);
+    let clash = null;
+    if (pending) {
+      const name = pending.name.trim();
+      const taken = items.some(i => sameName(i.name, name));
+      clash = <div className="draft-att-clash" role="group" aria-label="Filen finns redan">
+        <p className="small">Det finns redan en bilaga som heter <b>{pending.clash.name}</b>.</p>
+        {!pending.naming ? <div className="row wrap gap-2 mt8">
+          <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => void send(pending.file, pending.mime, pending.sha256, pending.file.name, pending.clash.id)}>Ersätt</Button>
+          <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => setPending({ ...pending, naming: true })}>Behåll båda</Button>
+          <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => setPending(null)}>Avbryt</Button>
+        </div> : <form className="row wrap gap-2 mt8" onSubmit={e => { e.preventDefault(); if (name && !taken) void send(pending.file, pending.mime, pending.sha256, name, null); }}>
+          <input className="input sm grow" aria-label="Namn på den nya bilagan" value={pending.name} maxLength={200} autoFocus
+            onChange={e => setPending({ ...pending, name: e.target.value })} />
+          <Button variant="prototype" type="submit" className="tchip" disabled={off || !name || taken}>Spara</Button>
+          <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => setPending(null)}>Avbryt</Button>
+          {taken && <p className="xs muted w-full">Välj ett namn som inte redan finns på svaret.</p>}
+        </form>}
+      </div>;
+    }
+    const show = items.length > 0 || pending !== null || Boolean(button);
+    return <div className={hem ? 'v2-hem-review-atts' : 'tools draft-attachments'} hidden={!show}>
+      {hem && <p className="v2-hem-review-label">Egna bilagor</p>}
+      {(items.length > 0 || button) && <div className={hem ? 'v2-hem-review-pills' : 'row wrap gap-2'}>{chips}{button}</div>}
+      {busy && <p className="xs muted" role="status">Bifogar…</p>}
+      {overLimits(items) && <p role="alert" className="xs muted mt4">Högst 5 bilagor och 10 MB uppladdat per svar. Ta bort någon innan du skickar.</p>}
+      {clash}
+      <input ref={fileInput} type="file" hidden accept={DRAFT_UPLOAD_ACCEPT} aria-label="Välj fil att bifoga"
+        onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void choose(file); }} />
     </div>;
-  }
-  return <div className={hem ? 'v2-hem-review-atts' : 'tools draft-attachments'}>
-    {hem && <p className="v2-hem-review-label">Egna bilagor</p>}
-    <div className={hem ? 'v2-hem-review-pills' : 'row wrap gap-2'}>{chips}{menu}</div>
-    {overLimits(items) && <p role="alert" className="xs muted mt4">Högst 5 bilagor och 10 MB uppladdat per svar. Ta bort någon innan du skickar.</p>}
-    {clash}
-    <input ref={fileInput} type="file" hidden accept={DRAFT_UPLOAD_ACCEPT} aria-label="Välj fil att bifoga"
-      onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void choose(file); }} />
-  </div>;
+  };
+  const value: DraftAttachmentsState = { active: true, full, libraryView, startItems, libraryItems, panel,
+    onMenuOpenChange: open => { if (!open) setLibraryView(false); } };
+  return <DraftAttachmentsContext.Provider value={value}>{children}</DraftAttachmentsContext.Provider>;
 }
