@@ -35,7 +35,8 @@ export const AUTO_REPLY_TEXTS = {
     heading: 'WhatsApp',
     always: 'AI svarar på alla',
     deadline: 'AI svarar om ingen svarat inom',
-    info: (wait: number) => `Om ingen har svarat manuellt inom ${formatHours(wait)} skickar AI:n ett svar. Högst 22 timmar, eftersom WhatsApp bara tillåter fritextsvar i 24 timmar efter kundens senaste meddelande.`,
+    // Shown before the wait is switched on, so it never names a number of minutes.
+    info: () => 'AI:n väntar först på att någon av er svarar. Har ingen svarat inom den tid du väljer skickar AI:n sitt svar. Längst 22 timmar, eftersom WhatsApp bara tillåter fria svar i 24 timmar efter kundens senaste meddelande.',
     toggle: 'AI svarar själv på WhatsApp-meddelanden',
     toggleInfo: 'AI:n skickar sitt svar utan att du godkänner det först. Du kan stänga av det för en enskild konversation i inkorgen.',
     wait: 'Vänta in ett manuellt svar först',
@@ -44,13 +45,13 @@ export const AUTO_REPLY_TEXTS = {
     waitAfter: 'min',
     timeLabel: 'Minuter utan svar',
     waitMaxNote: 'Ändrat till 22 timmar (1320 min): WhatsApp tillåter bara fritextsvar i 24 timmar efter kundens senaste meddelande, och svaret måste hinna skickas.',
-    quietInfo: 'Svar som skulle gå ut under tiden skickas när den är slut. Om WhatsApps 24-timmarsfönster skulle stänga innan dess skickas svaret strax innan tiden börjar i stället. Tiderna är svensk tid.',
+    quietInfo: 'Under de här tiderna skickar AI:n inga svar, till exempel på natten. Ett svar som blir klart då väntar och skickas när tiden är slut. Om WhatsApps 24-timmarsfönster skulle hinna stänga innan dess skickas svaret i stället strax innan tiden börjar, så att kunden ändå får svar. Tiderna är svensk tid.',
   },
   email: {
     heading: 'Mejl',
     always: 'AI svarar på alla',
     deadline: 'AI svarar om ingen svarat inom',
-    info: (wait: number) => `Om ingen har svarat manuellt inom ${formatHours(wait)} skickar AI:n ett svar. Mejl från avsändare som inte kan verifieras blir alltid ett utkast som någon måste godkänna.`,
+    info: () => 'AI:n väntar först på att någon av er svarar. Har ingen svarat inom den tid du väljer skickar AI:n sitt svar. Mejl från avsändare som inte kan verifieras blir alltid ett utkast som någon måste godkänna.',
     toggle: 'AI svarar själv på mejl',
     toggleInfo: 'AI:n skickar sitt svar utan att du godkänner det först. Mejl från avsändare som inte kan verifieras skickas aldrig automatiskt; de blir utkast som du godkänner.',
     wait: 'Vänta in ett manuellt svar först',
@@ -59,7 +60,7 @@ export const AUTO_REPLY_TEXTS = {
     waitAfter: 'min',
     timeLabel: 'Minuter utan svar',
     waitMaxNote: 'Ändrat till högsta tillåtna väntetid, 7 dygn.',
-    quietInfo: 'Svar som skulle gå ut under tiden skickas när den är slut. Tiderna är svensk tid.',
+    quietInfo: 'Under de här tiderna skickar AI:n inga svar, till exempel på natten. Ett svar som blir klart då väntar och skickas när tiden är slut. Tiderna är svensk tid.',
   },
   quiet: {
     toggle: 'Inga autosvar mellan vissa tider',
@@ -73,12 +74,6 @@ export const AUTO_REPLY_TEXTS = {
   off: 'Av',
   askOwner: 'Be ägaren slå på autosvar i inställningarna',
 } as const;
-
-export function formatHours(minutes: number): string {
-  if (minutes % 60 !== 0) return `${minutes} min`;
-  const h = minutes / 60;
-  return h === 1 ? '1 timme' : `${h} timmar`;
-}
 
 export function defaultSetting(channel: AutoReplyChannel): ChannelAutoReplySetting {
   return { channel, mode: 'off', leadMinutes: null, waitMinutes: DEFAULT_WAIT_MINUTES, quietFrom: null, quietTo: null };
