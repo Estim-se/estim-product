@@ -1393,3 +1393,6 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
    the page from shifting. */
 html:has(.dr-ov), html:has(.ui-v2.v2-shell):has(.dr-ov) { overflow: hidden; }
 .dr-b, .ui-v2 .v2-quote-conv-b { overscroll-behavior: contain; }
+/* The "Svarsutkast öppnat" pointer from Hem points at the quote; with the conversation open beside it, it would sit on
+   top of the messages, so it hides. */
+body:has(.v2-quote-conv) .v2-draft-locator { display: none; }
