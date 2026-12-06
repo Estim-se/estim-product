@@ -1269,9 +1269,10 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .wa-window-pop .wa-window-link { color: inherit; }
 .send-wrap[tabindex]:focus-visible { outline: 2px solid var(--help-background); outline-offset: 3px; border-radius: 8px; }
 
-/* Leave breathing room when scrollIntoView aligns the reply's bottom edge. */
-.ui-v2 .v2-ib-reply { scroll-margin-bottom: 56px; }
-.ui-v2 .v2-ib-stack { padding-bottom: 56px; }
+/* Leave breathing room when scrollIntoView aligns the reply's bottom edge; the shell already keeps the bottom
+   navigation's height and the safe area free, so 16px is enough and the page does not scroll past the reply. */
+.ui-v2 .v2-ib-reply { scroll-margin-bottom: 16px; }
+.ui-v2 .v2-ib-stack { padding-bottom: 16px; }
 .ui-v2 .v2-hem-composer { min-width: 0; margin-bottom: 8px; }
 .ui-v2 .v2-hem-review-located { outline: 2px solid var(--v2-ink); outline-offset: 3px; }
 .ui-v2.v2-draft-locator { display: none; }
