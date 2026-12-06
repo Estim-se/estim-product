@@ -29,6 +29,7 @@ export interface Thread {
   ch: string;
   chs: string[];
   time: string;
+  lastMessageAt?: string; // ISO timestamp (real mode only)
   place: string;
   addr: string;
   phone: string;
