@@ -14,6 +14,8 @@ vi.mock(import('@tanstack/react-start'), async (importOriginal) => ({ ...(await 
 // No query provider here, so the draft's own-attachments row (draft-attachments.tsx) renders nothing.
 vi.mock('@tanstack/react-query', async () => ({ useQuery: () => ({ data: [] }), QueryClientContext: (await import('react')).createContext(undefined) }));
 vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: fx.state, actions: { send: fx.send, select: fx.select, editDraft: fx.editDraft, delAtt: fx.delAtt, openDrawer: fx.openDrawer } }) }));
+// Hem exists only in the new look; its embedded composer must render that look whatever VITE_NEW_UI the run has.
+vi.mock('@/lib/new-ui', async orig => ({ ...(await orig<typeof import('@/lib/new-ui')>()), useNewUi: () => true }));
 vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [], drafts: fx.ws.drafts, documentLibrary: fx.ws.documentLibrary } }) }));
 
 import { HemPage } from '@/components/estim/v2/hem-page';
