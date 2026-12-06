@@ -492,7 +492,9 @@
 
 /* Inkorg thread view: draft in the flow, compact bar, summary card, sticky header */
 .ui-v2 .v2-ib-stack { padding-bottom: 16px; container-type: inline-size; }
-.ui-v2 .v2-ib-reply, .ui-v2 .v2-ib-reply-dark { position: static; max-height: none; overflow: visible; }
+/* In the flow the reply is a grid item, where z-index applies even without position: drop the fixed panel's 20 so a
+   draft taller than the screen scrolls under the sticky headers (inbox band, Hem jump bar) instead of over them. */
+.ui-v2 .v2-ib-reply, .ui-v2 .v2-ib-reply-dark { position: static; z-index: auto; max-height: none; overflow: visible; }
 .ui-v2 .v2-ib-reply { scroll-margin-bottom: 16px; }
 .ui-v2 .v2-ib-reply-dark { background: var(--v2-card); color: var(--v2-ink); border-radius: 22px; padding: 16px 18px 18px; box-shadow: 0 0 0 1px var(--v2-tonal), 0 12px 32px -18px rgba(24, 24, 27, .25); }
 .ui-v2 .v2-ib-reply-dark .composer, .ui-v2 .v2-ib-reply-dark .composer b, .ui-v2 .v2-ib-reply-dark .composer .cmp-h b { color: var(--v2-ink); }
