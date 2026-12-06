@@ -669,6 +669,7 @@
 /* Field labels in sentence case ('E-post', not 'E-POST') */
 .ui-v2 .v2-restyle .field, .ui-v2 .v2-restyle .kv > div > span:first-child, .ui-v2 .v2-restyle .eyebrow, .ui-v2 .v2-restyle .sect, .ui-v2 .v2-restyle th { text-transform: none; letter-spacing: 0; }
 .ui-v2 .v2-restyle .field { color: var(--v2-muted); font-size: 14px; font-weight: 500; gap: 6px; }
+.ui-v2 .v2-restyle .field label { font-size: inherit; font-weight: inherit; }
 .ui-v2 .v2-restyle .input { min-height: 44px; border-radius: 12px; border: 1px solid transparent; background: var(--v2-tile); color: var(--v2-ink); font-size: 16px; }
 .ui-v2 .v2-restyle textarea.input { min-height: 96px; }
 .ui-v2 .v2-restyle .input:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 1px; border-color: transparent; }
