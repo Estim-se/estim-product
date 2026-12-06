@@ -15,24 +15,30 @@ const certificate = { ...insurance, id: 'certificate', name: 'Certifikat', file_
 const SENDER = '111222333';
 const input = { phoneNumberId: SENDER, to: '+46 700 000 000', text: 'Här är vårt försäkringsbevis.', target: 'https://example.test/webhook/estim-wa-send', secret: 'test', lastCustomerWaAt: new Date().toISOString() };
 
-function fixture(docs: LibraryDocument[], enabled = true) {
-  const states: Record<string, string> = Object.fromEntries(docs.map(d => [d.id, 'reserved']));
+type Manual = { id: string; kind: 'library' | 'upload'; file_path: string; file_name: string; mime: string };
+function fixture(docs: LibraryDocument[], enabled = true, manual: Manual[] = [], manualError: unknown = null) {
+  const states: Record<string, string> = Object.fromEntries([...docs, ...manual].map(d => [d.id, 'reserved']));
   const signed = vi.fn(async (_path: string, _seconds: number) => ({ data: { signedUrl: 'https://storage.example.test/signed' }, error: null }));
-  const db = { storage: { from: () => ({ createSignedUrl: signed }) }, from: (table: string) => {
+  const buckets: string[] = [];
+  const db = { storage: { from: (bucket: string) => { buckets.push(bucket); return { createSignedUrl: signed }; } }, from: (table: string) => {
     const filters: Record<string, unknown> = {}; let patch: Record<string, unknown> | undefined;
     const result = () => {
       if (table === 'channels') return { data: { company_id: 'company', phone_number_id: SENDER }, error: null };
       if (table === 'messages') return { data: { company_id: 'company', thread_id: 'thread', document_ids: docs.map(d => d.id) }, error: null };
       if (table === 'companies') return { data: { settings: [false, false, false, enabled] }, error: null };
       if (table === 'drafts') return { data: { document_ids: docs.map(d => d.id) }, error: null };
-      if (table === 'company_documents') return { data: docs.find(d => d.id === filters['id']), error: null };
+      if (table === 'company_documents') return { data: filters['id'] ? docs.find(d => d.id === filters['id']) : manual.find(m => m.kind === 'library' && m.file_path === filters['file_path']) ? { id: 'doc' } : null, error: null };
+      if (table === 'message_attachments') {
+        if (patch) { states[String(filters['id'])] = String(patch['state']); return { data: null, error: null }; }
+        return manualError ? { data: null, error: manualError } : { data: manual.map(m => ({ ...m, state: states[m.id] })), error: null };
+      }
       if (patch) { const id = String(filters['id']); if (filters['state'] && states[id] !== filters['state']) return { data: null, error: true }; states[id] = String(patch['state']); return { data: { id }, error: null }; }
       return { data: docs.map(d => ({ ...d, document_id: d.id, state: states[d.id] })), error: null };
     };
     const builder: Builder = { select: () => builder, eq: (key: string, value: unknown) => { filters[key] = value; return builder; }, order: () => builder, update: (value: Record<string, unknown>) => { patch = value; return builder; }, single: async () => result(), maybeSingle: async () => result(), then: (resolve: (value: Result) => unknown) => Promise.resolve(result()).then(resolve) };
     return builder;
   } };
-  return { db: db as unknown as SupabaseClient, signed, states };
+  return { db: db as unknown as SupabaseClient, signed, states, buckets };
 }
 
 describe('WhatsApp document rules', () => {
@@ -97,5 +103,28 @@ describe('WhatsApp document rules', () => {
   it('does not retry uncertain document deliveries', async () => {
     const f = fixture([insurance]), request = vi.fn(async () => { throw new Error('timeout'); }); vi.stubGlobal('fetch', request);
     try { expect((await deliverDocumentReply(f.db, 'm', input)).sent).toBe(false); expect(f.states['insurance']).toBe('unknown'); expect((await deliverDocumentReply(f.db, 'm', input)).sent).toBe(false); expect(request).toHaveBeenCalledTimes(1); } finally { vi.unstubAllGlobals(); }
+  });
+
+  it('sends a file a person uploaded as a document, from its own bucket', async () => {
+    const upload: Manual = { id: 'up1', kind: 'upload', file_path: 'company/thread/r1/offert.pdf', file_name: 'Offert till Anna', mime: 'application/pdf' };
+    const f = fixture([], true, [upload]); const request = vi.fn(async (_url: unknown, _options?: RequestInit) => Response.json({ ok: true, phone_number_id: SENDER, message_id: 'id' })); vi.stubGlobal('fetch', request);
+    try {
+      expect((await deliverDocumentReply(f.db, 'm', { ...input, text: 'Här kommer offerten.' })).sent).toBe(true);
+      expect(JSON.parse(String(request.mock.calls[0]?.[1]?.body))).toEqual({ phone_number_id: SENDER, to: '46700000000', text: 'Här kommer offerten.', document_url: 'https://storage.example.test/signed', document_filename: 'Offert till Anna.pdf' });
+      expect(f.buckets).toContain('draft-attachments'); expect(f.states['up1']).toBe('sent');
+    } finally { vi.unstubAllGlobals(); }
+  });
+  it('a library document a person attached goes out even with AI document sending off', async () => {
+    const lib: Manual = { id: 'lib1', kind: 'library', file_path: 'company/insurance.pdf', file_name: 'Försäkringsbevis', mime: 'application/pdf' };
+    const f = fixture([], false, [lib]); vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, phone_number_id: SENDER, message_id: 'id' })));
+    try { expect((await deliverDocumentReply(f.db, 'm', input)).sent).toBe(true); expect(f.buckets).toContain('company-documents'); expect(f.states['lib1']).toBe('sent'); } finally { vi.unstubAllGlobals(); }
+  });
+  it('a failed attachment lookup blocks the send instead of dropping what was chosen', async () => {
+    const f = fixture([], true, [], { code: '500' }), request = vi.fn(); vi.stubGlobal('fetch', request);
+    try { expect((await deliverDocumentReply(f.db, 'm', { ...input, text: 'Hej!' })).sent).toBe(false); expect(request).not.toHaveBeenCalled(); } finally { vi.unstubAllGlobals(); }
+  });
+  it('before the attachments SQL exists, replies go out as before', async () => {
+    const f = fixture([], true, [], { code: 'PGRST205' }); vi.stubGlobal('fetch', vi.fn(async () => Response.json({ ok: true, phone_number_id: SENDER, message_id: 'id' })));
+    try { expect((await deliverDocumentReply(f.db, 'm', { ...input, text: 'Hej!' })).sent).toBe(true); } finally { vi.unstubAllGlobals(); }
   });
 });
