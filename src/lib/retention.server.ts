@@ -1,5 +1,6 @@
 // Daily deletion of accounts without a company and of deactivated companies (#132), and the daily retry of mailbox
-// disconnects for deactivated companies (#137). Run by pg_cron through /api/public/account-retention.
+// disconnects for deactivated companies (#137), and the cleanup of manual reply attachments (MANUAL_ATTACHMENTS). Run by
+// pg_cron through /api/public/account-retention.
 //
 // Flags (off by default): ACCOUNT_RETENTION and COMPANY_RETENTION turn the code on; the admin panel switches
 // (retention_settings.*_deletion_enabled, off to begin with) decide whether anything is warned or deleted. While a
@@ -13,6 +14,7 @@ import type { Database } from '@/integrations/supabase/types';
 import { brandedEmailHtml } from '../../supabase/functions/_shared/notify-layout';
 import { isResendEnabled, sendResendSystemEmail, type SystemEmailInput } from './resend.server';
 import { MAILBOX_DISCONNECTED, disconnectAfterDeactivation, mailboxConnected } from './deactivation-email.server';
+import { cleanDraftAttachments, manualAttachmentsEnabled } from './draft-attachments-cleanup.server';
 import {
   AUTO_DISCONNECT_ATTEMPTS, DISCONNECT_FAILED_EVENT, DISCONNECT_REASON_TEXT, DISCONNECT_STOPPED_EVENT, accountWarningMail,
   companyDeletionText, companyWarningMail, daysSince, deletionDate, dueWarningDay, mailboxStatusText, plainText,
@@ -24,7 +26,15 @@ type Db = SupabaseClient<Database>;
 export type Raw = SupabaseClient;
 type Env = Record<string, string | undefined>;
 
-export const COMPANY_BUCKETS = ['price-files', 'company-documents', 'company-logos', 'tender-documents', 'mail-attachments'] as const;
+export const COMPANY_BUCKETS = ['price-files', 'company-documents', 'company-logos', 'tender-documents', 'mail-attachments', 'draft-attachments'] as const;
+/** Buckets that exist only once their feature's SQL has run (docs/inbox/manual-attachments.sql); a missing one holds no files. */
+const OPTIONAL_BUCKETS: ReadonlySet<string> = new Set(['draft-attachments']);
+
+async function bucketMissing(raw: Raw, bucket: string): Promise<boolean> {
+  if (!OPTIONAL_BUCKETS.has(bucket)) return false;
+  const found = await raw.storage.getBucket(bucket);
+  return Boolean(found.error) && /not.?found/i.test(found.error?.message ?? '');
+}
 
 export const accountRetentionEnabled = (env: Env = process.env) => env['ACCOUNT_RETENTION'] === 'true';
 export const companyRetentionEnabled = (env: Env = process.env) => env['COMPANY_RETENTION'] === 'true';
@@ -130,7 +140,7 @@ export async function removeCompanyFiles(raw: Raw, companyId: string): Promise<b
   let done = true;
   for (const bucket of COMPANY_BUCKETS) {
     const paths = await listCompanyFiles(raw, bucket, companyId);
-    if (!paths) { done = false; continue; }
+    if (!paths) { if (!await bucketMissing(raw, bucket)) done = false; continue; }
     for (let i = 0; i < paths.length; i += 100) {
       const removed = await raw.storage.from(bucket).remove(paths.slice(i, i + 100));
       if (removed.error) done = false;
@@ -284,6 +294,7 @@ export async function runRetention(db: Db, env: Env = process.env, deps: Retenti
     accounts: await part('accounts', accountRetentionEnabled(env), () => runAccounts(raw, env, deps)),
     companies: await part('companies', companyRetentionEnabled(env), () => runCompanies(raw, env, deps)),
     mailboxes: await part('mailboxes', deactivationDisconnectsEmail(env), () => runMailboxRetries(db, env, deps)),
+    draftAttachments: await part('draft_attachments', manualAttachmentsEnabled(env), () => cleanDraftAttachments(raw)),
   };
 }
 

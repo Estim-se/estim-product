@@ -11,7 +11,8 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, children, className }: React.PropsWithChildren<{ to: string; className?: string }>) => <a href={to} className={className}>{children}</a>,
 }));
 vi.mock(import('@tanstack/react-start'), async (importOriginal) => ({ ...(await importOriginal()), useServerFn: ((fn: unknown) => fn) as never }));
-vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: [] }) }));
+// No query provider here, so the draft's own-attachments row (draft-attachments.tsx) renders nothing.
+vi.mock('@tanstack/react-query', async () => ({ useQuery: () => ({ data: [] }), QueryClientContext: (await import('react')).createContext(undefined) }));
 vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: fx.state, actions: { send: fx.send, select: fx.select, editDraft: fx.editDraft, delAtt: fx.delAtt, openDrawer: fx.openDrawer } }) }));
 vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [], drafts: fx.ws.drafts, documentLibrary: fx.ws.documentLibrary } }) }));
 

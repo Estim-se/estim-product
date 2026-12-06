@@ -16,7 +16,7 @@ export const settings = [
   { label: 'Bekräfta att förfrågan kommit in', sub: 'Inom en minut, dygnet runt', on: true },
   { label: 'Ställa följdfrågor', sub: 'Bilder, mått, huvudsäkring, byggår', on: true },
   { label: 'Svara på frågor om en skickad offert', sub: 'ROT, vad som ingår, tillval', on: false },
-  { label: 'Skicka dokument ur biblioteket', sub: 'Försäkringsbevis, behörighet, referenser', on: true },
+  { label: 'AI får bifoga dokument ur biblioteket', sub: 'Försäkringsbevis, behörighet, referenser', on: true },
   { label: 'Boka platsbesök i kalendern', sub: 'Bara tider du har markerat som lediga', on: true },
   { label: 'Påminna kunder vänligt', sub: 'Efter två dagar utan svar, max en gång', on: true },
   { label: 'Skicka priser på nya jobb', sub: 'Rekommenderas inte i början', on: false },

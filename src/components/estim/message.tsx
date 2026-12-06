@@ -7,6 +7,7 @@ import { useWorkspace } from "./workspace-provider";
 import { companyInitials } from "@/lib/real-presentation";
 import { SentDocument } from "./sent-document";
 import { MailAttachment } from "./mail-attachment";
+import { SentAttachments } from "./sent-attachments";
 import { remainingPlainAttachments } from "@/lib/mail-attachments";
 import { Button } from "@/components/ui/button";
 
@@ -102,6 +103,9 @@ export function Message({
           {m.documents?.map((doc) => (
             <SentDocument key={doc.id} document={doc} />
           ))}
+          {real && m.id && m.from === "vv" && (m.ch === "email" || m.ch === "wa") && (
+            <SentAttachments threadId={t.id} messageId={m.id} sentAt={m.sentAt} />
+          )}
           {m.quote && t.q && (
             <div className="qcard">
               <div className="row between">
