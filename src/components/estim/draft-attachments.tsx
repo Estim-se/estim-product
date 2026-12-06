@@ -1,18 +1,22 @@
 // Manual attachments on a reply draft (server flag MANUAL_ATTACHMENTS): attach library documents or files from the
 // device; they go out with the approved email or WhatsApp reply. Renders nothing while the flag or SQL is missing.
 import { useContext, useRef, useState } from 'react';
-import { QueryClientContext, useQuery } from '@tanstack/react-query';
+import { QueryClientContext, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
 import { supabase } from '@/integrations/supabase/client';
 import { Button } from '@/components/ui/button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { addLibraryAttachment, confirmDraftUpload, getDraftAttachments, prepareDraftUpload, removeDraftAttachment } from '@/lib/draft-attachments.functions';
-import { DRAFT_UPLOAD_ACCEPT, isAllowedUpload } from '@/lib/draft-attachments';
+import { DRAFT_UPLOAD_ACCEPT, fileSha256, isAllowedUpload, nextFreeName, overLimits, uploadConflict, type DraftAttachmentItem } from '@/lib/draft-attachments';
 import { Icon } from './icon';
 import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
 
 type Props = { threadId: string; channel: string; look?: 'composer' | 'hem'; disabled?: boolean };
+// A file whose name is already on the draft (other content): replace that attachment or keep both under a new name.
+type Pending = { file: File; sha256: string; clash: DraftAttachmentItem; naming: boolean; name: string };
+
+const sameName = (a: string, b: string) => a.trim().toLocaleLowerCase('sv') === b.trim().toLocaleLowerCase('sv');
 
 /** Renders only inside the app's query provider (isolated component tests of the composer have none). */
 export function DraftAttachments(props: Props) {
@@ -22,6 +26,7 @@ export function DraftAttachments(props: Props) {
 function DraftAttachmentsInner({ threadId, channel, look = 'composer', disabled = false }: Props) {
   const workspace = useWorkspace();
   const { actions } = useEstim();
+  const queryClient = useQueryClient();
   const supported = workspace.mode === 'real' && (channel === 'email' || channel === 'wa');
   const read = useServerFn(getDraftAttachments);
   const addLibrary = useServerFn(addLibraryAttachment);
@@ -30,6 +35,7 @@ function DraftAttachmentsInner({ threadId, channel, look = 'composer', disabled 
   const remove = useServerFn(removeDraftAttachment);
   const fileInput = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
+  const [pending, setPending] = useState<Pending | null>(null);
   // Sending moves the attachments to the message; a short refetch keeps the list in step with the draft.
   const status = useQuery({ queryKey: ['draft-attachments', workspace.data?.company?.id, threadId], queryFn: () => read({ data: { threadId } }),
     enabled: supported, retry: false, staleTime: 0, refetchInterval: 20_000 });
@@ -37,32 +43,44 @@ function DraftAttachmentsInner({ threadId, channel, look = 'composer', disabled 
   const { items, library } = status.data;
   const attached = new Set(items.map(i => i.documentId).filter(Boolean));
   const off = disabled || busy;
+  const hem = look === 'hem';
 
-  async function run(work: () => Promise<unknown>) {
+  async function run(work: () => Promise<unknown>): Promise<boolean> {
     setBusy(true);
-    try { await work(); await status.refetch(); }
-    catch (error) { actions.toast(error instanceof Error ? error.message : 'Bilagan kunde inte sparas.'); }
+    try {
+      await work(); await status.refetch();
+      void queryClient.invalidateQueries({ queryKey: ['sent-attachments', threadId] });
+      return true;
+    }
+    catch (error) { actions.toast(error instanceof Error ? error.message : 'Bilagan kunde inte sparas.'); return false; }
     finally { setBusy(false); }
   }
-  async function upload(file: File) {
-    if (!isAllowedUpload(file.type, file.size)) { actions.toast('Välj en PDF, bild, Word- eller Excelfil på högst 10 MB.'); return; }
-    // Same name and size already on the draft: don't upload the same file again.
-    if (items.some(i => i.kind === 'upload' && i.name === file.name && i.size === file.size)) { actions.toast('Filen är redan bifogad.'); return; }
-    await run(async () => {
-      const { path } = await prepare({ data: { threadId, fileName: file.name, mime: file.type, size: file.size } });
+  async function send(file: File, sha256: string, name: string, replaceId: string | null) {
+    const ok = await run(async () => {
+      const { path } = await prepare({ data: { threadId, fileName: name, mime: file.type, size: file.size } });
       const up = await supabase.storage.from('draft-attachments').upload(path, file, { contentType: file.type, upsert: false });
       if (up.error) throw new Error('Filen kunde inte laddas upp. Försök igen.');
-      await confirm({ data: { threadId, path, fileName: file.name, mime: file.type, size: file.size } });
+      await confirm({ data: { threadId, path, fileName: name, mime: file.type, size: file.size, sha256, replaceId } });
     });
+    if (ok) setPending(null);
+  }
+  async function choose(file: File) {
+    if (!isAllowedUpload(file.type, file.size)) { actions.toast('Välj en PDF, bild, Word- eller Excelfil på högst 10 MB.'); return; }
+    let sha256: string;
+    try { sha256 = await fileSha256(file); } catch { actions.toast('Filen kunde inte läsas.'); return; }
+    const conflict = uploadConflict(items, file.name, sha256);
+    if (conflict?.kind === 'duplicate') { actions.toast(`Filen är redan bifogad som ${conflict.item.name}.`); return; }
+    if (conflict) { setPending({ file, sha256, clash: conflict.item, naming: false, name: nextFreeName(file.name, items.map(i => i.name)) }); return; }
+    await send(file, sha256, file.name, null);
   }
 
-  const chips = items.map(item => <span key={item.id} className={look === 'hem' ? 'v2-hem-review-pill' : 'att'}>
+  const chips = items.map(item => <span key={item.id} className={hem ? 'v2-hem-review-pill' : 'att'}>
     <Icon name="clip" /><span className="truncate">{item.name}</span>
-    <button type="button" className={look === 'hem' ? 'v2-hem-review-att-del' : 'att-del'} title="Ta bort" aria-label={`Ta bort ${item.name}`} disabled={off}
+    <button type="button" className={hem ? 'v2-hem-review-att-del' : 'att-del'} title="Ta bort" aria-label={`Ta bort ${item.name}`} disabled={off}
       onClick={() => void run(() => remove({ data: { id: item.id } }))}><Icon name="x" /></button>
   </span>);
   const menu = <DropdownMenu>
-    <DropdownMenuTrigger asChild><Button variant="prototype" type="button" className="tchip" disabled={off || items.length >= 5}><Icon name="clip" />{busy ? 'Bifogar…' : 'Bifoga'}</Button></DropdownMenuTrigger>
+    <DropdownMenuTrigger asChild><Button variant="prototype" type="button" className="tchip" disabled={off || items.length >= 5 || pending !== null}><Icon name="clip" />{busy ? 'Bifogar…' : 'Bifoga'}</Button></DropdownMenuTrigger>
     <DropdownMenuContent align="start">
       <DropdownMenuLabel>Från biblioteket</DropdownMenuLabel>
       {library.length === 0 && <DropdownMenuItem disabled>Inga dokument i biblioteket</DropdownMenuItem>}
@@ -71,10 +89,32 @@ function DraftAttachmentsInner({ threadId, channel, look = 'composer', disabled 
       <DropdownMenuItem onSelect={() => fileInput.current?.click()}>Från enheten…</DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>;
-  return <div className={look === 'hem' ? 'v2-hem-review-atts' : 'tools draft-attachments'}>
-    {look === 'hem' && <p className="v2-hem-review-label">Egna bilagor</p>}
-    <div className={look === 'hem' ? 'v2-hem-review-pills' : 'row wrap gap-2'}>{chips}{menu}</div>
+
+  let clash = null;
+  if (pending) {
+    const name = pending.name.trim();
+    const taken = items.some(i => sameName(i.name, name));
+    clash = <div className="draft-att-clash" role="group" aria-label="Filen finns redan">
+      <p className="small">Det finns redan en bilaga som heter <b>{pending.clash.name}</b>.</p>
+      {!pending.naming ? <div className="row wrap gap-2 mt8">
+        <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => void send(pending.file, pending.sha256, pending.file.name, pending.clash.id)}>Ersätt</Button>
+        <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => setPending({ ...pending, naming: true })}>Behåll båda</Button>
+        <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => setPending(null)}>Avbryt</Button>
+      </div> : <form className="row wrap gap-2 mt8" onSubmit={e => { e.preventDefault(); if (name && !taken) void send(pending.file, pending.sha256, name, null); }}>
+        <input className="input sm grow" aria-label="Namn på den nya bilagan" value={pending.name} maxLength={200} autoFocus
+          onChange={e => setPending({ ...pending, name: e.target.value })} />
+        <Button variant="prototype" type="submit" className="tchip" disabled={off || !name || taken}>Bifoga som ny</Button>
+        <Button variant="prototype" type="button" className="tchip" disabled={off} onClick={() => setPending(null)}>Avbryt</Button>
+        {taken && <p className="xs muted w-full">Välj ett namn som inte redan finns på svaret.</p>}
+      </form>}
+    </div>;
+  }
+  return <div className={hem ? 'v2-hem-review-atts' : 'tools draft-attachments'}>
+    {hem && <p className="v2-hem-review-label">Egna bilagor</p>}
+    <div className={hem ? 'v2-hem-review-pills' : 'row wrap gap-2'}>{chips}{menu}</div>
+    {overLimits(items) && <p role="alert" className="xs muted mt4">Högst 5 bilagor och 10 MB uppladdat per svar. Ta bort någon innan du skickar.</p>}
+    {clash}
     <input ref={fileInput} type="file" hidden accept={DRAFT_UPLOAD_ACCEPT} aria-label="Välj fil att bifoga"
-      onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void upload(file); }} />
+      onChange={e => { const file = e.target.files?.[0]; e.target.value = ''; if (file) void choose(file); }} />
   </div>;
 }
