@@ -692,6 +692,7 @@
 /* Rows inside cards become tiles with space instead of divider lines */
 .ui-v2 .v2-restyle .kv > div, .ui-v2 .v2-restyle .team-row, .ui-v2 .v2-restyle .settings-doc, .ui-v2 .v2-restyle .kop { background: var(--v2-tile); border: 0; border-radius: 15px; padding: 12px 16px; margin-bottom: 8px; }
 .ui-v2 .v2-restyle .team-list { display: grid; gap: 8px; }
+.ui-v2 .v2-restyle .team-invite .btn { height: 44px; min-height: 44px; border-radius: 12px; }
 .ui-v2 .v2-restyle .audit-table th, .ui-v2 .v2-restyle .audit-table td { background: transparent; border-bottom-color: var(--v2-tonal); }
 .ui-v2 .v2-restyle .page, .ui-v2 .v2-restyle .onboarding-page { max-width: 1240px; margin: 0 auto; }
 .ui-v2 .v2-restyle .grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 20px; }
@@ -817,6 +818,7 @@
   .ui-v2 .v2-btn, .ui-v2 .v2-export .btn, .ui-v2 .v2-restyle .btn, .ui-v2.v2-drawer .btn-primary, .ui-v2 .v2-hem-actions .v2-btn { min-height: 36px; padding: 0 14px; font-size: 14px; border-radius: 10px; }
   .ui-v2 .v2-tab, .ui-v2 .v2-ib-filter { min-height: 36px; padding: 0 14px; font-size: 14px; }
   .ui-v2 .v2-restyle .input { min-height: 38px; font-size: 14px; }
+  .ui-v2 .v2-restyle .team-invite .btn { height: 38px; min-height: 38px; border-radius: 12px; }
   .ui-v2 .v2-restyle .link, .ui-v2 .v2-hem-link, .ui-v2 .v2-ib-back, .ui-v2 .v2-ib-more { min-height: 32px; font-size: 14px; }
   .ui-v2 .v2-ib-reply-dark .composer .tchip, .ui-v2 .v2-ib-reply-dark .composer .chpill, .ui-v2 .v2-ib-reply-dark .composer .att { min-height: 34px; border-radius: 10px; }
   .ui-v2 .v2-ib-reply-dark .composer .btn-primary { min-height: 38px; padding: 0 18px; border-radius: 12px; }
