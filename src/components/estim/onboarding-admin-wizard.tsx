@@ -9,7 +9,9 @@ import {
   adminRequestOnboardingWhatsApp, adminSaveOnboardingAdmin, adminSaveOnboardingStep, adminSendToCustomer,
   adminStartOnboarding, adminUploadOnboardingFile,
 } from '@/lib/onboarding.functions';
-import { WIZARD_STEPS, stepState, type StepState, type WizardStepId } from '@/lib/onboarding-wizard';
+import { stepState, wizardSteps, type StepState, type WizardStepId } from '@/lib/onboarding-wizard';
+import { anbudVisible } from '@/lib/anbud-flag';
+import { useWorkspace } from './workspace-provider';
 import { electricianMoments } from '@/data/electrician-moments';
 import { DOC_TYPES } from '@/lib/documents';
 import * as Dialog from '@radix-ui/react-dialog';
@@ -78,7 +80,10 @@ export function OnboardingAdminWizard({ companyId: initialId, onClose, onDirtyCh
   const data = query.data;
   const steps = rec(data?.steps);
   const extra = { files: data?.files ?? [], whatsapp: data?.whatsapp ?? null };
-  const step = WIZARD_STEPS[index]!;
+  // The optional Anbud step and its summary line are shown only when the server flag ANBUD_ENABLED is on.
+  const anbud = anbudVisible(useWorkspace());
+  const shownSteps = wizardSteps(anbud);
+  const step = shownSteps[index]!;
   const applied = data?.status === 'applied';
 
   async function run(fn: () => Promise<void>, advance: boolean) {
@@ -87,7 +92,7 @@ export function OnboardingAdminWizard({ companyId: initialId, onClose, onDirtyCh
       await fn();
       setSaved(time());
       if (companyId) await client.invalidateQueries({ queryKey: ['onboarding-admin'] });
-      if (advance) setIndex(i => Math.min(WIZARD_STEPS.length - 1, i + 1));
+      if (advance) setIndex(i => Math.min(shownSteps.length - 1, i + 1));
       return true;
     } catch (e) { setError(e instanceof Error ? e.message : 'Det gick inte att spara.'); return false; }
     finally { setBusy(false); }
@@ -96,17 +101,17 @@ export function OnboardingAdminWizard({ companyId: initialId, onClose, onDirtyCh
 
   const title = data?.companyName ? `Nytt företag: ${data.companyName}` : 'Nytt företag';
   const loading = Boolean(companyId) && query.isPending;
-  const stepProps = { data, busy, applied, companyId, setCompanyId, register: (fn: () => Promise<void>) => { save.current = fn; }, refresh, run };
+  const stepProps = { data, busy, applied, companyId, setCompanyId, register: (fn: () => Promise<void>) => { save.current = fn; }, refresh, run, anbud };
 
   return <div className="ui-v2 v2-ob" data-testid="onboarding-wizard">
     <header className="v2-ob-top">
       <span className="v2-ob-crumb"><span className="v2-ob-crumb-muted">Administration</span><span aria-hidden="true">/</span><b className="truncate">{title}</b></span>
       <span className="v2-ob-top-actions">{saved && <span className="v2-ob-saved">Sparat {saved}</span>}<Btn variant="dark" disabled={busy} onClick={() => { void (async () => { if (!applied && companyId && await run(async () => { await save.current(); setDirty(false); }, false)) onClose(); else if (!companyId || applied) onClose(); })(); }}>Spara och stäng</Btn></span>
     </header>
-    <div className="v2-ob-mobile-progress"><Progress done={index + 1} total={WIZARD_STEPS.length} label={`Steg ${index + 1} av ${WIZARD_STEPS.length}`} /></div>
+    <div className="v2-ob-mobile-progress"><Progress done={index + 1} total={shownSteps.length} label={`Steg ${index + 1} av ${shownSteps.length}`} /></div>
     <div className="v2-ob-body">
       <Card as="div" className="v2-ob-steps">
-        <nav aria-label="Steg"><ol>{WIZARD_STEPS.map((s, i) => {
+        <nav aria-label="Steg"><ol>{shownSteps.map((s, i) => {
           const state = stepState(s, steps, extra), current = i === index;
           return <li key={s.id}><button type="button" className="v2-ob-step" aria-current={current ? 'step' : undefined} disabled={!companyId && i > 0} onClick={() => leave(() => setIndex(i))}>
             <StepMark index={i} state={state} current={current} />
@@ -115,7 +120,7 @@ export function OnboardingAdminWizard({ companyId: initialId, onClose, onDirtyCh
         })}</ol></nav>
       </Card>
       <Card as="article" className="v2-ob-main" aria-labelledby="ob-step-title">
-        <p className="v2-ob-count">Steg {index + 1} av {WIZARD_STEPS.length}</p>
+        <p className="v2-ob-count">Steg {index + 1} av {shownSteps.length}</p>
         <h1 id="ob-step-title">{step.title}</h1>
         <p className="v2-ob-lead">{step.lead}</p>
         {step.adminOnly && <p className="v2-ob-internal" role="note">Visas aldrig för kunden</p>}
@@ -157,6 +162,7 @@ interface StepProps {
   data: Loaded | undefined; busy: boolean; applied: boolean; companyId: string | undefined;
   setCompanyId: (id: string) => void; register: (fn: () => Promise<void>) => void; refresh: () => Promise<void>;
   run: (fn: () => Promise<void>, advance: boolean) => Promise<boolean>;
+  anbud: boolean;
 }
 
 function StepBody(props: StepProps & { id: WizardStepId }) {
@@ -368,7 +374,7 @@ function InternalStep({ data, companyId, register }: StepProps) {
   </>;
 }
 
-function DoneStep({ data, companyId, busy, run, applied }: StepProps) {
+function DoneStep({ data, companyId, busy, run, applied, anbud }: StepProps) {
   const send = useServerFn(adminSendToCustomer), phone = useServerFn(adminApplyApprovedOnPhone);
   const [mode, setMode] = useState<'customer' | 'phone'>('customer'), [note, setNote] = useState('');
   const draft = rec(data?.draft), steps = rec(data?.steps), files = data?.files ?? [];
@@ -383,7 +389,7 @@ function DoneStep({ data, companyId, busy, run, applied }: StepProps) {
     [files.some(f => f.kind === 'document'), `${files.filter(f => f.kind === 'document').length} dokument`],
     [Boolean(data?.whatsapp), data?.whatsapp ? `WhatsApp ${STATUS_TEXT[data.whatsapp.status as WhatsAppRequestStatus]?.toLowerCase() ?? ''}` : 'WhatsApp inte begärt'],
     [ok('ai'), 'Vad estim får göra'],
-    [ok('tender'), ok('tender') ? 'Anbudsinställningar' : 'Anbud hoppades över'],
+    ...(anbud ? [[ok('tender'), ok('tender') ? 'Anbudsinställningar' : 'Anbud hoppades över'] as [boolean, string]] : []),
     [false, 'E-post ansluts av kunden'],
   ];
   if (applied) return <p role="status">Onboardingen är tillämpad. Uppgifterna under Endast för estim kan fortfarande ändras.</p>;

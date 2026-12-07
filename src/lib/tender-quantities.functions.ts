@@ -1,14 +1,15 @@
 import { createServerFn } from '@tanstack/react-start';
+import { requireAnbudEnabled } from './anbud-flag.server';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import { z } from 'zod';
 
 const idSchema = z.object({ id: z.string().uuid() });
-export const getTenderQuantities = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => idSchema.parse(v)).handler(async ({ data, context }) => {
+export const getTenderQuantities = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => idSchema.parse(v)).handler(async ({ data, context }) => { requireAnbudEnabled();
   const r = await context.supabase.from('tender_quantities').select('status,result,error').eq('tender_id', data.id).maybeSingle();
   if (r.error) throw new Error('Mängderna kunde inte hämtas.');
   return r.data;
 });
-export const analyzeTenderQuantities = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => idSchema.extend({ run: z.string().uuid() }).parse(v)).handler(async ({ data, context }) => {
+export const analyzeTenderQuantities = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => idSchema.extend({ run: z.string().uuid() }).parse(v)).handler(async ({ data, context }) => { requireAnbudEnabled();
   const db = context.supabase;
   const claim = await db.rpc('estim_claim_tender_quantities', { tid: data.id, rid: data.run });
   if (claim.error || !claim.data) throw new Error('Anbudet är inte redo för mängdanalys. Analysera igen.');

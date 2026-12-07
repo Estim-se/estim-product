@@ -1,4 +1,5 @@
 import { createServerFn } from '@tanstack/react-start';
+import { requireAnbudEnabled } from './anbud-flag.server';
 import { getRequest } from '@tanstack/react-start/server';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import { z } from 'zod';
@@ -15,7 +16,7 @@ function jobBaseUrl() {
 }
 
 // Starts a fresh analysis or resumes a failed one from the failed step; the work continues on the server.
-export const startTenderJob = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => idSchema.extend({ resume: z.boolean() }).parse(v)).handler(async ({ data, context }) => {
+export const startTenderJob = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => idSchema.extend({ resume: z.boolean() }).parse(v)).handler(async ({ data, context }) => { requireAnbudEnabled();
   const rpc = context.supabase.rpc.bind(context.supabase) as unknown as Rpc;
   const r = await rpc('estim_start_tender_job', { tid: data.id, p_resume: data.resume, p_base_url: jobBaseUrl() });
   if (r.error || !r.data) throw new Error(r.error?.message?.includes('analyseras redan') ? 'Anbudet analyseras redan.' : data.resume ? 'Analysen kunde inte fortsättas. Analysera igen.' : 'Analysen kunde inte startas. Försök igen.');
@@ -24,7 +25,7 @@ export const startTenderJob = createServerFn({ method: 'POST' }).middleware([req
 });
 
 export type TenderJobStatus = { status: 'running' | 'error' | 'done'; plan: string[]; steps: Record<string, 'pending' | 'running' | 'done' | 'error'>; error: string | null; failed_step: string | null; updated_at: string };
-export const getTenderJob = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => idSchema.parse(v)).handler(async ({ data, context }) => {
+export const getTenderJob = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => idSchema.parse(v)).handler(async ({ data, context }) => { requireAnbudEnabled();
   const db = context.supabase as unknown as { from: (t: string) => any }; // eslint-disable-line @typescript-eslint/no-explicit-any
   const r = await db.from('tender_jobs').select('status,plan,steps,error,failed_step,updated_at').eq('tender_id', data.id).maybeSingle();
   if (r.error) throw new Error('Analysens status kunde inte hämtas.');
@@ -32,7 +33,7 @@ export const getTenderJob = createServerFn({ method: 'POST' }).middleware([requi
 });
 
 // Re-schedules a running job whose worker stopped (expired lease, no recent hop). Safe to call repeatedly.
-export const nudgeTenderJob = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => idSchema.parse(v)).handler(async ({ data, context }) => {
+export const nudgeTenderJob = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => idSchema.parse(v)).handler(async ({ data, context }) => { requireAnbudEnabled();
   const db = context.supabase as unknown as { from: (t: string) => any }; // eslint-disable-line @typescript-eslint/no-explicit-any
   const r = await db.from('tender_jobs').select('status,lease_until,kicked_at').eq('tender_id', data.id).maybeSingle();
   if (r.error || !r.data || r.data.status !== 'running') return { kicked: false };
@@ -45,7 +46,7 @@ export const nudgeTenderJob = createServerFn({ method: 'POST' }).middleware([req
 });
 
 // Authorize through the user's RLS before loading the private scheduler.
-export const recalculateTenderJob = createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator((v:unknown)=>idSchema.parse(v)).handler(async({data,context})=>{
+export const recalculateTenderJob = createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator((v:unknown)=>idSchema.parse(v)).handler(async({data,context})=>{ requireAnbudEnabled();
   const tender=await context.supabase.from('tenders').select('id,company_id').eq('id',data.id).single();
   if(tender.error||!tender.data) throw Error('Anbudet kunde inte hittas.');
   const {supabaseAdmin}=await import('@/integrations/supabase/client.server');
@@ -56,7 +57,7 @@ export const recalculateTenderJob = createServerFn({method:'POST'}).middleware([
   return {run:r.data};
 });
 
-export const rerunTenderRisks = createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator((v:unknown)=>idSchema.parse(v)).handler(async({data,context})=>{
+export const rerunTenderRisks = createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator((v:unknown)=>idSchema.parse(v)).handler(async({data,context})=>{ requireAnbudEnabled();
  const tender=await context.supabase.from('tenders').select('id,company_id').eq('id',data.id).single();
  if(tender.error||!tender.data)throw Error('Anbudet kunde inte hittas.');
  const {supabaseAdmin}=await import('@/integrations/supabase/client.server');
@@ -67,7 +68,7 @@ export const rerunTenderRisks = createServerFn({method:'POST'}).middleware([requ
  return {run:r.data};
 });
 
-export const rereadTenderJob = createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator((v:unknown)=>idSchema.parse(v)).handler(async({data,context})=>{
+export const rereadTenderJob = createServerFn({method:'POST'}).middleware([requireSupabaseAuth]).inputValidator((v:unknown)=>idSchema.parse(v)).handler(async({data,context})=>{ requireAnbudEnabled();
  const tender=await context.supabase.from('tenders').select('id,company_id').eq('id',data.id).single();
  if(tender.error||!tender.data)throw Error('Anbudet kunde inte hittas.');
  const {supabaseAdmin}=await import('@/integrations/supabase/client.server');

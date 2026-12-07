@@ -10,6 +10,7 @@ import { WorkspaceAccess } from '../workspace-access';
 import { SamtalNavLink } from '../samtal-nav';
 import { Btn, initials } from './controls';
 import { Sheet } from './sheet';
+import { anbudVisible } from '@/lib/anbud-flag';
 
 type NavItem = { to: '/' | '/inkorg' | '/offerter' | '/anbud'; label: string; icon: string; count?: number; exact?: boolean };
 
@@ -29,7 +30,8 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
     { to: '/', label: 'Hem', icon: 'home', exact: true },
     { to: '/inkorg', label: 'Inkorg', icon: 'inbox', count: waiting },
     { to: '/offerter', label: 'Offerter', icon: 'offert' },
-    { to: '/anbud', label: 'Anbud', icon: 'doc' },
+    // Server flag ANBUD_ENABLED (off by default) decides whether Anbud is in the menus.
+    ...(anbudVisible(workspace) ? [{ to: '/anbud', label: 'Anbud', icon: 'doc' } as const] : []),
   ];
   const navLink = (item: NavItem, mobile: boolean) => {
     const active = item.exact ? path === item.to : path.startsWith(item.to);

@@ -1,4 +1,5 @@
 import { createServerFn } from '@tanstack/react-start';
+import { anbudEnabled, requireAnbudEnabled } from './anbud-flag.server';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import { z } from 'zod';
 import { DEFAULT_WATCH_REGIONS, SWEDISH_REGIONS, tenderWatchQuery, watchHits, watchSince, type WatchKind } from './tender-watch';
@@ -31,7 +32,7 @@ async function profileOf(db: Db): Promise<Profile> {
 }
 
 export const getTenderWatch = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
-  if (!tenderWatchEnabled()) return { enabled: false as const };
+  if (!anbudEnabled() || !tenderWatchEnabled()) return { enabled: false as const };
   const db = context.supabase as unknown as Db;
   try {
     const profile = await profileOf(db);
@@ -46,7 +47,7 @@ export const getTenderWatch = createServerFn({ method: 'POST' }).middleware([req
 });
 
 // Daily fetch: runs when the list is opened and the last fetch is more than 20 hours old (or on request).
-export const refreshTenderWatch = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => z.object({ force: z.boolean() }).parse(v)).handler(async ({ data, context }) => {
+export const refreshTenderWatch = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => z.object({ force: z.boolean() }).parse(v)).handler(async ({ data, context }) => { requireAnbudEnabled();
   if (!tenderWatchEnabled()) throw new Error('Anbudsbevakningen är inte aktiverad.');
   const db = context.supabase as unknown as Db;
   const profile = await profileOf(db);
@@ -68,7 +69,7 @@ export const refreshTenderWatch = createServerFn({ method: 'POST' }).middleware(
 });
 
 const regionCodes = new Set(SWEDISH_REGIONS.map(r => r.code));
-export const saveTenderWatchRegions = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => z.object({ regions: z.array(z.string().refine(c => regionCodes.has(c))).min(1).max(21) }).parse(v)).handler(async ({ data, context }) => {
+export const saveTenderWatchRegions = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => z.object({ regions: z.array(z.string().refine(c => regionCodes.has(c))).min(1).max(21) }).parse(v)).handler(async ({ data, context }) => { requireAnbudEnabled();
   if (!tenderWatchEnabled()) throw new Error('Anbudsbevakningen är inte aktiverad.');
   const db = context.supabase as unknown as Db;
   const company = await db.rpc('my_company');
@@ -80,7 +81,7 @@ export const saveTenderWatchRegions = createServerFn({ method: 'POST' }).middlew
 });
 
 // The list has been opened: the company's new hits are seen (the page keeps showing which ones were new this time).
-export const markTenderWatchSeen = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => {
+export const markTenderWatchSeen = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).handler(async ({ context }) => { requireAnbudEnabled();
   if (!tenderWatchEnabled()) throw new Error('Anbudsbevakningen är inte aktiverad.');
   const db = context.supabase as unknown as Db;
   const r = await db.from('tender_watch_hits').update({ status: 'sedd' }).eq('status', 'ny').select('id') as unknown as Result<{ id: string }[]>;
@@ -88,7 +89,7 @@ export const markTenderWatchSeen = createServerFn({ method: 'POST' }).middleware
   return { seen: r.data?.length ?? 0 };
 });
 
-export const updateTenderWatchHit =createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => z.object({ id: z.string().uuid(), status: z.enum(['sedd', 'avvisad', 'analys']), tender_id: z.string().uuid().nullable().optional() }).parse(v)).handler(async ({ data, context }) => {
+export const updateTenderWatchHit =createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => z.object({ id: z.string().uuid(), status: z.enum(['sedd', 'avvisad', 'analys']), tender_id: z.string().uuid().nullable().optional() }).parse(v)).handler(async ({ data, context }) => { requireAnbudEnabled();
   if (!tenderWatchEnabled()) throw new Error('Anbudsbevakningen är inte aktiverad.');
   const db = context.supabase as unknown as Db;
   const r = await db.from('tender_watch_hits').update({ status: data.status, ...(data.tender_id ? { tender_id: data.tender_id } : {}) }).eq('id', data.id).select('id') as unknown as Result<{ id: string }[]>;
