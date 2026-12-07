@@ -6,6 +6,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 // Customer onboarding wizard and Hem card (ONBOARDING_V2 + VITE_NEW_UI) with mocked server functions.
 const fx = vi.hoisted(() => ({
   get: vi.fn(), save: vi.fn(), dismiss: vi.fn(), resume: vi.fn(), approve: vi.fn(), resendInvites: vi.fn(), flag: vi.fn(),
+  prepareUpload: vi.fn(), confirmUpload: vi.fn(), removeFile: vi.fn(),
+  waRequest: vi.fn(), waCancel: vi.fn(),
+  waStatus: { enabled: true, connected: true, request: null } as { enabled: true; connected: boolean; request: null | { id: string; status: string; phone: string; displayName: string; failureReason: null } } | { enabled: false },
   adminGet: vi.fn(), adminList: vi.fn(), navigate: vi.fn(), role: 'ägare' as string,
 }));
 vi.mock('@tanstack/react-start', () => {
@@ -16,11 +19,18 @@ vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => fx.navigate,
   Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) => <a href={to} className={className}>{children}</a>,
 }));
+vi.mock('@/integrations/supabase/client', () => ({ supabase: { storage: { from: () => ({ uploadToSignedUrl: vi.fn().mockResolvedValue({ error: null }) }) } } }));
 vi.mock('@/lib/onboarding.functions', () => ({
   getOnboarding: fx.get, saveOnboardingStep: fx.save, dismissOnboarding: fx.dismiss, resumeOnboarding: fx.resume,
-  approveOnboarding: fx.approve, resendOnboardingInvitations: fx.resendInvites, getOnboardingFlag: fx.flag, adminGetOnboarding: fx.adminGet, adminListOnboardings: fx.adminList,
+  approveOnboarding: fx.approve, resendOnboardingInvitations: fx.resendInvites, getOnboardingFlag: fx.flag,
+  prepareOnboardingUpload: fx.prepareUpload, uploadOnboardingFile: fx.confirmUpload, removeOnboardingFile: fx.removeFile,
+  adminGetOnboarding: fx.adminGet, adminListOnboardings: fx.adminList,
 }));
-vi.mock('@/lib/whatsapp-onboarding.functions', () => ({ getWhatsAppStatus: async () => ({ enabled: true, connected: true, request: null }) }));
+vi.mock('@/lib/whatsapp-onboarding.functions', () => ({
+  getWhatsAppStatus: async () => fx.waStatus,
+  requestWhatsApp: fx.waRequest,
+  cancelWhatsAppRequest: fx.waCancel,
+}));
 vi.mock('@/lib/email-client', () => ({ getEmailConnection: async () => null }));
 vi.mock('@/components/estim/email-channel-card', () => ({ EmailChannelCard: () => <div>E-postkort</div> }));
 vi.mock('@/lib/new-ui', () => ({ useNewUi: () => true }));
@@ -48,7 +58,7 @@ const wrap = (ui: ReactNode) => render(<QueryClientProvider client={new QueryCli
 function owner(data: Record<string, unknown> = base) {
   fx.role = 'ägare'; fx.flag.mockResolvedValue({ enabled: true }); fx.get.mockResolvedValue(data);
 }
-afterEach(() => { cleanup(); vi.resetAllMocks(); });
+afterEach(() => { cleanup(); vi.resetAllMocks(); fx.waStatus = { enabled: true, connected: true, request: null }; });
 
 describe('customer onboarding', () => {
   it('is shown only to owners; members never request it', async () => {
@@ -212,6 +222,36 @@ describe('customer onboarding', () => {
     fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
     expect(await view.findByRole('heading', { level: 1, name: 'Kanaler' })).toBeDefined();
     expect(view.container.querySelector('.v2-restyle')?.textContent).toContain('E-postkort');
+  });
+
+  it('hides WhatsApp auto-reply in Vad estim får göra when WhatsApp is not set up, shows WhatsApp request card in Kanaler, and lets owner remove files', async () => {
+    fx.waStatus = { enabled: true, connected: false, request: null };
+    fx.removeFile.mockResolvedValue({ ok: true });
+    fx.save.mockResolvedValue({ ok: true });
+    owner({
+      ...base,
+      steps: { company: confirmed, team: confirmed },
+      files: [
+        { id: 'f1', kind: 'price_file', file_name: 'test.pdf', doc_type: null, status: 'staged' },
+        { id: 'f2', kind: 'document', file_name: 'fskatt.pdf', doc_type: 'fskatt', status: 'staged' },
+      ],
+    });
+    const view = wrap(<CustomerOnboardingPage />);
+    expect(await view.findByRole('heading', { level: 1, name: 'Priser' })).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Ta bort test.pdf' }));
+    await waitFor(() => expect(fx.removeFile).toHaveBeenCalledWith({ data: { fileId: 'f1' } }));
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    expect(await view.findByRole('heading', { level: 1, name: 'Dokument' })).toBeDefined();
+    expect(view.getByRole('button', { name: 'Ladda upp dokument' })).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Ta bort fskatt.pdf' }));
+    await waitFor(() => expect(fx.removeFile).toHaveBeenCalledWith({ data: { fileId: 'f2' } }));
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    expect(await view.findByRole('heading', { level: 1, name: 'Kanaler' })).toBeDefined();
+    expect(await view.findByRole('button', { name: 'Anslut WhatsApp' })).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    expect(await view.findByRole('heading', { level: 1, name: 'Vad estim får göra' })).toBeDefined();
+    expect(view.queryByRole('switch', { name: 'AI svarar själv på WhatsApp-meddelanden' })).toBeNull();
+    expect(view.getByRole('switch', { name: 'AI svarar själv på mejl' })).toBeDefined();
   });
 
   it('never requests admin-only data', async () => {

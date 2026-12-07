@@ -667,6 +667,11 @@
 .ui-v2 .v2-co-big { font-size: 19px; line-height: 1.45; margin: 0 0 12px; }
 .ui-v2 .v2-co-h2 { font-size: 19px; margin: 0 0 8px; }
 .ui-v2 .v2-co-actions { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 10px; }
+.ui-v2 .v2-co-files-tile { display: grid; gap: 10px; }
+.ui-v2 .v2-co-files-tile .v2-ob-chips li { background: var(--v2-card); }
+.ui-v2 .v2-co-files-body { display: grid; gap: 14px; }
+.ui-v2 .v2-co-doc-upload { display: grid; gap: 12px; align-items: end; }
+.ui-v2 .v2-co-channel-row { display: grid; gap: 4px; }
 .ui-v2 .v2-co-check { display: flex; gap: 12px; align-items: center; font-size: 18px; min-width: 0; }
 .ui-v2 .v2-co-hem { display: grid; gap: 14px; }
 .ui-v2 .v2-co-hem-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 12px; }

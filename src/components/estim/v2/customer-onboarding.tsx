@@ -4,8 +4,12 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useServerFn } from '@tanstack/react-start';
-import { approveOnboarding, dismissOnboarding, resendOnboardingInvitations, saveOnboardingStep } from '@/lib/onboarding.functions';
-import { autoReplyFromDraft, autoReplyToDraft } from '@/lib/onboarding';
+import { supabase } from '@/integrations/supabase/client';
+import {
+  approveOnboarding, dismissOnboarding, prepareOnboardingUpload, removeOnboardingFile,
+  resendOnboardingInvitations, saveOnboardingStep, uploadOnboardingFile,
+} from '@/lib/onboarding.functions';
+import { autoReplyFromDraft, autoReplyToDraft, type FileKind } from '@/lib/onboarding';
 import { getWhatsAppStatus } from '@/lib/whatsapp-onboarding.functions';
 import { getEmailConnection } from '@/lib/email-client';
 import { CUSTOMER_STEPS, customerOnboardingOpen, nextStepIndex, type CustomerStepId } from '@/lib/onboarding-customer';
@@ -13,6 +17,7 @@ import { electricianMoments } from '@/data/electrician-moments';
 import { DOC_TYPES } from '@/lib/documents';
 import { ChannelAutoReplyRows } from '../channel-autoreply-settings';
 import { STATUS_TEXT } from '../whatsapp-admin';
+import { WhatsAppOnboardingCard } from '../whatsapp-onboarding-card';
 import { EmailChannelCard } from '../email-channel-card';
 import { useWorkspace } from '../workspace-provider';
 import { Btn, Card, Progress, Sheet, Tile } from './index';
@@ -55,16 +60,35 @@ export function CustomerOnboardingPage() {
 }
 
 function useChannelStatus() {
+  const client = useQueryClient();
   const wa = useServerFn(getWhatsAppStatus);
   const email = useQuery({ queryKey: ['onboarding-email'], queryFn: () => getEmailConnection(), retry: false, staleTime: 30_000 });
   const whatsapp = useQuery({ queryKey: ['onboarding-whatsapp'], queryFn: () => wa(), retry: false, staleTime: 30_000 });
   const w = whatsapp.data && whatsapp.data.enabled ? whatsapp.data : null;
   return {
     emailConnected: email.data?.status === 'active',
+    whatsappStatus: w,
     whatsappText: !w ? 'WhatsApp inte begärt' : w.connected ? 'WhatsApp ansluten' : w.request ? `WhatsApp ${STATUS_TEXT[w.request.status].toLowerCase()}` : 'WhatsApp inte begärt',
     whatsappConnected: Boolean(w?.connected),
     whatsappRequest: w?.request ?? null,
+    refreshWhatsApp: () => client.invalidateQueries({ queryKey: ['onboarding-whatsapp'] }),
   };
+}
+
+function UploadButton({ label, accept, disabled, onFile }: { label: string; accept: string; disabled: boolean; onFile: (f: File) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  return <>
+    <input ref={ref} type="file" accept={accept} className="sr-only" tabIndex={-1} aria-hidden="true" onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onFile(f); }} />
+    <Btn variant="tonal" disabled={disabled} onClick={() => ref.current?.click()}>{label}</Btn>
+  </>;
+}
+
+function FileChips({ files, disabled, onRemove }: { files: { id: string; file_name: string }[]; disabled: boolean; onRemove: (id: string) => void }) {
+  if (!files.length) return null;
+  return <ul className="v2-ob-chips">{files.map(f => <li key={f.id}>
+    <span>{f.file_name}</span>
+    <button type="button" className="v2-ob-chip-remove" aria-label={`Ta bort ${f.file_name}`} disabled={disabled} onClick={() => onRemove(f.id)}>×</button>
+  </li>)}</ul>;
 }
 
 type Invitations = Onboarding['invitations'];
@@ -116,6 +140,7 @@ function AppliedSummary({ onboarding, onDone }: { onboarding: Onboarding; onDone
 function Wizard({ onboarding, onLeave }: { onboarding: Onboarding; onLeave: () => void }) {
   const client = useQueryClient();
   const save = useServerFn(saveOnboardingStep), dismiss = useServerFn(dismissOnboarding), approve = useServerFn(approveOnboarding);
+  const prepareUpload = useServerFn(prepareOnboardingUpload), confirmUpload = useServerFn(uploadOnboardingFile), removeFileFn = useServerFn(removeOnboardingFile);
   const steps = rec(onboarding.steps);
   const [index, setIndex] = useState(() => nextStepIndex(steps));
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
@@ -126,13 +151,29 @@ function Wizard({ onboarding, onLeave }: { onboarding: Onboarding; onLeave: () =
   const channels = useChannelStatus();
   useEffect(() => { window.scrollTo?.(0, 0); }, [index]);
   useEffect(() => {
-    if (step.id === 'review') void client.invalidateQueries({ queryKey: ['onboarding-email'] });
+    if (step.id === 'review') {
+      void client.invalidateQueries({ queryKey: ['onboarding-email'] });
+      void client.invalidateQueries({ queryKey: ['onboarding-whatsapp'] });
+    }
   }, [step.id, client]);
 
   async function run(fn: () => Promise<void>) {
     setBusy(true); setError('');
     try { await fn(); return true; } catch (e) { setError(e instanceof Error ? e.message : 'Det gick inte att spara.'); return false; } finally { setBusy(false); }
   }
+  const refresh = () => client.invalidateQueries({ queryKey: [CUSTOMER_ONBOARDING_KEY] });
+  const uploadFile = (kind: FileKind, file: File, docType?: string) => void run(async () => {
+    const base = { kind, fileName: file.name.slice(0, 200), ...(docType ? { docType: docType as 'fskatt' } : {}) };
+    const p = await prepareUpload({ data: { ...base, type: file.type, size: file.size } });
+    const up = await supabase.storage.from(p.bucket).uploadToSignedUrl(p.path, p.token, file, { contentType: file.type });
+    if (up.error) throw new Error('Filen kunde inte laddas upp.');
+    await confirmUpload({ data: { ...base, uploadId: p.uploadId } });
+    await refresh();
+  });
+  const removeFile = (fileId: string) => void run(async () => {
+    await removeFileFn({ data: { fileId } });
+    await refresh();
+  });
   const next = () => void run(async () => {
     await pending.current();
     await client.invalidateQueries({ queryKey: [CUSTOMER_ONBOARDING_KEY] });
@@ -160,7 +201,7 @@ function Wizard({ onboarding, onLeave }: { onboarding: Onboarding; onLeave: () =
     </header>
     <div className="v2-co-body">
       {error && <p className="v2-ob-error" role="alert">{error}</p>}
-      <StepView key={step.id} id={step.id} onboarding={onboarding} register={register} saveStep={saveStep} channels={channels} goTo={goTo} />
+      <StepView key={step.id} id={step.id} onboarding={onboarding} busy={busy} register={register} saveStep={saveStep} uploadFile={uploadFile} removeFile={removeFile} channels={channels} goTo={goTo} />
     </div>
     <footer className="v2-co-foot">
       <Btn variant="tonal" disabled={busy || index === 0} onClick={() => setIndex(i => Math.max(0, i - 1))}>Tillbaka</Btn>
@@ -172,7 +213,9 @@ function Wizard({ onboarding, onLeave }: { onboarding: Onboarding; onLeave: () =
 }
 
 interface ViewProps {
-  onboarding: Onboarding; register: (fn: () => Promise<void>) => void; saveStep: (key: string, values: unknown) => Promise<void>;
+  onboarding: Onboarding; busy: boolean; register: (fn: () => Promise<void>) => void; saveStep: (key: string, values: unknown) => Promise<void>;
+  uploadFile: (kind: FileKind, file: File, docType?: string) => void;
+  removeFile: (fileId: string) => void;
   channels: ReturnType<typeof useChannelStatus>; goTo: (id: CustomerStepId) => void;
 }
 
@@ -200,7 +243,7 @@ function Welcome() {
   </Card>;
 }
 
-function CompanyView({ onboarding, register, saveStep }: ViewProps) {
+function CompanyView({ onboarding, busy, register, saveStep, uploadFile, removeFile }: ViewProps) {
   const workspace = useWorkspace();
   const d = rec(rec(onboarding.draft)['company']);
   const [signature, setSignature] = useState(String(d['signature'] ?? '')), [reply, setReply] = useState(String(d['reply_to_email'] ?? ''));
@@ -210,12 +253,18 @@ function CompanyView({ onboarding, register, saveStep }: ViewProps) {
     if (trimmed && !validEmail(trimmed)) throw new Error('Ange en giltig e-postadress för offerter.');
     await saveStep('company', { signature, reply_to_email: trimmed });
   });
-  const logo = onboarding.files.find(f => f.kind === 'logo');
+  const logos = onboarding.files.filter(f => f.kind === 'logo');
   return <Card><div className="v2-tiles">
     <Value label="Företagsnamn" value={workspace.data?.company?.name ?? ''} />
     <Value label="Signatur" value={signature || 'Inte ifylld'} editing={edit === 'signature'} onEdit={() => setEdit('signature')}><textarea className="v2-input v2-ob-text" aria-label="Signatur" rows={4} maxLength={2000} value={signature} onChange={e => setSignature(e.target.value)} /></Value>
-    <Value label="E-post på offerter" value={reply || 'Inte ifylld'} editing={edit === 'reply'} onEdit={() => setEdit('reply')}><input className="v2-input" aria-label="E-post på offerter" type="email" maxLength={254} value={reply} onChange={e => setReply(e.target.value)} /></Value>
-    <Value label="Logga" value={logo ? logo.file_name : 'Ingen logga'} />
+    <Value label="E-post på offerter" value={reply || 'Inte ifyllt'} editing={edit === 'reply'} onEdit={() => setEdit('reply')}><input className="v2-input" aria-label="E-post på offerter" type="email" maxLength={254} value={reply} onChange={e => setReply(e.target.value)} /></Value>
+    <Tile className="v2-co-files-tile">
+      <span className="v2-co-label">Logga</span>
+      {logos.length > 0
+        ? <FileChips files={logos} disabled={busy} onRemove={removeFile} />
+        : <b className="v2-co-text">Ingen logga</b>}
+      <div><UploadButton label="Ladda upp logga" accept="image/png,image/jpeg,image/webp" disabled={busy} onFile={f => uploadFile('logo', f)} /></div>
+    </Tile>
   </div></Card>;
 }
 
@@ -243,7 +292,7 @@ function TeamView({ onboarding, register, saveStep }: ViewProps) {
   </Card>;
 }
 
-function PricesView({ onboarding, register, saveStep }: ViewProps) {
+function PricesView({ onboarding, busy, register, saveStep, uploadFile, removeFile }: ViewProps) {
   const draft = rec(onboarding.draft), p = rec(draft['prices']);
   const [rate, setRate] = useState(p['hourly_rate_ex_vat'] === undefined ? '' : String(p['hourly_rate_ex_vat']));
   const [travel, setTravel] = useState(p['travel_fee'] === undefined ? '' : String(p['travel_fee']));
@@ -284,41 +333,69 @@ function PricesView({ onboarding, register, saveStep }: ViewProps) {
         {missingDefaults.length > 0 && <Btn variant="tonal" onClick={addDefaults}>Lägg till standardmoment</Btn>}
       </div>
     </Sheet>
-    {files.length > 0 && <Card><h2 className="v2-co-h2">{files.length} {files.length === 1 ? 'fil' : 'filer'} från estim</h2><p className="v2-co-muted">{files.map(f => f.file_name).join(' och ')}. Efter start kan du granska priserna från dem under Inställningar, Priser. Inget hamnar i prislistan utan ditt ja.</p></Card>}
+    <Card>
+      <h2 className="v2-co-h2">{files.length > 0 ? `${files.length} ${files.length === 1 ? 'fil' : 'filer'} att granska` : 'Gamla fakturor och offerter'}</h2>
+      <div className="v2-co-files-body">
+        <FileChips files={files} disabled={busy} onRemove={removeFile} />
+        <div><UploadButton label="Ladda upp filer" accept="application/pdf,image/png,image/jpeg" disabled={busy} onFile={f => uploadFile('price_file', f)} /></div>
+        <p className="v2-co-muted">Efter start kan du granska priserna från filerna under Inställningar, Priser. Inget hamnar i prislistan utan ditt ja.</p>
+      </div>
+    </Card>
   </>;
 }
 
-function DocumentsView({ onboarding }: ViewProps) {
+function DocumentsView({ onboarding, busy, uploadFile, removeFile }: ViewProps) {
+  const [type, setType] = useState('fskatt');
   const docs = onboarding.files.filter(f => f.kind === 'document');
   const label = (id: string | null) => DOC_TYPES.find(d => d.id === id)?.label ?? 'Dokument';
-  return <Card>{docs.length ? <div className="v2-tiles">{docs.map(f => <Value key={f.id} label={label(f.doc_type)} value={f.file_name} />)}</div> : <p className="v2-co-muted">Inga dokument är förberedda. Du kan lägga till dem i inställningarna efter start.</p>}</Card>;
+  return <Card>
+    <div className="v2-co-files-body">
+      {docs.length > 0
+        ? <div className="v2-tiles">{docs.map(f => <Tile key={f.id} className="v2-ob-doc-row">
+            <span className="truncate">{f.file_name}</span>
+            <span className="v2-ob-muted">{label(f.doc_type)}</span>
+            <Btn variant="tonal" icon="x" aria-label={`Ta bort ${f.file_name}`} disabled={busy} onClick={() => removeFile(f.id)} />
+          </Tile>)}</div>
+        : <p className="v2-co-muted">Lägg till F-skatt, försäkring eller certifikat som estim kan skicka till kunder. Du kan också lägga till dem i inställningarna efter start.</p>}
+      <div className="v2-co-doc-upload">
+        <label className="v2-ob-field"><span className="v2-ob-label">Dokumenttyp</span><select className="v2-input" value={type} disabled={busy} onChange={e => setType(e.target.value)}>{DOC_TYPES.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}</select></label>
+        <div><UploadButton label="Ladda upp dokument" accept="application/pdf,image/png,image/jpeg,image/webp" disabled={busy} onFile={f => uploadFile('document', f, type)} /></div>
+      </div>
+    </div>
+  </Card>;
 }
 
 function ChannelsView({ channels }: ViewProps) {
   return <>
     <div className="v2-restyle"><EmailChannelCard isOwner /></div>
-    <Card><div className="v2-tiles"><Value label="WhatsApp" value={channels.whatsappRequest ? `${channels.whatsappRequest.phone} · ${channels.whatsappText.replace(/^WhatsApp /, '')}` : channels.whatsappText} /></div></Card>
+    {channels.whatsappStatus
+      ? <div className="v2-restyle"><WhatsAppOnboardingCard status={channels.whatsappStatus} isOwner onChanged={channels.refreshWhatsApp} /></div>
+      : <Card><div className="v2-tiles"><Tile className="v2-co-channel-row">
+          <b className="v2-co-text">WhatsApp</b>
+          <span className="v2-co-muted">{channels.whatsappRequest ? `${channels.whatsappRequest.phone} · ${channels.whatsappText.replace(/^WhatsApp /, '')}` : 'Inte begärt'}</span>
+        </Tile></div></Card>}
   </>;
 }
 
-function AiView({ onboarding, register, saveStep }: ViewProps) {
+function AiView({ onboarding, register, saveStep, channels }: ViewProps) {
   const aiDraft = rec(rec(onboarding.draft)['ai']);
+  const showWhatsApp = channels.whatsappConnected || Boolean(channels.whatsappRequest);
   const [send, setSend] = useState(Boolean(aiDraft['send_documents']));
   const [whatsapp, setWhatsapp] = useState(() => autoReplyFromDraft('whatsapp', aiDraft['whatsapp']));
   const [email, setEmail] = useState(() => autoReplyFromDraft('email', aiDraft['email']));
   register(() => saveStep('ai', {
     send_documents: send,
-    whatsapp: autoReplyToDraft(whatsapp),
+    ...(showWhatsApp ? { whatsapp: autoReplyToDraft(whatsapp) } : {}),
     email: autoReplyToDraft(email),
   }));
   return <>
     <Card><div className="v2-tiles">
       <Tile className="v2-co-value"><label className="v2-ob-check"><input type="checkbox" checked={send} onChange={e => setSend(e.target.checked)} /><span>AI får bifoga dokument ur biblioteket (WhatsApp och mejl)</span></label><span className="v2-co-muted">Du kan ställa in det per kanal senare</span></Tile>
     </div></Card>
-    <Card><section className="v2-ob-autoreply" aria-label="AI svarar själv på WhatsApp">
+    {showWhatsApp && <Card><section className="v2-ob-autoreply" aria-label="AI svarar själv på WhatsApp">
       <h2 className="v2-co-h2">WhatsApp</h2>
       <ChannelAutoReplyRows setting={whatsapp} isOwner onChange={setWhatsapp} />
-    </section></Card>
+    </section></Card>}
     <Card><section className="v2-ob-autoreply" aria-label="AI svarar själv på mejl">
       <h2 className="v2-co-h2">Mejl</h2>
       <ChannelAutoReplyRows setting={email} isOwner onChange={setEmail} />

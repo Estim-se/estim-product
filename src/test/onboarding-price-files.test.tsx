@@ -4,9 +4,9 @@ import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 // Inställningar > Priser: staged onboarding price files open the existing price import and are marked after saving.
-const fx = vi.hoisted(() => ({ list: vi.fn(), mark: vi.fn(), download: vi.fn(), upload: vi.fn(), rpc: vi.fn(), extract: vi.fn(), refresh: vi.fn() }));
+const fx = vi.hoisted(() => ({ list: vi.fn(), mark: vi.fn(), remove: vi.fn(), download: vi.fn(), upload: vi.fn(), rpc: vi.fn(), extract: vi.fn(), refresh: vi.fn() }));
 vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
-vi.mock('@/lib/onboarding.functions', () => ({ listOnboardingPriceFiles: fx.list, markOnboardingPriceFilesHandled: fx.mark }));
+vi.mock('@/lib/onboarding.functions', () => ({ listOnboardingPriceFiles: fx.list, markOnboardingPriceFilesHandled: fx.mark, removeOnboardingPriceFile: fx.remove }));
 vi.mock('@/lib/ai-client', () => ({ extractPrices: fx.extract }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc: fx.rpc, storage: { from: () => ({ download: fx.download, upload: fx.upload }) } } }));
 vi.mock('@/components/estim/workspace-provider', () => ({
@@ -48,5 +48,13 @@ describe('staged onboarding price files', () => {
     fireEvent.click(await view.findByRole('button', { name: 'Spara prislista' }));
     expect(await view.findByText(/Kunde inte spara prislistan/)).toBeDefined();
     expect(fx.mark).not.toHaveBeenCalled();
+  });
+
+  it('Ta bort removes an unwanted staged price file', async () => {
+    fx.list.mockResolvedValue([{ id: 'f1', file_name: 'test.pdf', path: PATH }]);
+    fx.remove.mockResolvedValue({ ok: true });
+    const view = wrap(<OnboardingPrices />);
+    fireEvent.click(await view.findByRole('button', { name: 'Ta bort test.pdf' }));
+    await waitFor(() => expect(fx.remove).toHaveBeenCalledWith({ data: { fileId: 'f1' } }));
   });
 });
