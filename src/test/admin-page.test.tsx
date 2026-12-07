@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -72,10 +74,21 @@ describe('administration: companies list and one company at a time', () => {
     const view = show();
     const input = await view.findByLabelText('Bjud in med e-post');
     fireEvent.change(input, { target: { value: 'ny@volt.test' } });
-    fireEvent.click(view.getByRole('button', { name: 'Bjud in' }));
+    const inviteButton = view.getByRole('button', { name: 'Bjud in' });
+    expect(inviteButton.textContent).toBe('Bjud in');
+    expect(inviteButton.querySelector('svg')).toBeNull();
+    fireEvent.click(inviteButton);
     await waitFor(() => expect(fixture.write).toHaveBeenCalledWith({ data: { kind: 'invite', companyId: '11111111-1111-4111-8111-111111111111', email: 'ny@volt.test', role: 'användare' } }));
     await waitFor(() => expect((input as HTMLInputElement).value).toBe(''));
     expect(view.getByText('Inbjudan är skickad till ny@volt.test. Hittar personen den inte inom några minuter, be dem kolla skräpposten.')).toBeDefined();
+  });
+
+  it('sizes the invite button to match the invite inputs in both v1 and v2 CSS', () => {
+    const baseCss = readFileSync(resolve(__dirname, '../styles.css'), 'utf8');
+    const v2Css = readFileSync(resolve(__dirname, '../styles/v2.css'), 'utf8');
+    expect(baseCss).toContain('.team-invite>.prototype-control.btn{height:38px}');
+    expect(v2Css).toContain('.ui-v2 .v2-restyle .team-invite .btn { height: 44px; min-height: 44px; border-radius: 12px; }');
+    expect(v2Css).toContain('.ui-v2 .v2-restyle .team-invite .btn { height: 38px; min-height: 38px; border-radius: 12px; }');
   });
 
   it.each([

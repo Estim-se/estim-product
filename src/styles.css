@@ -1138,6 +1138,7 @@ code,kbd,.mono{font-family:'Geist Mono',ui-monospace,monospace}
 .team-row .xbtn{width:32px;height:32px;border-radius:8px}
 .team-actions{display:flex;flex-wrap:wrap;gap:6px}
 .team-invite{display:grid;grid-template-columns:minmax(0,1fr) 150px auto;gap:10px;align-items:end;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
+.team-invite>.prototype-control.btn{height:38px}
 .team-message{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:13px}
 @media(max-width:600px){
  .team-row{grid-template-columns:32px minmax(0,1fr) auto}
