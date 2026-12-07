@@ -9,6 +9,7 @@ import { autoReplyFromDraft, autoReplyToDraft } from '@/lib/onboarding';
 import { getWhatsAppStatus } from '@/lib/whatsapp-onboarding.functions';
 import { getEmailConnection } from '@/lib/email-client';
 import { CUSTOMER_STEPS, customerOnboardingOpen, nextStepIndex, type CustomerStepId } from '@/lib/onboarding-customer';
+import { electricianMoments } from '@/data/electrician-moments';
 import { DOC_TYPES } from '@/lib/documents';
 import { ChannelAutoReplyRows } from '../channel-autoreply-settings';
 import { STATUS_TEXT } from '../whatsapp-admin';
@@ -22,8 +23,14 @@ type Moment = { name: string; unit: string; hours_per_unit: number; material_per
 type Onboarding = NonNullable<ReturnType<typeof useCustomerOnboarding>['onboarding']>;
 
 const rec = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
-const num = (v: string) => { const n = Number(v.replace(',', '.').replace(/\s|kr/g, '')); return Number.isFinite(n) ? n : NaN; };
-const kr = (v: unknown) => (typeof v === 'number' ? `${v.toLocaleString('sv-SE')} kr` : 'Inte ifyllt');
+const num = (v: string) => {
+  const s = v.replace(',', '.').replace(/\s|kr/g, '');
+  if (!s) return NaN;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : NaN;
+};
+const kr = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? `${v.toLocaleString('sv-SE')} kr` : 'Inte ifyllt');
+const validEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
 
 /** A prepared value with 'Ändra' that turns into a field in place. */
 function Value({ label, value, children, editing, onEdit, action = 'Ändra' }: { label: string; value: ReactNode; children?: ReactNode; editing?: boolean; onEdit?: () => void; action?: string }) {
@@ -74,7 +81,7 @@ function InvitationsResult({ initial, onDone }: { initial: Invitations; onDone: 
     catch (e) { setError(e instanceof Error ? e.message : 'Det gick inte att skicka.'); }
     finally { setBusy(false); }
   }
-  return <div className="v2-page v2-co" data-testid="onboarding-invitations">
+  return <div className="v2-co" data-testid="onboarding-invitations">
     <header className="v2-co-head"><h1>Nu är ni igång</h1></header>
     <div className="v2-co-body">
       <Card><p>Företaget, priserna och reglerna är aktiva.</p></Card>
@@ -89,18 +96,19 @@ function InvitationsResult({ initial, onDone }: { initial: Invitations; onDone: 
 
 /** Applied by estim on the phone: a short summary with what is left for the owner. */
 function AppliedSummary({ onboarding, onDone }: { onboarding: Onboarding; onDone: () => void }) {
+  const client = useQueryClient();
   const dismiss = useServerFn(dismissOnboarding);
   const channels = useChannelStatus();
   const [busy, setBusy] = useState(false);
   const show = onboarding.finishMode === 'approved_on_phone' && !onboarding.dismissed;
   useEffect(() => { if (!show) onDone(); }, [show, onDone]);
   if (!show) return null;
-  return <div className="v2-page v2-co">
+  return <div className="v2-co">
     <header className="v2-co-head"><h1>Allt är uppsatt av estim</h1></header>
-    <div className="v2-page-body">
+    <div className="v2-co-body">
       <Card><p>Företaget, priserna och reglerna är aktiva. Du har godkänt uppsättningen i telefon.</p></Card>
       {!channels.emailConnected && <Card><div className="v2-tiles"><Tile className="v2-co-value"><span className="v2-co-text">E-post inte ansluten</span><Link to="/kanaler" className="v2-btn v2-btn-tonal">Anslut</Link></Tile></div></Card>}
-      <Btn variant="primary" disabled={busy} onClick={() => { setBusy(true); void dismiss().catch(() => undefined).finally(onDone); }}>Ser bra ut</Btn>
+      <Btn variant="primary" disabled={busy} onClick={() => { setBusy(true); void dismiss().catch(() => undefined).then(() => client.invalidateQueries({ queryKey: [CUSTOMER_ONBOARDING_KEY] })).finally(onDone); }}>Ser bra ut</Btn>
     </div>
   </div>;
 }
@@ -117,6 +125,9 @@ function Wizard({ onboarding, onLeave }: { onboarding: Onboarding; onLeave: () =
   const step = CUSTOMER_STEPS[index]!;
   const channels = useChannelStatus();
   useEffect(() => { window.scrollTo?.(0, 0); }, [index]);
+  useEffect(() => {
+    if (step.id === 'review') void client.invalidateQueries({ queryKey: ['onboarding-email'] });
+  }, [step.id, client]);
 
   async function run(fn: () => Promise<void>) {
     setBusy(true); setError('');
@@ -193,7 +204,11 @@ function CompanyView({ onboarding, register, saveStep }: ViewProps) {
   const d = rec(rec(onboarding.draft)['company']);
   const [signature, setSignature] = useState(String(d['signature'] ?? '')), [reply, setReply] = useState(String(d['reply_to_email'] ?? ''));
   const [edit, setEdit] = useState<string | null>(null);
-  register(() => saveStep('company', { signature, reply_to_email: reply.trim() }));
+  register(async () => {
+    const trimmed = reply.trim();
+    if (trimmed && !validEmail(trimmed)) throw new Error('Ange en giltig e-postadress för offerter.');
+    await saveStep('company', { signature, reply_to_email: trimmed });
+  });
   const logo = onboarding.files.find(f => f.kind === 'logo');
   return <Card><div className="v2-tiles">
     <Value label="Företagsnamn" value={workspace.data?.company?.name ?? ''} />
@@ -206,18 +221,24 @@ function CompanyView({ onboarding, register, saveStep }: ViewProps) {
 function TeamView({ onboarding, register, saveStep }: ViewProps) {
   const [team, setTeam] = useState<{ email: string; role: Role }[]>((rec(onboarding.draft)['team'] as { email: string; role: Role }[] | undefined) ?? []);
   const [edit, setEdit] = useState<number | null>(null);
-  register(() => saveStep('team', team.filter(m => m.email.trim())));
+  register(async () => {
+    const nonEmpty = team.filter(m => m.email.trim());
+    const bad = nonEmpty.find(m => !validEmail(m.email));
+    if (bad) throw new Error(`Ange en giltig e-postadress (${bad.email.trim()}).`);
+    await saveStep('team', nonEmpty.map(m => ({ ...m, email: m.email.trim() })));
+  });
   return <Card><div className="v2-tiles">
-    {team.map((m, i) => <Value key={i} label={m.role === 'ägare' ? 'Ägare' : 'Användare'} value={m.email} editing={edit === i} onEdit={() => setEdit(i)}>
+    {team.map((m, i) => <Value key={i} label={m.role === 'ägare' ? 'Ägare' : 'Användare'} value={m.email || 'Ny person'} editing={edit === i} onEdit={() => setEdit(i)}>
       <div className="v2-co-edit">
-        <input className="v2-input" aria-label={`E-post för ${m.email || 'ny person'}`} type="email" value={m.email} onChange={e => setTeam(t => t.map((x, j) => j === i ? { ...x, email: e.target.value } : x))} />
+        <input className="v2-input" aria-label={`E-post för ${m.email || 'ny person'}`} type="email" placeholder="namn@foretag.se" value={m.email} onChange={e => setTeam(t => t.map((x, j) => j === i ? { ...x, email: e.target.value } : x))} />
         <select className="v2-input" aria-label={`Roll för ${m.email || 'ny person'}`} value={m.role} onChange={e => setTeam(t => t.map((x, j) => j === i ? { ...x, role: e.target.value as Role } : x))}><option value="användare">Användare</option><option value="ägare">Ägare</option></select>
+        {team.length > 1 && <div><Btn variant="tonal" onClick={() => { setTeam(t => t.filter((_, j) => j !== i)); setEdit(null); }}>Ta bort</Btn></div>}
       </div>
     </Value>)}
     {!team.length && <p className="v2-co-muted">Inga fler personer är förberedda.</p>}
   </div>
   <div className="v2-co-actions"><Btn variant="tonal" onClick={() => { setTeam(t => [...t, { email: '', role: 'användare' }]); setEdit(team.length); }}>Lägg till person</Btn></div>
-  <p className="v2-co-muted">Nya personer bjuds in från inställningarna efter start.</p>
+  <p className="v2-co-muted">Nya personer får ett inbjudningsmejl när du godkänner.</p>
   </Card>;
 }
 
@@ -235,19 +256,32 @@ function PricesView({ onboarding, register, saveStep }: ViewProps) {
   });
   const files = onboarding.files.filter(f => f.kind === 'price_file');
   const editM = (i: number, patch: Partial<Moment>) => { setTouched(true); setMoments(ms => ms.map((m, j) => j === i ? { ...m, ...patch } : m)); };
+  const addBlank = () => { setTouched(true); setMoments(ms => [...ms, { name: '', unit: 'st', hours_per_unit: 0, material_per_unit_ex_vat: 0 }]); };
+  const existingNames = new Set(moments.map(m => m.name.trim().toLowerCase()));
+  const missingDefaults = electricianMoments.filter(m => !existingNames.has(m.name.trim().toLowerCase()));
+  const addDefaults = () => {
+    if (!missingDefaults.length) return;
+    setTouched(true);
+    setMoments(ms => [...ms, ...missingDefaults.map(({ name, unit, hours_per_unit, material_per_unit_ex_vat }) => ({ name, unit, hours_per_unit, material_per_unit_ex_vat }))]);
+  };
   return <>
     <Card><div className="v2-tiles">
       <Value label="Timpris exkl. moms" value={kr(num(rate))} editing={edit === 'rate'} onEdit={() => setEdit('rate')}><input className="v2-input" aria-label="Timpris exkl. moms" inputMode="decimal" value={rate} onChange={e => setRate(e.target.value)} /></Value>
       <Value label="Framkörning" value={kr(num(travel))} editing={edit === 'travel'} onEdit={() => setEdit('travel')}><input className="v2-input" aria-label="Framkörning" inputMode="decimal" value={travel} onChange={e => setTravel(e.target.value)} /></Value>
-      <Value label="Arbetsmoment" value={moments.length ? `${moments.length} st, till exempel ${moments[0]!.name.toLowerCase()}` : 'Inga förberedda'} action="Visa" onEdit={() => setAll(true)} />
+      <Value label="Arbetsmoment" value={moments.length ? `${moments.length} st, till exempel ${moments[0]!.name.toLowerCase()}` : 'Inga förberedda'} action={moments.length ? 'Visa' : 'Lägg till'} onEdit={() => setAll(true)} />
     </div></Card>
     <Sheet open={all} onOpenChange={setAll} title="Arbetsmoment" description="Ändra det som inte stämmer. Sparas med Stämmer, nästa.">
+      {moments.length === 0 && <p className="v2-co-muted">Inga arbetsmoment tillagda ännu.</p>}
       <div className="v2-tiles">{moments.map((m, i) => <Tile key={i} className="v2-ob-moment">
         <input className="v2-input" aria-label={`Namn moment ${i + 1}`} value={m.name} onChange={e => editM(i, { name: e.target.value })} />
         <input className="v2-input" aria-label={`Timmar moment ${i + 1}`} inputMode="decimal" value={m.hours_per_unit} onChange={e => editM(i, { hours_per_unit: Number(e.target.value.replace(',', '.')) || 0 })} />
         <input className="v2-input" aria-label={`Material moment ${i + 1}`} inputMode="decimal" value={m.material_per_unit_ex_vat} onChange={e => editM(i, { material_per_unit_ex_vat: Number(e.target.value.replace(',', '.')) || 0 })} />
         <Btn variant="tonal" icon="x" aria-label={`Ta bort moment ${i + 1}`} onClick={() => { setTouched(true); setMoments(ms => ms.filter((_, j) => j !== i)); }} />
       </Tile>)}</div>
+      <div className="v2-co-actions">
+        <Btn variant="tonal" onClick={addBlank}>Lägg till moment</Btn>
+        {missingDefaults.length > 0 && <Btn variant="tonal" onClick={addDefaults}>Lägg till standardmoment</Btn>}
+      </div>
     </Sheet>
     {files.length > 0 && <Card><h2 className="v2-co-h2">{files.length} {files.length === 1 ? 'fil' : 'filer'} från estim</h2><p className="v2-co-muted">{files.map(f => f.file_name).join(' och ')}. Efter start kan du granska priserna från dem under Inställningar, Priser. Inget hamnar i prislistan utan ditt ja.</p></Card>}
   </>;
@@ -261,7 +295,7 @@ function DocumentsView({ onboarding }: ViewProps) {
 
 function ChannelsView({ channels }: ViewProps) {
   return <>
-    <EmailChannelCard isOwner />
+    <div className="v2-restyle"><EmailChannelCard isOwner /></div>
     <Card><div className="v2-tiles"><Value label="WhatsApp" value={channels.whatsappRequest ? `${channels.whatsappRequest.phone} · ${channels.whatsappText.replace(/^WhatsApp /, '')}` : channels.whatsappText} /></div></Card>
   </>;
 }

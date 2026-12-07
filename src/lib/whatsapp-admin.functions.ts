@@ -31,14 +31,16 @@ export const manageWhatsAppRequest = createServerFn({ method: 'POST' }).middlewa
     assertBoundedInput(v);
     return z.discriminatedUnion('kind', [
       z.object({ kind: z.literal('in_progress'), id: uuid }),
-      z.object({ kind: z.literal('failed'), id: uuid, reason: reasons }),
+      z.object({ kind: z.literal('failed'), id: uuid, reason: reasons, note: z.string().trim().max(200).optional() }),
+      z.object({ kind: z.literal('cancelled'), id: uuid, note: z.string().trim().max(200).optional() }),
       z.object({ kind: z.literal('connect'), companyId: uuid, phoneNumberId: z.string().trim().regex(/^\d{1,100}$/), requestId: uuid.optional() }),
     ]).parse(v);
   })
   .handler(async ({ data, context }) => {
     const { server, admin } = await adminClient(context);
     if (data.kind === 'in_progress') await server.markInProgress(admin, context.userId, data.id);
-    else if (data.kind === 'failed') await server.markFailed(admin, context.userId, data.id, data.reason);
+    else if (data.kind === 'failed') await server.markFailed(admin, context.userId, data.id, data.reason, data.note);
+    else if (data.kind === 'cancelled') await server.markCancelled(admin, context.userId, data.id, data.note);
     else await server.connectNumber(admin, context.userId, data);
     return { ok: true };
   });

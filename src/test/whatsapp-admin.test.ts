@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { connectNumber, listOpenRequests, markFailed, markInProgress, requirePlatformAdmin, WA_NUMBER_TAKEN } from '@/lib/whatsapp-admin.server';
+import { connectNumber, listOpenRequests, markCancelled, markFailed, markInProgress, requirePlatformAdmin, WA_NUMBER_TAKEN } from '@/lib/whatsapp-admin.server';
 import { cardState } from '@/lib/whatsapp-onboarding';
 
 type Row = Record<string, unknown>;
@@ -66,10 +66,23 @@ describe('WhatsApp admin actions', () => {
     const db = seed();
     await markInProgress(db, ADMIN, R1);
     expect(db.tables['whatsapp_requests']![0]!['status']).toBe('in_progress');
-    await markFailed(db, ADMIN, R1, 'code_not_received');
+    await markFailed(db, ADMIN, R1, 'code_not_received', 'Väntar på nytt nummer');
     expect(db.tables['whatsapp_requests']![0]).toMatchObject({ status: 'failed', failure_reason: 'code_not_received' });
-    expect(db.tables['audit_log']!.map(e => e['event'])).toEqual(['WhatsApp-anslutning pågår', 'WhatsApp-anslutning misslyckades']);
+    expect(db.tables['audit_log']!.map(e => e['event'])).toEqual(['WhatsApp-anslutning pågår', 'WhatsApp-anslutning misslyckades: Väntar på nytt nummer']);
+    expect(db.tables['audit_log']![1]).toMatchObject({ after: { failure_reason: 'code_not_received', note: 'Väntar på nytt nummer' } });
     await expect(markInProgress(db, ADMIN, R1)).rejects.toThrow('inte längre öppen');
+  });
+
+  it('Avsluta ärende cancels an open request with an optional admin note without showing a failure to the customer', async () => {
+    const db = seed();
+    await markCancelled(db, ADMIN, R1, 'Testkonto');
+    expect(db.tables['whatsapp_requests']![0]).toMatchObject({ status: 'cancelled', failure_reason: null });
+    expect(db.tables['audit_log']![0]).toMatchObject({
+      company_id: A, user_id: ADMIN, event: 'WhatsApp-förfrågan avslutad: Testkonto',
+      after: { request_id: R1, status: 'cancelled', note: 'Testkonto' },
+    });
+    expect(cardState({ enabled: true, connected: false, request: { id: R1, status: 'cancelled', phone: '+46 70*** ** 67', displayName: 'Elfirma A', failureReason: null } })).toBe('not_connected');
+    await expect(markCancelled(db, ADMIN, R1)).rejects.toThrow('inte längre öppen');
   });
 
   it('Koppla nummer writes the channel for the right company only and marks the request connected', async () => {
