@@ -12,7 +12,11 @@ export const STATUS_TEXT: Record<WhatsAppRequestStatus, string> = { requested: '
 const REASONS: [WhatsAppFailureReason, string][] = [['number_in_whatsapp_app', 'Numret används i WhatsApp-appen'], ['code_not_received', 'Koden kom inte fram'], ['display_name_rejected', 'Visningsnamnet nekades'], ['other', 'Annat']];
 const when = (iso: string) => new Date(iso).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' });
 
-type Manage = { kind: 'in_progress'; id: string } | { kind: 'failed'; id: string; reason: WhatsAppFailureReason } | { kind: 'connect'; companyId: string; phoneNumberId: string; requestId?: string };
+type Manage =
+  | { kind: 'in_progress'; id: string }
+  | { kind: 'failed'; id: string; reason: WhatsAppFailureReason; note?: string }
+  | { kind: 'cancelled'; id: string; note?: string }
+  | { kind: 'connect'; companyId: string; phoneNumberId: string; requestId?: string };
 
 export function useWhatsAppAdmin(companyIds: string[], enabled = true) {
   const read = useServerFn(loadWhatsAppAdmin), write = useServerFn(manageWhatsAppRequest), client = useQueryClient();
@@ -42,7 +46,21 @@ function ConnectForm({ companyId, requestId, busy, act }: { companyId: string; r
 }
 
 export function WhatsAppRequestCard({ request, busy, act }: { request: NonNullable<ReturnType<typeof useWhatsAppAdmin>['data']>['requests'][number]; busy: boolean; act: (i: Manage) => Promise<boolean> }) {
+  const [panel, setPanel] = useState<'none' | 'cancel' | 'fail'>('none');
   const [reason, setReason] = useState<WhatsAppFailureReason>('other');
+  const [note, setNote] = useState('');
+  const togglePanel = (next: 'cancel' | 'fail') => {
+    setPanel(p => (p === next ? 'none' : next));
+    setNote('');
+  };
+  async function submitPanel(event: FormEvent) {
+    event.preventDefault();
+    const cleanNote = note.trim() || undefined;
+    const ok = panel === 'cancel'
+      ? await act({ kind: 'cancelled', id: request.id, ...(cleanNote ? { note: cleanNote } : {}) })
+      : await act({ kind: 'failed', id: request.id, reason, ...(cleanNote ? { note: cleanNote } : {}) });
+    if (ok) { setPanel('none'); setNote(''); }
+  }
   return <li className="card admin-case-card">
     <div className="admin-case-top">
       <span className="admin-case-kind"><Icon name="wa" /><span>WhatsApp – Förfrågan</span></span>
@@ -55,9 +73,17 @@ export function WhatsAppRequestCard({ request, busy, act }: { request: NonNullab
     </div>
     <div className="row wrap mt12">
       {request.status === 'requested' && <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void act({ kind: 'in_progress', id: request.id })}>Markera pågår</Button>}
-      <label className="field admin-wa-reason"><span className="sr-only">Orsak</span><select className="input sm" value={reason} disabled={busy} onChange={e => setReason(e.target.value as WhatsAppFailureReason)}>{REASONS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-      <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void act({ kind: 'failed', id: request.id, reason })}>Markera misslyckad</Button>
+      <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} aria-expanded={panel === 'cancel'} onClick={() => togglePanel('cancel')}>Avsluta ärende</Button>
+      <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} aria-expanded={panel === 'fail'} onClick={() => togglePanel('fail')}>Markera misslyckad</Button>
     </div>
+    {panel !== 'none' && <form className="admin-wa-panel mt12" onSubmit={e => void submitPanel(e)}>
+      {panel === 'fail' && <label className="field"><span>Orsak (visas för kunden)</span><select className="input sm" value={reason} disabled={busy} onChange={e => setReason(e.target.value as WhatsAppFailureReason)}>{REASONS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>}
+      <label className="field"><span>Notering för övriga admins (valfri)</span><input className="input sm" maxLength={200} placeholder={panel === 'cancel' ? 'T.ex. testkonto eller kunden ångrade sig' : 'T.ex. kontaktade ägaren, väntar på nytt nummer'} value={note} disabled={busy} onChange={e => setNote(e.target.value)} /></label>
+      <div className="row wrap">
+        <Button variant="prototype" className="btn btn-primary btn-sm" type="submit" disabled={busy}>{panel === 'cancel' ? 'Bekräfta avslut' : 'Bekräfta misslyckad'}</Button>
+        <Button variant="prototype" className="btn btn-ghost btn-sm" type="button" disabled={busy} onClick={() => setPanel('none')}>Avbryt</Button>
+      </div>
+    </form>}
     <ConnectForm companyId={request.companyId} requestId={request.id} busy={busy} act={act} />
   </li>;
 }

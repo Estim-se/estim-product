@@ -181,6 +181,35 @@ describe('customer onboarding', () => {
     }));
   });
 
+  it('shows Inte ifyllt for empty prices, allows adding standard moments, and wraps EmailChannelCard in v2-restyle', async () => {
+    owner({
+      ...base,
+      steps: { company: confirmed, team: confirmed },
+      draft: { company: base.draft.company, team: base.draft.team, ai: { send_documents: true } },
+    });
+    fx.save.mockResolvedValue({ ok: true });
+    const view = wrap(<CustomerOnboardingPage />);
+    expect(await view.findByRole('heading', { level: 1, name: 'Priser' })).toBeDefined();
+    expect(view.getAllByText('Inte ifyllt')).toHaveLength(2);
+    expect(view.queryByText('0 kr')).toBeNull();
+    expect(view.queryByText(/NaN/)).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: 'Lägg till arbetsmoment' }));
+    fireEvent.click(await view.findByRole('button', { name: 'Lägg till standardmoment' }));
+    expect(view.getByDisplayValue('Byte av vägguttag')).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Stäng' }));
+    fireEvent.click(view.getByRole('button', { name: 'Ändra timpris exkl. moms' }));
+    fireEvent.change(view.getByLabelText('Timpris exkl. moms'), { target: { value: '700' } });
+    fireEvent.click(view.getByRole('button', { name: 'Ändra framkörning' }));
+    fireEvent.change(view.getByLabelText('Framkörning'), { target: { value: '450' } });
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    await waitFor(() => expect(fx.save).toHaveBeenCalledWith({ data: { step: 'prices', values: { hourly_rate_ex_vat: 700, travel_fee: 450 } } }));
+    await waitFor(() => expect(fx.save).toHaveBeenCalledWith({ data: expect.objectContaining({ step: 'moments' }) }));
+    expect(await view.findByRole('heading', { level: 1, name: 'Dokument' })).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    expect(await view.findByRole('heading', { level: 1, name: 'Kanaler' })).toBeDefined();
+    expect(view.container.querySelector('.v2-restyle')?.textContent).toContain('E-postkort');
+  });
+
   it('never requests admin-only data', async () => {
     owner();
     const view = wrap(<CustomerOnboardingPage />);

@@ -54,15 +54,27 @@ async function openRequest(admin: Db, id: string) {
   return row.data as { id: string; company_id: string; status: WhatsAppRequestStatus };
 }
 
-async function setStatus(admin: Db, actor: string, id: string, status: WhatsAppRequestStatus, event: string, failureReason: WhatsAppFailureReason | null = null) {
+async function setStatus(
+  admin: Db, actor: string, id: string, status: WhatsAppRequestStatus, event: string,
+  failureReason: WhatsAppFailureReason | null = null, note?: string,
+) {
   const request = await openRequest(admin, id);
   const saved = await admin.from('whatsapp_requests').update({ status, failure_reason: failureReason }).eq('id', id).in('status', OPEN).select('id');
   if (saved.error || !saved.data?.length) throw new Error('Förfrågan kunde inte uppdateras.');
-  await audit(admin, request.company_id, actor, event, { request_id: id, status: request.status }, { request_id: id, status, ...(failureReason ? { failure_reason: failureReason } : {}) });
+  const cleanNote = note?.trim().slice(0, 200) || undefined;
+  const label = cleanNote ? `${event}: ${cleanNote}` : event;
+  await audit(
+    admin, request.company_id, actor, label,
+    { request_id: id, status: request.status },
+    { request_id: id, status, ...(failureReason ? { failure_reason: failureReason } : {}), ...(cleanNote ? { note: cleanNote } : {}) },
+  );
 }
 
 export const markInProgress = (admin: Db, actor: string, id: string) => setStatus(admin, actor, id, 'in_progress', 'WhatsApp-anslutning pågår');
-export const markFailed = (admin: Db, actor: string, id: string, reason: WhatsAppFailureReason) => setStatus(admin, actor, id, 'failed', 'WhatsApp-anslutning misslyckades', reason);
+export const markFailed = (admin: Db, actor: string, id: string, reason: WhatsAppFailureReason, note?: string) =>
+  setStatus(admin, actor, id, 'failed', 'WhatsApp-anslutning misslyckades', reason, note);
+export const markCancelled = (admin: Db, actor: string, id: string, note?: string) =>
+  setStatus(admin, actor, id, 'cancelled', 'WhatsApp-förfrågan avslutad', null, note);
 
 /** Same validation and uniqueness handling as saveWhatsAppChannel, for the given company only. */
 export async function connectNumber(admin: Db, actor: string, input: { companyId: string; phoneNumberId: string; requestId?: string | undefined }) {

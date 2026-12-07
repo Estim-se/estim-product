@@ -1252,6 +1252,7 @@ a.admin-kpi:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .admin-event-company{font-weight:600;text-decoration:none}
 .admin-event-company:hover{text-decoration:underline}
 .admin-wa-reason{min-width:180px}
+.admin-wa-panel{display:grid;gap:10px;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--bg2,var(--surf2,#f7f7f6))}
 .admin-wa-connect{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end}
 .admin-wa-connect>.field{flex:1 1 200px;min-width:0}
 .admin-wa-connect>.btn{flex:0 0 auto}

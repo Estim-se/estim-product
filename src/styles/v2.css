@@ -643,7 +643,7 @@
 .ui-v2 .v2-ob-confirm-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 
 /* Customer onboarding wizard (ONBOARDING_V2) */
-.ui-v2 .v2-co { width: 100%; max-width: 760px; margin: 0 auto; padding-bottom: 120px; }
+.ui-v2 .v2-co { width: 100%; max-width: 760px; margin: 0 auto; padding-bottom: 164px; }
 .ui-v2 .v2-co-head { background: var(--v2-ink); color: #fff; padding: 20px; border-radius: 0 0 22px 22px; display: grid; gap: 16px; }
 .ui-v2 .v2-co-head h1 { color: #fff; font-size: 30px; margin: 0; }
 .ui-v2 .v2-co-head-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
@@ -651,7 +651,8 @@
 .ui-v2 .v2-co-head .v2-progress-seg { background: rgba(255, 255, 255, .25); }
 .ui-v2 .v2-co-head .v2-progress-seg[data-done="true"] { background: #fff; }
 .ui-v2 .v2-co-body { display: grid; gap: 16px; padding: 16px; }
-.ui-v2 .v2-co-foot { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); background: var(--v2-ground); border-top: 1px solid #EDEDEC; }
+/* Sits above the mobile bottom nav (.v2-bnav, 64px) so the primary actions are never hidden behind it. */
+.ui-v2 .v2-co-foot { position: fixed; left: 0; right: 0; bottom: calc(64px + env(safe-area-inset-bottom)); z-index: 35; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 12px; padding: 12px 16px; background: var(--v2-ground); border-top: 1px solid #EDEDEC; }
 .ui-v2 .v2-co-foot .v2-btn { min-height: 52px; }
 .ui-v2 .v2-co-value { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
 .ui-v2 .v2-co-label { display: block; color: var(--v2-muted-2); font-size: 16px; }
@@ -660,17 +661,17 @@
 .ui-v2 .v2-co-muted { color: var(--v2-muted); }
 .ui-v2 .v2-co-big { font-size: 19px; line-height: 1.45; margin: 0 0 12px; }
 .ui-v2 .v2-co-h2 { font-size: 19px; margin: 0 0 8px; }
-.ui-v2 .v2-co-actions { margin-top: 12px; }
+.ui-v2 .v2-co-actions { margin-top: 12px; display: flex; flex-wrap: wrap; gap: 10px; }
 .ui-v2 .v2-co-check { display: flex; gap: 12px; align-items: center; font-size: 18px; min-width: 0; }
 .ui-v2 .v2-co-hem { display: grid; gap: 14px; }
 .ui-v2 .v2-co-hem-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 12px; }
 .ui-v2 .v2-co-hem-head h2 { margin: 0; font-size: 24px; }
 .ui-v2 .v2-co-wide { width: 100%; min-height: 52px; }
 @media (min-width: 768px) {
-  .ui-v2 .v2-co { padding-top: 24px; }
+  .ui-v2 .v2-co { padding-top: 24px; padding-bottom: 32px; }
   .ui-v2 .v2-co-head { border-radius: 22px; }
   .ui-v2 .v2-co-body { padding: 20px 0; }
-  .ui-v2 .v2-co-foot { position: static; padding: 8px 0; border: 0; background: transparent; }
+  .ui-v2 .v2-co-foot { position: static; bottom: auto; padding: 8px 0; border: 0; background: transparent; }
 }
 
 /* Skeletons replace bare loading text */
@@ -719,6 +720,8 @@
 .ui-v2 .v2-restyle .admin-dash-jump a { background: var(--v2-card); color: var(--v2-ink); }
 .ui-v2 .v2-restyle .admin-dash-jump a:hover { background: var(--v2-tonal); }
 .ui-v2 .v2-restyle .admin-dash-stack { padding: 8px 20px; }
+.ui-v2 .v2-restyle .admin-wa-panel { background: var(--v2-tile); border: 0; border-radius: 15px; padding: 14px 16px; }
+.ui-v2 .v2-restyle .admin-wa-panel .input { background: var(--v2-card); }
 @media (min-width: 768px) { .ui-v2 .v2-restyle .admin-dash-stack { padding: 8px 28px; } }
 
 /* Företaget: section list as cards, one focus per screen */
