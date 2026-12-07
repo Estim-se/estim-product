@@ -8,14 +8,14 @@ import { Button } from '@/components/ui/button';
 import { nearConversationBottom, SCROLL_JUMP_THRESHOLD, scrollToEdge } from '@/lib/inbox-layout';
 import { ScrollJump } from './scroll-jump';
 import { ConfirmDialog } from './confirm-dialog';
-import { useLoadOlderOnScroll, useOlderMessagesStart, useThreadHistory } from './thread-history-hook';
+import { useLoadOlderOnScroll, useOlderMessagesStart, useShowAfter, useThreadHistory } from './thread-history-hook';
 import { WorkspaceContext } from './workspace-context';
 
 export function Conversation({ thread, contained = false, header }: { thread: Thread; contained?: boolean; header?: ReactNode }) {
   const { state, actions } = useEstim();
   const scroll = useRef<HTMLDivElement>(null);
   // LAZY_INBOX: the newest messages are read when the conversation opens, older ones when scrolled up to.
-  useThreadHistory(thread.id);
+  const historyLoaded = useThreadHistory(thread.id);
   const start = useOlderMessagesStart(thread.id);
   const shown = start ? thread.msgs.filter(m => (m.sentAt ?? '') >= start) : thread.msgs;
   const workspace = useContext(WorkspaceContext);
@@ -24,6 +24,9 @@ export function Conversation({ thread, contained = false, header }: { thread: Th
   const loadOlder = workspace?.loadOlderMessages;
   const showOlder = useCallback(async () => { if (start && loadOlder) await loadOlder(thread.id); }, [start, loadOlder, thread.id]);
   const olderSentinel = useLoadOlderOnScroll({ enabled: Boolean(start) && !loadingOlder, more: showOlder, list, deps: shown.length });
+  // A slow read (network) says so above the oldest shown message, where the messages will appear.
+  const slowOpen = useShowAfter(!historyLoaded);
+  const slowOlder = useShowAfter(loadingOlder);
   const nearBottom = useRef(true);
   const opened = useRef('');
   const [unseen, setUnseen] = useState(false);
@@ -59,7 +62,7 @@ export function Conversation({ thread, contained = false, header }: { thread: Th
   const canSplit = (i: number) => contained && (i > 0 || Boolean(start)) && shown[i]?.from === 'kund' && thread.status !== 'analys';
   const messages = <>
     <div ref={olderSentinel} aria-hidden="true" />
-    {loadingOlder && <p className="small muted" role="status">Hämtar tidigare meddelanden…</p>}
+    {(slowOpen || slowOlder) && <p className="small muted" role="status">{slowOpen ? 'Hämtar meddelanden…' : 'Hämtar tidigare meddelanden…'}</p>}
     <div ref={list} className="msg-list">{shown.map((message, i) => <Message key={message.id ?? `i:${i}`} message={message} thread={thread} onSplit={canSplit(i) ? () => setSplitKey(message.id ?? `i:${i}`) : undefined} />)}</div>
   </>;
   const reply = pending ? <Composer thread={thread} /> : <StatusCard thread={thread} />;

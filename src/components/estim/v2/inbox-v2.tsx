@@ -13,7 +13,7 @@ import { threadUiStatus } from '@/lib/ui-status';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { AppShell } from '../app-shell';
 import { Icon } from '../icon';
-import { useLoadOlderOnScroll, useOlderMessagesStart, useThreadHistory } from '../thread-history-hook';
+import { useLoadOlderOnScroll, useOlderMessagesStart, useShowAfter, useThreadHistory } from '../thread-history-hook';
 import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
 import { Message } from '../message';
@@ -181,6 +181,9 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
     else if (start && loadOlder) await loadOlder(t.id);
   }, [hidden, step, start, loadOlder, t.id]);
   const list = useRef<HTMLDivElement>(null);
+  // A slow read (network) says so above the oldest shown message, where the messages will appear.
+  const slowOpen = useShowAfter(!historyLoaded);
+  const slowOlder = useShowAfter(loadingOlder);
   const olderSentinel = useLoadOlderOnScroll({ enabled: (hidden > 0 || Boolean(start)) && !loadingOlder, more: showOlder, list, deps: `${hidden}:${shown.length}` });
   const draft = state.drafts[t.id];
   // A hand-written message after a sent reply also opens the composer; the AI only drafts for incoming messages.
@@ -309,7 +312,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
 
       <section className="v2-ib-conv" aria-label="Meddelanden">
         <div ref={olderSentinel} className="v2-ib-older" aria-hidden="true" />
-        {loadingOlder && <p className="v2-ib-more" role="status">Hämtar tidigare meddelanden…</p>}
+        {(slowOpen || slowOlder) && <p className="v2-ib-more" role="status">{slowOpen ? 'Hämtar meddelanden…' : 'Hämtar tidigare meddelanden…'}</p>}
         <div className="conv" ref={list}>
           {shown.map((m, i) => i < hidden ? null : <Message key={m.id ?? `i:${i}`} message={m} thread={t}
             onSplit={(i > 0 || Boolean(start)) && m.from === 'kund' && t.status !== 'analys' ? () => setSplitKey(m.id ?? `i:${i}`) : undefined} />)}

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { useLoadOlderOnScroll } from '@/components/estim/thread-history-hook';
+import { SLOW_READ_MS, useLoadOlderOnScroll, useShowAfter } from '@/components/estim/thread-history-hook';
 
 // Scrolling up to the oldest shown message loads more above it, and the message that was on top stays in place.
 let fire: (visible: boolean) => void = () => {};
@@ -52,5 +52,29 @@ describe('loading older messages on scroll up', () => {
     render(<List older={2} onMore={onMore} />);
     await act(async () => { fire(false); });
     expect(onMore).not.toHaveBeenCalled();
+  });
+});
+
+describe('the reading text', () => {
+  function Reading({ active }: { active: boolean }) {
+    return useShowAfter(active) ? <p role="status">Hämtar meddelanden…</p> : null;
+  }
+  it('shows only when a read takes longer than 0.6 s, and goes away when it ends', () => {
+    vi.useFakeTimers();
+    try {
+      const view = render(<Reading active />);
+      act(() => { vi.advanceTimersByTime(SLOW_READ_MS - 1); });
+      expect(view.queryByRole('status')).toBeNull();
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(view.getByRole('status').textContent).toBe('Hämtar meddelanden…');
+      view.rerender(<Reading active={false} />);
+      expect(view.queryByRole('status')).toBeNull();
+      // A quick read never shows it.
+      view.rerender(<Reading active />);
+      act(() => { vi.advanceTimersByTime(300); });
+      view.rerender(<Reading active={false} />);
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(view.queryByRole('status')).toBeNull();
+    } finally { vi.useRealTimers(); }
   });
 });
