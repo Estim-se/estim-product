@@ -193,10 +193,11 @@ function StepView(props: ViewProps & { id: CustomerStepId }) {
 function Welcome() {
   const workspace = useWorkspace();
   const first = workspace.data?.profile?.display_name?.trim().split(/\s+/)[0];
-  return <>
-    <Card><p className="v2-co-big">{first ? `Hej ${first}! ` : ''}estim har förberett ert konto. Gå igenom stegen, ändra det som inte stämmer och godkänn sist.</p><p className="v2-co-muted">Det tar ungefär 5 minuter. Inget blir aktivt förrän du godkänner.</p></Card>
-    <Card><h2 className="v2-co-h2">Det här gör estim åt er</h2><p>Samlar förfrågningar från e-post och WhatsApp på ett ställe och förbereder svar och offerter med era priser.</p><p>Ni godkänner allt innan det skickas.</p></Card>
-  </>;
+  return <Card>
+    <h2 className="v2-co-h2">{first ? `Välkommen ${first}!` : 'Välkommen!'}</h2>
+    <p className="v2-co-big">Gå igenom stegen och ändra felaktigheter eller gör tillägg.</p>
+    <p className="v2-co-muted">Det tar ungefär 5 minuter. Inget blir aktivt förrän du godkänner.</p>
+  </Card>;
 }
 
 function CompanyView({ onboarding, register, saveStep }: ViewProps) {

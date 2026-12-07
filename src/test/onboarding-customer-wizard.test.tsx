@@ -66,6 +66,10 @@ describe('customer onboarding', () => {
     owner(); fx.save.mockResolvedValue({ ok: true });
     const view = wrap(<CustomerOnboardingPage />);
     expect(await view.findByText('Steg 1 av 8')).toBeDefined();
+    expect(view.getByRole('heading', { level: 2, name: 'Välkommen Anna!' })).toBeDefined();
+    expect(view.getByText('Gå igenom stegen och ändra felaktigheter eller gör tillägg.')).toBeDefined();
+    expect(view.queryByText('Det här gör estim åt er')).toBeNull();
+    expect(view.queryByText('Ni godkänner allt innan det skickas.')).toBeNull();
     fireEvent.click(view.getByRole('button', { name: 'Sätt igång' }));
     expect(await view.findByText('Hälsningar, Elfirma Norr')).toBeDefined();
     expect(view.getByText('info@elfirmanorr.se')).toBeDefined();
