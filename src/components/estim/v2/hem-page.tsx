@@ -2,9 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { markOpenFromHem } from './open-from-hem';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useServerFn } from '@tanstack/react-start';
-import { deadlineText } from '@/lib/tender-review';
-import { listTenders } from '@/lib/tenders.functions';
-import type { Tender } from '@/lib/tenders';
+import { fetchHemTenders } from '@/lib/hem-tenders';
 import demo from '@/data/demo.json';
 import { channelIcon, type Thread } from '@/data/inbox';
 import { canSendDraft } from '@/lib/can-send-draft';
@@ -17,11 +15,10 @@ import { WaWindowNote, SendHelp } from '../wa-window-note';
 import { DraftAttachments } from '../draft-attachments';
 import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
-import { Avatar, Btn, EmptyState, Pill, Progress } from './controls';
-import { useTenderReview } from './tenders-v2';
+import { Avatar, Btn, EmptyState, Pill } from './controls';
 import { anbudVisible } from '@/lib/anbud-flag';
 import { Section } from './layout';
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useConfirmSend } from '../use-confirm-send';
 import { Composer } from '../composer';
 import { AttachedQuoteCard } from './attached-quote-card';
@@ -30,6 +27,9 @@ import { resumeOnboarding } from '@/lib/onboarding.functions';
 import { customerOnboardingOpen } from '@/lib/onboarding-customer';
 import { OnboardingHemCard } from './onboarding-hem-card';
 import { useCustomerOnboarding } from './use-customer-onboarding';
+
+// Anbud cards are downloaded only when ANBUD_ENABLED is on and there are tenders to show.
+const HemTenderItem = lazy(() => import('./hem-tenders').then(m => ({ default: m.HemTenderItem })));
 
 const channelName = (ch: string) => demo.channels[ch as keyof typeof demo.channels]?.[0] ?? ch;
 
@@ -43,11 +43,10 @@ export function HemPage() {
   const unread = unreadThreads(state.threads);
   const quotes = quoteDraftThreads(state.threads, state.drafts);
   const company = workspace.data?.company?.id;
-  const list = useServerFn(listTenders);
   // Server flag ANBUD_ENABLED (off by default): off means no tender read and no Anbud section, link or count.
   const anbud = anbudVisible(workspace);
   // Same query key as the Anbud page, so the list is shared from cache.
-  const tenders = useQuery({ queryKey: ['tenders', company], queryFn: () => list(), enabled: real && !!company && anbud });
+  const tenders = useQuery({ queryKey: ['tenders', company], queryFn: fetchHemTenders, enabled: real && !!company && anbud });
   const tenderRows = real && anbud ? tenders.data ?? [] : [];
   const firstName = real ? workspace.data?.profile?.display_name?.trim().split(/\s+/)[0] : undefined;
   const open = (id: string) => { actions.select(id); markOpenFromHem(); void navigate({ to: '/inkorg' }); };
@@ -105,7 +104,7 @@ export function HemPage() {
               </button>)}
           </Section>}
           {tenderRows.length > 0 && <Section id="hem-tenders" label="Anbud" count={tenderRows.length} action={<Link to="/anbud" className="v2-hem-link">Visa alla</Link>}>
-            {tenderRows.slice(0, 3).map(t => <TenderItem key={t.id} tender={t} company={company} />)}
+            <Suspense fallback={null}>{tenderRows.slice(0, 3).map(t => <HemTenderItem key={t.id} tender={t} company={company} />)}</Suspense>
           </Section>}
         </div>
       </div>}
@@ -228,17 +227,6 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
     {located && <DraftOpenedPointer target={panel} />}
     {real && t.deliveryError && <p className="v2-hem-error" role="alert"><Icon name="warn" />{t.deliveryError}</p>}
   </article>;
-}
-
-/** One tender with M4's five review steps; reads only, through the Anbud page's shared queries. */
-function TenderItem({ tender, company }: { tender: Tender; company: string | undefined }) {
-  const r = useTenderReview(tender, company, true);
-  const { done, total, next } = r.progress;
-  return <Link to="/anbud" search={{ anbud: tender.id }} className="v2-tile v2-hem-tender">
-    <span className="v2-hem-tender-head"><b className="truncate">{tender.name}</b>{r.deadline && <span className="v2-hem-muted shrink-0">{deadlineText(r.deadline.days)}</span>}</span>
-    <Progress done={done} total={total} label={`${tender.name}: ${done} av ${total} steg`} />
-    <span className="v2-hem-muted">{tender.status === 'analyzing' ? 'estim läser underlaget' : next ? `${done} av ${total} steg · Nästa: ${next.label}` : 'Klar att lämna'}</span>
-  </Link>;
 }
 
 /** Full relative date and time when known (real mode), otherwise the stored clock time. */
