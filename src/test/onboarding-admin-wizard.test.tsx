@@ -21,10 +21,16 @@ vi.mock('@/integrations/supabase/client', () => ({ supabase: { storage: { from: 
 vi.mock('@/components/estim/whatsapp-admin', () => ({
   STATUS_TEXT: { requested: 'Begärd', in_progress: 'Pågår', connected: 'Ansluten', failed: 'Misslyckad', cancelled: 'Avbruten' },
   useWhatsAppAdmin: () => ({ data: null, busy: false, message: '', act: vi.fn() }),
-  CompanyWhatsApp: () => null, WhatsAppRequestsPanel: () => null,
+  CompanyWhatsApp: () => null, WhatsAppRequestsPanel: () => null, WhatsAppRequestCard: () => null,
 }));
 vi.mock('@/lib/new-ui', () => ({ useNewUi: () => true }));
 vi.mock('@/lib/access.functions', () => ({ loadManagement: fx.load, manageAccess: vi.fn(), previewMemberRemoval: vi.fn() }));
+vi.mock('@/lib/admin-dashboard.functions', () => ({
+  loadAdminDashboard: vi.fn(async () => ({
+    expiredEmails: [], failedWhatsApp: [], onboardings: [],
+    retention: { enabled: false, accounts: false, companies: false, accountDeletionEnabled: false, companyDeletionEnabled: false, waiting: { accounts: 0, companies: 0 } },
+  })),
+}));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to, search }: { children: ReactNode; to: string; search?: Record<string, string> }) => <a href={`${to}?${new URLSearchParams(search ?? {}).toString()}`}>{children}</a>,
   useSearch: () => fx.search, useNavigate: () => vi.fn(), useBlocker: () => ({ status: 'idle' }),
