@@ -116,7 +116,7 @@ describe('Samtal isolation and blocked delivery', () => {
   it('without the test gate every SMS is reserved and blocked and no provider is called', async () => {
     const { ledger, rows } = memoryLedger(), { provider, send } = accepting(), t = thread(A);
     expect(await sendStandaloneSms(ledger, outbound(t), t, channels, env)).toMatchObject({ status: 'blocked', record: { state: 'blocked', error_code: 'sms_delivery_blocked' } });
-    expect((await submit(ledger, provider, outbound(t), t, channels, undefined)).status).toBe('blocked');
+    expect((await submitSms(ledger, provider, outbound(t), t, channels, { env })).status).toBe('blocked');
     // A forged gate object is not the private gate.
     expect((await submitSms(ledger, provider, outbound(t), t, channels, { env, gate: {} as DeliveryGate })).status).toBe('blocked');
     expect(send).not.toHaveBeenCalled();
