@@ -213,6 +213,8 @@ export const approveOnboarding = createServerFn({ method: 'POST' }).middleware([
     return s.approveOnboarding(supabaseAdmin as never, context.userId, companyId, invite);
   });
 
+const ownerUpload = z.object({ kind, fileName: z.string().trim().min(1).max(200), type: z.string().max(100), size: z.number().int().min(0), docType: upload.shape.docType }).strict();
+
 /** 'Försök igen' on the owner's final screen: resends only the invitations not yet recorded as sent. */
 export const resendOnboardingInvitations = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
@@ -220,6 +222,32 @@ export const resendOnboardingInvitations = createServerFn({ method: 'POST' }).mi
     const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
     const { invite } = await inviter(supabaseAdmin as never, context.userId, companyId);
     return s.ownerResendInvitations(supabaseAdmin as never, companyId, invite);
+  });
+
+export const prepareOnboardingUpload = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator(parse(ownerUpload))
+  .handler(async ({ context, data }) => {
+    const { s, companyId } = await ownerContext(context as never);
+    const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
+    return s.ownerPrepareUpload(supabaseAdmin as never, companyId, data);
+  });
+
+export const uploadOnboardingFile = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator(parse(z.object({ kind, uploadId: z.string().max(36), fileName: z.string().trim().min(1).max(200), docType: upload.shape.docType }).strict()))
+  .handler(async ({ context, data }) => {
+    const { s, companyId } = await ownerContext(context as never);
+    const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
+    await s.ownerConfirmUpload(supabaseAdmin as never, context.userId, companyId, data);
+    return { ok: true };
+  });
+
+export const removeOnboardingFile = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator(parse(z.object({ fileId: uuid }).strict()))
+  .handler(async ({ context, data }) => {
+    const { s, companyId } = await ownerContext(context as never);
+    const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
+    await s.ownerRemoveUpload(supabaseAdmin as never, context.userId, companyId, data.fileId);
+    return { ok: true };
   });
 
 /** Any member of the company: the applied onboarding's price files not yet reviewed; empty while the flag is off. */
@@ -245,4 +273,14 @@ export const markOnboardingPriceFilesHandled = createServerFn({ method: 'POST' }
     if (!m) return { handled: 0 };
     const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
     return m.s.markPriceFilesHandled(context.supabase as never, supabaseAdmin as never, context.userId, m.companyId, data.ids);
+  });
+
+export const removeOnboardingPriceFile = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator(parse(z.object({ fileId: uuid }).strict()))
+  .handler(async ({ context, data }) => {
+    const m = await memberContext(context as never);
+    if (!m) return { ok: false };
+    const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
+    await m.s.removeStagedPriceFile(context.supabase as never, supabaseAdmin as never, context.userId, m.companyId, data.fileId);
+    return { ok: true };
   });

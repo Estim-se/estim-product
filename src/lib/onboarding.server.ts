@@ -119,12 +119,18 @@ export async function adminSaveAdmin(admin: Db, actor: string, companyId: string
   await audit(admin, companyId, actor, 'Onboarding adminuppgifter sparade', { fields: Object.keys(values) });
 }
 
+export interface ConfirmInput { kind: FileKind; uploadId: string; fileName: string; docType?: string | null | undefined }
 export interface UploadInput { kind: FileKind; fileName: string; type: string; size: number; docType?: string | null | undefined }
-/** A signed upload URL into the kind's private bucket; the server chooses <company_id>/onboarding/<id>-<name>. */
-export async function adminPrepareUpload(admin: Db, companyId: string, input: UploadInput, now = Date.now()) {
+async function openCustomerRow(admin: Db, companyId: string) {
+  const row = await readRow(admin, companyId);
+  if (!customerCanApprove(row.status)) throw new Error('Onboardingen är inte öppen för ändringar.');
+  return row;
+}
+
+/** Shared signed-upload preparation; caller enforces admin or owner status check first. */
+async function prepareUploadForCompany(admin: Db, companyId: string, input: UploadInput, now = Date.now()) {
   const problem = onboardingFileError(input.kind, input, input.docType);
   if (problem) throw new Error(problem);
-  await editableRow(admin, companyId);
   const uploadId = newUploadId(now);
   const path = onboardingPath(companyId, uploadId, input.fileName);
   const bucket = onboardingBucket(input.kind);
@@ -135,11 +141,9 @@ export async function adminPrepareUpload(admin: Db, companyId: string, input: Up
   return { uploadId, path, token: signed.data.token as string, bucket, expiresAt: new Date(now + UPLOAD_TTL_MS).toISOString() };
 }
 
-export interface ConfirmInput { kind: FileKind; uploadId: string; fileName: string; docType?: string | null | undefined }
-/** Registers an upload after checking the stored object in that bucket and path: real type, size and age. */
-export async function adminConfirmUpload(admin: Db, actor: string, companyId: string, input: ConfirmInput, now = Date.now()) {
+/** Shared upload confirmation after checking bucket, path, age, size and real file type. */
+async function confirmUploadForCompany(admin: Db, actor: string, companyId: string, input: ConfirmInput, now = Date.now()) {
   if (!UPLOAD_ID.test(input.uploadId)) throw new Error('Ogiltig fil.');
-  await editableRow(admin, companyId);
   const bucket = onboardingBucket(input.kind);
   const path = onboardingPath(companyId, input.uploadId, input.fileName);
   const folder = `${companyId}/onboarding`, name = path.slice(folder.length + 1);
@@ -166,9 +170,8 @@ export async function adminConfirmUpload(admin: Db, actor: string, companyId: st
   await audit(admin, companyId, actor, 'Onboarding fil uppladdad', { kind: input.kind, file_name: input.fileName.slice(0, 200) });
 }
 
-/** Removes a staged onboarding file (marks the row 'removed' and deletes its object from private storage). */
-export async function adminRemoveUpload(admin: Db, actor: string, companyId: string, fileId: string) {
-  await editableRow(admin, companyId);
+/** Shared staged-file removal (marks row 'removed' and deletes object from private storage). */
+async function removeUploadForCompany(admin: Db, actor: string, companyId: string, fileId: string) {
   const found = await admin.from('company_onboarding_files').select('id,kind,storage_path,file_name')
     .eq('id', fileId).eq('company_id', companyId).eq('status', 'staged').maybeSingle();
   if (found.error) throw new Error('Filen kunde inte tas bort.');
@@ -179,6 +182,27 @@ export async function adminRemoveUpload(admin: Db, actor: string, companyId: str
   if (updated.error || !updated.data?.length) throw new Error('Filen kunde inte tas bort.');
   await admin.storage.from(onboardingBucket(file.kind)).remove([file.storage_path]);
   await audit(admin, companyId, actor, 'Onboarding fil borttagen', { kind: file.kind, file_name: file.file_name });
+}
+
+/** A signed upload URL into the kind's private bucket; the server chooses <company_id>/onboarding/<id>-<name>. */
+export async function adminPrepareUpload(admin: Db, companyId: string, input: UploadInput, now = Date.now()) {
+  const problem = onboardingFileError(input.kind, input, input.docType);
+  if (problem) throw new Error(problem);
+  await editableRow(admin, companyId);
+  return prepareUploadForCompany(admin, companyId, input, now);
+}
+
+/** Registers an upload after checking the stored object in that bucket and path: real type, size and age. */
+export async function adminConfirmUpload(admin: Db, actor: string, companyId: string, input: ConfirmInput, now = Date.now()) {
+  if (!UPLOAD_ID.test(input.uploadId)) throw new Error('Ogiltig fil.');
+  await editableRow(admin, companyId);
+  return confirmUploadForCompany(admin, actor, companyId, input, now);
+}
+
+/** Removes a staged onboarding file (marks the row 'removed' and deletes its object from private storage). */
+export async function adminRemoveUpload(admin: Db, actor: string, companyId: string, fileId: string) {
+  await editableRow(admin, companyId);
+  return removeUploadForCompany(admin, actor, companyId, fileId);
 }
 
 /** Removes objects under <company_id>/onboarding/ that were never registered (step save, wizard close and open). */
@@ -414,6 +438,25 @@ export async function ownerResendInvitations(admin: Db, companyId: string, invit
   return sendTeamInvitations(admin, companyId, row, invite);
 }
 
+/** Owner uploads/removals during /kom-igang (own company from RLS role row; only while onboarding is open). */
+export async function ownerPrepareUpload(admin: Db, companyId: string, input: UploadInput, now = Date.now()) {
+  const problem = onboardingFileError(input.kind, input, input.docType);
+  if (problem) throw new Error(problem);
+  await openCustomerRow(admin, companyId);
+  return prepareUploadForCompany(admin, companyId, input, now);
+}
+
+export async function ownerConfirmUpload(admin: Db, actor: string, companyId: string, input: ConfirmInput, now = Date.now()) {
+  if (!UPLOAD_ID.test(input.uploadId)) throw new Error('Ogiltig fil.');
+  await openCustomerRow(admin, companyId);
+  return confirmUploadForCompany(admin, actor, companyId, input, now);
+}
+
+export async function ownerRemoveUpload(admin: Db, actor: string, companyId: string, fileId: string) {
+  await openCustomerRow(admin, companyId);
+  return removeUploadForCompany(admin, actor, companyId, fileId);
+}
+
 // ---------- Staged price files (after applying) ----------
 
 export interface StagedPriceFile { id: string; file_name: string; path: string }
@@ -436,4 +479,15 @@ export async function markPriceFilesHandled(userDb: Db, admin: Db, actor: string
   if (saved.error) throw new Error('Prisfilen kunde inte markeras som granskad.');
   await audit(admin, companyId, actor, 'Prisfil från uppstarten granskad', { file_ids: handled });
   return { handled: handled.length };
+}
+
+/** Removes a staged onboarding price file under Inställningar > Priser (own company only, after applying). */
+export async function removeStagedPriceFile(userDb: Db, admin: Db, actor: string, companyId: string, fileId: string) {
+  const match = (await listStagedPriceFiles(userDb, companyId)).find(f => f.id === fileId);
+  if (!match) throw new Error('Filen hittades inte.');
+  const saved = await admin.from('company_onboarding_files').update({ status: 'removed' })
+    .eq('company_id', companyId).eq('id', fileId).eq('kind', 'price_file').eq('status', 'staged').select('id');
+  if (saved.error || !saved.data?.length) throw new Error('Prisfilen kunde inte tas bort.');
+  await admin.storage.from(onboardingBucket('price_file')).remove([match.path]);
+  await audit(admin, companyId, actor, 'Prisfil från uppstarten borttagen', { file_name: match.file_name });
 }

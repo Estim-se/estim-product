@@ -232,10 +232,27 @@ describe('customer functions', () => {
   });
 
   it('refuses members for every customer function', async () => {
-    for (const name of ['getOnboarding', 'saveOnboardingStep', 'dismissOnboarding', 'resumeOnboarding', 'approveOnboarding']) {
-      await expect(call(name, { data: { step: 'ai', values: { send_documents: true } }, context: member() })).rejects.toThrow('Bara ägaren');
+    for (const name of ['getOnboarding', 'saveOnboardingStep', 'dismissOnboarding', 'resumeOnboarding', 'approveOnboarding', 'prepareOnboardingUpload', 'uploadOnboardingFile', 'removeOnboardingFile']) {
+      await expect(call(name, { data: name === 'removeOnboardingFile' ? { fileId: '00000000-0000-4000-8000-0000000000f1' } : name === 'prepareOnboardingUpload' ? { kind: 'document', fileName: 'd.pdf', type: 'application/pdf', size: 10, docType: 'fskatt' } : name === 'uploadOnboardingFile' ? { kind: 'document', uploadId: '0190f000-0000-7000-8000-000000000000', fileName: 'd.pdf', docType: 'fskatt' } : { step: 'ai', values: { send_documents: true } }, context: member() })).rejects.toThrow('Bara ägaren');
     }
     expect(fake.rpc).not.toHaveBeenCalled();
+  });
+
+  it('lets the owner upload and remove files on their own open onboarding and refuses draft/other company', async () => {
+    const p = await fns.prepareOnboardingUpload({ data: { kind: 'document', fileName: 'fskatt.pdf', type: 'application/pdf', size: 10, docType: 'fskatt' }, context: owner() } as never) as { uploadId: string; path: string; bucket: string };
+    expect(p.bucket).toBe('company-documents');
+    expect(p.path.startsWith(`${A}/onboarding/`)).toBe(true);
+    fake.storage['company-documents'] = { [p.path]: PDF };
+    await fns.uploadOnboardingFile({ data: { kind: 'document', uploadId: p.uploadId, fileName: 'fskatt.pdf', docType: 'fskatt' }, context: owner() } as never);
+    const saved = fake.tables['company_onboarding_files']![0]!;
+    const fileId = '00000000-0000-4000-8000-0000000000f9';
+    saved['id'] = fileId;
+    await expect(fns.removeOnboardingFile({ data: { fileId }, context: ownerElsewhere() } as never)).rejects.toThrow('inte öppen');
+    await fns.removeOnboardingFile({ data: { fileId }, context: owner() } as never);
+    expect(saved['status']).toBe('removed');
+    expect(fake.storage['company-documents']![p.path]).toBeUndefined();
+    // Draft onboarding cannot be uploaded to by owner.
+    await expect(fns.prepareOnboardingUpload({ data: { kind: 'logo', fileName: 'l.png', type: 'image/png', size: 10 }, context: ownerElsewhere() } as never)).rejects.toThrow('inte öppen');
   });
 
   it('an owner of another company only reaches their own company', async () => {
@@ -534,6 +551,17 @@ describe('8. staged price files after applying', () => {
     fake.tables['company_onboarding']![0]!['status'] = 'applied';
     expect(await fns.markOnboardingPriceFilesHandled({ data: { ids: [FILE] }, context: member() } as never)).toEqual({ handled: 1 });
     expect(fake.tables['company_onboarding_files']![0]!['status']).toBe('applied');
+    expect(await fns.listOnboardingPriceFiles({ context: member() } as never)).toEqual([]);
+  });
+
+  it('members can remove a staged price file of their own company and other companies cannot', async () => {
+    fake.tables['company_onboarding']![0]!['status'] = 'applied';
+    fake.tables['company_onboarding']![1]!['status'] = 'applied';
+    fake.storage['price-files'] = { [PATH]: PDF };
+    await expect(fns.removeOnboardingPriceFile({ data: { fileId: FILE }, context: ownerElsewhere() } as never)).rejects.toThrow('hittades inte');
+    expect(await fns.removeOnboardingPriceFile({ data: { fileId: FILE }, context: member() } as never)).toEqual({ ok: true });
+    expect(fake.tables['company_onboarding_files']![0]!['status']).toBe('removed');
+    expect(fake.storage['price-files']![PATH]).toBeUndefined();
     expect(await fns.listOnboardingPriceFiles({ context: member() } as never)).toEqual([]);
   });
 
