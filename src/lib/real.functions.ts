@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { parseMutation } from "./real.schemas";
 import { saveCompanyAutoReply } from "./company-auto-reply";
+import { anbudEnabled } from "./anbud-flag.server";
 import { WORKSPACE_AUDIT_COLUMNS, WORKSPACE_THREAD_COLUMNS, slimAudit } from "./workspace-columns";
 import { lazyInboxEnabled, readLazyInboxRows } from "./lazy-inbox.server";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -41,6 +42,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         moments: [],
         audit: [],
         channels: [],
+        anbudEnabled: anbudEnabled(),
         lazy: false,
       };
     const cid = membership.data.company_id;
@@ -123,6 +125,8 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       documentLibrary: library.data ?? [],
       documentDeliveries: documents.data ?? [],
       whatsAppSendingConnected: Boolean(process.env["N8N_WA_SEND_URL"]?.trim()),
+      // Server flag ANBUD_ENABLED (off by default): every Anbud entry in the app is shown only when this is true.
+      anbudEnabled: anbudEnabled(),
       // True when messages, quotes and audit hold only what the lists show; the browser then reads a conversation's
       // history when it is opened (src/lib/thread-history.ts).
       lazy: Boolean(lazy),

@@ -16,6 +16,11 @@ export const WIZARD_STEPS: WizardStep[] = [
   { id: 'done', title: 'Klart', lead: 'Välj hur uppsättningen ska bli aktiv.' },
 ];
 
+/** The steps shown; the optional Anbud step only when the server flag ANBUD_ENABLED is on. */
+export function wizardSteps(anbud: boolean): WizardStep[] {
+  return anbud ? WIZARD_STEPS : WIZARD_STEPS.filter(step => step.id !== 'tender');
+}
+
 export type StepState = 'Inte påbörjat' | 'Förberett' | 'Bekräftat av kunden' | 'Endast estim';
 
 /** Status from the saved step record; documents and channels count as prepared once something exists. */

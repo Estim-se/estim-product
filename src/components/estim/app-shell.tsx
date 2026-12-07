@@ -15,6 +15,7 @@ import { AccountStatusGate } from './no-company-page';
 import { newUiMode, saveNewUiChoice, useNewUi } from '@/lib/new-ui';
 import { AppShellV2 } from './v2/app-shell-v2';
 import { useShowAfter } from './thread-history-hook';
+import { anbudVisible } from '@/lib/anbud-flag';
 
 // Route-aware links preserve native navigation and the shared prototype state.
 export function AppShell({ children, waiting, onReset }: {
@@ -67,6 +68,11 @@ export function AppShell({ children, waiting, onReset }: {
   const lookMode = newUiMode(import.meta.env['VITE_NEW_UI']);
   const lookPreview = lookMode === 'preview' || lookMode === 'default';
   const company = real ? workspace.data?.company?.name ?? 'Ditt företag' : demo.company.name;
+  // Anbud links only when the server flag ANBUD_ENABLED is on; the mobile grid keeps one column per button.
+  const anbud = anbudVisible(workspace);
+  const mobileNav = ([
+    ['/', 'Inkorg', 'inbox'], ['/offerter', 'Offerter', 'offert'], ['/anbud', 'Anbud', 'doc'], ['/kanaler', 'Kanaler', 'plug'], ['/installningar', 'Företaget', 'settings'],
+  ] as const).filter(([to]) => anbud || to !== '/anbud');
   // Both modes share the bounded inbox layout and mobile navigation; data stays mode-specific.
   const shell = newUi ? <AppShellV2 waiting={waiting} onReset={onReset}>{children}</AppShellV2> : <div className={`app real-app${(path === '/' || path === '/inkorg') ? ' inbox-app' : ''}`}>
     <aside className="side" aria-label="Huvudnavigation">
@@ -75,7 +81,7 @@ export function AppShell({ children, waiting, onReset }: {
       <div className="eyebrow">Kommunikation</div>
       <Button asChild variant="prototype" className="nav"><Link to="/" activeOptions={{ exact: true }} activeProps={{ className: 'active' }} className={path === '/inkorg' ? 'active' : undefined} title="Inkorg"><Icon name="inbox" /><span>Inkorg</span>{waiting > 0 && <span className="count">{waiting}</span>}</Link></Button>
       <Button asChild variant="prototype" className="nav"><Link to="/offerter" activeProps={{ className: 'active' }} title="Offerter"><Icon name="offert" /><span>Offerter</span></Link></Button>
-      <Button asChild variant="prototype" className="nav"><Link to="/anbud" activeProps={{ className: 'active' }} title="Anbud"><Icon name="doc" /><span>Anbud</span></Link></Button>
+      {anbud && <Button asChild variant="prototype" className="nav"><Link to="/anbud" activeProps={{ className: 'active' }} title="Anbud"><Icon name="doc" /><span>Anbud</span></Link></Button>}
       <SamtalNavLink />
       <div className="eyebrow">Ställ in</div>
       <Button asChild variant="prototype" className="nav"><Link to="/kanaler" activeProps={{ className: 'active' }} title="Kanaler"><Icon name="plug" /><span>Kanaler</span></Link></Button>
@@ -88,9 +94,7 @@ export function AppShell({ children, waiting, onReset }: {
       </div>
     </aside>
     <main className="main"><div className="panel"><div className="mobile-logo" aria-hidden="true"><Logo /></div><WorkspaceAccess>{children}</WorkspaceAccess></div></main>
-    {<nav className="mobile-main-nav grid-cols-6!" aria-label="Huvudnavigation i mobilen">{([
-      ['/', 'Inkorg', 'inbox'], ['/offerter', 'Offerter', 'offert'], ['/anbud', 'Anbud', 'doc'], ['/kanaler', 'Kanaler', 'plug'], ['/installningar', 'Företaget', 'settings'],
-    ] as const).map(([to, label, icon]) => <Button key={to} asChild variant="prototype" className="nav"><Link to={to} activeOptions={{ exact: true }} activeProps={{ className: 'active' }} className={to === '/' && path === '/inkorg' ? 'active' : undefined}><Icon name={icon} /><span>{label}</span></Link></Button>)}<DropdownMenu><DropdownMenuTrigger asChild><Button type="button" variant="prototype" className="nav" aria-label="Konto"><Icon name="user" /><span>Konto</span></Button></DropdownMenuTrigger><DropdownMenuContent align="end" side="top">{real ? <DropdownMenuItem onSelect={() => workspace.setMode('demo')}>Visa demoföretag</DropdownMenuItem> : <DropdownMenuItem onSelect={() => workspace.setMode('real')}>Tillbaka till ditt företag</DropdownMenuItem>}{real && workspace.data?.platform && <DropdownMenuItem asChild><Link to="/admin">Administration</Link></DropdownMenuItem>}{!real && <DropdownMenuItem onSelect={onReset}>Återställ</DropdownMenuItem>}{lookPreview && <DropdownMenuItem onSelect={() => saveNewUiChoice(true)}>Prova nya utseendet</DropdownMenuItem>}{workspace.signedIn ? <DropdownMenuItem onSelect={() => void workspace.signOut()}>Logga ut</DropdownMenuItem> : <DropdownMenuItem asChild><Link to="/auth">Logga in</Link></DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></nav>}
+    {<nav className={`mobile-main-nav ${anbud ? 'grid-cols-6!' : 'grid-cols-5!'}`} aria-label="Huvudnavigation i mobilen">{mobileNav.map(([to, label, icon]) => <Button key={to} asChild variant="prototype" className="nav"><Link to={to} activeOptions={{ exact: true }} activeProps={{ className: 'active' }} className={to === '/' && path === '/inkorg' ? 'active' : undefined}><Icon name={icon} /><span>{label}</span></Link></Button>)}<DropdownMenu><DropdownMenuTrigger asChild><Button type="button" variant="prototype" className="nav" aria-label="Konto"><Icon name="user" /><span>Konto</span></Button></DropdownMenuTrigger><DropdownMenuContent align="end" side="top">{real ? <DropdownMenuItem onSelect={() => workspace.setMode('demo')}>Visa demoföretag</DropdownMenuItem> : <DropdownMenuItem onSelect={() => workspace.setMode('real')}>Tillbaka till ditt företag</DropdownMenuItem>}{real && workspace.data?.platform && <DropdownMenuItem asChild><Link to="/admin">Administration</Link></DropdownMenuItem>}{!real && <DropdownMenuItem onSelect={onReset}>Återställ</DropdownMenuItem>}{lookPreview && <DropdownMenuItem onSelect={() => saveNewUiChoice(true)}>Prova nya utseendet</DropdownMenuItem>}{workspace.signedIn ? <DropdownMenuItem onSelect={() => void workspace.signOut()}>Logga ut</DropdownMenuItem> : <DropdownMenuItem asChild><Link to="/auth">Logga in</Link></DropdownMenuItem>}</DropdownMenuContent></DropdownMenu></nav>}
   </div>;
   // Without a company, or with a failed read, the server says whether the person was removed or the company is
   // deactivated, and a page explains it instead of the app (flag VITE_NO_COMPANY_PAGE).
