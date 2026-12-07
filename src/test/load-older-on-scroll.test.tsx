@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render } from '@testing-library/react';
 import { useRef, useState } from 'react';
-import { SLOW_READ_MS, useLoadOlderOnScroll, useShowAfter } from '@/components/estim/thread-history-hook';
+import { SLOW_READ_MS, useHistoryArrived, useLoadOlderOnScroll, useShowAfter } from '@/components/estim/thread-history-hook';
 
 // Scrolling up to the oldest shown message loads more above it, and the message that was on top stays in place.
 let fire: (visible: boolean) => void = () => {};
@@ -76,5 +76,21 @@ describe('the reading text', () => {
       act(() => { vi.advanceTimersByTime(1000); });
       expect(view.queryByRole('status')).toBeNull();
     } finally { vi.useRealTimers(); }
+  });
+});
+
+describe('the newest messages read after the view opened', () => {
+  it('are reported once, and never when they were already there when the view opened', () => {
+    const arrived = vi.fn();
+    function View({ loaded }: { loaded: boolean }) { useHistoryArrived(loaded, arrived); return null; }
+    const view = render(<View loaded={false} />);
+    expect(arrived).not.toHaveBeenCalled();
+    view.rerender(<View loaded />);
+    view.rerender(<View loaded />);
+    expect(arrived).toHaveBeenCalledTimes(1);
+    view.unmount();
+    // Outside lazy mode, or kept from an earlier opening: nothing to land on again.
+    render(<View loaded />);
+    expect(arrived).toHaveBeenCalledTimes(1);
   });
 });

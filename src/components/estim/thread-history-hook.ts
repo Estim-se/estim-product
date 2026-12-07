@@ -24,6 +24,20 @@ export function useOlderMessagesStart(threadId: string): string | null {
   return info?.hasOlder ? info.oldest?.sentAt ?? null : null;
 }
 
+/**
+ * LAZY_INBOX: runs `arrived` when the conversation's newest messages have been read after the view opened without them
+ * (a first opening), so the view can land at the end again; never when they were already there at mounting (outside
+ * lazy mode, or kept from an earlier opening).
+ */
+export function useHistoryArrived(loaded: boolean, arrived: () => void) {
+  const wasLoaded = useRef(loaded);
+  useLayoutEffect(() => {
+    if (!loaded || wasLoaded.current) return;
+    wasLoaded.current = true;
+    arrived();
+  }, [loaded, arrived]);
+}
+
 const scrollParent = (el: HTMLElement | null): HTMLElement | null => {
   for (let node = el?.parentElement ?? null; node; node = node.parentElement) {
     const overflow = getComputedStyle(node).overflowY;
