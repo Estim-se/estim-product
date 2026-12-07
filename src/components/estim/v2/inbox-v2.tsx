@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { List } from 'lucide-react';
 import { consumeOpenFromHem } from './open-from-hem';
 import { inboxChannels } from './inbox-channels';
@@ -13,7 +13,7 @@ import { threadUiStatus } from '@/lib/ui-status';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { AppShell } from '../app-shell';
 import { Icon } from '../icon';
-import { useThreadHistory } from '../thread-history-hook';
+import { useLoadOlderOnScroll, useOlderMessagesStart, useThreadHistory } from '../thread-history-hook';
 import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
 import { Message } from '../message';
@@ -154,7 +154,6 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   const isWon = t.status === 'vunnen';
   const [confirmWon, setConfirmWon] = useState(false);
   const [sheet, setSheet] = useState(false);
-  const [expanded, setExpanded] = useState(false);
   const [splitKey, setSplitKey] = useState<string | null>(null);
   const showAll = useRef<HTMLButtonElement>(null);
   const mobile = useInboxMobile();
@@ -168,7 +167,21 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
     countTaken.current = true;
     setCountAtOpen(t.msgs.length);
   }, [historyLoaded, t.msgs.length]);
-  const hidden = expanded ? 0 : collapsedCount(t.msgs, countAtOpen, visibleRecent(mobile));
+  // Scrolling up to the oldest shown message reveals the folded ones, then (LAZY_INBOX) reads the page before them.
+  // While older messages are not read, the conversation starts at the oldest read one.
+  const start = useOlderMessagesStart(t.id);
+  const shown = start ? t.msgs.filter(m => (m.sentAt ?? '') >= start) : t.msgs;
+  const step = visibleRecent(mobile);
+  const [revealed, setRevealed] = useState(0);
+  const hidden = Math.max(0, collapsedCount(shown, countAtOpen, step) - revealed);
+  const loadingOlder = Boolean(workspace.threadHistoryInfo?.(t.id).loadingOlder);
+  const loadOlder = workspace.loadOlderMessages;
+  const showOlder = useCallback(async () => {
+    if (hidden > 0) setRevealed(r => r + step);
+    else if (start && loadOlder) await loadOlder(t.id);
+  }, [hidden, step, start, loadOlder, t.id]);
+  const list = useRef<HTMLDivElement>(null);
+  const olderSentinel = useLoadOlderOnScroll({ enabled: (hidden > 0 || Boolean(start)) && !loadingOlder, more: showOlder, list, deps: `${hidden}:${shown.length}` });
   const draft = state.drafts[t.id];
   // A hand-written message after a sent reply also opens the composer; the AI only drafts for incoming messages.
   const pending = Boolean(draft && (['svar', 'oppnad'].includes(t.status) || draft.manual || draft.edited));
@@ -295,10 +308,11 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
       </section>}
 
       <section className="v2-ib-conv" aria-label="Meddelanden">
-        {hidden > 0 && <button type="button" className="v2-ib-more" onClick={() => setExpanded(true)}>{hidden === 1 ? 'Visa 1 tidigare meddelande' : `Visa ${hidden} tidigare meddelanden`}</button>}
-        <div className="conv">
-          {t.msgs.map((m, i) => i < hidden ? null : <Message key={i} message={m} thread={t}
-            onSplit={i > 0 && m.from === 'kund' && t.status !== 'analys' ? () => setSplitKey(m.id ?? `i:${i}`) : undefined} />)}
+        <div ref={olderSentinel} className="v2-ib-older" aria-hidden="true" />
+        {loadingOlder && <p className="v2-ib-more" role="status">Hämtar tidigare meddelanden…</p>}
+        <div className="conv" ref={list}>
+          {shown.map((m, i) => i < hidden ? null : <Message key={m.id ?? `i:${i}`} message={m} thread={t}
+            onSplit={(i > 0 || Boolean(start)) && m.from === 'kund' && t.status !== 'analys' ? () => setSplitKey(m.id ?? `i:${i}`) : undefined} />)}
         </div>
       </section>
 

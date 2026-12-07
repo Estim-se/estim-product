@@ -12,8 +12,9 @@ import { useRouter, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { loadWorkspace, mutateWorkspace, type WorkspaceData } from "@/lib/real.functions";
-import { getThreadHistory } from "@/lib/thread-history.functions";
-import { mergeThreadHistory, type ThreadHistory } from "@/lib/thread-history";
+import { getOlderMessages, getThreadHistory } from "@/lib/thread-history.functions";
+import { mergeThreadHistory } from "@/lib/thread-history";
+import { createThreadHistoryCache, type HistoryInfo } from "@/lib/thread-history-cache";
 import { createRealStore } from "@/lib/real-store";
 import type { RealMutation } from "@/lib/real.schemas";
 import { parseMutation } from "@/lib/real.schemas";
@@ -97,11 +98,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const onRemoved = useRef<() => void>(() => {});
   const read = useServerFn(loadWorkspace);
   const readHistory = useServerFn(getThreadHistory);
-  // LAZY_INBOX: histories of conversations that were opened, merged into every snapshot (src/lib/thread-history.ts),
-  // and how many open views use each conversation, so a change reloads only those histories.
-  const histories = useRef(new Map<string, ThreadHistory>());
-  const openThreads = useRef(new Map<string, number>());
-  const historyReads = useRef(new Set<string>());
+  const readOlder = useServerFn(getOlderMessages);
+  // LAZY_INBOX: opened conversations' histories, page by page (src/lib/thread-history-cache.ts), merged into every
+  // snapshot (src/lib/thread-history.ts). A change re-reads only the open conversations' newest pages.
+  const [historyTick, setHistoryTick] = useState(0);
+  const republish = useRef<() => void>(() => {});
+  const [historyCache] = useState(() =>
+    createThreadHistoryCache(
+      {
+        readNewest: (threadId) => readHistory({ data: { threadId } }),
+        readOlder: (threadId, before) => readOlder({ data: { threadId, before } }),
+      },
+      () => republish.current(),
+    ),
+  );
   const write = useServerFn(mutateWorkspace);
   const send = useServerFn(sendMessage);
   const router = useRouter();
@@ -140,50 +150,42 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       hasDataRef.current = true;
       lastHydrate.current = Date.now();
       lastData.current = next;
-      const merged = mergeThreadHistory(next, histories.current);
+      const merged = mergeThreadHistory(next, historyCache.histories());
       setData(merged);
       realStore.hydrate(merged);
-      // Something changed: the open conversations' histories are read again, everything else stays as it is.
-      if (next.lazy) for (const id of openThreads.current.keys()) loadHistory.current(id);
+      // Something changed: the open conversations read their newest page again; closed ones when reopened.
+      if (next.lazy) historyCache.changed(fp);
       return next;
     },
-    [read, realStore],
+    [read, realStore, historyCache],
   );
 
-  // Reads one conversation's history and republishes the last snapshot with it; a read already running is reused.
-  const loadHistory = useRef<(threadId: string) => void>(() => {});
-  loadHistory.current = (threadId: string) => {
-    if (!lastData.current?.lazy || historyReads.current.has(threadId)) return;
-    const epoch = identityEpoch.current;
-    historyReads.current.add(threadId);
-    void readHistory({ data: { threadId } })
-      .then((history) => {
-        if (epoch !== identityEpoch.current) return;
-        histories.current.set(threadId, history);
-        const snapshot = lastData.current;
-        if (!snapshot) return;
-        const merged = mergeThreadHistory(snapshot, histories.current);
-        setData(merged);
-        realStore.hydrate(merged);
-      })
-      .catch(() => {
-        /* The conversation keeps the latest messages; the next change or reopening reads it again. */
-      })
-      .finally(() => historyReads.current.delete(threadId));
+  // A history page arrived (or a page read started/ended): publish the last snapshot with the histories merged in.
+  republish.current = () => {
+    setHistoryTick((n) => n + 1);
+    const snapshot = lastData.current;
+    if (!snapshot?.lazy) return;
+    const merged = mergeThreadHistory(snapshot, historyCache.histories());
+    setData(merged);
+    realStore.hydrate(merged);
   };
-  const openThreadHistory = useCallback((threadId: string) => {
-    openThreads.current.set(threadId, (openThreads.current.get(threadId) ?? 0) + 1);
-    loadHistory.current(threadId);
-    return () => {
-      const left = (openThreads.current.get(threadId) ?? 1) - 1;
-      if (left > 0) openThreads.current.set(threadId, left);
-      else openThreads.current.delete(threadId);
-    };
-  }, []);
-  const threadHistoryLoaded = useCallback(
-    (threadId: string) => !data?.lazy || histories.current.has(threadId),
-    [data],
+  const openThreadHistory = useCallback(
+    (threadId: string) => {
+      if (!lastData.current?.lazy) return () => {};
+      return historyCache.open(threadId, lastFingerprint.current);
+    },
+    [historyCache],
   );
+  const threadHistoryInfo = useCallback(
+    // historyTick changes when a page read starts or ends, which changes the answer without changing data.
+    (threadId: string): HistoryInfo =>
+      data?.lazy && historyTick >= 0
+        ? historyCache.info(threadId)
+        : { loaded: true, hasOlder: false, oldest: null, loadingOlder: false },
+    [data, historyCache, historyTick],
+  );
+  const threadHistoryLoaded = useCallback((threadId: string) => threadHistoryInfo(threadId).loaded, [threadHistoryInfo]);
+  const loadOlderMessages = useCallback((threadId: string) => historyCache.loadOlder(threadId), [historyCache]);
 
   const mutate = useCallback(
     async (input: RealMutation) => write({ data: parseMutation(input) }),
@@ -271,7 +273,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         companyUser.current = null;
         generation++;
         identityEpoch.current++;
-        histories.current.clear();
+        historyCache.clear();
         hasDataRef.current = false;
         lastData.current = null;
         lastFingerprint.current = "";
@@ -290,13 +292,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       alive = false;
       listener.subscription.unsubscribe();
     };
-  }, [realStore, refresh, queryClient, router]);
+  }, [realStore, refresh, queryClient, router, historyCache]);
 
   // Removed from the company: clear caches and sign out on this device only, then show why on the sign-in page.
   useEffect(() => {
     onRemoved.current = () => {
       identityEpoch.current++;
-      histories.current.clear();
+      historyCache.clear();
       hasDataRef.current = false;
       lastData.current = null;
       lastFingerprint.current = "";
@@ -418,10 +420,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           if (!snapshot || !hasDataRef.current) return;
           if (!force && Date.now() - lastHydrate.current < REHYDRATE_MS) return;
           lastHydrate.current = Date.now();
-          realStore.hydrate(mergeThreadHistory(snapshot, histories.current));
+          realStore.hydrate(mergeThreadHistory(snapshot, historyCache.histories()));
         },
       }),
-    [versionFlag, versionGate, serialRefresh, realStore],
+    [versionFlag, versionGate, serialRefresh, realStore, historyCache],
   );
 
   // Poll while visible (4 s during AI analysis, 10 s idle). A hidden tab keeps polling every 30 s so unread counts
@@ -460,7 +462,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       new Promise((resolve) => setTimeout(resolve, SIGN_OUT_FLUSH_MS)),
     ]);
     identityEpoch.current++;
-    histories.current.clear();
+    historyCache.clear();
     hasDataRef.current = false;
     lastData.current = null;
     lastFingerprint.current = "";
@@ -473,7 +475,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     setSignedIn(false);
     setMode("demo");
     await navigate({ to: "/auth", replace: true });
-  }, [queryClient, realStore, navigate]);
+  }, [queryClient, realStore, navigate, historyCache]);
 
   const value = useMemo(
     () => ({
@@ -489,8 +491,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       signOut,
       openThreadHistory,
       threadHistoryLoaded,
+      threadHistoryInfo,
+      loadOlderMessages,
     }),
-    [mode, signedIn, loading, error, data, realStore, refresh, mutate, signOut, openThreadHistory, threadHistoryLoaded],
+    [mode, signedIn, loading, error, data, realStore, refresh, mutate, signOut, openThreadHistory, threadHistoryLoaded, threadHistoryInfo, loadOlderMessages],
   );
 
   return (

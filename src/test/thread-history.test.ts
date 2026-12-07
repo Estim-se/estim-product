@@ -49,6 +49,8 @@ function fakeDb(rows: Record<string, unknown[]>) {
     const q = {
       select: () => q, order: () => q,
       eq: (k: string, v: string) => { filters.push(`${k}=${v}`); return q; },
+      or: (expr: string) => { filters.push(`or=${expr}`); return q; },
+      limit: (n: number) => { range = [0, n - 1]; calls.push(`${table}:${filters.join('&')}:limit${n}`); return q; },
       range: (a: number, b: number) => { range = [a, b]; calls.push(`${table}:${filters.join('&')}:${a}`); return q; },
       then: (resolve: (v: unknown) => unknown) => Promise.resolve({ data: (rows[table] ?? []).slice(range[0], range[1] + 1), error: null }).then(resolve),
     };
@@ -61,15 +63,35 @@ beforeEach(() => { vi.resetModules(); });
 afterEach(() => { vi.restoreAllMocks(); });
 
 describe('reading what the lazy workspace leaves out', () => {
-  it("reads one conversation's messages, quote versions and events, every page of them", async () => {
+  it("opens with the newest 30 messages, oldest first, and every quote version and event", async () => {
     const { getThreadHistory } = await import('@/lib/thread-history.functions');
-    const many = Array.from({ length: 1500 }, (_, i) => msg(`m${i}`, 't1', '2026-12-01'));
-    const f = fakeDb({ messages: many, quotes: [{ id: 'q1' }], audit_log: [{ id: 'a1', created_at: 'x', event: 'e', actor_name: '', approved_name: '', thread_id: 't1' }] });
-    const out = await getThreadHistory({ data: { threadId: 't1' }, context: { supabase: f.db } } as never) as { messages: unknown[]; audit: { after: unknown }[] };
-    expect(out.messages).toHaveLength(1500);
-    expect(f.calls).toContain('messages:thread_id=t1:1000');
+    // The fake returns rows in the requested (newest first) order.
+    const newestFirst = Array.from({ length: 45 }, (_, i) => msg(`m${44 - i}`, 't1', '2026-12-01'));
+    const f = fakeDb({ messages: newestFirst, quotes: [{ id: 'q1' }], audit_log: [{ id: 'a1', created_at: 'x', event: 'e', actor_name: '', approved_name: '', thread_id: 't1' }] });
+    const out = await getThreadHistory({ data: { threadId: 't1' }, context: { supabase: f.db } } as never) as { messages: { id: string }[]; hasOlder: boolean; audit: { after: unknown }[] };
+    expect(out.messages).toHaveLength(30);
+    expect(out.messages[0]?.id).toBe('m15');
+    expect(out.messages.at(-1)?.id).toBe('m44');
+    expect(out.hasOlder).toBe(true);
+    expect(f.calls).toContain('messages:thread_id=t1:limit31');
     expect(f.calls.some(c => c.startsWith('audit_log:after->>thread_id=t1'))).toBe(true);
     expect(out.audit[0]?.after).toEqual({ thread_id: 't1' });
+  });
+  it('reads the page before a cursor, and refuses a cursor that could change the filter', async () => {
+    const { getOlderMessages } = await import('@/lib/thread-history.functions');
+    const f = fakeDb({ messages: Array.from({ length: 12 }, (_, i) => msg(`m${11 - i}`, 't1', '2026-12-01')) });
+    const before = { sentAt: '2026-12-01T10:00:00+00:00', createdAt: '2026-12-01T10:00:00+00:00', id: '11111111-1111-4111-8111-111111111111' };
+    const out = await getOlderMessages({ data: { threadId: '22222222-2222-4222-8222-222222222222', before }, context: { supabase: f.db } } as never) as { messages: unknown[]; hasOlder: boolean };
+    expect(out).toMatchObject({ hasOlder: false });
+    expect(out.messages).toHaveLength(12);
+    expect(f.calls[0]).toContain('or=sent_at.lt."2026-12-01T10:00:00+00:00",and(sent_at.eq."2026-12-01T10:00:00+00:00",created_at.lt."2026-12-01T10:00:00+00:00"),and(');
+  });
+  it('accepts only timestamps and a uuid as the cursor', async () => {
+    const { olderMessagesInput } = await import('@/lib/thread-history.functions');
+    const ok = { threadId: '22222222-2222-4222-8222-222222222222', before: { sentAt: '2026-12-01T10:00:00.123+00:00', createdAt: '2026-12-01 10:00:00Z', id: '11111111-1111-4111-8111-111111111111' } };
+    expect(olderMessagesInput.safeParse(ok).success).toBe(true);
+    for (const sentAt of ['2026-12-01),id.gt.0', '2026"', 'x,y', '']) expect(olderMessagesInput.safeParse({ ...ok, before: { ...ok.before, sentAt } }).success).toBe(false);
+    expect(olderMessagesInput.safeParse({ ...ok, before: { ...ok.before, id: 'not-a-uuid' } }).success).toBe(false);
   });
   it('returns only the contact details customers wrote, never the texts', async () => {
     const { getCustomerMentions } = await import('@/lib/thread-history.functions');
