@@ -13,7 +13,7 @@ import { threadUiStatus } from '@/lib/ui-status';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { AppShell } from '../app-shell';
 import { Icon } from '../icon';
-import { useLoadOlderOnScroll, useOlderMessagesStart, useShowAfter, useThreadHistory } from '../thread-history-hook';
+import { useHistoryArrived, useLoadOlderOnScroll, useOlderMessagesStart, useShowAfter, useThreadHistory } from '../thread-history-hook';
 import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
 import { Message } from '../message';
@@ -157,23 +157,22 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   const [splitKey, setSplitKey] = useState<string | null>(null);
   const showAll = useRef<HTMLButtonElement>(null);
   const mobile = useInboxMobile();
-  // Remembered once per opened thread (the component is keyed by thread id). LAZY_INBOX: taken once the
-  // conversation's history has been read, so its older messages start folded like today.
+  // Remembered once per opened thread (the component is keyed by thread id). LAZY_INBOX: taken in the render that first
+  // has the read history, so its older messages start folded like today and are never shown unfolded before that.
   const historyLoaded = useThreadHistory(t.id);
-  const [countAtOpen, setCountAtOpen] = useState(t.msgs.length);
+  const countAtOpen = useRef(t.msgs.length);
   const countTaken = useRef(historyLoaded);
-  useEffect(() => {
-    if (!historyLoaded || countTaken.current) return;
+  if (!countTaken.current && historyLoaded) {
     countTaken.current = true;
-    setCountAtOpen(t.msgs.length);
-  }, [historyLoaded, t.msgs.length]);
+    countAtOpen.current = t.msgs.length;
+  }
   // Scrolling up to the oldest shown message reveals the folded ones, then (LAZY_INBOX) reads the page before them.
   // While older messages are not read, the conversation starts at the oldest read one.
   const start = useOlderMessagesStart(t.id);
   const shown = start ? t.msgs.filter(m => (m.sentAt ?? '') >= start) : t.msgs;
   const step = visibleRecent(mobile);
   const [revealed, setRevealed] = useState(0);
-  const hidden = Math.max(0, collapsedCount(shown, countAtOpen, step) - revealed);
+  const hidden = Math.max(0, collapsedCount(shown, countAtOpen.current, step) - revealed);
   const loadingOlder = Boolean(workspace.threadHistoryInfo?.(t.id).loadingOlder);
   const loadOlder = workspace.loadOlderMessages;
   const showOlder = useCallback(async () => {
@@ -199,6 +198,9 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   const [draftCompact, setDraftCompact] = useState(false);
   const atBottom = useRef(true);
   useEffect(() => { if (pending && atBottom.current) requestAnimationFrame(toBottom); }, [pending]);
+  // LAZY_INBOX: the newest messages can arrive after opening; land at the bottom again then, unless the person has
+  // left it meanwhile.
+  useHistoryArrived(historyLoaded, () => { if (atBottom.current) toBottom(); });
   // The draft folds into a bottom bar only after scrolling well away from it, and unfolds once it is back in view.
   useEffect(() => {
     if (typeof window === 'undefined') return;

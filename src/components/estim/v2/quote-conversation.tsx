@@ -2,7 +2,7 @@ import { useCallback, useContext, useEffect, useRef } from 'react';
 import type { Thread } from '@/data/inbox';
 import { Icon } from '../icon';
 import { Message } from '../message';
-import { useLoadOlderOnScroll, useOlderMessagesStart, useShowAfter, useThreadHistory } from '../thread-history-hook';
+import { useHistoryArrived, useLoadOlderOnScroll, useOlderMessagesStart, useShowAfter, useThreadHistory } from '../thread-history-hook';
 import { WorkspaceContext } from '../workspace-context';
 
 /** The conversation beside an open quote (Offerter): the messages only, read-only, newest at the bottom. Writing,
@@ -24,7 +24,10 @@ export function QuoteConversation({ thread: t, onClose }: { thread: Thread; onCl
   const slowOpen = useShowAfter(!historyLoaded);
   const slowOlder = useShowAfter(loadingOlder);
   const last = t.msgs.at(-1)?.id ?? t.msgs.length;
-  useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [t.id, last]);
+  const toEnd = () => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; };
+  useEffect(toEnd, [t.id, last]);
+  // LAZY_INBOX: the newest messages can arrive after opening; the panel shows the end again then.
+  useHistoryArrived(historyLoaded, toEnd);
   return <aside className="ui-v2 v2-quote-conv" aria-label={`Konversation med ${t.name}`}>
     <div className="v2-quote-conv-h">
       <div className="min-w-0"><div className="eyebrow">Konversation</div><h2 className="truncate">{t.name}</h2></div>

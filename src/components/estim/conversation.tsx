@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { nearConversationBottom, SCROLL_JUMP_THRESHOLD, scrollToEdge } from '@/lib/inbox-layout';
 import { ScrollJump } from './scroll-jump';
 import { ConfirmDialog } from './confirm-dialog';
-import { useLoadOlderOnScroll, useOlderMessagesStart, useShowAfter, useThreadHistory } from './thread-history-hook';
+import { useHistoryArrived, useLoadOlderOnScroll, useOlderMessagesStart, useShowAfter, useThreadHistory } from './thread-history-hook';
 import { WorkspaceContext } from './workspace-context';
 
 export function Conversation({ thread, contained = false, header }: { thread: Thread; contained?: boolean; header?: ReactNode }) {
@@ -44,6 +44,11 @@ export function Conversation({ thread, contained = false, header }: { thread: Th
     setUnseen(false);
     setFarFromBottom(false);
   }
+  // LAZY_INBOX: the newest messages can arrive after opening; stay at the bottom then, or offer the way down.
+  useHistoryArrived(historyLoaded, () => {
+    if (!contained) return;
+    if (nearBottom.current) goBottom(); else setUnseen(true);
+  });
   useEffect(() => {
     if (!contained) return;
     if (opened.current !== thread.id || nearBottom.current) goBottom();
