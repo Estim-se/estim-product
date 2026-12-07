@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { accountInitials, needsAccountCheck } from '@/lib/no-company';
 
 const fx = vi.hoisted(() => ({
@@ -162,5 +162,25 @@ describe('NoCompanyPage', () => {
     expect(fx.workspace.setMode).toHaveBeenCalledWith('demo');
     fireEvent.click(screen.getByRole('button', { name: 'Logga ut' }));
     await waitFor(() => expect(fx.workspace.signOut).toHaveBeenCalledTimes(1));
+  });
+});
+
+describe('the first read of the workspace', () => {
+  it('shows nothing for a quick read, says "Laddar…" once it takes longer than 0.6 s, and shows the app when it ends', () => {
+    vi.useFakeTimers();
+    try {
+      fx.workspace.data = { company: { name: 'Bygg AB' }, platform: false, profile: null };
+      fx.workspace.loading = true;
+      const view = shell();
+      act(() => { vi.advanceTimersByTime(599); });
+      expect(screen.getByRole('status').textContent).toBe('');
+      act(() => { vi.advanceTimersByTime(1); });
+      expect(screen.getByRole('status').textContent).toBe('Laddar…');
+      expect(screen.queryByText('Innehåll')).toBeNull();
+      fx.workspace.loading = false;
+      view.rerender(<AppShell waiting={0} onReset={() => {}}>Innehåll</AppShell>);
+      expect(screen.queryByText('Laddar…')).toBeNull();
+      expect(screen.getByText('Innehåll')).toBeTruthy();
+    } finally { vi.useRealTimers(); }
   });
 });

@@ -6,6 +6,10 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { assertBoundedInput } from "./input-limits";
 import { mentionedContacts } from "./customer-links";
 import { WORKSPACE_AUDIT_COLUMNS, slimAudit } from "./workspace-columns";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
+
+type WorkspaceMessages = Database["public"]["Tables"]["messages"]["Row"][];
 
 const PAGE = 1000;
 
@@ -20,18 +24,49 @@ async function allPages<T>(page: (from: number, to: number) => PromiseLike<{ dat
   }
 }
 
-/** A conversation's messages, quote versions and events, as the full workspace read returns them. */
+/** How many messages a conversation shows when it opens, and per older page when scrolled up. */
+export const THREAD_PAGE = 30;
+// Timestamps only (digits, T, :, ., +, -, Z, space), so a cursor can never change the filter it is put into.
+const stamp = z.string().min(1).max(40).regex(/^[0-9T:.+\-Z ]+$/);
+const cursor = z.object({ sentAt: stamp, createdAt: stamp, id: z.string().uuid() });
+/** Input of getOlderMessages; exported for its test. */
+export const olderMessagesInput = z.object({ threadId: z.string().uuid(), before: cursor });
+
+/** The newest page of messages up to the cursor (exclusive), oldest first, and whether older messages exist. */
+async function messagePage(db: SupabaseClient<Database>, threadId: string, before: z.infer<typeof cursor> | null) {
+  let q = db.from("messages").select("*").eq("thread_id", threadId);
+  // Keyset in the order the conversation shows: (sent_at, created_at, id).
+  if (before) {
+    const s = `"${before.sentAt}"`, c = `"${before.createdAt}"`;
+    q = q.or(`sent_at.lt.${s},and(sent_at.eq.${s},created_at.lt.${c}),and(sent_at.eq.${s},created_at.eq.${c},id.lt.${before.id})`);
+  }
+  const res = await q.order("sent_at", { ascending: false }).order("created_at", { ascending: false }).order("id", { ascending: false }).limit(THREAD_PAGE + 1);
+  if (res.error || !res.data) throw new Error("Historiken kunde inte läsas.");
+  const rows = res.data;
+  return { messages: rows.slice(0, THREAD_PAGE).reverse(), hasOlder: rows.length > THREAD_PAGE };
+}
+
+/** When a conversation opens: its newest messages, all its quote versions and events, as the full read returns them. */
 export const getThreadHistory = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((v: unknown) => { assertBoundedInput(v); return z.object({ threadId: z.string().uuid() }).parse(v); })
   .handler(async ({ data, context }) => {
     const db = context.supabase;
-    const [messages, quotes, audit] = await Promise.all([
-      allPages((from, to) => db.from("messages").select("*").eq("thread_id", data.threadId).order("sent_at").order("created_at").order("id").range(from, to)),
+    const [page, quotes, audit] = await Promise.all([
+      messagePage(db, data.threadId, null),
       allPages((from, to) => db.from("quotes").select("*").eq("thread_id", data.threadId).order("version", { ascending: false }).range(from, to)),
       allPages((from, to) => db.from("audit_log").select(WORKSPACE_AUDIT_COLUMNS).eq("after->>thread_id", data.threadId).order("created_at", { ascending: false }).range(from, to)),
     ]);
-    return { threadId: data.threadId, messages, quotes, audit: slimAudit(audit) };
+    return { threadId: data.threadId, messages: page.messages as WorkspaceMessages, hasOlder: page.hasOlder, quotes, audit: slimAudit(audit) };
+  });
+
+/** Scrolled up to the oldest shown message: the page before it. */
+export const getOlderMessages = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((v: unknown) => { assertBoundedInput(v); return olderMessagesInput.parse(v); })
+  .handler(async ({ data, context }) => {
+    const page = await messagePage(context.supabase, data.threadId, data.before);
+    return { messages: page.messages as WorkspaceMessages, hasOlder: page.hasOlder };
   });
 
 /** Inställningar → Händelser: the company's whole event list, read when the tab is opened. */
