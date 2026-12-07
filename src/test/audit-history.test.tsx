@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { AuditHistory } from '@/components/estim/audit-history';
 import { auditEventOptions, auditPersonOptions, filterAuditItems } from '@/lib/audit-filter';
 
@@ -13,9 +14,12 @@ const sampleAudit = [
   { id: 'a3', created_at: daysAgo(45), event: 'E-post ansluten', actor_name: 'Karin', approved_name: '', after: null },
 ];
 
+const ws = vi.hoisted(() => ({ lazy: false, read: vi.fn() }));
 vi.mock('@/components/estim/workspace-provider', () => ({
-  useWorkspace: () => ({ data: { audit: sampleAudit } }),
+  useWorkspace: () => ({ data: ws.lazy ? { lazy: true, company: { id: 'c1' }, audit: [] } : { audit: sampleAudit } }),
 }));
+vi.mock('@tanstack/react-start', async (importOriginal) => ({ ...await importOriginal<typeof import('@tanstack/react-start')>(), useServerFn: (fn: unknown) => fn }));
+vi.mock('@/lib/thread-history.functions', () => ({ getCompanyAudit: ws.read }));
 
 afterEach(cleanup);
 
@@ -57,5 +61,16 @@ describe('AuditHistory filtering', () => {
     expect(filterAuditItems(items, { query: '', event: '', person: '', period: 'today' }, fixedNow).map(i => i.id)).toEqual(['1']);
     expect(filterAuditItems(items, { query: '', event: '', person: '', period: '7d' }, fixedNow).map(i => i.id)).toEqual(['1', '2']);
     expect(filterAuditItems(items, { query: '', event: '', person: '', period: '30d' }, fixedNow).map(i => i.id)).toEqual(['1', '2']);
+  });
+});
+
+describe('AuditHistory with LAZY_INBOX', () => {
+  it('reads the whole event list itself, since the workspace holds only the latest events', async () => {
+    ws.lazy = true; ws.read.mockResolvedValue(sampleAudit);
+    render(<QueryClientProvider client={new QueryClient()}><AuditHistory /></QueryClientProvider>);
+    expect(await screen.findByText(/Offert ändrad av Anna/)).toBeDefined();
+    expect(screen.getAllByRole('row').slice(1)).toHaveLength(3);
+    expect(ws.read).toHaveBeenCalledTimes(1);
+    ws.lazy = false;
   });
 });

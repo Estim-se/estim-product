@@ -8,10 +8,13 @@ import { Button } from '@/components/ui/button';
 import { nearConversationBottom, SCROLL_JUMP_THRESHOLD, scrollToEdge } from '@/lib/inbox-layout';
 import { ScrollJump } from './scroll-jump';
 import { ConfirmDialog } from './confirm-dialog';
+import { useThreadHistory } from './thread-history-hook';
 
 export function Conversation({ thread, contained = false, header }: { thread: Thread; contained?: boolean; header?: ReactNode }) {
   const { state, actions } = useEstim();
   const scroll = useRef<HTMLDivElement>(null);
+  // LAZY_INBOX: the whole conversation is read when it opens.
+  useThreadHistory(thread.id);
   const nearBottom = useRef(true);
   const opened = useRef('');
   const [unseen, setUnseen] = useState(false);
