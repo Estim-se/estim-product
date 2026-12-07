@@ -101,6 +101,15 @@ export const adminUploadOnboardingFile = createServerFn({ method: 'POST' }).midd
     return { ok: true };
   });
 
+/** Removes a staged onboarding file before applying. */
+export const adminRemoveOnboardingFile = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator(parse(z.object({ companyId: uuid, fileId: uuid }).strict()))
+  .handler(async ({ context, data }) => {
+    const { s, admin } = await adminContext(context as never);
+    await s.adminRemoveUpload(admin, context.userId, data.companyId, data.fileId);
+    return { ok: true };
+  });
+
 export const adminRequestOnboardingWhatsApp = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
   .inputValidator(parse(z.object({ companyId: uuid, phone: z.string().trim().regex(/^\+[1-9]\d{7,14}$/), displayName: z.string().trim().min(1).max(60) })))
   .handler(async ({ context, data }) => {

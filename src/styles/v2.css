@@ -609,7 +609,12 @@
 .ui-v2 .v2-ob-check { display: flex; gap: 12px; align-items: center; min-height: 44px; }
 .ui-v2 .v2-ob-check input { width: 22px; height: 22px; accent-color: var(--v2-ink); }
 .ui-v2 .v2-ob-chips { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: 10px; }
-.ui-v2 .v2-ob-chips li { background: var(--v2-tile); border-radius: 999px; padding: 8px 16px; overflow-wrap: anywhere; }
+.ui-v2 .v2-ob-chips li { display: inline-flex; align-items: center; gap: 6px; background: var(--v2-tile); border-radius: 999px; padding: 6px 10px 6px 16px; overflow-wrap: anywhere; }
+.ui-v2 .v2-ob-chip-remove { display: inline-grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 50%; background: transparent; color: var(--v2-muted); font: 600 18px/1 var(--v2-font-body); cursor: pointer; flex-shrink: 0; }
+.ui-v2 .v2-ob-chip-remove:hover:not(:disabled) { background: var(--v2-tonal); color: var(--v2-ink); }
+.ui-v2 .v2-ob-chip-remove:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 1px; }
+.ui-v2 .v2-ob-chip-remove:disabled { opacity: .45; cursor: default; }
+.ui-v2 .v2-ob-doc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 10px; align-items: center; font-size: 17px; }
 .ui-v2 .v2-ob-summary { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; font-size: 18px; }
 .ui-v2 .v2-ob-summary li { display: flex; gap: 12px; align-items: center; }
 .ui-v2 .v2-ob-modes { display: grid; gap: 16px; }

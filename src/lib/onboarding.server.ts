@@ -166,9 +166,24 @@ export async function adminConfirmUpload(admin: Db, actor: string, companyId: st
   await audit(admin, companyId, actor, 'Onboarding fil uppladdad', { kind: input.kind, file_name: input.fileName.slice(0, 200) });
 }
 
+/** Removes a staged onboarding file (marks the row 'removed' and deletes its object from private storage). */
+export async function adminRemoveUpload(admin: Db, actor: string, companyId: string, fileId: string) {
+  await editableRow(admin, companyId);
+  const found = await admin.from('company_onboarding_files').select('id,kind,storage_path,file_name')
+    .eq('id', fileId).eq('company_id', companyId).eq('status', 'staged').maybeSingle();
+  if (found.error) throw new Error('Filen kunde inte tas bort.');
+  if (!found.data) throw new Error('Filen hittades inte.');
+  const file = found.data as { id: string; kind: FileKind; storage_path: string; file_name: string };
+  const updated = await admin.from('company_onboarding_files').update({ status: 'removed' })
+    .eq('id', fileId).eq('company_id', companyId).eq('status', 'staged').select('id');
+  if (updated.error || !updated.data?.length) throw new Error('Filen kunde inte tas bort.');
+  await admin.storage.from(onboardingBucket(file.kind)).remove([file.storage_path]);
+  await audit(admin, companyId, actor, 'Onboarding fil borttagen', { kind: file.kind, file_name: file.file_name });
+}
+
 /** Removes objects under <company_id>/onboarding/ that were never registered (step save, wizard close and open). */
 export async function cleanupUnregistered(admin: Db, companyId: string) {
-  const registered = await admin.from('company_onboarding_files').select('storage_path').eq('company_id', companyId);
+  const registered = await admin.from('company_onboarding_files').select('storage_path').eq('company_id', companyId).neq('status', 'removed');
   if (registered.error) throw new Error('Kunde inte läsa onboardingfilerna.');
   const known = new Set((registered.data ?? []).map((r: { storage_path: string }) => r.storage_path));
   const folder = `${companyId}/onboarding`;
