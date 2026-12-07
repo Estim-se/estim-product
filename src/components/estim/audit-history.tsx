@@ -1,11 +1,27 @@
 import { useMemo, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { useServerFn } from '@tanstack/react-start';
 import { useWorkspace } from './workspace-provider';
+import { getCompanyAudit } from '@/lib/thread-history.functions';
 import { auditEvent } from '@/lib/real-presentation';
 import { AUDIT_PERIODS, auditEventOptions, auditPersonOptions, filterAuditItems, type AuditPeriod } from '@/lib/audit-filter';
 
+type AuditItems = NonNullable<ReturnType<typeof useWorkspace>['data']>['audit'];
+const NO_ITEMS: AuditItems = [];
+
 export function AuditHistory() {
   const { data } = useWorkspace();
-  const items = useMemo(() => data?.audit ?? [], [data?.audit]);
+  // LAZY_INBOX: the workspace read holds only the latest events, so the whole list is read when this tab opens.
+  return data?.lazy ? <LazyAuditHistory companyId={data.company?.id} /> : <AuditList items={data?.audit ?? NO_ITEMS} />;
+}
+
+function LazyAuditHistory({ companyId }: { companyId: string | undefined }) {
+  const readAudit = useServerFn(getCompanyAudit);
+  const company = useQuery({ queryKey: ['company-audit', companyId], queryFn: () => readAudit(), staleTime: 60_000 });
+  return <AuditList items={company.data ?? NO_ITEMS} />;
+}
+
+function AuditList({ items }: { items: AuditItems }) {
   const [query, setQuery] = useState('');
   const [eventFilter, setEventFilter] = useState('');
   const [personFilter, setPersonFilter] = useState('');

@@ -6,6 +6,7 @@ import { calc, kr, paras } from '@/lib/quote';
 import { Icon } from './icon';
 import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
+import { useThreadHistory } from './thread-history-hook';
 import { SentDocument } from './sent-document';
 import { realDelivery, telHref } from '@/lib/real-presentation';
 import { formatFullSwedishDateTime } from '@/lib/format-time';
@@ -13,6 +14,7 @@ import { formatFullSwedishDateTime } from '@/lib/format-time';
 export function MobileThread({ thread: t }: { thread: Thread }) {
   const { state, actions } = useEstim();
   const navigate = useNavigate();
+  useThreadHistory(t.id);
   const draft = state.drafts[t.id];
   const amount = t.q ? calc(t.q) : null;
   const real=useWorkspace().mode==='real';

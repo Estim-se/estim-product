@@ -6,6 +6,7 @@ import { Icon } from './icon';
 import { QuoteLineRow } from './quote-line-row';
 import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
+import { useThreadHistory } from './thread-history-hook';
 import { useNewUi } from '@/lib/new-ui';
 import { QuoteConversation } from './v2/quote-conversation';
 
@@ -18,6 +19,8 @@ export function QuoteDrawer() {
   const newUi = useNewUi(), v2 = newUi ? 'ui-v2 v2-drawer ' : '';
   const pathname = useRouterState({ select: s => s.location.pathname });
   const t = state.threads.find(t => t.id === state.drawer), q = t?.q;
+  // LAZY_INBOX: older quote versions and the conversation are read when the drawer opens.
+  useThreadHistory(t?.id);
   // Snapshot of the quote when the drawer opened: decides between "Spara" (changed) and "Bifoga" (unchanged).
   const [opened, setOpened] = useState<{ id: string; json: string } | null>(null);
   const [shownVersion, setShownVersion] = useState<string | null>(null);
