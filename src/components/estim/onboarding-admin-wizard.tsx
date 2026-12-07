@@ -6,7 +6,7 @@ import { useServerFn } from '@tanstack/react-start';
 import { supabase } from '@/integrations/supabase/client';
 import {
   adminApplyApprovedOnPhone, adminCleanupOnboardingUploads, adminGetOnboarding, adminMarkOnboardingStep, adminPrepareOnboardingUpload,
-  adminRequestOnboardingWhatsApp, adminSaveOnboardingAdmin, adminSaveOnboardingStep, adminSendToCustomer,
+  adminRemoveOnboardingFile, adminRequestOnboardingWhatsApp, adminSaveOnboardingAdmin, adminSaveOnboardingStep, adminSendToCustomer,
   adminStartOnboarding, adminUploadOnboardingFile,
 } from '@/lib/onboarding.functions';
 import { autoReplyFromDraft, autoReplyToDraft, type MarkableStepKey } from '@/lib/onboarding';
@@ -291,6 +291,15 @@ function useUpload(companyId: string | undefined, refresh: () => Promise<void>) 
   };
 }
 
+/** Removes a staged onboarding file and refreshes the wizard query. */
+function useRemoveFile(companyId: string | undefined, refresh: () => Promise<void>) {
+  const remove = useServerFn(adminRemoveOnboardingFile);
+  return async (fileId: string) => {
+    await remove({ data: { companyId: companyId!, fileId } });
+    await refresh();
+  };
+}
+
 function UploadButton({ label, accept, disabled, onFile }: { label: string; accept: string; disabled: boolean; onFile: (f: File) => Promise<boolean> }) {
   const ref = useRef<HTMLInputElement>(null);
   return <>
@@ -299,13 +308,16 @@ function UploadButton({ label, accept, disabled, onFile }: { label: string; acce
   </>;
 }
 
-function FileChips({ files }: { files: { id: string; file_name: string }[] }) {
+function FileChips({ files, disabled, onRemove }: { files: { id: string; file_name: string }[]; disabled?: boolean; onRemove?: (id: string) => void }) {
   if (!files.length) return null;
-  return <ul className="v2-ob-chips">{files.map(f => <li key={f.id}>{f.file_name}</li>)}</ul>;
+  return <ul className="v2-ob-chips">{files.map(f => <li key={f.id}>
+    <span>{f.file_name}</span>
+    {onRemove && <button type="button" className="v2-ob-chip-remove" aria-label={`Ta bort ${f.file_name}`} disabled={disabled} onClick={() => onRemove(f.id)}>×</button>}
+  </li>)}</ul>;
 }
 
 function CompanyStep({ data, companyId, register, applied, busy, refresh, run }: StepProps) {
-  const saveStep = useSaveStep(companyId), upload = useUpload(companyId, refresh);
+  const saveStep = useSaveStep(companyId), upload = useUpload(companyId, refresh), removeFile = useRemoveFile(companyId, refresh);
   const d = rec(rec(data?.draft)['company']);
   const [signature, setSignature] = useState(String(d['signature'] ?? '')), [reply, setReply] = useState(String(d['reply_to_email'] ?? ''));
   register(async () => { if (!applied) await saveStep('company', { signature, reply_to_email: reply.trim() }); });
@@ -313,14 +325,14 @@ function CompanyStep({ data, companyId, register, applied, busy, refresh, run }:
     <Field label="Signatur"><textarea className="v2-input v2-ob-text" maxLength={2000} rows={4} value={signature} disabled={applied} onChange={e => setSignature(e.target.value)} /></Field>
     <Field label="E-post på offerter"><input className="v2-input" type="email" maxLength={254} value={reply} disabled={applied} onChange={e => setReply(e.target.value)} /></Field>
     <div className="v2-ob-field"><span className="v2-ob-label">Logga</span>
-      <FileChips files={(data?.files ?? []).filter(f => f.kind === 'logo')} />
+      <FileChips files={(data?.files ?? []).filter(f => f.kind === 'logo')} disabled={busy} {...(!applied ? { onRemove: (id: string) => void run(() => removeFile(id), false) } : {})} />
       <div><UploadButton label="Ladda upp logga" accept="image/png,image/jpeg,image/webp" disabled={busy || applied} onFile={f => run(() => upload('logo', f), false)} /></div>
     </div>
   </>;
 }
 
 function PricesStep({ data, companyId, register, applied, busy, refresh, run, markDirty }: StepProps) {
-  const saveStep = useSaveStep(companyId), upload = useUpload(companyId, refresh);
+  const saveStep = useSaveStep(companyId), upload = useUpload(companyId, refresh), removeFile = useRemoveFile(companyId, refresh);
   const draft = rec(data?.draft), p = rec(draft['prices']);
   const [rate, setRate] = useState(String(p['hourly_rate_ex_vat'] ?? '')), [travel, setTravel] = useState(String(p['travel_fee'] ?? ''));
   const [moments, setMoments] = useState<Moment[]>((draft['moments'] as Moment[] | undefined) ?? []);
@@ -370,7 +382,7 @@ function PricesStep({ data, companyId, register, applied, busy, refresh, run, ma
       </div>}
     </Sheet>
     <div className="v2-ob-field"><span className="v2-ob-label">Gamla fakturor och offerter</span>
-      <FileChips files={(data?.files ?? []).filter(f => f.kind === 'price_file')} />
+      <FileChips files={(data?.files ?? []).filter(f => f.kind === 'price_file')} disabled={busy} {...(!applied ? { onRemove: (id: string) => void run(() => removeFile(id), false) } : {})} />
       <div><UploadButton label="Ladda upp filer" accept="application/pdf,image/png,image/jpeg" disabled={busy || applied} onFile={f => run(() => upload('price_file', f), false)} /></div>
       <span className="v2-ob-hint">Kunden granskar priserna från filerna efter start. Inget hamnar i prislistan förrän de godkänt.</span>
     </div>
@@ -378,13 +390,17 @@ function PricesStep({ data, companyId, register, applied, busy, refresh, run, ma
 }
 
 function DocumentsStep({ data, companyId, register, applied, busy, refresh, run, markStep }: StepProps) {
-  const upload = useUpload(companyId, refresh);
+  const upload = useUpload(companyId, refresh), removeFile = useRemoveFile(companyId, refresh);
   const [type, setType] = useState('fskatt');
   register(async () => { if (!applied && companyId) await markStep('documents', 'prepared'); });
   const docs = (data?.files ?? []).filter(f => f.kind === 'document');
   const label = (id: string | null) => DOC_TYPES.find(d => d.id === id)?.label ?? 'Dokument';
   return <>
-    {docs.length > 0 && <div className="v2-tiles">{docs.map(f => <Tile key={f.id} className="v2-ob-line"><span className="truncate">{f.file_name}</span><span className="v2-ob-muted">{label(f.doc_type)}</span></Tile>)}</div>}
+    {docs.length > 0 && <div className="v2-tiles">{docs.map(f => <Tile key={f.id} className="v2-ob-doc-row">
+      <span className="truncate">{f.file_name}</span>
+      <span className="v2-ob-muted">{label(f.doc_type)}</span>
+      {!applied && <Btn variant="tonal" icon="x" aria-label={`Ta bort ${f.file_name}`} disabled={busy} onClick={() => void run(() => removeFile(f.id), false)} />}
+    </Tile>)}</div>}
     <div className="v2-ob-pair">
       <Field label="Typ"><select className="v2-input" value={type} disabled={applied} onChange={e => setType(e.target.value)}>{DOC_TYPES.map(d => <option key={d.id} value={d.id}>{d.label}</option>)}</select></Field>
     </div>

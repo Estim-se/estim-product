@@ -124,6 +124,7 @@ const adminCalls: [string, () => unknown][] = [
   ['adminSaveOnboardingAdmin', () => ({ companyId: A, values: { internal_notes: 'x' } })],
   ['adminPrepareOnboardingUpload', () => ({ companyId: A, kind: 'logo', fileName: 'l.png', type: 'image/png', size: 10 })],
   ['adminUploadOnboardingFile', () => ({ companyId: A, kind: 'logo', uploadId: '0190f000-0000-7000-8000-000000000000', fileName: 'l.png' })],
+  ['adminRemoveOnboardingFile', () => ({ companyId: A, fileId: '00000000-0000-4000-8000-0000000000f1' })],
   ['adminRequestOnboardingWhatsApp', () => ({ companyId: A, phone: '+46701234567', displayName: 'Firma' })],
   ['adminSendToCustomer', () => ({ companyId: A })],
   ['adminApplyApprovedOnPhone', () => ({ companyId: A, note: 'Anna, 2 dec kl 10' })],
@@ -387,6 +388,23 @@ describe('3. uploads', () => {
     fake.storage['company-logos']![onboardingPath(A, old, 'l.png')] = PNG;
     await expect(confirm({ kind: 'logo', uploadId: old, fileName: 'l.png' })).rejects.toThrow('gått ut');
     expect(fake.storage['company-logos']![onboardingPath(A, old, 'l.png')]).toBeUndefined();
+  });
+
+  it('removes a staged file, deletes its storage object, audits, and refuses another company file', async () => {
+    const F1 = '00000000-0000-4000-8000-0000000000f1', F2 = '00000000-0000-4000-8000-0000000000f2';
+    const pathA = `${A}/onboarding/p1-faktura.pdf`, pathB = `${B}/onboarding/p2-other.pdf`;
+    fake.tables['company_onboarding_files'] = [
+      { id: F1, company_id: A, kind: 'price_file', storage_path: pathA, file_name: 'faktura.pdf', status: 'staged' },
+      { id: F2, company_id: B, kind: 'price_file', storage_path: pathB, file_name: 'other.pdf', status: 'staged' },
+    ];
+    fake.storage['price-files'] = { [pathA]: PDF, [pathB]: PDF };
+    await expect(fns.adminRemoveOnboardingFile({ data: { companyId: A, fileId: F2 }, context: admin() } as never)).rejects.toThrow('hittades inte');
+    await fns.adminRemoveOnboardingFile({ data: { companyId: A, fileId: F1 }, context: admin() } as never);
+    expect(fake.tables['company_onboarding_files']![0]!['status']).toBe('removed');
+    expect(fake.storage['price-files']![pathA]).toBeUndefined();
+    expect(fake.storage['price-files']![pathB]).toBeDefined();
+    expect(fake.tables['audit_log']!.some(e => e['event'] === 'Onboarding fil borttagen')).toBe(true);
+    await expect(fns.adminRemoveOnboardingFile({ data: { companyId: A, fileId: F1 }, context: admin() } as never)).rejects.toThrow('hittades inte');
   });
 
   it('cleanup removes unregistered uploads on step save and wizard open/close, keeping registered ones', async () => {

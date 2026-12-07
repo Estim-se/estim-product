@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 // Admin onboarding wizard (ONBOARDING_V2 + VITE_NEW_UI) with mocked server functions.
 const fx = vi.hoisted(() => ({
   get: vi.fn(), start: vi.fn(), saveStep: vi.fn(), markStep: vi.fn(), saveAdmin: vi.fn(), send: vi.fn(), phone: vi.fn(), cleanup: vi.fn(),
-  prepare: vi.fn(), confirm: vi.fn(), whatsapp: vi.fn(), flag: vi.fn(), list: vi.fn(), load: vi.fn(),
+  prepare: vi.fn(), confirm: vi.fn(), removeFile: vi.fn(), whatsapp: vi.fn(), flag: vi.fn(), list: vi.fn(), load: vi.fn(),
   search: {} as { foretag?: string; visa?: 'nytt' | 'radering' },
   anbud: true,
 }));
@@ -14,7 +14,7 @@ vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock('@/lib/onboarding.functions', () => ({
   adminGetOnboarding: fx.get, adminStartOnboarding: fx.start, adminSaveOnboardingStep: fx.saveStep, adminMarkOnboardingStep: fx.markStep, adminSaveOnboardingAdmin: fx.saveAdmin,
   adminSendToCustomer: fx.send, adminApplyApprovedOnPhone: fx.phone, adminCleanupOnboardingUploads: fx.cleanup,
-  adminPrepareOnboardingUpload: fx.prepare, adminUploadOnboardingFile: fx.confirm, adminRequestOnboardingWhatsApp: fx.whatsapp,
+  adminPrepareOnboardingUpload: fx.prepare, adminUploadOnboardingFile: fx.confirm, adminRemoveOnboardingFile: fx.removeFile, adminRequestOnboardingWhatsApp: fx.whatsapp,
   getOnboardingFlag: fx.flag, adminListOnboardings: fx.list,
 }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { storage: { from: () => ({ uploadToSignedUrl: vi.fn() }) } } }));
@@ -153,6 +153,30 @@ describe('admin onboarding wizard', () => {
     fx.get.mockResolvedValue({ ...loaded, steps: { ...loaded.steps, documents: { status: 'skipped' } } });
     const skippedView = wrap(<OnboardingAdminWizard companyId={CID} onClose={vi.fn()} />);
     expect(await skippedView.findByText('Hoppat över')).toBeDefined();
+  });
+
+  it('lets admins remove uploaded logo, price files, and documents', async () => {
+    const F1 = '00000000-0000-4000-8000-0000000000f1', F2 = '00000000-0000-4000-8000-0000000000f2', F3 = '00000000-0000-4000-8000-0000000000f3';
+    fx.get.mockResolvedValue({
+      ...loaded,
+      files: [
+        { id: F1, kind: 'logo', file_name: 'logga.png', doc_type: null, status: 'staged' },
+        { id: F2, kind: 'price_file', file_name: 'test.pdf', doc_type: null, status: 'staged' },
+        { id: F3, kind: 'document', file_name: 'fskatt.pdf', doc_type: 'fskatt', status: 'staged' },
+      ],
+    });
+    fx.cleanup.mockResolvedValue({ ok: true });
+    fx.removeFile.mockResolvedValue({ ok: true });
+    const view = wrap(<OnboardingAdminWizard companyId={CID} onClose={vi.fn()} />);
+    await goTo(view, 'Företagsuppgifter');
+    fireEvent.click(view.getByRole('button', { name: 'Ta bort logga.png' }));
+    await waitFor(() => expect(fx.removeFile).toHaveBeenCalledWith({ data: { companyId: CID, fileId: F1 } }));
+    await goTo(view, 'Priser');
+    fireEvent.click(view.getByRole('button', { name: 'Ta bort test.pdf' }));
+    await waitFor(() => expect(fx.removeFile).toHaveBeenCalledWith({ data: { companyId: CID, fileId: F2 } }));
+    await goTo(view, 'Dokument');
+    fireEvent.click(view.getByRole('button', { name: 'Ta bort fskatt.pdf' }));
+    await waitFor(() => expect(fx.removeFile).toHaveBeenCalledWith({ data: { companyId: CID, fileId: F3 } }));
   });
 
   it('Skicka till kunden sits in the footer with Tillbaka and shows confirmation after sending', async () => {
