@@ -1,6 +1,8 @@
 # Standalone SMS, phase 1: provider-independent foundation
 
-The new module `src/lib/sms/` is off by default and does not change any existing feature. No SMS is ever delivered in phase 1.
+The new module `src/lib/sms/` is off by default and does not change any existing feature. No SMS is ever delivered, and nothing is sent automatically.
+
+The persistence it needs is proposed in `docs/sms/sms-phase1.sql`. That file is **not applied**; Lovable applies it after review.
 
 ## Activation
 
@@ -8,79 +10,75 @@ The new module `src/lib/sms/` is off by default and does not change any existing
 |---|---|
 | `SMS_STANDALONE=1` | Server flag. Off unless set to `1`. |
 | `SMS_PILOT_COMPANY_IDS` | Mandatory, comma-separated list of company UUIDs. With the flag on and an empty list, no company is active. |
-| `SMS_DELIVERY_ENABLED` | Code constant, `false`. Delivery stays blocked whatever the flags say. Turning it on is a reviewed code change, made together with a real provider adapter. |
+| `SMS_DELIVERY_ENABLED` | Code constant, `false`. Turning it on is a reviewed code change, made together with a real provider adapter. |
 
-## Contracts (`contracts.ts`)
+**Test gate:** the provider can be reached only through a gate that `testDeliveryGate()` creates. It needs the isolated test runner's environment (`ESTIM_TEST_MODE=local`, `ESTIM_TEST_NET_ISOLATED=1`, `VITEST=true`) and a private symbol. Production code can neither create nor forge it.
 
-All schemas are strict: unknown fields are refused.
+## Safety rules
 
-| Contract | Fields | Notes |
-|---|---|---|
-| Inbound | `provider, provider_message_id, to, from, text, received_at` | `to` is the company's own sender number and alone decides the company. `from` is the customer. Numbers are E.164. |
-| Outbound | `idempotency_key, company_id, thread_id, message_id, from, to, text` | |
-| Provider send result | `accepted, provider_message_id, error_code` | `accepted` means the provider took the message, not that it was delivered. |
-| Status callback | `provider, provider_message_id, status, occurred_at, error_code?` | `status` is one of `accepted`, `sent`, `delivered`, `failed`, `undelivered`. |
+**Tenants and senders**
+- The company is decided only by its own sender number. The customer's number never decides it.
+- A sender registered for more than one company, active or not, is shared. It is refused for incoming SMS (`shared_sender`) and outgoing SMS. In the database proposal, `sms_senders` has a global unique index, so a sender cannot be shared at all.
+- An outgoing SMS needs:
+  - a company in the pilot;
+  - the company's own thread;
+  - exactly one unshared sender of its own, used as `from`.
 
-## Routing and eligibility (`routing.ts`)
+**Standalone SMS only.** A send is refused unless the thread has `channel = 'sms'` and is not confirmed from Samtal. Samtal threads keep their SMS drafts, but those are never sent here.
 
-**Inbound** (`routeInboundSms`) is accepted only when all of these hold:
-- the flag is on;
-- the payload is valid;
-- exactly one active SMS channel has the `to` number;
-- that company is on the pilot list.
+**Message-bound idempotency.** The ledger reserves by `message_id`, atomically:
+- the same message never reaches the provider twice, whichever idempotency key a caller supplies;
+- one key is never reused for another message (`key_reused`).
 
-The customer's number never decides the company, so the same customer can text several companies.
+**Acceptance is not delivery.** `accepted` requires the provider's own id. `sent` and `delivered` come only from authenticated provider callbacks; estim never assumes them. A never-submitted or blocked message can never become accepted, sent or delivered.
 
-**Outbound** sends only from the company's own single sender number (`smsSenderFor`). There is no fallback to another company's number.
+**Uncertain outcomes**
+- No answer, an unreadable answer, or acceptance without an id makes a message `uncertain`. It is never resubmitted.
+- `reconcileSms`, run by a scheduled worker:
+  - turns a `submitted` message with no answer for 10 minutes into `uncertain` (crash recovery);
+  - resolves an `uncertain` message only through the provider's lookup by our `message_id`: found means accepted (with its status), not received means `failed`, so a person may send a new message;
+  - leaves everything else `uncertain`.
 
-**Eligibility** (`smsChannelEligible`): the company is in the pilot and has exactly one sender number of its own, which no other company uses.
+**Callbacks**
+- A callback is applied only when the integration asserts it was authenticated.
+- Duplicates are ignored.
+- An older status arriving late never moves a message backwards, and a final state is never replaced.
+- A callback that arrives before its message has a provider id is deferred, deduplicated, and applied in order once the provider accepts or the lookup resolves the message. It never creates a record.
 
-## Outbound and delivery state (`delivery.ts`)
+## Phase 2: minimal integration (needs approval, not changed here)
 
-**Guards.** A send must pass all of these:
-- the company is active in the pilot;
-- the thread belongs to that company;
-- the thread is standalone SMS: thread `channel = 'sms'` and not confirmed from Samtal. A Samtal thread with an SMS draft is never sent here;
-- the sender is the company's own number.
+| Area | Minimal change | Reuses | Owner and approval |
+|---|---|---|---|
+| Incoming SMS webhook | A secret-verified public route, or `channel: 'sms'` on the existing `receive-message.ts`. It calls `routeInboundSms` (with `sms_senders`) and then the existing `estim_receive(cid, payload)`, which already accepts `sms`, dedupes on `provider_message_id`, matches the customer by phone, opens the thread and queues the AI job. | `estim_receive`, customer matching, AI job | Dennis (channels) |
+| Delivery-status webhook | A secret-verified public route that calls `handleSmsStatusCallback(ledger, body, { authenticated })` | this module | Dennis (channels) |
+| n8n | Provider-neutral contracts: n8n maps the provider's payloads to and from `contracts.ts` and posts to the two routes. Outgoing SMS go through an n8n send webhook that returns `providerSendResult`. | `contracts.ts` | Dennis (n8n) |
+| Manual approval and sending | In `channel.functions.ts` `sendMessage`: for an SMS thread, call `sendStandaloneSms` with the database ledger instead of `deliverChannel`. Map ledger states to `estim_finish_send`: `blocked` and `failed` are not sent; `accepted` is pending delivery; `sent` and `delivered` come from callbacks. Approval guard from Lovable Draft `00f8ccd`: unconfigured SMS must not create an outgoing message. | `estim_prepare_send`, `estim_finish_send` | Dennis (channels) |
+| Inbox and customer overview | `hide-sms.ts` hides SMS threads in real mode: show them for eligible pilot companies. Enable the SMS option in `composer.tsx` only for eligible companies. `opensCustomerOverview` already groups customers by phone. | Inkorg, `CustomerHub` | Inbox / UI owner |
+| AI interpretation and reply | No change: `interpret-request` and `write-reply` already handle `channel: 'sms'`, including the SMS length and signature rules. | existing prompts | none |
+| Pricing and quotes | No change: quotes are per thread and built in code from the catalog. | quote engine | none |
+| Persistence | Apply `docs/sms/sms-phase1.sql`. | | Lovable, after review |
 
-**Idempotency.** The ledger reserves atomically on `idempotency_key`, and the same key never reaches the provider twice. The `submitted` state is stored before the network call.
+## Still needed from Telink
 
-**States.** The normal path is `reserved → submitted → accepted → sent → delivered`, or `failed`. Two other states:
-- `blocked`: phase 1; nothing was sent.
-- `uncertain`: no answer, an unreadable answer, or acceptance without a provider id. It is never resubmitted automatically; only a later callback or a person resolves it.
-
-**Callbacks** (`handleSmsStatusCallback`):
-- A duplicate is ignored.
-- An older status arriving late never moves a message backwards.
-- A final state (`delivered` or `failed`) is never replaced.
-- A callback for an unknown id, or for another provider's id, changes nothing.
-- A blocked or never-submitted message cannot become delivered.
-
-## Needs approval before phase 2 (not changed here)
-
-- **Channels (Dennis, per `AGENTS.md`):**
-  - Call `routeInboundSms` in `src/routes/api/public/receive-message.ts` before `estim_receive` for `channel = 'sms'`. Today an incoming SMS is accepted wherever a `channels` row of type `sms` exists.
-  - Use `sendStandaloneSms` for SMS threads in `src/lib/channel.functions.ts`.
-  - The approval guard from the Lovable Draft commit `00f8ccd` (unconfigured SMS approval must not create an outgoing message) belongs in the same place. That commit is not on GitHub, so it has not been reviewed or merged.
-- **UI (Inbox owner):** in real mode `composer.tsx` keeps the SMS option disabled. Enabling it for pilot companies is a UI change.
-- **Database (docs SQL proposal, applied by Lovable after review):** a new table for the outbound ledger, plus a way to mark a channel row as an SMS sender. The ledger needs:
-  - a unique `idempotency_key`;
-  - `company_id` and `thread_id`, both under RLS;
-  - a unique `(provider, provider_message_id)`;
-  - `state` and `error_code`;
-  - `last_status_at`.
-- **n8n:** none needed for the foundation.
-
-## Waiting for the provider's API documentation
-
-- the provider adapter mapping;
-- callback authentication (signature or secret);
-- number format and sender registration;
-- the delivery-status vocabulary and its ordering;
-- whether the provider supports idempotency keys;
-- retry and timeout behaviour;
-- message length and encoding limits.
+- the API and authentication for sending;
+- whether it accepts our client reference or idempotency key, and echoes it in callbacks;
+- callback authentication (signature scheme, secret, timestamp tolerance) and callback retry behaviour;
+- the delivery-status vocabulary, how it maps to the statuses here, and its ordering;
+- whether a status lookup by client reference exists, for reconciliation;
+- sender registration: number or alphanumeric, per company, and how ownership is verified;
+- number formats, message length, encoding (GSM-7/UCS-2) and multipart rules;
+- send timeouts, rate limits and error codes;
+- how inbound SMS is delivered (webhook payload and authentication) and whether ids are unique per account or globally.
 
 ## Tests
 
-`src/test/sms-phase1.test.ts` uses three companies, the same customer phone at all three, an in-memory ledger and a fake provider, with no network.
+`src/test/sms-phase1.test.ts` uses synthetic data only:
+- three companies and the same customer number;
+- shared, unknown and unauthorized senders;
+- cross-company attempts;
+- duplicates with different keys;
+- early, duplicate and out-of-order callbacks;
+- reconciliation;
+- disabled SMS and the pilot allowlist;
+- protection of Samtal SMS drafts;
+- the test gate.

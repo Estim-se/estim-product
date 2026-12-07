@@ -43,14 +43,25 @@ export type ProviderSendResult = z.infer<typeof providerSendResultSchema>;
 
 // A delivery-status callback. Callbacks can arrive twice or out of order; see applySmsStatus.
 export const SMS_PROVIDER_STATUSES = ['accepted', 'sent', 'delivered', 'failed', 'undelivered'] as const;
+// client_reference is our message_id echoed by the provider, if it supports that; it lets a callback that arrives
+// before the submission's own answer, or for an uncertain submission, find its message.
 export const smsStatusCallbackSchema = z.object({
   provider: providerName,
   provider_message_id: providerMessageId,
+  client_reference: z.string().uuid().nullable().optional(),
   status: z.enum(SMS_PROVIDER_STATUSES),
   occurred_at: z.string().datetime({ offset: true }),
   error_code: errorCode.nullable().optional(),
 }).strict();
 export type SmsStatusCallback = z.infer<typeof smsStatusCallbackSchema>;
+
+// The answer of a provider's status lookup by our message_id, used only to reconcile uncertain submissions.
+export const providerLookupResultSchema = z.object({
+  found: z.boolean(),
+  provider_message_id: providerMessageId.nullable(),
+  status: z.enum(SMS_PROVIDER_STATUSES).nullable(),
+}).strict();
+export type ProviderLookupResult = z.infer<typeof providerLookupResultSchema>;
 
 // The key the existing ingestion (estim_receive) dedupes on: namespaced by provider so two providers' ids never collide.
 export const inboundProviderKey = (m: Pick<InboundSms, 'provider' | 'provider_message_id'>) => `${m.provider}:${m.provider_message_id}`;
