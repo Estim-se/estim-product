@@ -1,14 +1,15 @@
 // Admin onboarding wizard (flags ONBOARDING_V2 and VITE_NEW_UI). Every write goes through the admin onboarding
 // server functions; nothing here goes live until the customer approves or the admin records a phone approval.
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
 import { supabase } from '@/integrations/supabase/client';
 import {
-  adminApplyApprovedOnPhone, adminCleanupOnboardingUploads, adminGetOnboarding, adminPrepareOnboardingUpload,
+  adminApplyApprovedOnPhone, adminCleanupOnboardingUploads, adminGetOnboarding, adminMarkOnboardingStep, adminPrepareOnboardingUpload,
   adminRequestOnboardingWhatsApp, adminSaveOnboardingAdmin, adminSaveOnboardingStep, adminSendToCustomer,
   adminStartOnboarding, adminUploadOnboardingFile,
 } from '@/lib/onboarding.functions';
+import { autoReplyFromDraft, autoReplyToDraft, type MarkableStepKey } from '@/lib/onboarding';
 import { stepState, wizardSteps, type StepState, type WizardStepId } from '@/lib/onboarding-wizard';
 import { anbudVisible } from '@/lib/anbud-flag';
 import { useWorkspace } from './workspace-provider';
@@ -16,7 +17,8 @@ import { electricianMoments } from '@/data/electrician-moments';
 import { DOC_TYPES } from '@/lib/documents';
 import * as Dialog from '@radix-ui/react-dialog';
 import { Btn, Card, Progress, Sheet, Tile } from './v2';
-import { CompanyWhatsApp, STATUS_TEXT, useWhatsAppAdmin } from './whatsapp-admin';
+import { ChannelAutoReplyRows } from './channel-autoreply-settings';
+import { STATUS_TEXT, useWhatsAppAdmin } from './whatsapp-admin';
 import type { WhatsAppRequestStatus } from '@/lib/whatsapp-onboarding';
 
 type Role = 'ägare' | 'användare';
@@ -47,12 +49,16 @@ export function OnboardingAdminWizard({ companyId: initialId, onClose, onDirtyCh
 }) {
   const [companyId, setCompanyId] = useState(initialId);
   const get = useServerFn(adminGetOnboarding), cleanup = useServerFn(adminCleanupOnboardingUploads);
+  const mark = useServerFn(adminMarkOnboardingStep);
+  const sendToCustomer = useServerFn(adminSendToCustomer), approveOnPhone = useServerFn(adminApplyApprovedOnPhone);
   const client = useQueryClient();
   const query = useQuery({ queryKey: ['onboarding-admin', companyId], queryFn: () => get({ data: { companyId: companyId! } }), enabled: Boolean(companyId), retry: false });
   const [index, setIndex] = useState(0), [busy, setBusy] = useState(false), [error, setError] = useState(''), [saved, setSaved] = useState('');
+  const [doneMode, setDoneMode] = useState<'customer' | 'phone'>('customer'), [doneNote, setDoneNote] = useState('');
+  const [doneResult, setDoneResult] = useState<null | { kind: 'customer' | 'phone'; sent: string[] }>(null);
   const save = useRef<() => Promise<void>>(async () => undefined);
   const [dirty, setDirtyState] = useState(false), [stepKey, setStepKey] = useState(0);
-  const [ask, setAsk] = useState<null | { go: () => void; cancel?: () => void }>(null);
+  const [ask, setAsk] = useState<null | { go: (saved?: boolean) => void; cancel?: () => void }>(null);
   const setDirty = (v: boolean) => { setDirtyState(v); onDirtyChange?.(v); };
   // Closing or reloading the tab uses the browser's own prompt.
   useEffect(() => {
@@ -67,8 +73,8 @@ export function OnboardingAdminWizard({ companyId: initialId, onClose, onDirtyCh
     if (isHeld) setAsk({ go: () => heldRef.current?.proceed(), cancel: () => heldRef.current?.reset() });
   }, [isHeld]);
   /** Runs a step change at once when nothing is unsaved, otherwise asks first. */
-  const leave = (go: () => void) => { if (dirty) setAsk({ go }); else go(); };
-  const discardAnd = (go: () => void) => { setDirty(false); setStepKey(k => k + 1); go(); };
+  const leave = (go: (saved?: boolean) => void) => { if (dirty) setAsk({ go }); else go(false); };
+  const discardAnd = (go: (saved?: boolean) => void) => { setDirty(false); setStepKey(k => k + 1); go(false); };
 
   // Uploads that were never registered are removed when the wizard opens and closes.
   useEffect(() => {
@@ -101,7 +107,41 @@ export function OnboardingAdminWizard({ companyId: initialId, onClose, onDirtyCh
 
   const title = data?.companyName ? `Nytt företag: ${data.companyName}` : 'Nytt företag';
   const loading = Boolean(companyId) && query.isPending;
-  const stepProps = { data, busy, applied, companyId, setCompanyId, register: (fn: () => Promise<void>) => { save.current = fn; }, refresh, run, anbud };
+  const markDirty = () => setDirty(true);
+  const markStep = (key: MarkableStepKey, status: 'prepared' | 'skipped') =>
+    mark({ data: { companyId: companyId!, step: key, status } }).then(() => undefined);
+
+  const skipStep = () => {
+    const currentState = stepState(step, steps, extra);
+    const shouldMarkSkipped = !applied && Boolean(companyId) && Boolean(step.key) && currentState === 'Inte påbörjat';
+    leave(wasSaved => {
+      if (!wasSaved && shouldMarkSkipped && step.key) {
+        void run(() => markStep(step.key!, 'skipped'), true);
+      } else {
+        setIndex(i => i + 1);
+      }
+    });
+  };
+
+  const sentToCustomer = data?.status === 'ready_for_customer' || data?.status === 'in_progress' || doneResult?.kind === 'customer';
+  const canSubmitDone = doneMode === 'customer' || doneNote.trim().length > 0;
+  const submitDone = () => void run(async () => {
+    if (doneMode === 'customer') {
+      const res = await sendToCustomer({ data: { companyId: companyId! } });
+      setDoneResult({ kind: 'customer', sent: res?.sent ?? [] });
+    } else {
+      const res = await approveOnPhone({ data: { companyId: companyId!, note: doneNote.trim() } });
+      setDoneResult({ kind: 'phone', sent: res?.sent ?? [] });
+    }
+    setDirty(false);
+  }, false);
+
+  const stepProps = {
+    data, busy, applied, companyId, setCompanyId,
+    register: (fn: () => Promise<void>) => { save.current = fn; },
+    refresh, run, anbud, markDirty, markStep,
+    doneMode, setDoneMode, doneNote, setDoneNote, doneResult, sentToCustomer,
+  };
 
   return <div className="ui-v2 v2-ob" data-testid="onboarding-wizard">
     <header className="v2-ob-top">
@@ -135,11 +175,22 @@ export function OnboardingAdminWizard({ companyId: initialId, onClose, onDirtyCh
         {step.id !== 'done' && <footer className="v2-ob-foot">
           <Btn variant="tonal" disabled={index === 0 || busy} onClick={() => leave(() => setIndex(i => Math.max(0, i - 1)))}>Tillbaka</Btn>
           <span className="v2-ob-foot-right">
-            <Btn variant="tonal" disabled={busy || !companyId} onClick={() => leave(() => setIndex(i => i + 1))}>Hoppa över</Btn>
+            <Btn variant="tonal" disabled={busy || !companyId} onClick={skipStep}>Hoppa över</Btn>
             <Btn variant="primary" disabled={busy || loading} onClick={() => void run(async () => { await save.current(); setDirty(false); }, true)}>Spara och fortsätt</Btn>
           </span>
         </footer>}
-        {step.id === 'done' && <footer className="v2-ob-foot"><Btn variant="tonal" disabled={busy} onClick={() => setIndex(i => i - 1)}>Tillbaka</Btn></footer>}
+        {step.id === 'done' && <footer className="v2-ob-foot">
+          <Btn variant="tonal" disabled={busy} onClick={() => setIndex(i => i - 1)}>Tillbaka</Btn>
+          <span className="v2-ob-foot-right">
+            {(applied || (doneMode === 'customer' && sentToCustomer)) ? (
+              <Btn variant="primary" disabled={busy} onClick={onClose}>Stäng</Btn>
+            ) : (
+              <Btn variant="primary" disabled={busy || !canSubmitDone || !companyId} onClick={submitDone}>
+                {doneMode === 'customer' ? 'Skicka till kunden' : 'Skicka inbjudningar'}
+              </Btn>
+            )}
+          </span>
+        </footer>}
       </Card>
     </div>
     <Dialog.Root open={Boolean(ask)} onOpenChange={open => { if (!open) { ask?.cancel?.(); setAsk(null); } }}>
@@ -148,7 +199,7 @@ export function OnboardingAdminWizard({ companyId: initialId, onClose, onDirtyCh
         <Dialog.Content className="ui-v2 v2-ob-confirm" aria-describedby={undefined}>
           <Dialog.Title>Du har ändringar som inte är sparade</Dialog.Title>
           <div className="v2-ob-confirm-actions">
-            <Btn variant="primary" disabled={busy} onClick={() => { const a = ask!; void run(async () => { await save.current(); setDirty(false); }, false).then(ok => { if (ok) { setAsk(null); a.go(); } }); }}>Spara</Btn>
+            <Btn variant="primary" disabled={busy} onClick={() => { const a = ask!; void run(async () => { await save.current(); setDirty(false); }, false).then(ok => { if (ok) { setAsk(null); a.go(true); } }); }}>Spara</Btn>
             <Btn variant="tonal" disabled={busy} onClick={() => { const a = ask!; setAsk(null); discardAnd(a.go); }}>Släng ändringarna</Btn>
             <Btn variant="tonal" disabled={busy} onClick={() => { ask?.cancel?.(); setAsk(null); }}>Avbryt</Btn>
           </div>
@@ -163,6 +214,14 @@ interface StepProps {
   setCompanyId: (id: string) => void; register: (fn: () => Promise<void>) => void; refresh: () => Promise<void>;
   run: (fn: () => Promise<void>, advance: boolean) => Promise<boolean>;
   anbud: boolean;
+  markDirty: () => void;
+  markStep: (key: MarkableStepKey, status: 'prepared' | 'skipped') => Promise<void>;
+  doneMode: 'customer' | 'phone';
+  setDoneMode: (mode: 'customer' | 'phone') => void;
+  doneNote: string;
+  setDoneNote: (note: string) => void;
+  doneResult: null | { kind: 'customer' | 'phone'; sent: string[] };
+  sentToCustomer: boolean;
 }
 
 function StepBody(props: StepProps & { id: WizardStepId }) {
@@ -260,11 +319,11 @@ function CompanyStep({ data, companyId, register, applied, busy, refresh, run }:
   </>;
 }
 
-function PricesStep({ data, companyId, register, applied, busy, refresh, run }: StepProps) {
+function PricesStep({ data, companyId, register, applied, busy, refresh, run, markDirty }: StepProps) {
   const saveStep = useSaveStep(companyId), upload = useUpload(companyId, refresh);
   const draft = rec(data?.draft), p = rec(draft['prices']);
   const [rate, setRate] = useState(String(p['hourly_rate_ex_vat'] ?? '')), [travel, setTravel] = useState(String(p['travel_fee'] ?? ''));
-  const [moments, setMoments] = useState<Moment[]>((draft['moments'] as Moment[] | undefined) ?? electricianMoments.map(m => ({ ...m })));
+  const [moments, setMoments] = useState<Moment[]>((draft['moments'] as Moment[] | undefined) ?? []);
   const [all, setAll] = useState(false);
   register(async () => {
     if (applied) return;
@@ -272,24 +331,43 @@ function PricesStep({ data, companyId, register, applied, busy, refresh, run }: 
     await saveStep('moments', moments.filter(m => m.name.trim()).map(m => ({ ...m, name: m.name.trim(), unit: m.unit.trim() || 'st' })));
   });
   const line = (m: Moment) => `${String(m.hours_per_unit).replace('.', ',')} h, ${m.material_per_unit_ex_vat} kr material`;
-  const edit = (i: number, patch: Partial<Moment>) => setMoments(ms => ms.map((m, j) => j === i ? { ...m, ...patch } : m));
+  const edit = (i: number, patch: Partial<Moment>) => { markDirty(); setMoments(ms => ms.map((m, j) => j === i ? { ...m, ...patch } : m)); };
+  const addBlank = () => { markDirty(); setMoments(ms => [...ms, { name: '', unit: 'st', hours_per_unit: 0, material_per_unit_ex_vat: 0 }]); };
+  const removeAt = (i: number) => { markDirty(); setMoments(ms => ms.filter((_, j) => j !== i)); };
+  const existingNames = new Set(moments.map(m => m.name.trim().toLowerCase()));
+  const missingDefaults = electricianMoments.filter(m => !existingNames.has(m.name.trim().toLowerCase()));
+  const addDefaults = () => {
+    if (!missingDefaults.length) return;
+    markDirty();
+    setMoments(ms => [...ms, ...missingDefaults.map(({ name, unit, hours_per_unit, material_per_unit_ex_vat }) => ({ name, unit, hours_per_unit, material_per_unit_ex_vat }))]);
+  };
   return <>
     <div className="v2-ob-pair">
       <Field label="Timpris exkl. moms"><input className="v2-input" inputMode="decimal" value={rate} disabled={applied} onChange={e => setRate(e.target.value)} /></Field>
       <Field label="Framkörning"><input className="v2-input" inputMode="decimal" value={travel} disabled={applied} onChange={e => setTravel(e.target.value)} /></Field>
     </div>
     <div className="v2-ob-field"><span className="v2-ob-label">Arbetsmoment</span>
-      <div className="v2-tiles">{moments.slice(0, 2).map((m, i) => <Tile key={i} className="v2-ob-line"><span>{m.name}</span><span className="v2-ob-muted">{line(m)}</span></Tile>)}</div>
-      <div><Btn variant="tonal" onClick={() => setAll(true)}>{applied ? `Visa alla ${moments.length}` : `Visa och ändra alla ${moments.length}`}</Btn></div>
+      {moments.length > 0
+        ? <div className="v2-tiles">{moments.slice(0, 2).map((m, i) => <Tile key={i} className="v2-ob-line"><span>{m.name || 'Nytt moment'}</span><span className="v2-ob-muted">{line(m)}</span></Tile>)}</div>
+        : <p className="v2-ob-muted">Inga arbetsmoment tillagda.</p>}
+      <div className="v2-ob-actions">
+        {moments.length > 0
+          ? <Btn variant="tonal" onClick={() => setAll(true)}>{applied ? `Visa alla ${moments.length}` : `Visa och ändra alla ${moments.length}`}</Btn>
+          : !applied && <Btn variant="tonal" onClick={() => { addBlank(); setAll(true); }}>Lägg till moment</Btn>}
+        {!applied && missingDefaults.length > 0 && <Btn variant="tonal" onClick={addDefaults}>Lägg till standardmoment</Btn>}
+      </div>
     </div>
-    <Sheet open={all} onOpenChange={setAll} title="Arbetsmoment" description="Förifyllt med standardmomenten. Ändringar sparas med Spara och fortsätt.">
+    <Sheet open={all} onOpenChange={setAll} title="Arbetsmoment" description="Ändringar sparas med Spara och fortsätt.">
       <div className="v2-tiles">{moments.map((m, i) => <Tile key={i} className="v2-ob-moment">
         <input className="v2-input" aria-label={`Namn moment ${i + 1}`} value={m.name} disabled={applied} onChange={e => edit(i, { name: e.target.value })} />
         <input className="v2-input" aria-label={`Timmar moment ${i + 1}`} inputMode="decimal" value={m.hours_per_unit} disabled={applied} onChange={e => edit(i, { hours_per_unit: num(e.target.value) })} />
         <input className="v2-input" aria-label={`Material moment ${i + 1}`} inputMode="decimal" value={m.material_per_unit_ex_vat} disabled={applied} onChange={e => edit(i, { material_per_unit_ex_vat: num(e.target.value) })} />
-        <Btn variant="tonal" icon="x" aria-label={`Ta bort moment ${i + 1}`} disabled={applied} onClick={() => setMoments(ms => ms.filter((_, j) => j !== i))} />
+        <Btn variant="tonal" icon="x" aria-label={`Ta bort moment ${i + 1}`} disabled={applied} onClick={() => removeAt(i)} />
       </Tile>)}</div>
-      {!applied && <Btn variant="tonal" onClick={() => setMoments(ms => [...ms, { name: '', unit: 'st', hours_per_unit: 0, material_per_unit_ex_vat: 0 }])}>Lägg till moment</Btn>}
+      {!applied && <div className="v2-ob-actions">
+        <Btn variant="tonal" onClick={addBlank}>Lägg till moment</Btn>
+        {missingDefaults.length > 0 && <Btn variant="tonal" onClick={addDefaults}>Lägg till standardmoment</Btn>}
+      </div>}
     </Sheet>
     <div className="v2-ob-field"><span className="v2-ob-label">Gamla fakturor och offerter</span>
       <FileChips files={(data?.files ?? []).filter(f => f.kind === 'price_file')} />
@@ -299,10 +377,10 @@ function PricesStep({ data, companyId, register, applied, busy, refresh, run }: 
   </>;
 }
 
-function DocumentsStep({ data, companyId, register, applied, busy, refresh, run }: StepProps) {
+function DocumentsStep({ data, companyId, register, applied, busy, refresh, run, markStep }: StepProps) {
   const upload = useUpload(companyId, refresh);
   const [type, setType] = useState('fskatt');
-  register(async () => undefined);
+  register(async () => { if (!applied && companyId) await markStep('documents', 'prepared'); });
   const docs = (data?.files ?? []).filter(f => f.kind === 'document');
   const label = (id: string | null) => DOC_TYPES.find(d => d.id === id)?.label ?? 'Dokument';
   return <>
@@ -314,36 +392,87 @@ function DocumentsStep({ data, companyId, register, applied, busy, refresh, run 
   </>;
 }
 
-function ChannelsStep({ data, companyId, register, busy, refresh, run }: StepProps) {
+function ChannelsStep({ data, companyId, register, applied, busy, refresh, run, markStep }: StepProps) {
   const request = useServerFn(adminRequestOnboardingWhatsApp);
   const wa = useWhatsAppAdmin(companyId ? [companyId] : [], Boolean(companyId));
-  const [phone, setPhone] = useState(''), [name, setName] = useState(data?.companyName ?? '');
+  const [phone, setPhone] = useState(''), [name, setName] = useState(data?.companyName ?? ''), [phoneNumberId, setPhoneNumberId] = useState('');
   const open = data?.whatsapp && (data.whatsapp.status === 'requested' || data.whatsapp.status === 'in_progress');
-  register(async () => undefined);
+  const waRow = wa.data?.companies.find(c => c.companyId === companyId) ?? null;
+  const waStatus = waRow?.phoneNumberId
+    ? `Ansluten · phone_number_id ${waRow.phoneNumberId}`
+    : data?.whatsapp
+      ? (STATUS_TEXT[data.whatsapp.status as WhatsAppRequestStatus] ?? data.whatsapp.status)
+      : waRow?.requestStatus
+        ? STATUS_TEXT[waRow.requestStatus]
+        : 'Inte ansluten';
+  register(async () => { if (!applied && companyId) await markStep('channels', 'prepared'); });
+  async function connectManual(event: FormEvent) {
+    event.preventDefault();
+    if (!companyId || !phoneNumberId.trim()) return;
+    if (await wa.act({ kind: 'connect', companyId, phoneNumberId: phoneNumberId.trim() })) setPhoneNumberId('');
+  }
   return <>
-    <Tile className="v2-ob-line"><span>E-post</span><span className="v2-ob-muted">Ansluts av ägaren när de loggar in</span></Tile>
-    <div className="v2-ob-field"><span className="v2-ob-label">WhatsApp</span>
-      {data?.whatsapp && <Tile className="v2-ob-line"><span>{data.whatsapp.phone} · {data.whatsapp.displayName}</span><span className="v2-ob-muted">{STATUS_TEXT[data.whatsapp.status as WhatsAppRequestStatus] ?? data.whatsapp.status}</span></Tile>}
-      {!open && <div className="v2-ob-pair">
-        <Field label="Nummer" hint="Till exempel +46701234567"><input className="v2-input" inputMode="tel" maxLength={16} value={phone} onChange={e => setPhone(e.target.value.trim())} /></Field>
-        <Field label="Visningsnamn"><input className="v2-input" maxLength={60} value={name} onChange={e => setName(e.target.value)} /></Field>
+    <section className="v2-ob-channel" aria-label="E-post">
+      <div className="v2-ob-channel-head">
+        <h2>E-post</h2>
+        <span className="v2-ob-muted">Ansluts av ägaren när de loggar in</span>
+      </div>
+    </section>
+    <section className="v2-ob-channel" aria-label="WhatsApp">
+      <div className="v2-ob-channel-head">
+        <h2>WhatsApp</h2>
+        <span className="v2-ob-muted">{waStatus}</span>
+      </div>
+      {data?.whatsapp && <div className="v2-ob-muted">{data.whatsapp.phone} · {data.whatsapp.displayName}</div>}
+      {!open && <div className="v2-ob-channel-block">
+        <h3>Begär nytt nummer</h3>
+        <div className="v2-ob-pair">
+          <Field label="Nummer" hint="Till exempel +46701234567"><input className="v2-input" inputMode="tel" maxLength={16} value={phone} onChange={e => setPhone(e.target.value.trim())} /></Field>
+          <Field label="Visningsnamn"><input className="v2-input" maxLength={60} value={name} onChange={e => setName(e.target.value)} /></Field>
+        </div>
+        <div><Btn variant="tonal" disabled={busy || !phone || !name.trim()} onClick={() => void run(async () => { await request({ data: { companyId: companyId!, phone, displayName: name.trim() } }); setPhone(''); await refresh(); }, false)}>Begär WhatsApp</Btn></div>
       </div>}
-      {!open && <div><Btn variant="tonal" disabled={busy || !phone || !name.trim()} onClick={() => void run(async () => { await request({ data: { companyId: companyId!, phone, displayName: name.trim() } }); setPhone(''); await refresh(); }, false)}>Begär WhatsApp</Btn></div>}
-      {companyId && <CompanyWhatsApp companyId={companyId} admin={wa} />}
-    </div>
+      {waRow && <div className="v2-ob-channel-block">
+        <h3>Koppla nummer manuellt</h3>
+        <form className="v2-ob-wa-connect" onSubmit={e => void connectManual(e)}>
+          <Field label="phone_number_id"><input className="v2-input" inputMode="numeric" pattern="\d{1,100}" required maxLength={100} value={phoneNumberId} onChange={e => setPhoneNumberId(e.target.value.replace(/\D/g, ''))} /></Field>
+          <Btn variant="dark" type="submit" disabled={wa.busy}>Koppla nummer</Btn>
+        </form>
+        {wa.message && <p role="status" className="v2-ob-muted">{wa.message}</p>}
+      </div>}
+    </section>
   </>;
 }
 
-function AiStep({ data, companyId, register, applied }: StepProps) {
+function AiStep({ data, companyId, register, applied, markDirty }: StepProps) {
   const saveStep = useSaveStep(companyId);
-  const [send, setSend] = useState(Boolean(rec(rec(data?.draft)['ai'])['send_documents']));
-  register(async () => { if (!applied) await saveStep('ai', { send_documents: send }); });
-  return <div className="v2-tiles">
-    <Tile className="v2-ob-line"><label className="v2-ob-check"><input type="checkbox" checked={send} disabled={applied} onChange={e => setSend(e.target.checked)} /><span>AI får bifoga dokument ur biblioteket (WhatsApp och mejl)</span></label><span className="v2-ob-muted">Kan ställas in per kanal senare</span></Tile>
-    {/* Onboarding never turns on automatic sending: the customer chooses it after start. */}
-    <Tile className="v2-ob-line"><span>AI svarar själv på WhatsApp</span><span className="v2-ob-muted">Slås på av kunden själv under Inställningar → AI-inställningar</span></Tile>
-    <Tile className="v2-ob-line"><span>AI svarar själv på mejl</span><span className="v2-ob-muted">Slås på av kunden själv under Inställningar → AI-inställningar</span></Tile>
-  </div>;
+  const aiDraft = rec(rec(data?.draft)['ai']);
+  const [send, setSend] = useState(Boolean(aiDraft['send_documents']));
+  const [whatsapp, setWhatsapp] = useState(() => autoReplyFromDraft('whatsapp', aiDraft['whatsapp']));
+  const [email, setEmail] = useState(() => autoReplyFromDraft('email', aiDraft['email']));
+  register(async () => {
+    if (!applied) {
+      await saveStep('ai', {
+        send_documents: send,
+        whatsapp: autoReplyToDraft(whatsapp),
+        email: autoReplyToDraft(email),
+      });
+    }
+  });
+  return <>
+    <div className="v2-tiles">
+      <Tile className="v2-ob-line"><label className="v2-ob-check"><input type="checkbox" checked={send} disabled={applied} onChange={e => setSend(e.target.checked)} /><span>AI får bifoga dokument ur biblioteket (WhatsApp och mejl)</span></label><span className="v2-ob-muted">Kan ställas in per kanal senare</span></Tile>
+    </div>
+    <section className="v2-ob-autoreply" aria-label="AI svarar själv på WhatsApp">
+      <h2>WhatsApp</h2>
+      <ChannelAutoReplyRows setting={whatsapp} isOwner={!applied} onChange={next => { markDirty(); setWhatsapp(next); }} />
+    </section>
+    <section className="v2-ob-autoreply" aria-label="AI svarar själv på mejl">
+      <h2>Mejl</h2>
+      <ChannelAutoReplyRows setting={email} isOwner={!applied} onChange={next => { markDirty(); setEmail(next); }} />
+    </section>
+    <p className="v2-ob-hint">Inställningarna sparas som utkast och aktiveras först när onboardingen godkänns.</p>
+  </>;
 }
 
 const TENDER_FIELDS: [string, string][] = [['hourly_rate', 'Timpris'], ['material_markup', 'Materialpåslag (%)'], ['list_discount', 'Listrabatt (%)'], ['establishment', 'Etablering (kr)'], ['contingency', 'Oförutsett (%)']];
@@ -374,35 +503,46 @@ function InternalStep({ data, companyId, register }: StepProps) {
   </>;
 }
 
-function DoneStep({ data, companyId, busy, run, applied, anbud }: StepProps) {
-  const send = useServerFn(adminSendToCustomer), phone = useServerFn(adminApplyApprovedOnPhone);
-  const [mode, setMode] = useState<'customer' | 'phone'>('customer'), [note, setNote] = useState('');
+function DoneStep({ data, applied, anbud, register, doneMode, setDoneMode, doneNote, setDoneNote, doneResult, sentToCustomer }: StepProps) {
+  register(async () => undefined);
   const draft = rec(data?.draft), steps = rec(data?.steps), files = data?.files ?? [];
-  const team = (draft['team'] as { role: Role }[] | undefined) ?? [];
+  const team = (draft['team'] as { email?: string; role: Role }[] | undefined) ?? [];
   const users = team.filter(m => m.role === 'användare').length, owners = team.filter(m => m.role === 'ägare').length;
   const moments = (draft['moments'] as unknown[] | undefined)?.length ?? 0, priceFiles = files.filter(f => f.kind === 'price_file').length;
+  const docCount = files.filter(f => f.kind === 'document').length;
   const ok = (key: string) => ['prepared', 'confirmed'].includes(String(rec(steps[key])['status']));
+  const docsSkipped = rec(steps['documents'])['status'] === 'skipped' && docCount === 0;
   const summary: [boolean, string][] = [
     [ok('team'), `Företag, ${owners === 1 ? 'ägare' : `${owners} ägare`} och ${users} ${users === 1 ? 'användare' : 'användare'}`],
     [ok('company'), files.some(f => f.kind === 'logo') ? 'Signatur, offertmejl och logga' : 'Signatur och offertmejl'],
     [ok('prices'), `Priser, ${moments} arbetsmoment och ${priceFiles} ${priceFiles === 1 ? 'fil' : 'filer'} att granska`],
-    [files.some(f => f.kind === 'document'), `${files.filter(f => f.kind === 'document').length} dokument`],
+    [ok('documents') || docCount > 0, docsSkipped ? 'Dokument hoppades över' : `${docCount} dokument`],
     [Boolean(data?.whatsapp), data?.whatsapp ? `WhatsApp ${STATUS_TEXT[data.whatsapp.status as WhatsAppRequestStatus]?.toLowerCase() ?? ''}` : 'WhatsApp inte begärt'],
     [ok('ai'), 'Vad estim får göra'],
     ...(anbud ? [[ok('tender'), ok('tender') ? 'Anbudsinställningar' : 'Anbud hoppades över'] as [boolean, string]] : []),
     [false, 'E-post ansluts av kunden'],
   ];
-  if (applied) return <p role="status">Onboardingen är tillämpad. Uppgifterna under Endast för estim kan fortfarande ändras.</p>;
-  const canSend = mode === 'customer' || note.trim().length > 0;
+  const invited = doneResult?.sent.length
+    ? doneResult.sent
+    : (data?.invitations?.sent ?? []);
+  if (applied) {
+    return <div className="v2-ob-success" role="status">
+      <b>Onboardingen är klar och tillämpad</b>
+      <span>{invited.length > 0 ? `Inbjudningsmejl skickat till ${invited.join(', ')}. ` : ''}Uppgifterna under Endast för estim kan fortfarande ändras.</span>
+    </div>;
+  }
   return <>
+    {sentToCustomer && <div className="v2-ob-success" role="status">
+      <b>Skickat till kunden – onboardingen är klar från er sida</b>
+      <span>{invited.length > 0
+        ? `Inbjudningsmejl har skickats till ${invited.join(', ')}. Ägaren ser allt förifyllt när hen loggar in och godkänner uppsättningen.`
+        : 'Uppsättningen är redo för kunden. Ägaren ser allt förifyllt när hen loggar in och godkänner uppsättningen.'}</span>
+    </div>}
     <ul className="v2-ob-summary">{summary.map(([done, text]) => <li key={text}><span className="v2-ob-dot" data-on={done} aria-hidden="true">{done ? '✓' : '!'}</span>{text}</li>)}</ul>
     <div className="v2-ob-modes" role="radiogroup" aria-label="Hur uppsättningen blir aktiv">
-      <button type="button" role="radio" aria-checked={mode === 'customer'} className="v2-ob-mode" onClick={() => setMode('customer')}><b>Skicka till kunden för godkännande</b><span>Ägaren ser allt förifyllt när hen loggar in, kan ändra och godkänner sist.</span></button>
-      <button type="button" role="radio" aria-checked={mode === 'phone'} className="v2-ob-mode" onClick={() => setMode('phone')}><b>Kunden har godkänt i telefon</b><span>Allt blir aktivt direkt. Kräver en anteckning om vem som godkände och när.</span></button>
+      <button type="button" role="radio" aria-checked={doneMode === 'customer'} className="v2-ob-mode" onClick={() => setDoneMode('customer')}><b>Skicka till kunden för godkännande</b><span>Ägaren får ett inbjudningsmejl, ser allt förifyllt när hen loggar in, kan ändra och godkänner sist.</span></button>
+      <button type="button" role="radio" aria-checked={doneMode === 'phone'} className="v2-ob-mode" onClick={() => setDoneMode('phone')}><b>Kunden har godkänt i telefon</b><span>Allt blir aktivt direkt. Kräver en anteckning om vem som godkände och när.</span></button>
     </div>
-    {mode === 'phone' && <Field label="Vem godkände och när"><input className="v2-input" maxLength={1000} value={note} onChange={e => setNote(e.target.value)} /></Field>}
-    <div className="v2-ob-foot-right v2-ob-finish"><Btn variant="primary" disabled={busy || !canSend || !companyId} onClick={() => void run(() => mode === 'customer'
-      ? send({ data: { companyId: companyId! } }).then(() => undefined)
-      : phone({ data: { companyId: companyId!, note: note.trim() } }).then(() => undefined), false)}>{mode === 'customer' ? 'Skicka till kunden' : 'Skicka inbjudningar'}</Btn></div>
+    {doneMode === 'phone' && <Field label="Vem godkände och när"><input className="v2-input" maxLength={1000} value={doneNote} onChange={e => setDoneNote(e.target.value)} /></Field>}
   </>;
 }

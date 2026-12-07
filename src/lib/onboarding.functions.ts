@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import type { Json } from '@/integrations/supabase/types';
 import { assertBoundedInput } from './input-limits';
+import { MARKABLE_STEP_KEYS } from './onboarding';
 
 const uuid = z.string().uuid();
 const email = z.string().trim().toLowerCase().email().max(254);
@@ -49,7 +50,7 @@ export const adminStartOnboarding = createServerFn({ method: 'POST' }).middlewar
     const { s, admin } = await adminContext(context as never);
     const { db, audit } = await inviter(admin, context.userId);
     const { createCompanyRecord } = await import('./company-setup.server');
-    return s.startOnboarding(admin, context.userId, data, (name, owner) => createCompanyRecord(db, context.userId, name, owner, audit));
+    return s.startOnboarding(admin, context.userId, data, (name, owner) => createCompanyRecord(db, context.userId, name, owner, audit, { seedMoments: false }));
   });
 
 export const adminSaveOnboardingStep = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
@@ -57,6 +58,14 @@ export const adminSaveOnboardingStep = createServerFn({ method: 'POST' }).middle
   .handler(async ({ context, data }) => {
     const { s, admin } = await adminContext(context as never);
     await s.adminSaveStep(admin, context.userId, data.companyId, data.step, data.values);
+    return { ok: true };
+  });
+
+export const adminMarkOnboardingStep = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator(parse(z.object({ companyId: uuid, step: z.enum(MARKABLE_STEP_KEYS), status: z.enum(['prepared', 'skipped']) })))
+  .handler(async ({ context, data }) => {
+    const { s, admin } = await adminContext(context as never);
+    await s.adminMarkStep(admin, context.userId, data.companyId, data.step, data.status);
     return { ok: true };
   });
 
@@ -126,8 +135,9 @@ export const adminSendToCustomer = createServerFn({ method: 'POST' }).middleware
   .inputValidator(parse(z.object({ companyId: uuid })))
   .handler(async ({ context, data }) => {
     const { s, admin } = await adminContext(context as never);
-    await s.adminSendToCustomer(admin, context.userId, data.companyId);
-    return { ok: true };
+    const { invite } = await inviter(admin, context.userId);
+    const result = await s.adminSendToCustomer(admin, context.userId, data.companyId, invite);
+    return { ok: true, sent: result.sent };
   });
 
 export const adminApplyApprovedOnPhone = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
@@ -135,8 +145,8 @@ export const adminApplyApprovedOnPhone = createServerFn({ method: 'POST' }).midd
   .handler(async ({ context, data }) => {
     const { s, admin } = await adminContext(context as never);
     const { invite } = await inviter(admin, context.userId);
-    await s.adminApplyOnPhone(admin, context.userId, data.companyId, data.note, invite);
-    return { ok: true };
+    const result = await s.adminApplyOnPhone(admin, context.userId, data.companyId, data.note, invite);
+    return { ok: true, sent: result.sent };
   });
 
 export const adminResendOnboardingInvitations = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])

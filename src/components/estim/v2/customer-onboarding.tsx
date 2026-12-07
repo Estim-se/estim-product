@@ -5,10 +5,12 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { useServerFn } from '@tanstack/react-start';
 import { approveOnboarding, dismissOnboarding, resendOnboardingInvitations, saveOnboardingStep } from '@/lib/onboarding.functions';
+import { autoReplyFromDraft, autoReplyToDraft } from '@/lib/onboarding';
 import { getWhatsAppStatus } from '@/lib/whatsapp-onboarding.functions';
 import { getEmailConnection } from '@/lib/email-client';
 import { CUSTOMER_STEPS, customerOnboardingOpen, nextStepIndex, type CustomerStepId } from '@/lib/onboarding-customer';
 import { DOC_TYPES } from '@/lib/documents';
+import { ChannelAutoReplyRows } from '../channel-autoreply-settings';
 import { STATUS_TEXT } from '../whatsapp-admin';
 import { EmailChannelCard } from '../email-channel-card';
 import { useWorkspace } from '../workspace-provider';
@@ -265,13 +267,29 @@ function ChannelsView({ channels }: ViewProps) {
 }
 
 function AiView({ onboarding, register, saveStep }: ViewProps) {
-  const [send, setSend] = useState(Boolean(rec(rec(onboarding.draft)['ai'])['send_documents']));
-  register(() => saveStep('ai', { send_documents: send }));
-  return <Card><div className="v2-tiles">
-    <Tile className="v2-co-value"><label className="v2-ob-check"><input type="checkbox" checked={send} onChange={e => setSend(e.target.checked)} /><span>AI får bifoga dokument ur biblioteket (WhatsApp och mejl)</span></label><span className="v2-co-muted">Du kan ställa in det per kanal senare</span></Tile>
-    {/* Onboarding never turns on automatic sending: the customer chooses it after start. */}
-    <Tile className="v2-co-value"><span>AI svarar själv på WhatsApp och mejl</span><span className="v2-co-muted">Du slår på det själv efter start under Inställningar → AI-inställningar. Där väljer du också hur länge AI:n väntar och tider då den inte ska svara.</span></Tile>
-  </div></Card>;
+  const aiDraft = rec(rec(onboarding.draft)['ai']);
+  const [send, setSend] = useState(Boolean(aiDraft['send_documents']));
+  const [whatsapp, setWhatsapp] = useState(() => autoReplyFromDraft('whatsapp', aiDraft['whatsapp']));
+  const [email, setEmail] = useState(() => autoReplyFromDraft('email', aiDraft['email']));
+  register(() => saveStep('ai', {
+    send_documents: send,
+    whatsapp: autoReplyToDraft(whatsapp),
+    email: autoReplyToDraft(email),
+  }));
+  return <>
+    <Card><div className="v2-tiles">
+      <Tile className="v2-co-value"><label className="v2-ob-check"><input type="checkbox" checked={send} onChange={e => setSend(e.target.checked)} /><span>AI får bifoga dokument ur biblioteket (WhatsApp och mejl)</span></label><span className="v2-co-muted">Du kan ställa in det per kanal senare</span></Tile>
+    </div></Card>
+    <Card><section className="v2-ob-autoreply" aria-label="AI svarar själv på WhatsApp">
+      <h2 className="v2-co-h2">WhatsApp</h2>
+      <ChannelAutoReplyRows setting={whatsapp} isOwner onChange={setWhatsapp} />
+    </section></Card>
+    <Card><section className="v2-ob-autoreply" aria-label="AI svarar själv på mejl">
+      <h2 className="v2-co-h2">Mejl</h2>
+      <ChannelAutoReplyRows setting={email} isOwner onChange={setEmail} />
+    </section></Card>
+    <p className="v2-co-muted">Inställningarna aktiveras först när du godkänner. Du kan ändra dem när som helst under Inställningar → AI-inställningar.</p>
+  </>;
 }
 
 function Review({ onboarding, channels, goTo }: ViewProps) {

@@ -1,17 +1,56 @@
 // Two-sided company onboarding (server flag ONBOARDING_V2, off unless set to 1): browser-safe step schemas and
 // file rules shared by the admin and customer server functions and their UI.
 import { z } from 'zod';
+import { quietHours } from '../../supabase/functions/_shared/channel-autoreply-timing';
+import { WAIT_LIMITS, WHATSAPP_WAIT_LIMITS, type AutoReplyChannel, type ChannelAutoReplySetting } from './channel-autoreply';
 import { companyLogoError } from './company-logo';
 import { DOC_TYPES, documentFileError } from './documents';
 import { fileProblem } from './price-import';
 
 export const STEP_KEYS = ['company', 'prices', 'moments', 'ai', 'tender', 'team'] as const;
 export type StepKey = typeof STEP_KEYS[number];
+export const MARKABLE_STEP_KEYS = ['team', 'company', 'prices', 'documents', 'channels', 'ai', 'tender'] as const;
+export type MarkableStepKey = typeof MARKABLE_STEP_KEYS[number];
 export type OnboardingStatus = 'draft' | 'ready_for_customer' | 'in_progress' | 'approved' | 'applied';
 export type FileKind = 'logo' | 'document' | 'price_file';
 
 const amount = (max: number) => z.number().finite().min(0).max(max);
 const email = z.string().trim().toLowerCase().email().max(254);
+
+const autoReplyChannelSchema = (maxWait: number) => z.object({
+  mode: z.enum(['off', 'always', 'deadline']),
+  wait_minutes: z.number().int().min(15).max(maxWait).nullable().optional(),
+  quiet_from: z.number().int().min(0).max(1439).nullable().optional(),
+  quiet_to: z.number().int().min(0).max(1439).nullable().optional(),
+}).strict().refine(v => {
+  const hasFrom = v.quiet_from != null, hasTo = v.quiet_to != null;
+  if (!hasFrom && !hasTo) return true;
+  if (hasFrom !== hasTo) return false;
+  return quietHours(v.quiet_from, v.quiet_to) !== null;
+}, 'Ogiltiga tysta tider.');
+
+export type OnboardingAutoReplyDraft = z.infer<ReturnType<typeof autoReplyChannelSchema>>;
+
+export function autoReplyFromDraft(channel: AutoReplyChannel, raw: unknown): ChannelAutoReplySetting {
+  const r = raw && typeof raw === 'object' && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+  const mode = r?.['mode'] === 'always' || r?.['mode'] === 'deadline' ? r['mode'] : 'off';
+  const waitMinutes = typeof r?.['wait_minutes'] === 'number' && Number.isFinite(r['wait_minutes']) ? r['wait_minutes'] : 120;
+  const quiet = quietHours(
+    typeof r?.['quiet_from'] === 'number' ? r['quiet_from'] : null,
+    typeof r?.['quiet_to'] === 'number' ? r['quiet_to'] : null,
+  );
+  return { channel, mode, leadMinutes: null, waitMinutes, quietFrom: quiet?.from ?? null, quietTo: quiet?.to ?? null };
+}
+
+export function autoReplyToDraft(setting: ChannelAutoReplySetting): OnboardingAutoReplyDraft {
+  const quiet = quietHours(setting.quietFrom, setting.quietTo);
+  return {
+    mode: setting.mode,
+    wait_minutes: setting.mode === 'deadline' ? (setting.waitMinutes ?? 120) : null,
+    quiet_from: quiet?.from ?? null,
+    quiet_to: quiet?.to ?? null,
+  };
+}
 
 export const STEP_SCHEMAS = {
   company: z.object({ signature: z.string().max(2000), reply_to_email: z.union([email, z.literal('')]) }).strict(),
@@ -24,7 +63,11 @@ export const STEP_SCHEMAS = {
     role: z.string().trim().min(1).max(40).optional(),
     rot_eligible: z.boolean().optional(),
   }).strict()).max(200),
-  ai: z.object({ send_documents: z.boolean() }).strict(),
+  ai: z.object({
+    send_documents: z.boolean(),
+    whatsapp: autoReplyChannelSchema(WHATSAPP_WAIT_LIMITS.max).optional(),
+    email: autoReplyChannelSchema(WAIT_LIMITS.max).optional(),
+  }).strict(),
   tender: z.object({
     hourly_rate: amount(100000), material_markup: amount(1000), list_discount: amount(100),
     establishment: amount(10000000), contingency: amount(1000),
