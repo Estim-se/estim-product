@@ -2,12 +2,14 @@ import { useEffect, useRef } from 'react';
 import type { Thread } from '@/data/inbox';
 import { Icon } from '../icon';
 import { Message } from '../message';
+import { useThreadHistory } from '../thread-history-hook';
 
 /** The conversation beside an open quote (Offerter): the messages only, read-only, newest at the bottom. Writing,
  * sending and moving messages stay in Inkorg. On narrow screens it covers the quote, with a fixed Till offerten button. */
 export function QuoteConversation({ thread: t, onClose }: { thread: Thread; onClose: () => void }) {
   // Newest at the bottom: scroll only the panel's own list (scrollIntoView would also move the page behind).
   const list = useRef<HTMLDivElement>(null);
+  useThreadHistory(t.id);
   useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [t.id, t.msgs.length]);
   return <aside className="ui-v2 v2-quote-conv" aria-label={`Konversation med ${t.name}`}>
     <div className="v2-quote-conv-h">

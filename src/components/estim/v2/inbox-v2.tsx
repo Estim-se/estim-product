@@ -13,6 +13,7 @@ import { threadUiStatus } from '@/lib/ui-status';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { AppShell } from '../app-shell';
 import { Icon } from '../icon';
+import { useThreadHistory } from '../thread-history-hook';
 import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
 import { Message } from '../message';
@@ -157,8 +158,16 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   const [splitKey, setSplitKey] = useState<string | null>(null);
   const showAll = useRef<HTMLButtonElement>(null);
   const mobile = useInboxMobile();
-  // Remembered once per opened thread (the component is keyed by thread id).
-  const [countAtOpen] = useState(t.msgs.length);
+  // Remembered once per opened thread (the component is keyed by thread id). LAZY_INBOX: taken once the
+  // conversation's history has been read, so its older messages start folded like today.
+  const historyLoaded = useThreadHistory(t.id);
+  const [countAtOpen, setCountAtOpen] = useState(t.msgs.length);
+  const countTaken = useRef(historyLoaded);
+  useEffect(() => {
+    if (!historyLoaded || countTaken.current) return;
+    countTaken.current = true;
+    setCountAtOpen(t.msgs.length);
+  }, [historyLoaded, t.msgs.length]);
   const hidden = expanded ? 0 : collapsedCount(t.msgs, countAtOpen, visibleRecent(mobile));
   const draft = state.drafts[t.id];
   // A hand-written message after a sent reply also opens the composer; the AI only drafts for incoming messages.

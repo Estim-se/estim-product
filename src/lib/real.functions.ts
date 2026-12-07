@@ -3,6 +3,7 @@ import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { parseMutation } from "./real.schemas";
 import { saveCompanyAutoReply } from "./company-auto-reply";
 import { WORKSPACE_AUDIT_COLUMNS, WORKSPACE_THREAD_COLUMNS, slimAudit } from "./workspace-columns";
+import { lazyInboxEnabled, readLazyInboxRows } from "./lazy-inbox.server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -40,8 +41,18 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         moments: [],
         audit: [],
         channels: [],
+        lazy: false,
       };
     const cid = membership.data.company_id;
+    // LAZY_INBOX (off by default): only the rows the lists and cards show (docs/inbox/lazy-inbox.sql); an opened
+    // conversation reads the rest through thread-history.functions.ts. Falls back to the full read without the SQL.
+    // Settled, so a failure while the other reads run is never an unhandled rejection; it is rethrown below.
+    const lazyRows = lazyInboxEnabled()
+      ? readLazyInboxRows(db).then(
+          (rows) => ({ rows, error: null }),
+          (error: unknown) => ({ rows: null, error }),
+        )
+      : null;
     // Wave 2: load all company-scoped tables in a single parallel RTT (RLS enforces my_company()).
     const [
       company,
@@ -63,15 +74,17 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         .eq("company_id", cid)
         .order("last_message_at", { ascending: false }),
       db.from("customers").select("*").eq("company_id", cid),
-      db.from("messages").select("*").eq("company_id", cid).order("sent_at"),
-      db.from("quotes").select("*").eq("company_id", cid).order("version", { ascending: false }),
+      lazyRows ? Promise.resolve({ data: [], error: null }) : db.from("messages").select("*").eq("company_id", cid).order("sent_at"),
+      lazyRows ? Promise.resolve({ data: [], error: null }) : db.from("quotes").select("*").eq("company_id", cid).order("version", { ascending: false }),
       db.from("drafts").select("*").eq("company_id", cid),
       db.from("moments").select("*").eq("company_id", cid).order("created_at"),
-      db
-        .from("audit_log")
-        .select(WORKSPACE_AUDIT_COLUMNS)
-        .eq("company_id", cid)
-        .order("created_at", { ascending: false }),
+      lazyRows
+        ? Promise.resolve({ data: [], error: null })
+        : db
+            .from("audit_log")
+            .select(WORKSPACE_AUDIT_COLUMNS)
+            .eq("company_id", cid)
+            .order("created_at", { ascending: false }),
       db.from("channels").select("*").eq("company_id", cid),
       db
         .from("company_document_deliveries")
@@ -90,6 +103,10 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     if (channels.error) throw new Error("Kunde inte läsa kanalerna.");
     if (documents.error) throw new Error("Dokumenthistoriken kunde inte läsas.");
     if (library.error) throw new Error("Dokumentbiblioteket kunde inte läsas.");
+    const settled = lazyRows ? await lazyRows : null;
+    if (settled?.error) throw settled.error;
+    const lazy = settled?.rows ?? null;
+    const full = lazyRows && !lazy ? await readFullHistory(db, cid) : null;
     return {
       platform: isPlatform,
       role: membership.data.role,
@@ -97,17 +114,31 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       profile: profile.data,
       threads: threads.data ?? [],
       customers: customers.data ?? [],
-      messages: messages.data ?? [],
-      quotes: quotes.data ?? [],
+      messages: lazy?.messages ?? full?.messages ?? messages.data ?? [],
+      quotes: lazy?.quotes ?? full?.quotes ?? quotes.data ?? [],
       drafts: drafts.data ?? [],
       moments: moments.data ?? [],
-      audit: slimAudit(audit.data ?? []),
+      audit: slimAudit(lazy?.audit ?? full?.audit ?? audit.data ?? []),
       channels: channels.data ?? [],
       documentLibrary: library.data ?? [],
       documentDeliveries: documents.data ?? [],
       whatsAppSendingConnected: Boolean(process.env["N8N_WA_SEND_URL"]?.trim()),
+      // True when messages, quotes and audit hold only what the lists show; the browser then reads a conversation's
+      // history when it is opened (src/lib/thread-history.ts).
+      lazy: Boolean(lazy),
     };
   });
+
+/** The full read of the three history tables, used when LAZY_INBOX is on but its SQL is not applied yet. */
+async function readFullHistory(db: SupabaseClient<Database>, cid: string) {
+  const [messages, quotes, audit] = await Promise.all([
+    db.from("messages").select("*").eq("company_id", cid).order("sent_at"),
+    db.from("quotes").select("*").eq("company_id", cid).order("version", { ascending: false }),
+    db.from("audit_log").select(WORKSPACE_AUDIT_COLUMNS).eq("company_id", cid).order("created_at", { ascending: false }),
+  ]);
+  if (messages.error || quotes.error || audit.error) throw new Error("Kunde inte läsa företagets uppgifter.");
+  return { messages: messages.data ?? [], quotes: quotes.data ?? [], audit: audit.data ?? [] };
+}
 export type WorkspaceData = Awaited<ReturnType<typeof loadWorkspace>>;
 
 // Starts a queued AI job; if dispatch fails the thread falls back to a manual reply instead of hanging.

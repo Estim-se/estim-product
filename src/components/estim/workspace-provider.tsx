@@ -12,6 +12,8 @@ import { useRouter, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
 import { loadWorkspace, mutateWorkspace, type WorkspaceData } from "@/lib/real.functions";
+import { getThreadHistory } from "@/lib/thread-history.functions";
+import { mergeThreadHistory, type ThreadHistory } from "@/lib/thread-history";
 import { createRealStore } from "@/lib/real-store";
 import type { RealMutation } from "@/lib/real.schemas";
 import { parseMutation } from "@/lib/real.schemas";
@@ -94,6 +96,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // Set by an effect below so refresh keeps its dependencies; signs a removed person out locally.
   const onRemoved = useRef<() => void>(() => {});
   const read = useServerFn(loadWorkspace);
+  const readHistory = useServerFn(getThreadHistory);
+  // LAZY_INBOX: histories of conversations that were opened, merged into every snapshot (src/lib/thread-history.ts),
+  // and how many open views use each conversation, so a change reloads only those histories.
+  const histories = useRef(new Map<string, ThreadHistory>());
+  const openThreads = useRef(new Map<string, number>());
+  const historyReads = useRef(new Set<string>());
   const write = useServerFn(mutateWorkspace);
   const send = useServerFn(sendMessage);
   const router = useRouter();
@@ -132,11 +140,49 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       hasDataRef.current = true;
       lastHydrate.current = Date.now();
       lastData.current = next;
-      setData(next);
-      realStore.hydrate(next);
+      const merged = mergeThreadHistory(next, histories.current);
+      setData(merged);
+      realStore.hydrate(merged);
+      // Something changed: the open conversations' histories are read again, everything else stays as it is.
+      if (next.lazy) for (const id of openThreads.current.keys()) loadHistory.current(id);
       return next;
     },
     [read, realStore],
+  );
+
+  // Reads one conversation's history and republishes the last snapshot with it; a read already running is reused.
+  const loadHistory = useRef<(threadId: string) => void>(() => {});
+  loadHistory.current = (threadId: string) => {
+    if (!lastData.current?.lazy || historyReads.current.has(threadId)) return;
+    const epoch = identityEpoch.current;
+    historyReads.current.add(threadId);
+    void readHistory({ data: { threadId } })
+      .then((history) => {
+        if (epoch !== identityEpoch.current) return;
+        histories.current.set(threadId, history);
+        const snapshot = lastData.current;
+        if (!snapshot) return;
+        const merged = mergeThreadHistory(snapshot, histories.current);
+        setData(merged);
+        realStore.hydrate(merged);
+      })
+      .catch(() => {
+        /* The conversation keeps the latest messages; the next change or reopening reads it again. */
+      })
+      .finally(() => historyReads.current.delete(threadId));
+  };
+  const openThreadHistory = useCallback((threadId: string) => {
+    openThreads.current.set(threadId, (openThreads.current.get(threadId) ?? 0) + 1);
+    loadHistory.current(threadId);
+    return () => {
+      const left = (openThreads.current.get(threadId) ?? 1) - 1;
+      if (left > 0) openThreads.current.set(threadId, left);
+      else openThreads.current.delete(threadId);
+    };
+  }, []);
+  const threadHistoryLoaded = useCallback(
+    (threadId: string) => !data?.lazy || histories.current.has(threadId),
+    [data],
   );
 
   const mutate = useCallback(
@@ -225,6 +271,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         companyUser.current = null;
         generation++;
         identityEpoch.current++;
+        histories.current.clear();
         hasDataRef.current = false;
         lastData.current = null;
         lastFingerprint.current = "";
@@ -249,6 +296,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     onRemoved.current = () => {
       identityEpoch.current++;
+      histories.current.clear();
       hasDataRef.current = false;
       lastData.current = null;
       lastFingerprint.current = "";
@@ -370,7 +418,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
           if (!snapshot || !hasDataRef.current) return;
           if (!force && Date.now() - lastHydrate.current < REHYDRATE_MS) return;
           lastHydrate.current = Date.now();
-          realStore.hydrate(snapshot);
+          realStore.hydrate(mergeThreadHistory(snapshot, histories.current));
         },
       }),
     [versionFlag, versionGate, serialRefresh, realStore],
@@ -412,6 +460,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       new Promise((resolve) => setTimeout(resolve, SIGN_OUT_FLUSH_MS)),
     ]);
     identityEpoch.current++;
+    histories.current.clear();
     hasDataRef.current = false;
     lastData.current = null;
     lastFingerprint.current = "";
@@ -438,8 +487,10 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       refresh,
       mutate,
       signOut,
+      openThreadHistory,
+      threadHistoryLoaded,
     }),
-    [mode, signedIn, loading, error, data, realStore, refresh, mutate, signOut],
+    [mode, signedIn, loading, error, data, realStore, refresh, mutate, signOut, openThreadHistory, threadHistoryLoaded],
   );
 
   return (
