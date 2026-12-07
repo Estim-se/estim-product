@@ -11,8 +11,11 @@ type Db = SupabaseClient<Database>;
 export type Audit = (cid: string, event: string, after: Json) => Promise<void>;
 export interface InviterContext { actorId: string; membershipCompanyId: string | null | undefined; redirectOrigin: string; audit: Audit }
 
-/** Creates an active company with the standard electrician moments; refuses an owner address that is already a member. */
-export async function createCompanyRecord(db: Db, actorId: string, name: string, ownerEmail: string, audit: Audit): Promise<string> {
+/** Creates an active company; seeds standard electrician moments unless seedMoments is false. Refuses an owner address that is already a member. */
+export async function createCompanyRecord(
+  db: Db, actorId: string, name: string, ownerEmail: string, audit: Audit,
+  options?: { seedMoments?: boolean },
+): Promise<string> {
   // Check the owner's address before anything is created, so a member elsewhere never leaves an empty company.
   const member = await db.rpc('estim_email_is_member', { recipient: ownerEmail.toLowerCase() });
   if (member.error) throw new Error('Kunde inte skapa företaget.');
@@ -20,9 +23,11 @@ export async function createCompanyRecord(db: Db, actorId: string, name: string,
   const id = crypto.randomUUID();
   const created = await db.from('companies').insert({ id, name, inbound_address: `${id}@in.estim.se`, created_by: actorId });
   if (created.error) throw new Error('Kunde inte skapa företaget.');
-  const { electricianMoments } = await import('@/data/electrician-moments');
-  const moments = await db.from('moments').insert(electricianMoments.map(moment => ({ ...moment, company_id: id })));
-  if (moments.error) throw new Error('Kunde inte skapa arbetsmomenten.');
+  if (options?.seedMoments !== false) {
+    const { electricianMoments } = await import('@/data/electrician-moments');
+    const moments = await db.from('moments').insert(electricianMoments.map(moment => ({ ...moment, company_id: id })));
+    if (moments.error) throw new Error('Kunde inte skapa arbetsmomenten.');
+  }
   await audit(id, 'Företag skapat', { name });
   return id;
 }

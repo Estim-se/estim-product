@@ -5,14 +5,14 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 // Admin onboarding wizard (ONBOARDING_V2 + VITE_NEW_UI) with mocked server functions.
 const fx = vi.hoisted(() => ({
-  get: vi.fn(), start: vi.fn(), saveStep: vi.fn(), saveAdmin: vi.fn(), send: vi.fn(), phone: vi.fn(), cleanup: vi.fn(),
+  get: vi.fn(), start: vi.fn(), saveStep: vi.fn(), markStep: vi.fn(), saveAdmin: vi.fn(), send: vi.fn(), phone: vi.fn(), cleanup: vi.fn(),
   prepare: vi.fn(), confirm: vi.fn(), whatsapp: vi.fn(), flag: vi.fn(), list: vi.fn(), load: vi.fn(),
   search: {} as { foretag?: string; visa?: 'nytt' | 'radering' },
   anbud: true,
 }));
 vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock('@/lib/onboarding.functions', () => ({
-  adminGetOnboarding: fx.get, adminStartOnboarding: fx.start, adminSaveOnboardingStep: fx.saveStep, adminSaveOnboardingAdmin: fx.saveAdmin,
+  adminGetOnboarding: fx.get, adminStartOnboarding: fx.start, adminSaveOnboardingStep: fx.saveStep, adminMarkOnboardingStep: fx.markStep, adminSaveOnboardingAdmin: fx.saveAdmin,
   adminSendToCustomer: fx.send, adminApplyApprovedOnPhone: fx.phone, adminCleanupOnboardingUploads: fx.cleanup,
   adminPrepareOnboardingUpload: fx.prepare, adminUploadOnboardingFile: fx.confirm, adminRequestOnboardingWhatsApp: fx.whatsapp,
   getOnboardingFlag: fx.flag, adminListOnboardings: fx.list,
@@ -48,6 +48,7 @@ const loaded = {
   companyId: CID, companyName: 'Elfirma Norr AB', status: 'draft', steps: { team: { status: 'prepared' } },
   draft: { team: [{ email: 'anna@elfirmanorr.se', role: 'ägare' }, { email: 'johan@elfirmanorr.se', role: 'användare' }] },
   admin: { internal_notes: '', contact_name: null, contact_phone: null, preferred_method: null, follow_up_at: null }, files: [], whatsapp: null,
+  invitations: { sent: [], failed: [] },
 };
 const wrap = (ui: ReactNode) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
 afterEach(() => { cleanup(); vi.resetAllMocks(); fx.search = {}; fx.anbud = true; });
@@ -93,28 +94,85 @@ describe('admin onboarding wizard', () => {
     expect(fx.send).not.toHaveBeenCalled(); expect(fx.phone).not.toHaveBeenCalled();
   });
 
-  it('marks the admin-only step and never offers the AI auto-reply', async () => {
+  it('marks the admin-only step and allows configuring full AI auto-reply settings', async () => {
+    fx.saveStep.mockResolvedValue({ ok: true });
     const view = openWizard();
     expect(await view.findByText('Endast estim')).toBeDefined();
     await goTo(view, 'Endast för estim');
     expect(view.getByText('Visas aldrig för kunden')).toBeDefined();
     await goTo(view, 'Vad estim får göra');
-    expect(view.getAllByText('Slås på av kunden själv under Inställningar → AI-inställningar')).toHaveLength(2);
-    expect(view.getByText('AI svarar själv på mejl')).toBeDefined();
-    expect(view.queryByRole('checkbox', { name: /AI svarar/ })).toBeNull();
+    const waSwitch = view.getByRole('switch', { name: 'AI svarar själv på WhatsApp-meddelanden' });
+    const mailSwitch = view.getByRole('switch', { name: 'AI svarar själv på mejl' });
+    expect(waSwitch.getAttribute('aria-checked')).toBe('false');
+    expect(mailSwitch.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(waSwitch);
+    expect(waSwitch.getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
+    await waitFor(() => expect(fx.saveStep).toHaveBeenCalledWith({
+      data: {
+        companyId: CID,
+        step: 'ai',
+        values: {
+          send_documents: false,
+          whatsapp: { mode: 'always', wait_minutes: null, quiet_from: null, quiet_to: null },
+          email: { mode: 'off', wait_minutes: null, quiet_from: null, quiet_to: null },
+        },
+      },
+    }));
   });
 
-  it('Skicka till kunden för godkännande calls the send-to-customer function', async () => {
-    fx.send.mockResolvedValue({ ok: true });
+  it('Priser starts with empty arbetsmoment and offers a button to add standard moments', async () => {
+    fx.saveStep.mockResolvedValue({ ok: true });
+    const view = openWizard();
+    await goTo(view, 'Priser');
+    expect(view.getByText('Inga arbetsmoment tillagda.')).toBeDefined();
+    expect(view.queryByText('Byte av vägguttag')).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: 'Lägg till standardmoment' }));
+    expect(view.getByText('Byte av vägguttag')).toBeDefined();
+    expect(view.getByRole('button', { name: 'Visa och ändra alla 10' })).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
+    await waitFor(() => expect(fx.saveStep).toHaveBeenCalledWith({
+      data: expect.objectContaining({ companyId: CID, step: 'moments', values: expect.arrayContaining([expect.objectContaining({ name: 'Byte av vägguttag' })]) }),
+    }));
+  });
+
+  it('Dokument marks prepared on Spara och fortsätt and skipped on Hoppa över', async () => {
+    fx.markStep.mockResolvedValue({ ok: true });
+    const view = openWizard();
+    await goTo(view, 'Dokument');
+    fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
+    await waitFor(() => expect(fx.markStep).toHaveBeenCalledWith({ data: { companyId: CID, step: 'documents', status: 'prepared' } }));
+    expect(await view.findByRole('heading', { level: 1, name: 'Kanaler' })).toBeDefined();
+
+    fx.markStep.mockClear();
+    await goTo(view, 'Dokument');
+    fireEvent.click(view.getByRole('button', { name: 'Hoppa över' }));
+    await waitFor(() => expect(fx.markStep).toHaveBeenCalledWith({ data: { companyId: CID, step: 'documents', status: 'skipped' } }));
+
+    cleanup();
+    fx.get.mockResolvedValue({ ...loaded, steps: { ...loaded.steps, documents: { status: 'skipped' } } });
+    const skippedView = wrap(<OnboardingAdminWizard companyId={CID} onClose={vi.fn()} />);
+    expect(await skippedView.findByText('Hoppat över')).toBeDefined();
+  });
+
+  it('Skicka till kunden sits in the footer with Tillbaka and shows confirmation after sending', async () => {
+    fx.send.mockResolvedValue({ ok: true, sent: ['anna@elfirmanorr.se'] });
     const view = openWizard();
     await goTo(view, 'Klart');
-    fireEvent.click(view.getByRole('button', { name: 'Skicka till kunden', exact: true } as never));
+    const footer = view.container.querySelector('footer.v2-ob-foot')!;
+    const sendBtn = view.getByRole('button', { name: 'Skicka till kunden', exact: true } as never);
+    expect(footer.contains(sendBtn)).toBe(true);
+    expect(footer.contains(view.getByRole('button', { name: 'Tillbaka' }))).toBe(true);
+    fireEvent.click(sendBtn);
     await waitFor(() => expect(fx.send).toHaveBeenCalledWith({ data: { companyId: CID } }));
+    expect(await view.findByText(/Skickat till kunden – onboardingen är klar från er sida/)).toBeDefined();
+    expect(view.getByText(/anna@elfirmanorr\.se/)).toBeDefined();
+    expect(view.getByRole('button', { name: 'Stäng' })).toBeDefined();
     expect(fx.phone).not.toHaveBeenCalled();
   });
 
   it('Kunden har godkänt i telefon requires a note and calls the phone approval', async () => {
-    fx.phone.mockResolvedValue({ ok: true });
+    fx.phone.mockResolvedValue({ ok: true, sent: ['anna@elfirmanorr.se'] });
     const view = openWizard();
     await goTo(view, 'Klart');
     fireEvent.click(view.getByRole('radio', { name: /Kunden har godkänt i telefon/ }));

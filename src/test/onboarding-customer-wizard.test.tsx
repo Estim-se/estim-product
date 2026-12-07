@@ -147,6 +147,40 @@ describe('customer onboarding', () => {
     await waitFor(() => expect(fx.navigate).toHaveBeenCalledWith({ to: '/' }));
   });
 
+  it('lets the owner review and adjust AI auto-reply settings before approving', async () => {
+    owner({
+      ...base,
+      steps: { company: confirmed, team: confirmed, prices: confirmed },
+      draft: {
+        ...base.draft,
+        ai: { send_documents: true, whatsapp: { mode: 'deadline', wait_minutes: 60, quiet_from: 1260, quiet_to: 420 }, email: { mode: 'off' } },
+      },
+    });
+    fx.save.mockResolvedValue({ ok: true });
+    const view = wrap(<CustomerOnboardingPage />);
+    // Steps without saved keys (Dokument, Kanaler) come before Vad estim får göra.
+    expect(await view.findByRole('heading', { level: 1, name: 'Dokument' })).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    expect(await view.findByRole('heading', { level: 1, name: 'Kanaler' })).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    expect(await view.findByRole('heading', { level: 1, name: 'Vad estim får göra' })).toBeDefined();
+    expect(view.getByRole('switch', { name: 'AI svarar själv på WhatsApp-meddelanden' }).getAttribute('aria-checked')).toBe('true');
+    const mailSwitch = view.getByRole('switch', { name: 'AI svarar själv på mejl' });
+    expect(mailSwitch.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(mailSwitch);
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    await waitFor(() => expect(fx.save).toHaveBeenCalledWith({
+      data: {
+        step: 'ai',
+        values: {
+          send_documents: true,
+          whatsapp: { mode: 'deadline', wait_minutes: 60, quiet_from: 1260, quiet_to: 420 },
+          email: { mode: 'always', wait_minutes: null, quiet_from: null, quiet_to: null },
+        },
+      },
+    }));
+  });
+
   it('never requests admin-only data', async () => {
     owner();
     const view = wrap(<CustomerOnboardingPage />);

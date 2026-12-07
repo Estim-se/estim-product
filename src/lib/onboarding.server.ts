@@ -1,13 +1,15 @@
 // Onboarding (flag ONBOARDING_V2). Admin helpers take the service-role client only after requirePlatformAdmin passed
-// on the user's own client; customer reads and step saves run under the user's RLS. Onboarding never sets
-// companies.whatsapp_auto_reply or any automatic sending; estim_apply_onboarding copies only the staged values.
+// on the user's own client; customer reads and step saves run under the user's RLS. Staged values go live only
+// upon approval (customer approval or recorded phone approval).
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Json } from '@/integrations/supabase/types';
+import { quietHours } from '../../supabase/functions/_shared/channel-autoreply-timing';
 import { readAccess } from './access.server';
+import { clampWaitFor, type AutoReplyChannel } from './channel-autoreply';
 import {
   adminCanEdit, customerCanApprove, dedupeMoments, newUploadId, onboardingBucket, onboardingFileError, onboardingPath, parseStep,
-  realTypeAllowed, sniffType, uploadIssuedAt, ONBOARDING_MAX_BYTES, UPLOAD_ID, UPLOAD_TTL_MS,
-  type FileKind, type OnboardingStatus, type StepKey,
+  realTypeAllowed, sniffType, uploadIssuedAt, MARKABLE_STEP_KEYS, ONBOARDING_MAX_BYTES, STEP_SCHEMAS, UPLOAD_ID, UPLOAD_TTL_MS,
+  type FileKind, type MarkableStepKey, type OnboardingStatus, type StepKey,
 } from './onboarding';
 import { maskPhone } from './whatsapp-onboarding';
 
@@ -92,6 +94,20 @@ export async function adminSaveStep(admin: Db, actor: string, companyId: string,
   if (saved.error || !saved.data?.length) throw new Error('Steget kunde inte sparas.');
   await audit(admin, companyId, actor, 'Onboarding förberedd', { step: parsed.step });
   await cleanupUnregistered(admin, companyId);
+}
+
+/** Marks an admin step as 'prepared' (e.g. Dokument/Kanaler with Spara och fortsätt) or 'skipped' (Hoppa över).
+ * Skipping never downgrades a step that is already prepared or confirmed. */
+export async function adminMarkStep(admin: Db, actor: string, companyId: string, step: MarkableStepKey, status: 'prepared' | 'skipped') {
+  if (!(MARKABLE_STEP_KEYS as readonly string[]).includes(step)) throw new Error('Okänt steg.');
+  const row = await editableRow(admin, companyId);
+  const existing = (row.steps[step] as { status?: string } | undefined)?.status;
+  if (status === 'skipped' && (existing === 'prepared' || existing === 'confirmed')) return;
+  const now = new Date().toISOString();
+  const steps = { ...row.steps, [step]: { status, updated_by: actor, updated_at: now } };
+  const saved = await admin.from('company_onboarding').update({ steps, updated_at: now }).eq('company_id', companyId).neq('status', 'applied').select('company_id');
+  if (saved.error || !saved.data?.length) throw new Error('Steget kunde inte sparas.');
+  await audit(admin, companyId, actor, status === 'skipped' ? 'Onboarding steg hoppat över' : 'Onboarding förberedd', { step });
 }
 
 export interface AdminValues { internal_notes?: string | undefined; contact_name?: string | null | undefined; contact_phone?: string | null | undefined; preferred_method?: 'self' | 'phone' | 'admin_does_all' | null | undefined; follow_up_at?: string | null | undefined }
@@ -182,14 +198,22 @@ export async function adminRequestWhatsApp(admin: Db, actor: string, companyId: 
 
 export interface InvitationResult { sent: string[]; failed: { email: string; error: string }[] }
 
-/** Sends draft.team invitations not yet sent (existing invitation flow) and records sent and failed addresses in
- * steps._invitations, so a retry only sends what is missing. Every pending person is tried once per call. */
-async function sendTeamInvitations(admin: Db, companyId: string, row: Row, invite: Invite): Promise<InvitationResult> {
+function readInvitations(steps: Record<string, unknown>): InvitationResult {
+  const r = (steps['_invitations'] ?? {}) as { sent?: string[]; failed?: InvitationResult['failed'] };
+  return { sent: Array.isArray(r.sent) ? r.sent : [], failed: Array.isArray(r.failed) ? r.failed : [] };
+}
+
+/** Sends draft.team invitations not yet sent (optionally limited to specific roles) and records sent and failed
+ * addresses in steps._invitations, so a retry or later approval never sends twice. */
+async function sendTeamInvitations(
+  admin: Db, companyId: string, row: Row, invite: Invite, roles?: ('ägare' | 'användare')[],
+): Promise<InvitationResult> {
   const team = Array.isArray(row.draft['team']) ? row.draft['team'] as { email: string; role: 'ägare' | 'användare' }[] : [];
+  const targets = roles ? team.filter(m => roles.includes(m.role)) : team;
   const record = (row.steps['_invitations'] ?? {}) as { sent?: string[] };
   const sent = new Set(record.sent ?? []);
   const failed: InvitationResult['failed'] = [];
-  for (const member of team) {
+  for (const member of targets) {
     if (sent.has(member.email)) continue;
     try { await invite(companyId, member.email, member.role, undefined, member.role === 'ägare'); sent.add(member.email); }
     catch (e) { failed.push({ email: member.email, error: e instanceof Error ? e.message : 'En inbjudan kunde inte skickas.' }); }
@@ -197,23 +221,61 @@ async function sendTeamInvitations(admin: Db, companyId: string, row: Row, invit
   const steps = { ...row.steps, _invitations: { sent: [...sent], failed, updated_at: new Date().toISOString() } };
   const saved = await admin.from('company_onboarding').update({ steps }).eq('company_id', companyId);
   if (saved.error) throw new Error('Inbjudningarna skickades, men kunde inte noteras.');
-  return { sent: team.map(m => m.email).filter(e => sent.has(e)), failed };
+  return { sent: targets.map(m => m.email).filter(e => sent.has(e)), failed };
 }
 
 /** Admin paths: same sending, but the first failure is raised to the admin wizard. */
-async function sendPendingInvitations(admin: Db, companyId: string, row: Row, invite: Invite) {
-  const result = await sendTeamInvitations(admin, companyId, row, invite);
+async function sendPendingInvitations(admin: Db, companyId: string, row: Row, invite: Invite, roles?: ('ägare' | 'användare')[]) {
+  const result = await sendTeamInvitations(admin, companyId, row, invite, roles);
   if (result.failed.length) throw new Error(result.failed[0]!.error);
   return result;
 }
 
-/** Hands the setup to the owner for approval. Invites nobody: invitations go out only after applying. */
-export async function adminSendToCustomer(admin: Db, actor: string, companyId: string) {
+/** Hands the setup to the owner for approval and invites owners from draft.team (other members wait until approval). */
+export async function adminSendToCustomer(admin: Db, actor: string, companyId: string, invite: Invite) {
   await editableRow(admin, companyId);
   const saved = await admin.from('company_onboarding').update({ status: 'ready_for_customer', finish_mode: 'customer_approves', updated_at: new Date().toISOString() })
     .eq('company_id', companyId).neq('status', 'applied').select('company_id');
   if (saved.error || !saved.data?.length) throw new Error('Onboardingen kunde inte skickas till kunden.');
-  await audit(admin, companyId, actor, 'Onboarding skickad till kund', {});
+  const result = await sendPendingInvitations(admin, companyId, await readRow(admin, companyId), invite, ['ägare']);
+  await audit(admin, companyId, actor, 'Onboarding skickad till kund', { invited: result.sent });
+  return result;
+}
+
+const missingAutoReplySql = (code: string | undefined) => code === 'PGRST202' || code === 'PGRST204' || code === '42883' || code === '42703' || code === '42P01' || code === 'PGRST205';
+
+/** Applies staged per-channel AI auto-reply settings after estim_apply_onboarding succeeds.
+ * Leaves companies.whatsapp_auto_reply and company_channel_autoreply untouched if draft.ai has no channel entries. */
+async function applyStagedAutoReply(admin: Db, companyId: string, approver: string, draft: Record<string, unknown>) {
+  const parsed = STEP_SCHEMAS.ai.safeParse(draft['ai']);
+  if (!parsed.success) return;
+  const ai = parsed.data;
+  for (const channel of ['whatsapp', 'email'] as AutoReplyChannel[]) {
+    const cfg = ai[channel];
+    if (!cfg) continue;
+    const quiet = quietHours(cfg.quiet_from, cfg.quiet_to);
+    const wait = cfg.mode === 'deadline' ? clampWaitFor(channel, cfg.wait_minutes) : null;
+    const full = await admin.from('company_channel_autoreply').upsert(
+      { company_id: companyId, channel, mode: cfg.mode, lead_minutes: null, wait_minutes: wait, quiet_from: quiet?.from ?? null, quiet_to: quiet?.to ?? null, updated_by: approver },
+      { onConflict: 'company_id,channel' },
+    );
+    if (full.error && missingAutoReplySql(full.error.code)) {
+      // Fallback when timing columns or table are not yet migrated.
+      if (channel === 'email' && !quiet) {
+        const basic = await admin.from('company_channel_autoreply').upsert(
+          { company_id: companyId, channel, mode: cfg.mode, lead_minutes: null, wait_minutes: wait, updated_by: approver },
+          { onConflict: 'company_id,channel' },
+        );
+        if (basic.error && !missingAutoReplySql(basic.error.code)) throw new Error('AI-inställningarna kunde inte tillämpas.');
+      }
+    } else if (full.error) {
+      throw new Error('AI-inställningarna kunde inte tillämpas.');
+    }
+    if (channel === 'whatsapp') {
+      const wa = await admin.from('companies').update({ whatsapp_auto_reply: cfg.mode !== 'off' }).eq('id', companyId);
+      if (wa.error) throw new Error('AI-inställningarna kunde inte tillämpas.');
+    }
+  }
 }
 
 /** Before applying: draft.moments loses names already in the catalog or repeated in the draft. */
@@ -233,7 +295,9 @@ export async function adminApplyOnPhone(admin: Db, actor: string, companyId: str
   await removeDuplicateMoments(admin, companyId, row);
   const applied = await admin.rpc('estim_apply_onboarding', { company: companyId, approver: actor, mode: 'approved_on_phone', note: note.trim() });
   if (applied.error) throw new Error('Onboardingen kunde inte tillämpas.');
-  await sendPendingInvitations(admin, companyId, await readRow(admin, companyId), invite);
+  const after = await readRow(admin, companyId);
+  await applyStagedAutoReply(admin, companyId, actor, after.draft);
+  return sendPendingInvitations(admin, companyId, after, invite);
 }
 
 /** Retry after an applied onboarding: sends only the draft.team invitations not yet recorded as sent. */
@@ -248,6 +312,7 @@ export interface AdminOnboarding {
   admin: { internal_notes: string; contact_name: string | null; contact_phone: string | null; preferred_method: 'self' | 'phone' | 'admin_does_all' | null; follow_up_at: string | null };
   files: { id: string; kind: FileKind; file_name: string; doc_type: string | null; status: string }[];
   whatsapp: { status: string; phone: string; displayName: string } | null;
+  invitations: InvitationResult;
 }
 /** The whole staged onboarding for the admin wizard (admin table included; never shown to customers). */
 export async function adminGetOnboarding(admin: Db, companyId: string): Promise<AdminOnboarding> {
@@ -266,6 +331,7 @@ export async function adminGetOnboarding(admin: Db, companyId: string): Promise<
     admin: { internal_notes: e.internal_notes ?? '', contact_name: e.contact_name ?? null, contact_phone: e.contact_phone ?? null, preferred_method: e.preferred_method ?? null, follow_up_at: e.follow_up_at ?? null },
     files: (files.data ?? []) as AdminOnboarding['files'],
     whatsapp: w ? { status: w.status, phone: maskPhone(w.phone_e164), displayName: w.display_name } : null,
+    invitations: readInvitations(row.steps),
   };
 }
 /** Onboarding status per company, for 'Fortsätt onboarding' in the company list. */
@@ -314,14 +380,16 @@ export async function resumeOnboarding(admin: Db, companyId: string) {
   if (saved.error || !saved.data?.length) throw new Error('Kunde inte visa onboardingen igen.');
 }
 
-/** Customer approval; after applying, the team step's people are invited (approval stands even if a mail fails). */
+/** Customer approval; after applying, staged AI auto-reply settings are written and remaining team people are invited. */
 export async function approveOnboarding(admin: Db, userId: string, companyId: string, invite: Invite): Promise<InvitationResult> {
   const row = await readRow(admin, companyId);
   if (!customerCanApprove(row.status)) throw new Error('Onboardingen kan inte godkännas nu.');
   await removeDuplicateMoments(admin, companyId, row);
   const applied = await admin.rpc('estim_apply_onboarding', { company: companyId, approver: userId, mode: 'customer_approves', note: null });
   if (applied.error) throw new Error('Onboardingen kunde inte tillämpas.');
-  return sendTeamInvitations(admin, companyId, await readRow(admin, companyId), invite);
+  const after = await readRow(admin, companyId);
+  await applyStagedAutoReply(admin, companyId, userId, after.draft);
+  return sendTeamInvitations(admin, companyId, after, invite);
 }
 
 /** 'Försök igen' on the owner's final screen: only the not yet sent invitations of the own company. */

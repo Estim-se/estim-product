@@ -19,7 +19,7 @@ vi.mock('@tanstack/react-start/server', () => ({ getRequestHeader: (n: string) =
 vi.mock('@/integrations/supabase/auth-middleware', () => ({ requireSupabaseAuth: {} }));
 
 type Row = Record<string, unknown>;
-const fake = vi.hoisted(() => ({ tables: {} as Record<string, Row[]>, rpc: vi.fn(), invite: vi.fn(), storage: {} as Record<string, Record<string, Uint8Array>> }));
+const fake = vi.hoisted(() => ({ tables: {} as Record<string, Row[]>, rpc: vi.fn(), invite: vi.fn(), createCompany: vi.fn(), storage: {} as Record<string, Record<string, Uint8Array>> }));
 
 // Minimal query builder over in-memory tables (only the calls the module makes).
 function makeDb(rpc: (...a: unknown[]) => unknown) {
@@ -41,7 +41,13 @@ function makeDb(rpc: (...a: unknown[]) => unknown) {
       single: () => { single = true; return Promise.resolve(run()); },
       update: (p: Row) => { patch = p; return b; },
       insert: (row: Row) => { rows.push({ ...row }); return Promise.resolve({ error: null }); },
-      upsert: (row: Row) => { const e = rows.find(r => r['company_id'] === row['company_id']); if (e) Object.assign(e, row); else rows.push({ ...row }); return Promise.resolve({ error: null }); },
+      upsert: (row: Row) => {
+        const e = table === 'company_channel_autoreply'
+          ? rows.find(r => r['company_id'] === row['company_id'] && r['channel'] === row['channel'])
+          : rows.find(r => r['company_id'] === row['company_id']);
+        if (e) Object.assign(e, row); else rows.push({ ...row });
+        return Promise.resolve({ error: null });
+      },
       then: (ok: (v: unknown) => unknown, bad: (e: unknown) => unknown) => Promise.resolve(run()).then(ok, bad),
     };
     return b;
@@ -63,7 +69,7 @@ function makeDb(rpc: (...a: unknown[]) => unknown) {
 vi.mock('@/integrations/supabase/client.server', () => ({ supabaseAdmin: makeDb((...a: unknown[]) => fake.rpc(...a)) }));
 vi.mock('@/lib/company-setup.server', () => ({
   companyInviter: () => (...a: unknown[]) => fake.invite(...a),
-  createCompanyRecord: async () => { fake.tables['companies']!.push({ id: NEW, active: true }); return NEW; },
+  createCompanyRecord: async (...a: unknown[]) => { fake.createCompany(...a); fake.tables['companies']!.push({ id: NEW, active: true }); return NEW; },
 }));
 
 import * as fns from '@/lib/onboarding.functions';
@@ -93,8 +99,10 @@ beforeEach(() => {
   process.env['ONBOARDING_V2'] = '1';
   fake.rpc.mockReset().mockResolvedValue({ data: null, error: null });
   fake.invite.mockReset().mockResolvedValue(undefined);
+  fake.createCompany.mockReset();
   fake.tables = {
     companies: [{ id: A, active: true, whatsapp_auto_reply: false }, { id: B, active: true, whatsapp_auto_reply: false }],
+    company_channel_autoreply: [],
     company_onboarding: [
       { company_id: A, status: 'ready_for_customer', draft: structuredClone(draft), steps: {}, dismissed_at: null },
       { company_id: B, status: 'draft', draft: {}, steps: {}, dismissed_at: null },
@@ -112,6 +120,7 @@ afterEach(() => { delete process.env['ONBOARDING_V2']; });
 const adminCalls: [string, () => unknown][] = [
   ['adminStartOnboarding', () => ({ companyName: 'Ny firma', owner: { email: 'a@b.se' }, members: [] })],
   ['adminSaveOnboardingStep', () => ({ companyId: A, step: 'prices', values: { hourly_rate_ex_vat: 700, travel_fee: 400 } })],
+  ['adminMarkOnboardingStep', () => ({ companyId: A, step: 'documents', status: 'prepared' })],
   ['adminSaveOnboardingAdmin', () => ({ companyId: A, values: { internal_notes: 'x' } })],
   ['adminPrepareOnboardingUpload', () => ({ companyId: A, kind: 'logo', fileName: 'l.png', type: 'image/png', size: 10 })],
   ['adminUploadOnboardingFile', () => ({ companyId: A, kind: 'logo', uploadId: '0190f000-0000-7000-8000-000000000000', fileName: 'l.png' })],
@@ -130,11 +139,22 @@ describe('admin functions', () => {
     expect(fake.invite).not.toHaveBeenCalled();
   });
 
-  it('start creates the company with a staged onboarding and admin row, without sending invitations', async () => {
+  it('start creates the company without seeding default moments or sending invitations', async () => {
     await fns.adminStartOnboarding({ data: { companyName: 'Ny firma', owner: { email: 'Agare@Ny.se' }, members: [{ email: 'k@ny.se', role: 'användare' }] }, context: admin() } as never);
+    expect(fake.createCompany).toHaveBeenCalledWith(expect.anything(), ADMIN, 'Ny firma', 'agare@ny.se', expect.any(Function), { seedMoments: false });
     expect(fake.tables['company_onboarding']!.find(r => r['company_id'] === NEW)).toMatchObject({ status: 'draft', prepared_by: ADMIN, draft: { team: [{ email: 'agare@ny.se', role: 'ägare' }, { email: 'k@ny.se', role: 'användare' }] } });
     expect(fake.tables['company_onboarding_admin']!.some(r => r['company_id'] === NEW)).toBe(true);
     expect(fake.invite).not.toHaveBeenCalled();
+  });
+
+  it('marks steps as prepared or skipped without downgrading already prepared steps', async () => {
+    await fns.adminMarkOnboardingStep({ data: { companyId: B, step: 'documents', status: 'skipped' }, context: admin() } as never);
+    const row = fake.tables['company_onboarding']!.find(r => r['company_id'] === B)!;
+    expect(row['steps']).toMatchObject({ documents: { status: 'skipped', updated_by: ADMIN } });
+    await fns.adminMarkOnboardingStep({ data: { companyId: B, step: 'documents', status: 'prepared' }, context: admin() } as never);
+    expect(row['steps']).toMatchObject({ documents: { status: 'prepared', updated_by: ADMIN } });
+    await fns.adminMarkOnboardingStep({ data: { companyId: B, step: 'documents', status: 'skipped' }, context: admin() } as never);
+    expect(row['steps']).toMatchObject({ documents: { status: 'prepared', updated_by: ADMIN } });
   });
 
   it('saves a validated step as prepared and refuses invalid values', async () => {
@@ -158,11 +178,33 @@ describe('admin functions', () => {
     expect(fake.rpc).not.toHaveBeenCalled();
   });
 
-  it('send to customer hands the setup over and invites nobody', async () => {
-    await fns.adminSendToCustomer({ data: { companyId: A }, context: admin() } as never);
+  it('send to customer hands the setup over, invites only owners, and later approval invites only the rest', async () => {
+    const res = await fns.adminSendToCustomer({ data: { companyId: A }, context: admin() } as never) as { ok: boolean; sent: string[] };
+    expect(res).toEqual({ ok: true, sent: ['agare@firma.se'] });
     expect(fake.tables['company_onboarding']![0]).toMatchObject({ status: 'ready_for_customer', finish_mode: 'customer_approves' });
-    expect(fake.invite).not.toHaveBeenCalled();
-    expect((fake.tables['company_onboarding']![0]!['steps'] as Row | undefined)?.['_invitations']).toBeUndefined();
+    expect(fake.invite.mock.calls.map(c => [c[0], c[1], c[2]])).toEqual([[A, 'agare@firma.se', 'ägare']]);
+    expect((fake.tables['company_onboarding']![0]!['steps'] as Row)['_invitations']).toMatchObject({ sent: ['agare@firma.se'] });
+    // Calling approve later skips the already-invited owner and invites only the remaining team member.
+    await fns.approveOnboarding({ context: owner() } as never);
+    expect(fake.invite.mock.calls.map(c => [c[0], c[1], c[2]])).toEqual([[A, 'agare@firma.se', 'ägare'], [A, 'kollega@firma.se', 'användare']]);
+  });
+
+  it('saves and applies staged AI auto-reply settings on approval without touching live settings before approval', async () => {
+    const aiValues = {
+      send_documents: true,
+      whatsapp: { mode: 'deadline', wait_minutes: 90, quiet_from: 1260, quiet_to: 420 },
+      email: { mode: 'always', wait_minutes: null, quiet_from: null, quiet_to: null },
+    };
+    await fns.adminSaveOnboardingStep({ data: { companyId: A, step: 'ai', values: aiValues }, context: admin() } as never);
+    expect(fake.tables['company_channel_autoreply']).toEqual([]);
+    expect(fake.tables['companies']![0]!['whatsapp_auto_reply']).toBe(false);
+    await expect(fns.adminSaveOnboardingStep({ data: { companyId: A, step: 'ai', values: { send_documents: true, whatsapp: { mode: 'deadline', wait_minutes: 2000 } } }, context: admin() } as never)).rejects.toThrow('Kontrollera');
+    await fns.approveOnboarding({ context: owner() } as never);
+    expect(fake.tables['company_channel_autoreply']).toEqual([
+      { company_id: A, channel: 'whatsapp', mode: 'deadline', lead_minutes: null, wait_minutes: 90, quiet_from: 1260, quiet_to: 420, updated_by: OWNER },
+      { company_id: A, channel: 'email', mode: 'always', lead_minutes: null, wait_minutes: null, quiet_from: null, quiet_to: null, updated_by: OWNER },
+    ]);
+    expect(fake.tables['companies']![0]!['whatsapp_auto_reply']).toBe(true);
   });
 
   it('approved on phone needs a note and applies with that mode', async () => {
