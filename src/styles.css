@@ -120,6 +120,7 @@ p{margin:0}
 .input.sm{height:34px;padding:0 10px;border-radius:10px;font-size:13.5px}
 .att-del{display:inline-flex;align-items:center;border:0;background:none;padding:0 0 0 4px;color:inherit;cursor:pointer}.att-del svg{width:12px;height:12px}.att-del:disabled{opacity:.4;cursor:default}
 .msg-list{display:contents}
+.first-load{min-height:100dvh;display:grid;place-items:center;color:var(--muted);font-size:15px}
 .draft-att-clash{margin-top:8px;padding:10px 12px;border:1px solid var(--line, #e5e5e5);border-radius:10px}
 .input.autoreply-num,.input.autoreply-clock{display:inline-block;flex:none;font-variant-numeric:tabular-nums;text-align:center}.input.autoreply-num{width:68px}.input.autoreply-clock{width:80px}
 textarea.input{height:auto;padding:12px 14px;line-height:1.5;resize:vertical}

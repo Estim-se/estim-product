@@ -14,6 +14,7 @@ import { needsAccountCheck } from '@/lib/no-company';
 import { AccountStatusGate } from './no-company-page';
 import { newUiMode, saveNewUiChoice, useNewUi } from '@/lib/new-ui';
 import { AppShellV2 } from './v2/app-shell-v2';
+import { useShowAfter } from './thread-history-hook';
 
 // Route-aware links preserve native navigation and the shared prototype state.
 export function AppShell({ children, waiting, onReset }: {
@@ -58,7 +59,9 @@ export function AppShell({ children, waiting, onReset }: {
       stop();
     };
   }, [titleOn]);
-  if (workspace.loading || !workspace.signedIn) return null;
+  // The first read of the workspace: a slow one (network) says so; a quick one shows nothing, as before.
+  if (workspace.loading) return <FirstLoad />;
+  if (!workspace.signedIn) return null;
   const real = workspace.mode === 'real';
   // Preview and default both allow each browser to choose its look.
   const lookMode = newUiMode(import.meta.env['VITE_NEW_UI']);
@@ -92,4 +95,10 @@ export function AppShell({ children, waiting, onReset }: {
   // Without a company, or with a failed read, the server says whether the person was removed or the company is
   // deactivated, and a page explains it instead of the app (flag VITE_NO_COMPANY_PAGE).
   return needsAccountCheck(import.meta.env['VITE_NO_COMPANY_PAGE'], workspace) ? <AccountStatusGate>{shell}</AccountStatusGate> : shell;
+}
+
+/** Shown while the workspace is read the first time, once that has taken longer than 0.6 s. */
+function FirstLoad() {
+  const slow = useShowAfter(true);
+  return <div className="first-load" role="status" aria-live="polite">{slow ? 'Laddar…' : ''}</div>;
 }
