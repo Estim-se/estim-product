@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import type { ComponentProps } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { EmailChannelCard } from '@/components/estim/email-channel-card';
 import { RealChannels } from '@/components/estim/real-channels';
 import { CompanyForm } from '@/components/estim/company-form';
@@ -13,7 +15,8 @@ const fixture = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/email-client', () => ({ getEmailConnection: fixture.readEmail, startEmailConnect: fixture.connect, disconnectEmail: fixture.disconnect }));
 vi.mock('@/lib/channel.functions', () => ({ saveWhatsAppChannel: fixture.saveWhatsApp }));
-vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
+// Keep createMiddleware and createServerFn: the form's AI settings import the auto-reply server functions, which build their middleware when loaded.
+vi.mock('@tanstack/react-start', async (importOriginal) => ({ ...await importOriginal<typeof import('@tanstack/react-start')>(), useServerFn: (fn: unknown) => fn }));
 vi.mock('@/components/estim/top-header', () => ({ TopHeader: () => null }));
 vi.mock('@/components/estim/company-logo', () => ({ CompanyLogo: () => null }));
 vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({
@@ -21,10 +24,12 @@ vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({
   mutate: fixture.mutate, refresh: fixture.refresh,
 }) }));
 afterEach(() => { cleanup(); vi.resetAllMocks(); fixture.role = 'ägare'; fixture.channels = []; fixture.sendingConnected = true; });
+// CompanyForm reads the connected mailbox with useQuery, so it needs a client like the app has.
+const renderForm = (props: ComponentProps<typeof CompanyForm>) => render(<QueryClientProvider client={new QueryClient()}><CompanyForm {...props} /></QueryClientProvider>);
 
 describe('real page actions after presentation changes', () => {
   it.each([['Företag', false], ['Priser', false], ['AI', false], ['Dokument', true], ['Team', true], ['Händelser', true]] as const)('shows the save action on %s only when the form owns that section (hidden: %s)', (section, hidden) => {
-    const view = render(<CompanyForm activeSection={section} />);
+    const view = renderForm({ activeSection: section });
     const bar = view.getByRole('button', { name: 'Spara inställningar', hidden: true }).parentElement;
     expect(bar?.hidden).toBe(hidden);
   });
@@ -33,7 +38,7 @@ describe('real page actions after presentation changes', () => {
     const target = document.createElement('div');
     document.body.append(target);
     try {
-      const view = render(<CompanyForm activeSection="Priser" saveTarget={target} />);
+      const view = renderForm({ activeSection: 'Priser', saveTarget: target });
       fireEvent.change(view.getByLabelText('Timpris exkl. moms'), { target: { value: '720' } });
       const button = target.querySelector('button');
       if (!button) throw new Error('Expected the external save action');
@@ -142,11 +147,11 @@ describe('real page actions after presentation changes', () => {
   });
   it('retains the form checkbox change and explicit settings save', async () => {
     fixture.mutate.mockResolvedValue({}); fixture.refresh.mockResolvedValue(undefined);
-    const view = render(<CompanyForm />);
+    const view = renderForm({});
     // Only the documents setting (index 3) is read by the server, so it is the only one shown.
     const checkboxes = view.getAllByRole('checkbox').filter(box => box.closest('#settings-panel-AI'));
     expect(checkboxes).toHaveLength(1);
-    expect(view.getByText('Skicka dokument ur biblioteket')).toBeDefined();
+    expect(view.getByText('AI får bifoga dokument ur biblioteket')).toBeDefined();
     expect(view.queryByText('Boka platsbesök i kalendern')).toBeNull();
     const checkbox = checkboxes[0];
     if (!checkbox) throw new Error('Expected a company setting checkbox');
@@ -157,5 +162,21 @@ describe('real page actions after presentation changes', () => {
     await waitFor(() => expect(fixture.refresh).toHaveBeenCalledTimes(1));
     expect(fixture.mutate).toHaveBeenCalledWith({ kind: 'profile', display_name: 'Abdikarim' });
     expect(fixture.mutate).toHaveBeenCalledWith({ kind: 'company', company: expect.objectContaining({ name: 'farax', hourly_rate_ex_vat: 720, settings: [true, true, false, false, true, true, false] }) });
+  });
+  it('shows an info button after each field label in Företagsuppgifter', async () => {
+    const view = renderForm({ activeSection: 'Företag' });
+    expect(view.queryByText(/Mejl skickas alltid från brevlådan under Kanaler/)).toBeNull();
+    for (const [label, buttonName, expected] of [
+      ['Företagsnamn', 'Mer om företagsnamn', /Visas på offerter, i anbudsexporter/],
+      ['Visningsnamn', 'Mer om visningsnamn', /Ditt eget namn i estim/],
+      ['Signatur', 'Mer om signatur', /Avslutar AI:ns första svar/],
+      ['E-post på offerter', 'Mer om e-post på offerter', 'Visas på offerter. Lämnas fältet tomt används den kopplade brevlådan. Mejl skickas alltid från brevlådan under Kanaler.'],
+    ] as const) {
+      const button = view.getByRole('button', { name: buttonName });
+      expect(button.previousElementSibling?.textContent).toBe(label);
+      fireEvent.click(button);
+      expect(await screen.findByText(expected)).toBeDefined();
+      fireEvent.click(button);
+    }
   });
 });

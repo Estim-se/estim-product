@@ -137,7 +137,7 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
     await db.from("threads").update({ status: "svar" }).eq("id", threadId);
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "interpret-request",
       promptVersion: INTERPRET_VERSION, input: body, error: String(e) });
-    return json({ error: "Kunde inte tolka förfrågan", detail: String(e) }, e instanceof AiError ? e.status : 500);
+    return json({ error: "Kunde inte tolka förfrågan" }, e instanceof AiError ? e.status : 500);
   }
 });
 

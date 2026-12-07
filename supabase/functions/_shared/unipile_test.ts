@@ -9,8 +9,9 @@ function assertThrows(fn: () => unknown, includes: string) {
 }
 import {
   accountEventOf, authLinkBody, bounceEventOf, emailEventOf, isNonInboxFolder, isUnipileAccount, mapProvider, normalizeMessageId, parseAccount, parseEmail,
-  parseEvent, shouldHandleEmailEvent, verifyUnipileSignature, inboxFolderId, parseFolders, resolveOutlookInbox, type MailFolder,
+  parseEvent, parseUnipileErrorType, sendEmail, shouldHandleEmailEvent, UnipileSendError, verifyUnipileSignature, inboxFolderId, parseFolders, resolveOutlookInbox, type MailFolder,
 } from "./unipile.ts";
+import { sendFailureReason } from "./email-send-error.ts";
 import { activeProvider, providerOf } from "./mail-provider.ts";
 import { shouldSkip } from "./nylas.ts";
 
@@ -218,4 +219,155 @@ Deno.test("outlook folders: looked up once per cache; a failed lookup is reporte
   assertEquals(await resolveOutlookInbox(cache, "acc_2", failing), "error");
   assertEquals(cache.has("acc_2"), false);
   assertEquals(await resolveOutlookInbox(cache, "acc_3", () => Promise.resolve([])), null);
+});
+
+Deno.test("sendEmail: retries once without reply_to_provider_id and uses fallbackHtml when original email is missing (404)", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const fetcher = (_path: string, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+    if (bodies.length === 1) {
+      return Promise.resolve(
+        Response.json(
+          { object: "Error", type: "provider/resource_not_found", message: "Message not found" },
+          { status: 404 },
+        ),
+      );
+    }
+    return Promise.resolve(Response.json({ id: "em_sent", message_id: "<reply-1@foretag.se>" }));
+  };
+  const id = await sendEmail(
+    {
+      accountId: "acc_company",
+      to: { email: "kund@example.com", name: "Kund" },
+      subject: "Re: Offert",
+      html: "<p>Hej</p>",
+      fallbackHtml: "<p>Hej</p><blockquote>Kundens fråga</blockquote>",
+      replyToId: "old-nylas-id",
+    },
+    fetcher,
+  );
+  assertEquals(id, "reply-1@foretag.se");
+  assertEquals(bodies.length, 2);
+  assertEquals(bodies[0]?.reply_to_provider_id, "old-nylas-id");
+  assertEquals(bodies[0]?.html, "<p>Hej</p>");
+  assertEquals("reply_to_provider_id" in (bodies[1] ?? {}), false);
+  assertEquals(bodies[1]?.html, "<p>Hej</p><blockquote>Kundens fråga</blockquote>");
+});
+
+Deno.test("sendEmail: normal threaded reply never sends fallbackHtml", async () => {
+  const bodies: Record<string, unknown>[] = [];
+  const id = await sendEmail(
+    {
+      accountId: "acc_company",
+      to: { email: "kund@example.com" },
+      subject: "Re: Offert",
+      html: "<p>Hej</p>",
+      fallbackHtml: "<p>Hej</p><blockquote>Bara vid fallback</blockquote>",
+      replyToId: "valid-id",
+    },
+    (_path: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return Promise.resolve(Response.json({ id: "em_ok", message_id: "<ok@foretag.se>" }));
+    },
+  );
+  assertEquals(id, "ok@foretag.se");
+  assertEquals(bodies.length, 1);
+  assertEquals(bodies[0]?.html, "<p>Hej</p>");
+  assertEquals(bodies[0]?.reply_to_provider_id, "valid-id");
+});
+
+Deno.test("sendEmail: logs/throws Unipile error type when account itself is 404 or non-404 fails", async () => {
+  let calls = 0;
+  const accountGone = () => {
+    calls++;
+    return Promise.resolve(
+      Response.json(
+        { object: "Error", type: "api/resource_not_found", detail: "Account acc_old not found for kund@example.com" },
+        { status: 404 },
+      ),
+    );
+  };
+  let caught: unknown;
+  try {
+    await sendEmail(
+      { accountId: "acc_old", to: { email: "kund@example.com" }, subject: "Re: Hej", html: "<p>Hej</p>", replyToId: "msg_1" },
+      accountGone,
+    );
+  } catch (e) {
+    caught = e;
+  }
+  assertEquals(calls, 2);
+  assert(caught instanceof UnipileSendError);
+  assertEquals(caught.status, 404);
+  assertEquals(caught.errorType, "api/resource_not_found");
+  assertEquals(caught.message, "unipile_send_404:api/resource_not_found");
+  assertEquals(sendFailureReason(caught), "mailbox_reconnect_required");
+
+  // Non-404 errors never retry and still preserve safe error type without leaking response prose
+  let serverCalls = 0;
+  let serverErr: unknown;
+  try {
+    await sendEmail(
+      { accountId: "acc_1", to: { email: "kund@example.com" }, subject: "Re: Hej", html: "<p>Hej</p>", replyToId: "msg_1" },
+      () => {
+        serverCalls++;
+        return Promise.resolve(
+          Response.json({ type: "errors/provider_error", detail: "secret kund@example.com" }, { status: 502 }),
+        );
+      },
+    );
+  } catch (e) {
+    serverErr = e;
+  }
+  assertEquals(serverCalls, 1);
+  assert(serverErr instanceof UnipileSendError);
+  assertEquals(serverErr.message, "unipile_send_502:errors/provider_error");
+  assertEquals(sendFailureReason(serverErr), "send_failed");
+});
+
+Deno.test("parseUnipileErrorType accepts structured codes only and drops prose or PII", () => {
+  assertEquals(parseUnipileErrorType({ type: "provider/resource_not_found" }), "provider/resource_not_found");
+  assertEquals(parseUnipileErrorType({ type: "api/resource_not_found" }), "api/resource_not_found");
+  assertEquals(parseUnipileErrorType({ type: "Message for kund@example.com failed" }), null);
+  assertEquals(parseUnipileErrorType({ type: "https://unipile.com/errors/404" }), null);
+  assertEquals(parseUnipileErrorType("not-an-object"), null);
+});
+
+Deno.test("sendEmail: sends multipart FormData when attachments are present and enforces requireProviderId", async () => {
+  let seenBody: BodyInit | null | undefined;
+  const id = await sendEmail(
+    {
+      accountId: "acc_1",
+      to: { email: "kund@example.com", name: "Kund" },
+      subject: "Re: Försäkring",
+      html: "<p>Här kommer beviset.</p>",
+      replyToId: "msg_1",
+      attachments: [{ filename: "bevis.pdf", contentType: "application/pdf", bytes: new Uint8Array([1, 2, 3]) }],
+      requireProviderId: true,
+    },
+    (_path: string, init?: RequestInit) => {
+      seenBody = init?.body;
+      return Promise.resolve(Response.json({ id: "em_att_1" }));
+    },
+  );
+  assertEquals(id, "em_att_1");
+  assert(seenBody instanceof FormData);
+
+  let missingErr: unknown;
+  try {
+    await sendEmail(
+      {
+        accountId: "acc_1",
+        to: { email: "kund@example.com" },
+        subject: "Re: Hej",
+        html: "<p>Hej</p>",
+        requireProviderId: true,
+      },
+      () => Promise.resolve(Response.json({})),
+    );
+  } catch (e) {
+    missingErr = e;
+  }
+  assert(missingErr instanceof UnipileSendError);
+  assertEquals(missingErr.errorType, "missing_provider_id");
 });

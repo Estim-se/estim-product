@@ -1,5 +1,34 @@
 # Prototype rebuild
 
+## Luft och gemensam utkastredigering (2026-12-04)
+- [x] Luft under chattutkast vid öppning och återgång till senaste meddelandet.
+- [x] Hem Granska återanvänder Inkorgens Composer vid redigering, utan dubbel sändningsknapp i granskningspanelen.
+- [x] Godkänn-hjälpen väntar vid muspassage; offertöppning markerar det öppnade svarsutkastet på desktop.
+- [ ] Kontrollera lokala vyer och befintliga regressioner innan avslut.
+
+## Kanalikonernas ordning och placering
+- [x] Fast ordning: e-post, telefon, SMS, WhatsApp efter vilka som finns; urkopplat SMS visas inte bland ikonerna.
+- [x] Två kolumner under initialerna: tredje ikonen centrerad, fyra ikoner i 2×2-rutnät; befintliga övriga kanaler kvar efter prioriterade kanaler.
+- [x] Lokala mobil-/datorexempel verifierar 1–4 ikoner, centrerad tredje ikon och 2×2-rutnät utan SMS eller sidfel; automatisk kompilering OK.
+- [ ] Isolerade kanal-/Inkorgstester blockerade av sandlådans loopback-behörighet även som vanlig användare; ingen förbikoppling. Inloggad kundvy inte verifierad.
+
+## Redigera direkt på Hem
+- [x] Redigeringsikonen i Granska öppnar ett svarsfält på Hem via befintlig utkastssparning; Öppna och Skicka behåller sina funktioner.
+- [x] Mobil/dator kontrollerade med lokala exempel: ändrad text visas på Hem, bilagor kvar, ingen navigation eller sändning och inga sidfel; automatisk kompilering OK.
+- [ ] Isolerade Hem-tester blockerade av sandlådans loopback-behörighet; ingen förbikoppling. Inloggad kundvy inte verifierad.
+
+## Mobilikoner och redigering i Granska
+- [x] Listikon och antal på mobil; en större ikon per använd kanal under kundinitialerna.
+- [x] Redigeringsikon överst till höger i Granska öppnar befintlig svarsruta utan att skicka.
+- [x] Mobil/dator kontrollerade med lokala exempel: två kanalikoner, mobilantal och redigering till befintlig svarsruta, inga sidfel; förhandsvisningen kompilerar.
+- [ ] Fokuserade isolerade tester blockerade: sandlådan tillåter inte nätverksisoleringens loopback; ingen förbikoppling. Inloggad kundvy inte verifierad.
+
+## V2 as default
+- [x] Add default-on mode with browser-local old/new choice, desktop/mobile menu links and documentation.
+- [ ] Verify focused isolated regressions and signed-in layout switching: blocked by sandbox loopback permission and unavailable user-managed Supabase browser session; regression tests added, no isolation bypass, merge or publication.
+
+- [x] Hem/Inkorg draft copy: shortened quote button to Offert, counted prepared drafts, removed duplicate job text from Granska and used Ärende for the inbox job label; sending behavior unchanged.
+
 - [x] Samtal CI review: current regressions retained; three historical files and one nested V1 suite opt-in only. Isolated runs: 519 focused checks and 81 proposal checks passed; default CI still exposes 48 sandbox Git failures (documented, not hidden). No product/database changes.
 
 - [x] Samtal staging documentation: isolated setup permissions/costs, source branch, explicit outbound denial, safe installation, voice-note identity alternatives and transcript validation documented; accepted patches/tests unchanged.
@@ -183,3 +212,64 @@
 - [ ] Sync draft with latest main (PR #173 reliability changes) and resolve conflicts.
 - [ ] n8n send flow update per contract (needs n8n owner's yes).
 - [ ] After n8n + merge: deploy write-reply/interpret-request/auto-send functions, publish, one controlled send per company, then re-enable automatic replies.
+
+## Remove Live Demo Mentions
+- [x] Remove visible Live/demo labels and switches; preserve Visa demoföretag and isolated demo functionality.
+- [x] Remove Appen i mobilen navigation links on desktop and mobile.
+- [ ] Verification blocked: isolated runner cannot enable loopback (Operation not permitted); signed-in preview unavailable for user-managed Supabase. Automatic build OK and diff check clean; no publication.
+
+## Svarsrutan och Granska (Hem)
+- [x] Ta bort SMS från "Skicka via".
+- [x] V-pil för att minimera svarsrutan; fast i botten även på dator.
+- [x] Granska: kundinfo ovanför och växling mellan kundens meddelande och svaret.
+- [x] Granska centreras vertikalt när den öppnas.
+
+## Inkorg: smoother thread view (new look)
+- [x] "Offertutkast" label on Hem (was "Granska offertutkast").
+- [x] Show 20 newest messages on desktop, 10 on mobile before "Visa tidigare meddelanden".
+- [x] Open at the bottom with the draft in the flow under the newest message; compact draft bar only after scrolling well away.
+- [x] Sticky header on desktop; restyled "Kund och jobb" / "Förberett för dig"; lighter draft panel.
+- [ ] AI button that turns typed text into a draft: waits on approval to let the AI reply function take instructions.
+- [ ] Overview before the messages (step 9): not built yet.
+- [ ] Archive/delete: SQL proposal in docs/inbox/thread-archive.sql waits on review and applying from main.
+- [ ] Signed-in visual check: not possible here (own Supabase sign-in); tests blocked by sandbox isolation.
+
+## Inkorg: integrerat svarsutkast (plan 2026-12-03)
+- [x] WhatsApp-information: förklara hur autosvar kan minska risken att missa 24-timmarsfönstret och länka till befintlig AI-inställning via informationsknappen i varningsraden; ingen inställning ändrad.
+- [x] Tydlig gul 24-timmarsvarning ovanför kanalvalet, gul WhatsApp-knapp och knapprad som bryts efter svarsrutans faktiska bredd; bilagor stannar under knapparna. Sändningsregler oförändrade.
+- [x] Integrerat utkast utan skugga, tunn ram, AI-meny, + på samma rad, Bifogat-rad, inget pappersflygplan, WhatsApp utanför 24 h spärrar Godkänn, toast i stället för skickat-rutan, informationsmeny och stabil fäst rubrik.
+- [ ] Nytt manuellt meddelande efter skickat svar: kräver nytt utkast i befintligt flöde; väntar på godkännande.
+- [ ] Egna filer via Bifoga: kräver granskad uppladdning och leverans per kanal; väntar på godkännande.
+
+## Hem och kompakt kanalvarning (2026-12-03)
+- [x] Begränsa Hem-informationens bredd; fast 240px svarsfält med intern scroll.
+- [x] Kort 24-timmarsvarning under avdelaren; WhatsApp gul endast när vald, telefonnummer finns och fönstret gått ut. Saknade kontaktuppgifter förblir grå.
+- [x] Grå och inaktiv + när inget finns att bifoga; inga sändningsregler ändrade.
+- [x] Lokala layoutexempel vid 740/440/340/290px: ingen horisontell överströmning, intern textscroll och varning under avdelaren; en rad från 340px. Automatisk kompilering OK.
+- [ ] Isolerade Hem-/sändningsregressioner blockerade av loopback-behörighet även som vanlig användare; inloggad appvy inte verifierad. Ingen säkerhetskontroll kringgången.
+
+## WhatsApp-hjälptext (2026-12-03)
+- [x] Använd angiven kort text med länken Inställningar; samma mörka design som befintlig Godkänn-hjälp.
+- [x] Samma klickbara information på Godkänn i Hem/Inkorg när 24-timmarsfönstret blockerar; andra förklaringar och sändningsregler oförändrade.
+- [x] Automatisk kompilering OK; lokalt popup-exempel kontrollerat med mörk bakgrund, ljus text och Inställningar-länk till AI-delen.
+- [ ] Isolerade regressioner blockerade av sandlådans loopback-behörighet; inloggad hover-/klickkontroll inte verifierad. Ingen isolering kringgången.
+
+## Channel auto-reply (CHANNEL_AUTOREPLY, off by default)
+- [x] Prepared durable claim-token database adapter, authenticated bounded worker, completed-job scheduling adapter, fail-closed message-bound email verification, private original/attachment preparation and provider multipart builders. Capability check prevents any claim against the existing incomplete schema.
+- [x] Company-form-owned setting drafts save only through the existing form, validate returned values and scope reads/cache to the company; explicit thread-on preserves company deadline timing. Desktop/mobile synthetic fixtures verify time changes, readable labels/info and disabled member editing without browser errors or overflow.
+- [ ] Protected message-job/intake/manual-send/email-send/provider/document-selection hooks require the responsible developer's explicit approval (question open). Those shared paths are unchanged; nullable email override/DB permission integration remains dependent on new main-project DB support.
+- [x] Database tables and owner-only save applied in main.
+- [x] Settings: WhatsApp and Mejl headings, Alltid / Innan fristen / Av, time choice and info icons; owners edit, others read.
+- [x] Decision rules (decideAutoSend, canSetThreadAutoReply) with focused tests; tests not yet run, the isolated runner is blocked in this sandbox.
+- [x] Inbox per-conversation toggle uses canSetThreadAutoReply; owners may enable when company is off, everyone may disable. Authenticated server reads owner/company/channel under RLS, requires a returned save row, and the old mutation cannot bypass this server check. Flag-off keeps the previous control.
+- [x] Prepared provider-independent deadline worker orchestration: disabled/duplicate/superseded/manual-replied jobs cannot send; unverified email and unsafe drafts require approval; final delivery must use an atomic current-message reservation. Synthetic regression tests added, not executed successfully here.
+- [ ] Durable scheduler/delivery integration blocked on reviewed main-project database support: current estim_prepare_auto_send accepts only running ai_jobs and WhatsApp, not delayed queue jobs/email. Need atomic queue claims + shared manual-send reservation, email nullable thread inheritance, database-enforced thread permissions, and confirmed failed-send retry semantics. No SQL/schema/live changes made here.
+- [ ] Email attachment preparation and Nylas/Unipile multipart builders are implemented, but wiring into existing email-send/provider functions awaits developer approval. No function deployment, schedules, activation or provider calls authorized/performed.
+- [ ] Isolated helper/server/worker/toggle/settings/document regressions await Dennis's manual checks: approved launcher refused root execution; no bypass. Authenticated flag-on save/read-back and real SQL concurrency remain unverified; feature kept off. Draft acceptance and deployment are separate main-project actions.
+
+## Customer-last AI draft guard
+- [x] Shared pure guard in Composer and real-store AI actions; Hem has no generation trigger. Manual editing/sending unchanged.
+- [x] write-reply refuses before model calls and rechecks before saving; incoming processing/prompts/delivery untouched.
+- [x] Automatic build/typecheck OK; actual Composer verified locally with synthetic messages and fake AI: hidden after our reply, manual input/send enabled, restored after customer message, generated text displayed without page errors or live writes.
+- [ ] Focused isolated helper, store, Composer and handler regressions blocked: unprivileged launcher cannot enable namespace loopback (Operation not permitted); no bypass. Signed-in real-customer flow unverified.
+- [ ] Deploy write-reply only after explicit approval; no publication.

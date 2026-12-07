@@ -1,0 +1,195 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+// Admin onboarding wizard (ONBOARDING_V2 + VITE_NEW_UI) with mocked server functions.
+const fx = vi.hoisted(() => ({
+  get: vi.fn(), start: vi.fn(), saveStep: vi.fn(), saveAdmin: vi.fn(), send: vi.fn(), phone: vi.fn(), cleanup: vi.fn(),
+  prepare: vi.fn(), confirm: vi.fn(), whatsapp: vi.fn(), flag: vi.fn(), list: vi.fn(), load: vi.fn(),
+  search: {} as { foretag?: string; visa?: 'nytt' | 'radering' },
+}));
+vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
+vi.mock('@/lib/onboarding.functions', () => ({
+  adminGetOnboarding: fx.get, adminStartOnboarding: fx.start, adminSaveOnboardingStep: fx.saveStep, adminSaveOnboardingAdmin: fx.saveAdmin,
+  adminSendToCustomer: fx.send, adminApplyApprovedOnPhone: fx.phone, adminCleanupOnboardingUploads: fx.cleanup,
+  adminPrepareOnboardingUpload: fx.prepare, adminUploadOnboardingFile: fx.confirm, adminRequestOnboardingWhatsApp: fx.whatsapp,
+  getOnboardingFlag: fx.flag, adminListOnboardings: fx.list,
+}));
+vi.mock('@/integrations/supabase/client', () => ({ supabase: { storage: { from: () => ({ uploadToSignedUrl: vi.fn() }) } } }));
+vi.mock('@/components/estim/whatsapp-admin', () => ({
+  STATUS_TEXT: { requested: 'Begärd', in_progress: 'Pågår', connected: 'Ansluten', failed: 'Misslyckad', cancelled: 'Avbruten' },
+  useWhatsAppAdmin: () => ({ data: null, busy: false, message: '', act: vi.fn() }),
+  CompanyWhatsApp: () => null, WhatsAppRequestsPanel: () => null,
+}));
+vi.mock('@/lib/new-ui', () => ({ useNewUi: () => true }));
+vi.mock('@/lib/access.functions', () => ({ loadManagement: fx.load, manageAccess: vi.fn(), previewMemberRemoval: vi.fn() }));
+vi.mock('@tanstack/react-router', () => ({
+  Link: ({ children, to, search }: { children: ReactNode; to: string; search?: Record<string, string> }) => <a href={`${to}?${new URLSearchParams(search ?? {}).toString()}`}>{children}</a>,
+  useSearch: () => fx.search, useNavigate: () => vi.fn(), useBlocker: () => ({ status: 'idle' }),
+}));
+vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ signedIn: true, mode: 'real', setMode: vi.fn(), signOut: vi.fn() }) }));
+vi.mock('@/components/estim/retention-settings', () => ({ RetentionSettingsCard: () => null }));
+vi.mock('@/components/estim/logo', () => ({ Logo: () => null }));
+
+import { OnboardingAdminWizard } from '@/components/estim/onboarding-admin-wizard';
+import { ManagementPage } from '@/components/estim/management-page';
+
+const CID = '00000000-0000-4000-8000-0000000000c1';
+const loaded = {
+  companyId: CID, companyName: 'Elfirma Norr AB', status: 'draft', steps: { team: { status: 'prepared' } },
+  draft: { team: [{ email: 'anna@elfirmanorr.se', role: 'ägare' }, { email: 'johan@elfirmanorr.se', role: 'användare' }] },
+  admin: { internal_notes: '', contact_name: null, contact_phone: null, preferred_method: null, follow_up_at: null }, files: [], whatsapp: null,
+};
+const wrap = (ui: ReactNode) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
+afterEach(() => { cleanup(); vi.resetAllMocks(); fx.search = {}; });
+
+function openWizard() {
+  fx.get.mockResolvedValue(loaded); fx.cleanup.mockResolvedValue({ ok: true });
+  return wrap(<OnboardingAdminWizard companyId={CID} onClose={vi.fn()} />);
+}
+const goTo = async (view: ReturnType<typeof render>, title: string) => {
+  fireEvent.click(await view.findByRole('button', { name: new RegExp(`^\\d?\\s*${title}`) }));
+  return view.findByRole('heading', { level: 1, name: title });
+};
+
+describe('admin onboarding wizard', () => {
+  it('navigates steps with Hoppa över and Tillbaka, and shows each status', async () => {
+    const view = openWizard();
+    expect(await view.findByText('Steg 1 av 9')).toBeDefined();
+    expect(await view.findByDisplayValue('anna@elfirmanorr.se')).toBeDefined();
+    expect(view.getByText('Förberett')).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Hoppa över' }));
+    expect(view.getByText('Steg 2 av 9')).toBeDefined();
+    expect(view.getByRole('heading', { level: 1, name: 'Företagsuppgifter' })).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Tillbaka' }));
+    expect(view.getByText('Steg 1 av 9')).toBeDefined();
+  });
+
+  it('Spara och fortsätt saves the step and moves on', async () => {
+    fx.saveStep.mockResolvedValue({ ok: true });
+    const view = openWizard();
+    await view.findByDisplayValue('anna@elfirmanorr.se');
+    fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
+    await waitFor(() => expect(fx.saveStep).toHaveBeenCalledWith({ data: { companyId: CID, step: 'team', values: [{ email: 'anna@elfirmanorr.se', role: 'ägare' }, { email: 'johan@elfirmanorr.se', role: 'användare' }] } }));
+    expect(await view.findByText('Steg 2 av 9')).toBeDefined();
+  });
+
+  it('a new company is created by step 1 without sending invitations', async () => {
+    fx.start.mockResolvedValue({ companyId: CID }); fx.get.mockResolvedValue(loaded); fx.cleanup.mockResolvedValue({ ok: true });
+    const view = wrap(<OnboardingAdminWizard onClose={vi.fn()} />);
+    fireEvent.change(view.getByLabelText('Företagsnamn'), { target: { value: 'Elfirma Norr AB' } });
+    fireEvent.change(view.getByLabelText('Ägarens e-post'), { target: { value: 'anna@elfirmanorr.se' } });
+    fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
+    await waitFor(() => expect(fx.start).toHaveBeenCalledWith({ data: { companyName: 'Elfirma Norr AB', owner: { email: 'anna@elfirmanorr.se' }, members: [] } }));
+    expect(fx.send).not.toHaveBeenCalled(); expect(fx.phone).not.toHaveBeenCalled();
+  });
+
+  it('marks the admin-only step and never offers the AI auto-reply', async () => {
+    const view = openWizard();
+    expect(await view.findByText('Endast estim')).toBeDefined();
+    await goTo(view, 'Endast för estim');
+    expect(view.getByText('Visas aldrig för kunden')).toBeDefined();
+    await goTo(view, 'Vad estim får göra');
+    expect(view.getAllByText('Slås på av kunden själv under Inställningar → AI-inställningar')).toHaveLength(2);
+    expect(view.getByText('AI svarar själv på mejl')).toBeDefined();
+    expect(view.queryByRole('checkbox', { name: /AI svarar/ })).toBeNull();
+  });
+
+  it('Skicka till kunden för godkännande calls the send-to-customer function', async () => {
+    fx.send.mockResolvedValue({ ok: true });
+    const view = openWizard();
+    await goTo(view, 'Klart');
+    fireEvent.click(view.getByRole('button', { name: 'Skicka till kunden', exact: true } as never));
+    await waitFor(() => expect(fx.send).toHaveBeenCalledWith({ data: { companyId: CID } }));
+    expect(fx.phone).not.toHaveBeenCalled();
+  });
+
+  it('Kunden har godkänt i telefon requires a note and calls the phone approval', async () => {
+    fx.phone.mockResolvedValue({ ok: true });
+    const view = openWizard();
+    await goTo(view, 'Klart');
+    fireEvent.click(view.getByRole('radio', { name: /Kunden har godkänt i telefon/ }));
+    const button = view.getByRole('button', { name: 'Skicka inbjudningar' }) as HTMLButtonElement;
+    expect(button.disabled).toBe(true);
+    fireEvent.change(view.getByLabelText('Vem godkände och när'), { target: { value: 'Anna, 2 dec kl 10' } });
+    fireEvent.click(button);
+    await waitFor(() => expect(fx.phone).toHaveBeenCalledWith({ data: { companyId: CID, note: 'Anna, 2 dec kl 10' } }));
+    expect(fx.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('unsaved changes', () => {
+  it('Hoppa över after a change asks first and saves nothing unless Spara is chosen', async () => {
+    fx.saveStep.mockResolvedValue({ ok: true });
+    const view = openWizard();
+    const owner = await view.findByDisplayValue('anna@elfirmanorr.se');
+    fireEvent.change(owner, { target: { value: 'ny@elfirmanorr.se' } });
+    fireEvent.click(view.getByRole('button', { name: 'Hoppa över' }));
+    expect(await view.findByRole('dialog', { name: 'Du har ändringar som inte är sparade' })).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Avbryt' }));
+    await waitFor(() => expect(view.queryByRole('dialog')).toBeNull());
+    expect(view.getByText('Steg 1 av 9')).toBeDefined();
+    expect((view.getByLabelText('Ägarens e-post') as HTMLInputElement).value).toBe('ny@elfirmanorr.se');
+    fireEvent.click(view.getByRole('button', { name: 'Hoppa över' }));
+    fireEvent.click(await view.findByRole('button', { name: 'Släng ändringarna' }));
+    expect(await view.findByText('Steg 2 av 9')).toBeDefined();
+    expect(fx.saveStep).not.toHaveBeenCalled();
+    fireEvent.click(view.getByRole('button', { name: 'Tillbaka' }));
+    expect((await view.findByLabelText('Ägarens e-post') as HTMLInputElement).value).toBe('anna@elfirmanorr.se');
+    fireEvent.change(view.getByLabelText('Ägarens e-post'), { target: { value: 'ny@elfirmanorr.se' } });
+    fireEvent.click(view.getByRole('button', { name: 'Hoppa över' }));
+    fireEvent.click(await view.findByRole('button', { name: 'Spara' }));
+    await waitFor(() => expect(fx.saveStep).toHaveBeenCalledWith({ data: { companyId: CID, step: 'team', values: [{ email: 'ny@elfirmanorr.se', role: 'ägare' }, { email: 'johan@elfirmanorr.se', role: 'användare' }] } }));
+    expect(await view.findByText('Steg 2 av 9')).toBeDefined();
+  });
+
+  it('moving on without changes asks nothing', async () => {
+    const view = openWizard();
+    await view.findByDisplayValue('anna@elfirmanorr.se');
+    fireEvent.click(view.getByRole('button', { name: 'Hoppa över' }));
+    expect(view.getByText('Steg 2 av 9')).toBeDefined();
+    expect(view.queryByRole('dialog')).toBeNull();
+  });
+
+  it('closing the tab with unsaved changes uses the browser prompt', async () => {
+    const view = openWizard();
+    fireEvent.change(await view.findByDisplayValue('anna@elfirmanorr.se'), { target: { value: 'x@y.se' } });
+    const event = new Event('beforeunload', { cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
+});
+
+describe('administration page', () => {
+  it('non-admins never see the wizard', async () => {
+    fx.search = { visa: 'nytt' };
+    fx.load.mockRejectedValue(new Error('Du saknar behörighet.'));
+    fx.flag.mockResolvedValue({ enabled: true });
+    const view = wrap(<ManagementPage />);
+    expect(await view.findByRole('heading', { name: 'Du saknar behörighet' })).toBeDefined();
+    expect(view.queryByTestId('onboarding-wizard')).toBeNull();
+    expect(fx.flag).not.toHaveBeenCalled(); expect(fx.list).not.toHaveBeenCalled(); expect(fx.get).not.toHaveBeenCalled();
+  });
+
+  it('admins get the wizard for Nytt företag and Fortsätt onboarding on unapplied companies', async () => {
+    fx.load.mockResolvedValue([{ id: CID, name: 'Elfirma Norr AB', active: true, updated_at: '2026-12-01T10:00:00Z', activity: '2026-12-01T10:00:00Z', requests: 0, audit: [], members: [], invitations: [] }]);
+    fx.flag.mockResolvedValue({ enabled: true }); fx.list.mockResolvedValue([{ companyId: CID, status: 'draft' }]);
+    fx.search = { foretag: CID };
+    const view = wrap(<ManagementPage />);
+    const link = await view.findByRole('link', { name: 'Fortsätt onboarding' });
+    expect(link.getAttribute('href')).toContain('visa=nytt');
+    cleanup();
+    fx.search = { visa: 'nytt' };
+    const wizard = wrap(<ManagementPage />);
+    expect(await wizard.findByTestId('onboarding-wizard')).toBeDefined();
+  });
+
+  it('keeps the two-field form when the onboarding flag is off', async () => {
+    fx.load.mockResolvedValue([]); fx.flag.mockResolvedValue({ enabled: false });
+    fx.search = { visa: 'nytt' };
+    const view = wrap(<ManagementPage />);
+    expect(await view.findByRole('button', { name: /Skapa och bjud in/ })).toBeDefined();
+    expect(view.queryByTestId('onboarding-wizard')).toBeNull();
+  });
+});

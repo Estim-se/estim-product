@@ -3,17 +3,20 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Thread } from '@/data/inbox';
 import type { Draft } from '@/lib/estim-store';
 import { canSendDraft } from '@/lib/can-send-draft';
-import { daysSinceQuoteSent, sentAgoText } from '@/lib/hem';
+import { daysSinceQuoteSent, isRowTap, sentAgoText } from '@/lib/hem';
 
-const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> } }));
+const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), editDraft: vi.fn(), delAtt: vi.fn(), openDrawer: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> }, ws: { drafts: [] as unknown[], documentLibrary: [] as unknown[] } }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => fx.navigate,
   Link: ({ to, children, className }: React.PropsWithChildren<{ to: string; className?: string }>) => <a href={to} className={className}>{children}</a>,
 }));
 vi.mock(import('@tanstack/react-start'), async (importOriginal) => ({ ...(await importOriginal()), useServerFn: ((fn: unknown) => fn) as never }));
-vi.mock('@tanstack/react-query', () => ({ useQuery: () => ({ data: [] }) }));
-vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: fx.state, actions: { send: fx.send, select: fx.select } }) }));
-vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [] } }) }));
+// No query provider here, so the draft's own-attachments row (draft-attachments.tsx) renders nothing.
+vi.mock('@tanstack/react-query', async () => ({ useQuery: () => ({ data: [] }), QueryClientContext: (await import('react')).createContext(undefined) }));
+vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: fx.state, actions: { send: fx.send, select: fx.select, editDraft: fx.editDraft, delAtt: fx.delAtt, openDrawer: fx.openDrawer } }) }));
+// Hem exists only in the new look; its embedded composer must render that look whatever VITE_NEW_UI the run has.
+vi.mock('@/lib/new-ui', async orig => ({ ...(await orig<typeof import('@/lib/new-ui')>()), useNewUi: () => true }));
+vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [], drafts: fx.ws.drafts, documentLibrary: fx.ws.documentLibrary } }) }));
 
 import { HemPage } from '@/components/estim/v2/hem-page';
 
@@ -24,22 +27,64 @@ const thread = (o: Partial<Thread> = {}): Thread => ({
 const draft = (o: Partial<Draft> = {}): Draft => ({ text: 'Hej!', v: 'std', ch: 'email', att: [], edited: false, ...o });
 const show = (t: Thread, d: Draft) => { fx.state = { threads: [t], drafts: { [t.id]: d } }; return render(<HemPage />); };
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); fx.ws = { drafts: [], documentLibrary: [] }; });
 
-describe('Hem: Väntar på ditt ja', () => {
+describe('Hem: Svarsutkast', () => {
   it('sends nothing without a click, and exactly once per click on Skicka', () => {
     show(thread(), draft());
+    expect(fx.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Godkänn till Anna Berg' }));
     expect(fx.send).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg' }));
     expect(fx.send).toHaveBeenCalledTimes(1);
     expect(fx.send).toHaveBeenCalledWith('t1');
   });
 
-  it('Granska opens the thread in Inkorg without sending', () => {
+  it('Granska expands the draft; only "Inkorgen" opens Inkorg, nothing is sent', () => {
     show(thread(), draft());
     fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    expect(fx.navigate).not.toHaveBeenCalled();
+    expect(fx.select).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: /^Inkorgen$/ }));
     expect(fx.select).toHaveBeenCalledWith('t1');
     expect(fx.navigate).toHaveBeenCalledWith({ to: '/inkorg' });
+    expect(fx.send).not.toHaveBeenCalled();
+  });
+
+  it('edits on Hem through the shared draft action without navigating or sending, preserving attachments', () => {
+    const d = draft({ text: 'Utkast att redigera', att: ['Offert #1007'] });
+    const page = show(thread(), d);
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Redigera svarsutkast till Anna Berg' }));
+    const editor = screen.getByRole('textbox', { name: 'AI-förslag till svar' });
+    expect(document.activeElement).toBe(editor);
+    expect((editor as HTMLTextAreaElement).value).toBe(d.text);
+    fireEvent.change(editor, { target: { value: 'Mitt ändrade svar' } });
+    expect(fx.editDraft).toHaveBeenCalledExactlyOnceWith('t1', 'Mitt ändrade svar');
+    expect(fx.select).not.toHaveBeenCalled();
+    expect(fx.navigate).not.toHaveBeenCalled();
+    expect(fx.send).not.toHaveBeenCalled();
+    expect(fx.state.drafts['t1']).toEqual(d);
+    fx.state.drafts['t1'] = { ...d, text: 'Mitt ändrade svar', edited: true };
+    page.rerender(<HemPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Avsluta redigering till Anna Berg' }));
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(screen.getByText('Mitt ändrade svar')).toBeTruthy();
+    expect(screen.getByText('Offert #1007')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Ta bort Offert #1007' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Godkänn till Anna Berg (granskat)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg (granskat)' }));
+    expect(fx.send).toHaveBeenCalledExactlyOnceWith('t1');
+  });
+
+  it('does not allow editing while a draft is being sent', () => {
+    show(thread(), draft({ busy: true, sending: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    const edit = screen.getByRole('button', { name: 'Redigera svarsutkast till Anna Berg' });
+    expect((edit as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(edit);
+    expect(screen.queryByRole('textbox')).toBeNull();
+    expect(fx.editDraft).not.toHaveBeenCalled();
     expect(fx.send).not.toHaveBeenCalled();
   });
 
@@ -53,23 +98,116 @@ describe('Hem: Väntar på ditt ja', () => {
   it.each(blocked)('disables Skicka when %s, like the Composer', (_, t, d) => {
     expect(canSendDraft(thread(t), draft(d), true).ok).toBe(false);
     show(thread(t), draft(d));
-    const btn = screen.getByRole('button', { name: 'Skicka till Anna Berg' }) as HTMLButtonElement;
+    const btn = screen.getByRole('button', { name: 'Godkänn till Anna Berg' }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
     fireEvent.click(btn);
     expect(fx.send).not.toHaveBeenCalled();
   });
 
-  it('allows a reviewed draft once edited, and WhatsApp outside 24 h is only a note', () => {
+  it('allows a reviewed draft once edited, and blocks WhatsApp outside 24 h while email stays allowed', () => {
     expect(canSendDraft(thread(), draft({ review: true, edited: true }), true).ok).toBe(true);
     const wa = canSendDraft(thread({ waWin: false }), draft({ ch: 'wa' }), true);
-    expect(wa.ok).toBe(true);
+    expect(wa.ok).toBe(false);
+    expect(canSendDraft(thread({ waWin: false }), draft({ ch: 'email' }), true).ok).toBe(true);
     expect(wa.note).toContain('Utanför 24 h');
+    expect(wa.reason).toContain('24 timmar');
+  });
+
+  it('explains why sending is off, and gives no reason when it is allowed', () => {
+    expect(canSendDraft(thread(), draft({ text: ' ' }), true).reason).toContain('skriv ett meddelande');
+    expect(canSendDraft(thread(), draft({ ch: 'sms' }), true).reason).toContain('SMS');
+    expect(canSendDraft(thread(), draft({}), true).reason).toBeUndefined();
   });
 
   it('shows Skickar… while sending and the delivery error', () => {
     show(thread({ deliveryError: 'WhatsApp-svaret kunde inte skickas.' }), draft({ busy: true, sending: true }));
-    expect(screen.getByRole('button', { name: 'Skicka till Anna Berg' }).textContent).toBe('Skickar…');
+    expect(screen.getByRole('button', { name: 'Godkänn till Anna Berg' }).textContent).toBe('Skickar…');
     expect(screen.getByRole('alert').textContent).toContain('kunde inte skickas');
+  });
+
+  it('shows an attached quote as a read-only card in review mode: it opens the quote but cannot be removed', () => {
+    const q = { nr: '1004', owners: 1, addOn: false, prisform: 'fast' as const, lines: [{ t: 'Uttag', typ: 'material' as const, q: 1, u: 'st', p: 1500, rot: false }] };
+    show(thread({ q }), draft({ att: ['Offert #1004'] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    expect(screen.getByText('Bifogas med svaret')).toBeTruthy();
+    expect(screen.getByText('inkl. moms')).toBeTruthy();
+    expect(screen.getByText(/Skickas via e-post med Offert #1004/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Offert #1004.*Bifogas med svaret/ }));
+    expect(fx.openDrawer).toHaveBeenCalledExactlyOnceWith('t1');
+    expect(screen.queryByRole('button', { name: 'Ta bort Offert #1004' })).toBeNull();
+    expect(fx.delAtt).not.toHaveBeenCalled();
+  });
+
+  it('offers Redigera in words and as a pencil beside Mottaget/Svarsutkast; editing keeps only Klar and Godkänn', () => {
+    const q = { nr: '1004', owners: 1, addOn: false, prisform: 'fast' as const, lines: [{ t: 'Uttag', typ: 'material' as const, q: 1, u: 'st', p: 1500, rot: false }] };
+    show(thread({ q, msgs: [{ from: 'kund', text: 'Hej, kan ni komma?', time: '10:00' }] }), draft({ att: ['Offert #1004'] }));
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    const edit = screen.getByRole('button', { name: 'Redigera svarsutkast till Anna Berg' });
+    expect(edit.textContent).toBe('Redigera');
+    expect(edit.querySelector('svg')).toBeNull();
+    expect(edit.closest('article')!.className).toContain('is-open');
+    const pencil = screen.getByRole('button', { name: 'Redigera svaret till Anna Berg' });
+    expect(pencil.closest('.v2-hem-review-tabrow')?.querySelector('.v2-hem-review-tabs')).not.toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Visa mottaget' }));
+    fireEvent.click(pencil);
+    expect(screen.getByRole('textbox', { name: 'AI-förslag till svar' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Redigera svaret till Anna Berg' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Inkorgen$/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /Offertutkast/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Godkänn$/ })).toBeNull();
+    const done = screen.getByRole('button', { name: 'Avsluta redigering till Anna Berg' });
+    expect(done.textContent).toBe('Klar');
+    // Only Klar remains, inside the edit box in the button row with the channel choice; Godkänn returns after Klar.
+    expect(done.closest('.composer')).not.toBeNull();
+    expect(done.closest('.cmp-f')!.contains(screen.getByRole('button', { name: 'Bifoga' }))).toBe(true);
+    expect(done.closest('.cmp-embedded-end')!.contains(screen.getByRole('group', { name: 'Skicka via' }))).toBe(true);
+    expect(screen.getAllByRole('group', { name: 'Skicka via' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Godkänn till Anna Berg (granskat)' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Avsluta redigering till Anna Berg' }));
+    expect(screen.getByRole('button', { name: /^Inkorgen$/ })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Godkänn till Anna Berg (granskat)' })).toBeTruthy();
+    expect(fx.send).not.toHaveBeenCalled();
+  });
+
+  it('a tap on the row opens and closes the review; a swipe, the row buttons and the open review do not toggle it', () => {
+    show(thread(), draft({ text: 'Utkast för raden' }));
+    const title = screen.getByRole('heading', { name: 'Svara Anna Berg' });
+    // jsdom's pointer events carry no coordinates; a mouse event of the same type does.
+    const press = (x: number, y: number) => title.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, clientX: x, clientY: y }));
+    // A swipe or scroll: the press moved before release.
+    press(10, 10);
+    fireEvent.click(title, { clientX: 10, clientY: 60 });
+    expect(screen.queryByText('Meddelande som skickas')).toBeNull();
+    // A tap opens the review.
+    press(10, 10);
+    fireEvent.click(title, { clientX: 12, clientY: 11 });
+    expect(screen.getByText('Meddelande som skickas')).toBeTruthy();
+    // Presses inside the open review stay there.
+    fireEvent.click(screen.getByText('Utkast för raden'));
+    expect(screen.getByText('Meddelande som skickas')).toBeTruthy();
+    // Godkänn on the row arms sending without toggling the review.
+    fireEvent.click(screen.getByRole('button', { name: 'Godkänn till Anna Berg' }));
+    expect(screen.getByText('Meddelande som skickas')).toBeTruthy();
+    expect(fx.send).not.toHaveBeenCalled();
+    // A second tap on the row closes it.
+    fireEvent.click(title);
+    expect(screen.queryByText('Meddelande som skickas')).toBeNull();
+  });
+
+  it('counts a press as a tap only when it barely moved and no text is selected', () => {
+    expect(isRowTap({ x: 0, y: 0 }, { x: 6, y: 6 })).toBe(true);
+    expect(isRowTap({ x: 0, y: 0 }, { x: 0, y: 30 })).toBe(false);
+    expect(isRowTap(null, { x: 100, y: 100 })).toBe(true);
+    expect(isRowTap({ x: Number.NaN, y: 0 }, { x: 0, y: 0 })).toBe(true);
+    expect(isRowTap({ x: 0, y: 0 }, { x: 0, y: 0 }, 'Anna')).toBe(false);
+  });
+
+  it('shows AI working status in Granska mode while regenerating a draft and disables edit', () => {
+    const q = { nr: '1004', owners: 1, addOn: false, prisform: 'fast' as const, lines: [{ t: 'Uttag', typ: 'material' as const, q: 1, u: 'st', p: 1500, rot: false }] };
+    show(thread({ q }), draft({ text: 'Gammalt utkast', att: ['Offert #1004'], busy: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    expect(screen.getByRole('status').textContent).toContain('AI uppdaterar svarsutkastet…');
+    expect((screen.getByRole('button', { name: 'Redigera svarsutkast till Anna Berg' }) as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('shows the empty state when nothing waits', () => {
@@ -91,5 +229,46 @@ describe('Hem: Offerter ute', () => {
     expect(daysSinceQuoteSent('t1', rows, now)).toBe(7);
     expect(daysSinceQuoteSent('t2', rows, now)).toBeNull();
     expect(sentAgoText(7)).toBe('Skickad för 7 dagar sedan');
+  });
+});
+
+describe('Hem: Offertutkast att granska', () => {
+  const base = { status: 'svar', read: true, autopilot: false } as const;
+  const q = { nr: '1', owners: 1, addOn: false, prisform: 'fast', lines: [] };
+  it('lists unsent quotes, skips sent, won and ones attached to a pending reply', async () => {
+    const { quoteDraftThreads } = await import('@/lib/hem');
+    const threads = [
+      { ...base, id: 'draft', q, msgs: [] },
+      { ...base, id: 'sent', q, msgs: [{ quote: true }] },
+      { ...base, id: 'won', status: 'vunnen', q, msgs: [] },
+      { ...base, id: 'attached', q, msgs: [] },
+      { ...base, id: 'noquote', q: null, msgs: [] },
+    ] as never;
+    const drafts = { attached: { att: ['Offert #1'] } } as never;
+    expect(quoteDraftThreads(threads, drafts).map((t: { id: string }) => t.id)).toEqual(['draft']);
+  });
+});
+
+describe('Hem: brådskande WhatsApp först', () => {
+  it('puts open-window WhatsApp drafts first, least time left first', async () => {
+    const { pendingDraftThreads } = await import('@/lib/hem');
+    const { waHoursLeft } = await import('@/lib/channel-rules');
+    const now = Date.parse('2026-12-03T12:00:00Z');
+    const h = (n: number) => new Date(now - n * 3600000).toISOString();
+    const t = (id: string, waLast: string | null) => ({ id, status: 'svar', read: true, autopilot: false, msgs: [], waLast }) as never;
+    const threads = [t('mail', null), t('wa20', h(20)), t('wa2', h(2)), t('waOld', h(30))];
+    const drafts = { mail: { ch: 'email', att: [] }, wa20: { ch: 'wa', att: [] }, wa2: { ch: 'wa', att: [] }, waOld: { ch: 'wa', att: [] } } as never;
+    expect(pendingDraftThreads(threads, drafts, now).map((x: { id: string }) => x.id)).toEqual(['wa20', 'wa2', 'mail', 'waOld']);
+    expect(waHoursLeft(h(20), now)).toBe(4);
+    expect(waHoursLeft(h(30), now)).toBeNull();
+  });
+});
+
+describe('Hem: library documents on an email draft', () => {
+  it('shows the documents the AI chose, so the person approving sees what is attached', () => {
+    fx.ws = { drafts: [{ thread_id: 't1', document_ids: ['d1'] }], documentLibrary: [{ id: 'd1', name: 'Ansvarsförsäkring' }] };
+    show(thread(), draft());
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    expect(screen.getByText('Ansvarsförsäkring')).toBeDefined();
   });
 });

@@ -18,6 +18,7 @@ import { Route as InbjudanRouteImport } from './routes/inbjudan'
 import { Route as InkorgRouteImport } from './routes/inkorg'
 import { Route as InstallningarRouteImport } from './routes/installningar'
 import { Route as KanalerRouteImport } from './routes/kanaler'
+import { Route as KomIgangRouteImport } from './routes/kom-igang'
 import { Route as MobilRouteImport } from './routes/mobil'
 import { Route as OfferterRouteImport } from './routes/offerter'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
@@ -25,6 +26,7 @@ import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SamtalRouteImport } from './routes/samtal'
 import { Route as AuthCallbackRouteImport } from './routes/auth.callback'
 import { Route as ApiPublicAccountRetentionRouteImport } from './routes/api/public/account-retention'
+import { Route as ApiPublicChannelAutoreplyWorkerRouteImport } from './routes/api/public/channel-autoreply-worker'
 import { Route as ApiPublicReceiveMessageRouteImport } from './routes/api/public/receive-message'
 import { Route as ApiPublicSamtalPurgeRouteImport } from './routes/api/public/samtal-purge'
 import { Route as ApiPublicSamtalWorkerRouteImport } from './routes/api/public/samtal-worker'
@@ -75,6 +77,11 @@ const KanalerRoute = KanalerRouteImport.update({
   path: '/kanaler',
   getParentRoute: () => rootRouteImport,
 } as any)
+const KomIgangRoute = KomIgangRouteImport.update({
+  id: '/kom-igang',
+  path: '/kom-igang',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const MobilRoute = MobilRouteImport.update({
   id: '/mobil',
   path: '/mobil',
@@ -111,6 +118,12 @@ const ApiPublicAccountRetentionRoute =
     path: '/api/public/account-retention',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicChannelAutoreplyWorkerRoute =
+  ApiPublicChannelAutoreplyWorkerRouteImport.update({
+    id: '/api/public/channel-autoreply-worker',
+    path: '/api/public/channel-autoreply-worker',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicReceiveMessageRoute = ApiPublicReceiveMessageRouteImport.update({
   id: '/api/public/receive-message',
   path: '/api/public/receive-message',
@@ -142,6 +155,7 @@ export interface FileRoutesByFullPath {
   '/inkorg': typeof InkorgRoute
   '/installningar': typeof InstallningarRoute
   '/kanaler': typeof KanalerRoute
+  '/kom-igang': typeof KomIgangRoute
   '/mobil': typeof MobilRoute
   '/offerter': typeof OfferterRoute
   '/onboarding': typeof OnboardingRoute
@@ -149,6 +163,7 @@ export interface FileRoutesByFullPath {
   '/samtal': typeof SamtalRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
+  '/api/public/channel-autoreply-worker': typeof ApiPublicChannelAutoreplyWorkerRoute
   '/api/public/receive-message': typeof ApiPublicReceiveMessageRoute
   '/api/public/samtal-purge': typeof ApiPublicSamtalPurgeRoute
   '/api/public/samtal-worker': typeof ApiPublicSamtalWorkerRoute
@@ -164,6 +179,7 @@ export interface FileRoutesByTo {
   '/inkorg': typeof InkorgRoute
   '/installningar': typeof InstallningarRoute
   '/kanaler': typeof KanalerRoute
+  '/kom-igang': typeof KomIgangRoute
   '/mobil': typeof MobilRoute
   '/offerter': typeof OfferterRoute
   '/onboarding': typeof OnboardingRoute
@@ -171,6 +187,7 @@ export interface FileRoutesByTo {
   '/samtal': typeof SamtalRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
+  '/api/public/channel-autoreply-worker': typeof ApiPublicChannelAutoreplyWorkerRoute
   '/api/public/receive-message': typeof ApiPublicReceiveMessageRoute
   '/api/public/samtal-purge': typeof ApiPublicSamtalPurgeRoute
   '/api/public/samtal-worker': typeof ApiPublicSamtalWorkerRoute
@@ -187,6 +204,7 @@ export interface FileRoutesById {
   '/inkorg': typeof InkorgRoute
   '/installningar': typeof InstallningarRoute
   '/kanaler': typeof KanalerRoute
+  '/kom-igang': typeof KomIgangRoute
   '/mobil': typeof MobilRoute
   '/offerter': typeof OfferterRoute
   '/onboarding': typeof OnboardingRoute
@@ -194,6 +212,7 @@ export interface FileRoutesById {
   '/samtal': typeof SamtalRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
+  '/api/public/channel-autoreply-worker': typeof ApiPublicChannelAutoreplyWorkerRoute
   '/api/public/receive-message': typeof ApiPublicReceiveMessageRoute
   '/api/public/samtal-purge': typeof ApiPublicSamtalPurgeRoute
   '/api/public/samtal-worker': typeof ApiPublicSamtalWorkerRoute
@@ -211,6 +230,7 @@ export interface FileRouteTypes {
     | '/inkorg'
     | '/installningar'
     | '/kanaler'
+    | '/kom-igang'
     | '/mobil'
     | '/offerter'
     | '/onboarding'
@@ -218,6 +238,7 @@ export interface FileRouteTypes {
     | '/samtal'
     | '/auth/callback'
     | '/api/public/account-retention'
+    | '/api/public/channel-autoreply-worker'
     | '/api/public/receive-message'
     | '/api/public/samtal-purge'
     | '/api/public/samtal-worker'
@@ -233,6 +254,7 @@ export interface FileRouteTypes {
     | '/inkorg'
     | '/installningar'
     | '/kanaler'
+    | '/kom-igang'
     | '/mobil'
     | '/offerter'
     | '/onboarding'
@@ -240,6 +262,7 @@ export interface FileRouteTypes {
     | '/samtal'
     | '/auth/callback'
     | '/api/public/account-retention'
+    | '/api/public/channel-autoreply-worker'
     | '/api/public/receive-message'
     | '/api/public/samtal-purge'
     | '/api/public/samtal-worker'
@@ -255,6 +278,7 @@ export interface FileRouteTypes {
     | '/inkorg'
     | '/installningar'
     | '/kanaler'
+    | '/kom-igang'
     | '/mobil'
     | '/offerter'
     | '/onboarding'
@@ -262,6 +286,7 @@ export interface FileRouteTypes {
     | '/samtal'
     | '/auth/callback'
     | '/api/public/account-retention'
+    | '/api/public/channel-autoreply-worker'
     | '/api/public/receive-message'
     | '/api/public/samtal-purge'
     | '/api/public/samtal-worker'
@@ -278,12 +303,14 @@ export interface RootRouteChildren {
   InkorgRoute: typeof InkorgRoute
   InstallningarRoute: typeof InstallningarRoute
   KanalerRoute: typeof KanalerRoute
+  KomIgangRoute: typeof KomIgangRoute
   MobilRoute: typeof MobilRoute
   OfferterRoute: typeof OfferterRoute
   OnboardingRoute: typeof OnboardingRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SamtalRoute: typeof SamtalRoute
   ApiPublicAccountRetentionRoute: typeof ApiPublicAccountRetentionRoute
+  ApiPublicChannelAutoreplyWorkerRoute: typeof ApiPublicChannelAutoreplyWorkerRoute
   ApiPublicReceiveMessageRoute: typeof ApiPublicReceiveMessageRoute
   ApiPublicSamtalPurgeRoute: typeof ApiPublicSamtalPurgeRoute
   ApiPublicSamtalWorkerRoute: typeof ApiPublicSamtalWorkerRoute
@@ -355,6 +382,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof KanalerRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/kom-igang': {
+      id: '/kom-igang'
+      path: '/kom-igang'
+      fullPath: '/kom-igang'
+      preLoaderRoute: typeof KomIgangRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/mobil': {
       id: '/mobil'
       path: '/mobil'
@@ -402,6 +436,13 @@ declare module '@tanstack/react-router' {
       path: '/api/public/account-retention'
       fullPath: '/api/public/account-retention'
       preLoaderRoute: typeof ApiPublicAccountRetentionRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/channel-autoreply-worker': {
+      id: '/api/public/channel-autoreply-worker'
+      path: '/api/public/channel-autoreply-worker'
+      fullPath: '/api/public/channel-autoreply-worker'
+      preLoaderRoute: typeof ApiPublicChannelAutoreplyWorkerRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/receive-message': {
@@ -455,12 +496,14 @@ const rootRouteChildren: RootRouteChildren = {
   InkorgRoute: InkorgRoute,
   InstallningarRoute: InstallningarRoute,
   KanalerRoute: KanalerRoute,
+  KomIgangRoute: KomIgangRoute,
   MobilRoute: MobilRoute,
   OfferterRoute: OfferterRoute,
   OnboardingRoute: OnboardingRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SamtalRoute: SamtalRoute,
   ApiPublicAccountRetentionRoute: ApiPublicAccountRetentionRoute,
+  ApiPublicChannelAutoreplyWorkerRoute: ApiPublicChannelAutoreplyWorkerRoute,
   ApiPublicReceiveMessageRoute: ApiPublicReceiveMessageRoute,
   ApiPublicSamtalPurgeRoute: ApiPublicSamtalPurgeRoute,
   ApiPublicSamtalWorkerRoute: ApiPublicSamtalWorkerRoute,

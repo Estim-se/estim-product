@@ -7,6 +7,7 @@ import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
 import { realSentStatus, telHref } from '@/lib/real-presentation';
 import { ConfirmDialog } from './confirm-dialog';
+import { ChannelAutoReplyToggle } from './channel-autoreply-toggle';
 
 // Thread identity and actions live at the top of the info column so they stay reachable
 // while the conversation scrolls, without taking vertical space from the messages.
@@ -62,12 +63,12 @@ export function ThreadHeader({
             <Button
               variant="prototype"
               className="btn btn-ghost btn-sm"
-              onClick={() => actions.toast(`Ringer ${t.phone !== '—' ? t.phone : '(inget nummer)'} (demo)`)}
+              onClick={() => actions.toast(`Ringer ${t.phone !== '—' ? t.phone : '(inget nummer)'} (simulerat)`)}
             >
               <Icon name="phone" />Ring
             </Button>
           )}
-          <Button
+          <ChannelAutoReplyToggle threadId={t.id} supported={t.ch === 'wa' || t.ch === 'email'} fallback={<Button
             variant="prototype"
             className="apt"
             role="switch"
@@ -76,7 +77,7 @@ export function ThreadHeader({
             onClick={() => actions.toggleAuto(t.id)}
           >
             <span className={`toggle ${t.autopilot ? 'on' : ''}`} />AI svarar själv
-          </Button>
+          </Button>} />
           <Button
             variant="prototype"
             className={`btn btn-sm ${isWon ? 'btn-lime' : 'btn-ghost'}`}

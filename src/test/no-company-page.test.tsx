@@ -158,7 +158,7 @@ describe('NoCompanyPage', () => {
 
   it('opens the demo or signs out', async () => {
     render(<NoCompanyPage />);
-    fireEvent.click(screen.getByRole('button', { name: 'Visa demoläget' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Visa demoföretag' }));
     expect(fx.workspace.setMode).toHaveBeenCalledWith('demo');
     fireEvent.click(screen.getByRole('button', { name: 'Logga ut' }));
     await waitFor(() => expect(fx.workspace.signOut).toHaveBeenCalledTimes(1));

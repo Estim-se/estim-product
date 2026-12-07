@@ -328,7 +328,7 @@ describe("EmailIdentityCard UI", () => {
       </WorkspaceContext.Provider>,
     );
 
-    const sendBtn = screen.getByRole("button", { name: "Godkänn och skicka" }) as HTMLButtonElement;
+    const sendBtn = screen.getByRole("button", { name: "Godkänn" }) as HTMLButtonElement;
     expect(sendBtn.disabled).toBe(true);
     expect(screen.getByText("Godkänn avsändaren till höger innan du skickar.")).toBeTruthy();
 
@@ -357,7 +357,7 @@ describe("EmailIdentityCard UI", () => {
     );
 
     expect(
-      (screen.getByRole("button", { name: "Godkänn och skicka" }) as HTMLButtonElement).disabled,
+      (screen.getByRole("button", { name: "Godkänn" }) as HTMLButtonElement).disabled,
     ).toBe(false);
     expect(screen.queryByText("Godkänn avsändaren till höger innan du skickar.")).toBeNull();
   });

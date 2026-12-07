@@ -182,11 +182,33 @@ describe('mailbox retries', () => {
 
 describe('runRetention', () => {
   it('does nothing with every flag off, and one failing part never stops the others', async () => {
-    expect(await runRetention(fake as never, {}, deps)).toEqual({ accounts: 'disabled', companies: 'disabled', mailboxes: 'disabled' });
+    expect(await runRetention(fake as never, {}, deps)).toEqual({ accounts: 'disabled', companies: 'disabled', mailboxes: 'disabled', draftAttachments: 'disabled' });
     fake.answers['estim_company_retention_sync'] = [];
     const broken = Object.assign(fake, { rpc: async (fn: string) => fn === 'estim_account_retention_sync' ? { data: null, error: { message: 'x' } } : { data: [], error: null } });
     const result = await runRetention(broken as never, { ...env, ACCOUNT_RETENTION: 'true', COMPANY_RETENTION: 'true' }, deps);
     expect(result.accounts).toBe('failed');
     expect(result.companies).toMatchObject({ listed: 0 });
+  });
+  it('removes the attachment files the database names with MANUAL_ATTACHMENTS on, and skips the call while the SQL is missing', async () => {
+    fake.files = { 'draft-attachments': ['c1/t/r/old.pdf', 'c1/t/r/sent.pdf'] };
+    const calls: unknown[] = [];
+    const named = Object.assign(fake, { rpc: async (fn: string, args: unknown) => { calls.push([fn, args]); return { data: [{ path: 'c1/t/r/old.pdf' }], error: null }; } });
+    expect((await runRetention(named as never, { MANUAL_ATTACHMENTS: '1' }, deps)).draftAttachments).toEqual({ removed: 1, failed: 0 });
+    expect(calls).toEqual([['estim_draft_attachment_cleanup', { p_draft_days: 30, p_orphan_hours: 24, p_limit: 500 }]]);
+    expect(fake.files['draft-attachments']).toEqual(['c1/t/r/sent.pdf']);
+    const missing = Object.assign(fake, { rpc: async () => ({ data: null, error: { code: 'PGRST202', message: 'x' } }) });
+    expect((await runRetention(missing as never, { MANUAL_ATTACHMENTS: '1' }, deps)).draftAttachments).toEqual({ removed: 0, failed: 0 });
+  });
+});
+
+describe('company files', () => {
+  it('empties draft-attachments with the other buckets, and a bucket that does not exist yet holds nothing', async () => {
+    fake.files = { 'draft-attachments': ['c1/t/r/a.pdf', 'c2/t/r/keep.pdf'] };
+    expect(await removeCompanyFiles(fake as never, 'c1')).toBe(true);
+    expect(fake.files['draft-attachments']).toEqual(['c2/t/r/keep.pdf']);
+    const storage = fake.storage;
+    const noBucket = Object.assign(fake, { storage: { getBucket: async (b: string) => b === 'draft-attachments' ? { data: null, error: { message: 'Bucket not found' } } : { data: {}, error: null },
+      from: (b: string) => b === 'draft-attachments' ? { list: async () => ({ data: null, error: { message: 'Bucket not found' } }), remove: storage.from(b).remove } : storage.from(b) } });
+    expect(await removeCompanyFiles(noBucket as never, 'c1')).toBe(true);
   });
 });

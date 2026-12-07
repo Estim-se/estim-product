@@ -1,5 +1,6 @@
 import type { Thread } from '@/data/inbox';
 import { calc } from './quote';
+import { formatSwedishTimestamp } from './format-time';
 import { quoteState } from './ui-status';
 
 export type QuoteTab = 'utkast' | 'skickade' | 'vunna' | 'alla';
@@ -54,13 +55,12 @@ export function quoteSummary(threads: Thread[], meta: ReadonlyMap<string, QuoteM
 
 const CHANNEL_NAMES: Record<string, string> = { email: 'e-post', wa: 'WhatsApp', sms: 'SMS', form: 'formulär', sida: 'offertsidan', samtal: 'samtal' };
 
-/** "skickad 24 nov via e-post"; without a stored date only the channel is shown. */
-export function sentLabel(t: Thread, meta: QuoteMeta | undefined) {
+/** "skickad idag 14:32 via e-post" / "skickad 24 nov 11:20 via e-post"; without a stored date only the channel is shown. */
+export function sentLabel(t: Thread, meta: QuoteMeta | undefined, now: Date = new Date()) {
   const ch = meta?.sentCh ?? [...t.msgs].reverse().find(m => m.quote)?.ch ?? t.ch;
   const via = CHANNEL_NAMES[ch] ?? ch;
-  const d = meta?.sentAt ? new Date(meta.sentAt) : null;
-  const date = d && !Number.isNaN(d.getTime()) ? ` ${d.toLocaleDateString('sv-SE', { day: 'numeric', month: 'short' }).replace('.', '')}` : '';
-  return `skickad${date} via ${via}`;
+  const when = formatSwedishTimestamp(meta?.sentAt, now, { lowercase: true });
+  return `skickad${when ? ` ${when}` : ''} via ${via}`;
 }
 
 type DataShape = {

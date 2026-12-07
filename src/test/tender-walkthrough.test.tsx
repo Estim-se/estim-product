@@ -89,3 +89,32 @@ it('step 5 is blocked exactly like the export on the tender page', async () => {
   expect((download as HTMLButtonElement).disabled).toBe(true);
   expect(download.getAttribute('title')).toBe(reason);
 });
+
+it('step 3 with an empty catalog points to the calculation settings and asks for no time or price', async () => {
+  const saved = { types: fx.settings.post_types, bindings: fx.matches.bindings };
+  fx.settings.post_types = [];
+  fx.matches.bindings = fx.matches.bindings.map(b => ({ ...b, type_id: null })) as unknown as typeof saved.bindings;
+  try {
+    renderPage({ anbud: 'tender', steg: 3 });
+    expect(await screen.findAllByText('Du har inga artiklar i anbudskatalogen än.')).not.toHaveLength(0);
+    expect(screen.getAllByRole('button', { name: 'Öppna kalkylinställningar' })).not.toHaveLength(0);
+    expect(screen.getAllByRole('combobox', { name: 'Välj artikel för Takuttag' })).toHaveLength(1);
+    // The calculation prices a post only through its catalog article, so time and price would change nothing.
+    expect(screen.queryByLabelText(/^Tid för /)).toBeNull();
+    expect(screen.queryByLabelText(/^Listpris för /)).toBeNull();
+  } finally { fx.settings.post_types = saved.types; fx.matches.bindings = saved.bindings; }
+});
+
+it('step 3 asks for time and price once the post has a catalog article', async () => {
+  const saved = fx.matches.bindings;
+  fx.matches.bindings = fx.matches.bindings.map(b => b.post === 'Takuttag' ? { ...b, type_id: null } : b) as unknown as typeof saved;
+  try {
+    renderPage({ anbud: 'tender', steg: 3 });
+    const picker = await screen.findByRole('combobox', { name: 'Välj artikel för Takuttag' });
+    expect(screen.queryByLabelText('Tid för Takuttag')).toBeNull();
+    expect(screen.queryByLabelText('Listpris för Takuttag')).toBeNull();
+    fireEvent.change(picker, { target: { value: fx.settings.post_types[0]!.id } });
+    expect(await screen.findByLabelText('Tid för Takuttag')).toBeInTheDocument();
+    expect(screen.getByLabelText('Listpris för Takuttag')).toBeInTheDocument();
+  } finally { fx.matches.bindings = saved; }
+});

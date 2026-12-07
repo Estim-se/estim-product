@@ -3,6 +3,7 @@ import { useServerFn } from '@tanstack/react-start';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, RefreshCw, ScanText, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { useCardCols } from './v2/card-cols';
 import { getTenderWatch, markTenderWatchSeen, refreshTenderWatch, saveTenderWatchRegions, updateTenderWatchHit, type TenderWatchHitRow } from '@/lib/tender-watch.functions';
 import { daysLeft, deadlinePassed, formatWatchValue, SWEDISH_REGIONS, visibleWatchHits, WATCH_KIND_LABEL, type WatchKind } from '@/lib/tender-watch';
 
@@ -14,7 +15,8 @@ export function useTenderWatchEnabled(company: string | undefined, real: boolean
   return { enabled: !!q.data?.enabled, query: q };
 }
 const ORDER: WatchKind[] = ['el', 'bygg_el', 'bygg_kontrollera'];
-export function TenderWatch({ company, onStart }: { company: string | undefined; onStart: (hit: TenderWatchHitRow) => void }) {
+/** `v2` renders the same list and actions as cards in the new look (VITE_NEW_UI); logic is shared. */
+export function TenderWatch({ company, onStart, v2 = false }: { company: string | undefined; onStart: (hit: TenderWatchHitRow) => void; v2?: boolean }) {
   const queryClient = useQueryClient();
   const load = useServerFn(getTenderWatch), refresh = useServerFn(refreshTenderWatch), saveRegions = useServerFn(saveTenderWatchRegions), update = useServerFn(updateTenderWatchHit), markSeen = useServerFn(markTenderWatchSeen);
   const watch = useQuery({ queryKey: ['tender-watch', company], queryFn: () => load(), enabled: !!company, staleTime: 60000 });
@@ -24,6 +26,7 @@ export function TenderWatch({ company, onStart }: { company: string | undefined;
   // Hits that were new when the list was opened keep their "Ny" mark on this visit; in the database they become seen.
   const [newIds, setNewIds] = useState<Set<string>>(new Set());
   const refreshed = useRef(false);
+  const { cols, button: colsButton } = useCardCols('estim.bevakning.cols');
   const data = watch.data && watch.data.enabled && watch.data.ready ? watch.data : null;
   async function fetchNow(force: boolean) {
     setBusy(true); setMessage('');
@@ -61,6 +64,50 @@ export function TenderWatch({ company, onStart }: { company: string | undefined;
   const hits = visibleWatchHits(ofKind, { showPassed, now });
   const passed = ofKind.filter(h => deadlinePassed(h.deadline, now)).length;
   const regionNames = data.regions.map(c => SWEDISH_REGIONS.find(r => r.code === c)?.name ?? c).join(', ');
+  const fetchedAt = data.last_fetched_at ? new Date(data.last_fetched_at).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' }) : '';
+  if (v2) return <section className="v2-watch">
+    <div className="v2-watch-bar">
+      <div className="v2-watch-info"><p className="v2-watch-regions">{regionNames}</p><p className="v2-muted">Offentliga upphandlingar på TED (EU){fetchedAt ? ` · hämtat ${fetchedAt}` : ''}. Mindre upphandlingar under EU:s tröskelvärde finns ännu inte med.</p></div>
+      <div className="v2-watch-actions">
+        <button type="button" className="v2-btn v2-btn-light" disabled={busy} aria-expanded={editing} onClick={() => { setRegions(data.regions); setEditing(v => !v); }}>Regioner</button>
+        <button type="button" className="v2-btn v2-btn-light" disabled={busy} onClick={() => void fetchNow(true)}><RefreshCw />{busy ? 'Hämtar…' : 'Hämta nu'}</button>
+      </div>
+    </div>
+    {editing && <fieldset className="v2-card v2-watch-regions-edit" disabled={busy}><legend className="v2-watch-legend">Län att bevaka</legend>
+      <div className="v2-watch-region-list">{SWEDISH_REGIONS.map(r => <label key={r.code} className="v2-watch-check"><input type="checkbox" checked={regions.includes(r.code)} onChange={e => setRegions(old => e.target.checked ? [...old, r.code] : old.filter(c => c !== r.code))} />{r.name}</label>)}</div>
+      <div className="v2-watch-actions"><button type="button" className="v2-btn v2-btn-primary" disabled={!regions.length} onClick={() => void storeRegions()}>Spara regioner</button><button type="button" className="v2-btn v2-btn-link" onClick={() => setEditing(false)}>Avbryt</button></div>
+    </fieldset>}
+    <div className="v2-quote-toolbar">
+      <div role="tablist" aria-label="Typ av anbud" className="v2-tabs">
+        {(['alla', ...ORDER] as const).map(k => <button key={k} type="button" role="tab" aria-selected={kind === k} className="v2-tab" onClick={() => setKind(k)}>{k === 'alla' ? 'Alla' : WATCH_KIND_LABEL[k]} <span className="v2-tab-n">{k === 'alla' ? data.hits.length : data.hits.filter(h => h.kind === k).length}</span></button>)}
+      </div>
+      {hits.length > 0 && colsButton}
+    </div>
+    <label className="v2-watch-check"><input type="checkbox" checked={showPassed} onChange={e => setShowPassed(e.target.checked)} />Visa passerade{passed ? ` (${passed})` : ''}</label>
+    {message && <p role="status" className="v2-muted">{message}</p>}
+    {!hits.length ? <div className="v2-card"><p className="v2-muted">Inga hittade anbud ännu.</p></div> : <div className="v2-tender-grid" data-cols={cols}>{hits.map(h => {
+      const left = daysLeft(h.deadline, now), over = deadlinePassed(h.deadline, now);
+      return <article key={h.id} className="v2-card v2-watch-card">
+        <div className="v2-watch-pills">{(newIds.has(h.id) || h.status === 'ny') && <span className="v2-pill v2-pill-wait">Ny</span>}<span className="v2-pill v2-pill-grey">{WATCH_KIND_LABEL[h.kind]}</span>{h.framework && <span className="v2-pill v2-pill-grey">Ramavtal</span>}{h.status === 'analys' && <span className="v2-pill v2-pill-ok">Analys startad</span>}</div>
+        <h2 className="v2-watch-title">{h.title}</h2>
+        <p className="v2-muted v2-watch-buyer">{h.buyer}{h.city ? ` · ${h.city}` : ''}</p>
+        <dl className="v2-watch-facts">
+          <div><dt>Anbudstid</dt><dd>{h.deadline ? <>{h.deadline}{left !== null && <span className={over ? 'v2-risk-text' : 'v2-muted'}>{left >= 0 ? ` · ${left} dagar kvar` : ' · passerad'}</span>}</> : 'Ej angiven'}</dd></div>
+          <div><dt>{h.framework ? 'Takvärde' : 'Värde'}</dt><dd>{formatWatchValue(h.value, h.currency)}</dd></div>
+          <div><dt>CPV</dt><dd>{h.cpv[0] ?? '–'}</dd></div>
+        </dl>
+        <div className="v2-watch-foot">
+          {!over && <button type="button" className="v2-btn v2-btn-primary v2-watch-start" onClick={() => onStart(h)}><ScanText />Starta analys</button>}
+          <div className="v2-watch-links">
+            {h.documents_url && <a className="v2-btn v2-btn-tonal" href={h.documents_url} target="_blank" rel="noopener noreferrer"><ExternalLink />Underlaget</a>}
+            <a className="v2-btn v2-btn-tonal" href={h.notice_url} target="_blank" rel="noopener noreferrer"><ExternalLink />TED</a>
+            <button type="button" className="v2-btn v2-btn-link" aria-label={`Dölj ${h.title}`} onClick={() => void hide(h)}><X />Dölj</button>
+          </div>
+        </div>
+      </article>;
+    })}</div>}
+    <p className="v2-muted v2-watch-source">Källa: TED – Tenders Electronic Daily, Europeiska unionen. Elanbud = elinstallation som huvudsak; Bygg, el angiven = bygg- eller renoveringsentreprenad där el anges; Bygg – ingår el, kontrollera = bygg- eller renoveringsentreprenad utan angiven el. Anläggningsarbeten (väg, mark, VA) visas inte.</p>
+  </section>;
   return <section className="mt16 tender-watch">
     <div className="row between wrap">
       <span className="small muted">Offentliga upphandlingar på TED (EU) i {regionNames}{data.last_fetched_at ? ` · hämtat ${new Date(data.last_fetched_at).toLocaleString('sv-SE', { dateStyle: 'short', timeStyle: 'short' })}` : ''}. Mindre upphandlingar under EU:s tröskelvärde finns ännu inte med.</span>

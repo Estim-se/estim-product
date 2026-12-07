@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { parseMutation } from "./real.schemas";
 import { saveCompanyAutoReply } from "./company-auto-reply";
+import { WORKSPACE_AUDIT_COLUMNS, WORKSPACE_THREAD_COLUMNS, slimAudit } from "./workspace-columns";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -58,7 +59,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       db.from("companies").select("*").eq("id", cid).single(),
       db
         .from("threads")
-        .select("*")
+        .select(WORKSPACE_THREAD_COLUMNS)
         .eq("company_id", cid)
         .order("last_message_at", { ascending: false }),
       db.from("customers").select("*").eq("company_id", cid),
@@ -68,7 +69,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       db.from("moments").select("*").eq("company_id", cid).order("created_at"),
       db
         .from("audit_log")
-        .select("*")
+        .select(WORKSPACE_AUDIT_COLUMNS)
         .eq("company_id", cid)
         .order("created_at", { ascending: false }),
       db.from("channels").select("*").eq("company_id", cid),
@@ -100,7 +101,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       quotes: quotes.data ?? [],
       drafts: drafts.data ?? [],
       moments: moments.data ?? [],
-      audit: audit.data ?? [],
+      audit: slimAudit(audit.data ?? []),
       channels: channels.data ?? [],
       documentLibrary: library.data ?? [],
       documentDeliveries: documents.data ?? [],
@@ -256,7 +257,9 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
             throw new Error("Tråden har en offert eller ett samtal och kan inte slås ihop.");
           throw new Error("Trådarna kunde inte slås ihop.");
         }
-        return { id: data.targetId };
+        // MERGE_REDRAFT (off by default): the browser then writes a new AI draft for the kept thread unless a person
+        // wrote it (src/lib/merge-redraft.ts); the merge itself is unchanged.
+        return { id: data.targetId, redraft: process.env["MERGE_REDRAFT"] === "1" };
       }
       case "quote":
         result = await db.rpc("estim_quote", { tid: data.id, payload: data.quote });
@@ -264,25 +267,51 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
       case "approve":
         result = await db.rpc("estim_approve", { tid: data.id });
         break;
-      case "draft":
+      case "draft": {
+        const fields = {
+          text: data.draft.text,
+          variant: data.draft.v,
+          channel: data.draft.ch,
+          attachments: data.draft.att,
+          edited: data.draft.edited,
+        };
         result = await db
           .from("drafts")
-          .update({
-            text: data.draft.text,
-            variant: data.draft.v,
-            channel: data.draft.ch,
-            attachments: data.draft.att,
-            edited: data.draft.edited,
-          })
+          .update(fields)
           .eq("thread_id", data.id)
-          .eq("company_id", cid);
+          .eq("company_id", cid)
+          .select("id");
+        // No draft left (the last one was sent): a person writes a new message by hand. No AI job is started.
+        if (!result.error && Array.isArray(result.data) && result.data.length === 0) {
+          const own = await db
+            .from("threads")
+            .select("id")
+            .eq("id", data.id)
+            .eq("company_id", cid)
+            .maybeSingle();
+          if (own.error || !own.data) throw new Error("Not allowed");
+          result = await db
+            .from("drafts")
+            .insert({ ...fields, company_id: cid, thread_id: data.id, needs_review: false, warnings: [] })
+            .select("id");
+        }
         break;
-      case "thread":
+      }
+      case "thread": {
+        // A channel the auto-reply module handles now goes through its owner rule; other channels keep the old update.
+        const moduleAutopilot = data.autopilot !== undefined
+          && await (await import('./channel-autoreply-flag.server')).threadUsesChannelAutoReply(db, data.id, cid);
+        if (moduleAutopilot && data.autopilot !== undefined) {
+          // The legacy mutation must not bypass the new owner rule.
+          const { saveThreadAutoReply } = await import('./channel-autoreply-thread.server');
+          await saveThreadAutoReply(db, context.userId, data.id, data.autopilot);
+          if (data.read === undefined && !data.status) return { id: data.id };
+        }
         result = await db
           .from("threads")
           .update({
             ...(data.read !== undefined ? { read: data.read } : {}),
-            ...(data.autopilot !== undefined
+            ...(data.autopilot !== undefined && !moduleAutopilot
               ? { autopilot: data.autopilot, whatsapp_auto_override: data.autopilot }
               : {}),
             ...(data.status ? { status: data.status } : {}),
@@ -290,6 +319,7 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
           .eq("id", data.id)
           .eq("company_id", cid);
         break;
+      }
       case "won": {
         // Manual win marking until customer approval is connected. estim_set_won locks the thread,
         // checks the current status, derives the restored status from stored messages and writes

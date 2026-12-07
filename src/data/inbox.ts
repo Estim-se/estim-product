@@ -6,6 +6,7 @@ export interface Message {
   from: string;
   ch?: string;
   time: string;
+  sentAt?: string; // ISO timestamp (real mode only)
   text: string;
   auto?: boolean;
   quote?: boolean;
@@ -28,6 +29,7 @@ export interface Thread {
   ch: string;
   chs: string[];
   time: string;
+  lastMessageAt?: string; // ISO timestamp (real mode only)
   place: string;
   addr: string;
   phone: string;
@@ -37,6 +39,8 @@ export interface Thread {
   read: boolean;
   autopilot: boolean;
   waWin: boolean;
+  /** Latest customer WhatsApp message time (real mode), for the time left in the 24 h window. */
+  waLast?: string | null;
   msgs: Message[];
   asks: (string | number)[][];
   facts: string[][];

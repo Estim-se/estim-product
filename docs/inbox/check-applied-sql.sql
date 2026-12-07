@@ -1,0 +1,13 @@
+-- Read-only check: which docs/**/*.sql files are applied in this database. Changes nothing; each row is true when
+-- the file's objects exist. Run in the Supabase SQL editor.
+SELECT item, applied FROM (VALUES
+  ('realtime/publication.sql',                    EXISTS (SELECT 1 FROM pg_publication_tables WHERE pubname = 'supabase_realtime' AND schemaname = 'public' AND tablename = 'messages')),
+  ('inbox/workspace-version.sql',                 to_regprocedure('public.estim_workspace_version()') IS NOT NULL),
+  ('channels/channel-autoreply.sql',              to_regclass('public.company_channel_autoreply') IS NOT NULL),
+  ('channels/channel-autoreply-runtime.sql (#215: email documents)', EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'estim_channel_autoreply_prepare_send' AND position('settings->7' in prosrc) > 0)),
+  ('channels/channel-autoreply-worker-cron.sql',  EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'channel-autoreply-worker')),
+  ('channels/channel-autoreply-timing.sql',       EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'estim_save_channel_autoreply')),
+  ('channels/manual-email-documents.sql',         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'reserve_email_documents')),
+  ('inbox/manual-attachments.sql',                to_regclass('public.message_attachments') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'estim_draft_attachment_cleanup')),
+  ('access/account-retention.sql (daily cron, also cleans attachments)', EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'account-retention'))
+) AS t(item, applied);

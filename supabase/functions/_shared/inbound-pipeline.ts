@@ -10,6 +10,7 @@ import { notifyDraftReady } from "./notify.ts";
 import { pickAttachments, safeFileName } from "./mail-format.ts";
 import { aiBudgetLeft, FLOOD_WARNING, floodDecision, floodGuardV2 } from "./mail-flood.ts";
 import { type SenderVerdict, withUnverifiedWarning } from "./sender-auth.ts";
+import { parseChannelAutoReplyFlag } from "./channel-autoreply-flag.ts";
 import {
   type CandidateMessage,
   decideQuarantine,
@@ -644,6 +645,35 @@ export async function ingestMail(
         after: { thread_id: threadId, provider_message_id: mail.messageKey },
       });
     if (audit.error) console.error(`[${tag}] could not log unverified sender`);
+  }
+
+  // CHANNEL_AUTOREPLY lists email: persist durable sender verification evidence bound to the exact stored message.
+  // Missing/failed proof safely fails closed to human approval. Flag off keeps the golden call list unchanged.
+  if (parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes("email")) {
+    const storedMsg = await db
+      .from("messages")
+      .select("id")
+      .eq("company_id", companyId)
+      .eq("thread_id", threadId)
+      .eq("channel", "email")
+      .eq("provider_message_id", mail.messageKey)
+      .maybeSingle();
+    const msgId = (storedMsg.data as { id?: string } | null)?.id;
+    if (msgId) {
+      const checked = mail.senderCheck === "pass" || mail.senderCheck === "fail" || mail.senderCheck === "unknown";
+      const status = mail.senderCheck === "pass"
+        ? "verified"
+        : mail.senderCheck === "fail"
+        ? "unverified"
+        : "unknown";
+      const proof = await db.rpc("estim_record_email_sender_proof", {
+        p_company_id: companyId,
+        p_message_id: msgId,
+        p_checked: checked,
+        p_status: status,
+      });
+      if (proof.error) console.error(`[${tag}] could not save sender verification proof`);
+    }
   }
 
   // The AI job; resolves "done" when the draft is ready, otherwise "other".

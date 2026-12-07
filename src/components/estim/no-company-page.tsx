@@ -81,7 +81,7 @@ export function NoCompanyPage({ variant = { kind: 'removed' } }: { variant?: NoC
         ? <Contact>Hör av dig till oss om du har frågor om företagets konto.</Contact>
         : <Contact>Har du startat ett eget företag eller börjat på ett nytt? Hör av dig, så hjälper vi dig att koppla det till estim.</Contact>}
       <div className="nc-secondary">
-        <Button variant="prototype" className="btn btn-ghost" type="button" disabled={busy} onClick={() => workspace.setMode('demo')}><Icon name="play" />Visa demoläget</Button>
+        <Button variant="prototype" className="btn btn-ghost" type="button" disabled={busy} onClick={() => workspace.setMode('demo')}><Icon name="play" />Visa demoföretag</Button>
         <Button variant="prototype" className="btn btn-ghost" type="button" disabled={busy} onClick={() => void signOut()}><Icon name="back" />{busy ? 'Loggar ut…' : 'Logga ut'}</Button>
       </div>
     </div>

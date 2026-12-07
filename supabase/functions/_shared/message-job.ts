@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.119.0';
 import { json } from './cors.ts';
 import { autoSend } from './auto-send.ts';
+import { channelAutoReplyHandlesThread, enqueueCompletedChannelAutoReplyEdge } from './channel-autoreply-enqueue.ts';
 import { incomingAiSteps } from './reply-policy.ts';
 
 // Supabase Edge runtime global; declared for the type checker.
@@ -37,12 +38,20 @@ export async function startMessageJob(req: Request): Promise<Response | null> {
       }
       clearTimeout(timer);
       // Delivery failure is separate from AI failure: keep the completed draft for manual sending.
-      try { await autoSend(db, j.id); } catch {
-        console.error('Automatic send failed to finalise');
-        const error = 'WhatsApp-svaret kunde inte skickas. Försök igen.';
-        await db.from('messages').update({ delivery_status: 'not_sent', delivery_error: error }).eq('thread_id', j.thread_id).eq('company_id', j.company_id).eq('from', 'ai').eq('delivery_status', 'sending');
-        await db.from('drafts').update({ warnings: [error] }).eq('thread_id', j.thread_id).eq('company_id', j.company_id);
-        await db.from('threads').update({ status: 'svar' }).eq('id', j.thread_id).eq('company_id', j.company_id).neq('status', 'analys');
+      // The new module takes a job only for a channel listed in CHANNEL_AUTOREPLY whose scheduled worker is live;
+      // every other job keeps the existing automatic send unchanged.
+      if (await channelAutoReplyHandlesThread(db, j.thread_id, j.company_id)) {
+        try { await enqueueCompletedChannelAutoReplyEdge(db, j.id); } catch {
+          console.error('Channel auto-reply enqueue failed');
+        }
+      } else {
+        try { await autoSend(db, j.id); } catch {
+          console.error('Automatic send failed to finalise');
+          const error = 'WhatsApp-svaret kunde inte skickas. Försök igen.';
+          await db.from('messages').update({ delivery_status: 'not_sent', delivery_error: error }).eq('thread_id', j.thread_id).eq('company_id', j.company_id).eq('from', 'ai').eq('delivery_status', 'sending');
+          await db.from('drafts').update({ warnings: [error] }).eq('thread_id', j.thread_id).eq('company_id', j.company_id);
+          await db.from('threads').update({ status: 'svar' }).eq('id', j.thread_id).eq('company_id', j.company_id).neq('status', 'analys');
+        }
       }
       await db.from('ai_jobs').update({ state: 'done' }).eq('id', j.id);
     } catch {

@@ -10,11 +10,117 @@
 // Answers: { ok: true, provider_message_id } | { ok: true, skipped: true } (a thread that did not come by mail and no
 // mailbox is connected: nothing to deliver, as before) | { ok: false, reason }.
 
-import { createClient } from "npm:@supabase/supabase-js@2.119.0";
+import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2.119.0";
 import { json } from "../_shared/cors.ts";
-import { env, optNumber } from "../_shared/nylas.ts";
+import { env, MAX_ATTACHMENT_BYTES, optNumber, readBounded } from "../_shared/nylas.ts";
 import { sendReplyWithRfcId } from "../_shared/mail-provider.ts";
-import { renderHtml } from "../_shared/mail-format.ts";
+import { sendFailureReason } from "../_shared/email-send-error.ts";
+import { renderHtml, renderHtmlWithQuote } from "../_shared/mail-format.ts";
+import { documentFilename, emailDocumentsEnabled, documentPromiseWithoutAttachment } from "../_shared/document-policy.ts";
+import type { LibraryEmailAttachment } from "../_shared/library-email-request.ts";
+import {
+  claimManualAttachment, libraryFileCurrent, loadManualAttachments, manualAttachmentBucket, manualAttachmentFilename, markManualAttachment,
+  MANUAL_ATTACHMENT_TYPES, type ManualAttachment,
+} from "../_shared/manual-attachments.ts";
+import { parseChannelAutoReplyFlag } from "../_shared/channel-autoreply-flag.ts";
+
+const DOC_MIME: Record<string, string> = {
+  pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg",
+  png: "image/png", webp: "image/webp", heic: "image/heic",
+};
+
+function safeOriginalPath(companyId: string, path: string): boolean {
+  // Control characters are exactly what this refuses in a storage path.
+  // eslint-disable-next-line no-control-regex
+  if (!path.startsWith(`${companyId}/`) || /[\\\u0000-\u001f?#]/.test(path)) return false;
+  try {
+    const decoded = decodeURIComponent(path);
+    return !decoded.includes("\\") &&
+      decoded.split("/").every((s) => s !== ".." && s !== "." && s.length > 0) &&
+      decoded.startsWith(`${companyId}/`);
+  } catch {
+    return false;
+  }
+}
+
+async function loadReservedEmailAttachments(
+  db: SupabaseClient,
+  companyId: string,
+  messageId: string,
+  text: string,
+  documentIds: unknown,
+): Promise<{ ok: true; attachments: LibraryEmailAttachment[] } | { ok: false; reason: string }> {
+  const ids = Array.isArray(documentIds) ? documentIds.filter((x): x is string => typeof x === "string" && x.length > 0) : [];
+  const [companyRow, resRows] = await Promise.all([
+    db.from("companies").select("settings").eq("id", companyId).single(),
+    db.from("company_document_deliveries").select("id,document_id,file_path,state")
+      .eq("message_id", messageId).eq("company_id", companyId).order("created_at").order("id"),
+  ]);
+  if (companyRow.error || resRows.error) return { ok: false, reason: "lookup_failed" };
+  const rows = (resRows.data ?? []) as { id: string; document_id: string; file_path: string; state: string }[];
+  if (!emailDocumentsEnabled(companyRow.data?.settings) && (rows.length > 0 || ids.length > 0)) {
+    return { ok: false, reason: "document_unavailable" };
+  }
+  if (ids.length !== rows.length || new Set(ids).size !== ids.length) {
+    return { ok: false, reason: "document_unavailable" };
+  }
+  if (documentPromiseWithoutAttachment(text, ids.length)) {
+    return { ok: false, reason: "document_unavailable" };
+  }
+  const attachments: LibraryEmailAttachment[] = [];
+  let remaining = MAX_ATTACHMENT_BYTES;
+  for (const id of ids) {
+    const res = rows.find((r) => r.document_id === id && r.state === "reserved");
+    if (!res) return { ok: false, reason: "document_unavailable" };
+    const doc = await db.from("company_documents")
+      .select("id,name,doc_type,description,file_path,file_name")
+      .eq("id", id).eq("company_id", companyId).maybeSingle();
+    if (doc.error || !doc.data || doc.data.file_path !== res.file_path || !safeOriginalPath(companyId, doc.data.file_path)) {
+      return { ok: false, reason: "document_unavailable" };
+    }
+    let filename: string;
+    try { filename = documentFilename(doc.data); } catch { return { ok: false, reason: "document_unavailable" }; }
+    const ext = filename.split(".").at(-1)?.toLowerCase() ?? "";
+    const contentType = DOC_MIME[ext];
+    if (!contentType) return { ok: false, reason: "document_unavailable" };
+    const signed = await db.storage.from("company-documents").createSignedUrl(doc.data.file_path, 60);
+    if (signed.error || !signed.data?.signedUrl) return { ok: false, reason: "document_unavailable" };
+    const fetched = await fetch(signed.data.signedUrl, { signal: AbortSignal.timeout(15_000) });
+    if (!fetched.ok) return { ok: false, reason: "document_unavailable" };
+    const bytes = await readBounded(fetched, remaining);
+    if (!bytes || bytes.byteLength === 0) return { ok: false, reason: "document_unavailable" };
+    remaining -= bytes.byteLength;
+    attachments.push({ filename, contentType, bytes });
+  }
+  return { ok: true, attachments };
+}
+
+/** Files a person attached to the draft, within the bytes the library documents left. */
+async function loadManualEmailAttachments(
+  db: SupabaseClient,
+  companyId: string,
+  rows: ManualAttachment[],
+  remainingBytes: number,
+): Promise<{ ok: true; attachments: LibraryEmailAttachment[] } | { ok: false; reason: string }> {
+  const attachments: LibraryEmailAttachment[] = [];
+  let remaining = remainingBytes;
+  for (const a of rows) {
+    if (a.state !== "reserved" || !(await libraryFileCurrent(db, companyId, a))) return { ok: false, reason: "document_unavailable" };
+    const filename = manualAttachmentFilename(a);
+    const ext = filename.split(".").at(-1)?.toLowerCase() ?? "";
+    const contentType = a.kind === "library" ? DOC_MIME[ext] : (MANUAL_ATTACHMENT_TYPES[a.mime] ? a.mime : undefined);
+    if (!contentType) return { ok: false, reason: "document_unavailable" };
+    const signed = await db.storage.from(manualAttachmentBucket(a.kind)).createSignedUrl(a.filePath, 60);
+    if (signed.error || !signed.data?.signedUrl) return { ok: false, reason: "document_unavailable" };
+    const fetched = await fetch(signed.data.signedUrl, { signal: AbortSignal.timeout(15_000) });
+    if (!fetched.ok) return { ok: false, reason: "document_unavailable" };
+    const bytes = await readBounded(fetched, remaining);
+    if (!bytes || bytes.byteLength === 0) return { ok: false, reason: "document_unavailable" };
+    remaining -= bytes.byteLength;
+    attachments.push({ filename, contentType, bytes });
+  }
+  return { ok: true, attachments };
+}
 
 // The local part may contain an apostrophe (o'brien@kund.se); separators that could add a recipient are refused.
 const EMAIL_RE = /^[^\s<>@,";:()]+@[^\s<>@,"';:()]+\.[^\s<>@,"';:()]+$/;
@@ -44,22 +150,44 @@ Deno.serve(async (req) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const msg = await db
+  const autoReplyFlag = parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes("email");
+  const msgQuery = db
     .from("messages")
-    .select("id,company_id,thread_id,text")
+    .select("id,company_id,thread_id,text,from,approved_by,document_ids")
     .eq("id", messageId)
-    .eq("from", "vv")
     .eq("channel", "email")
-    .eq("delivery_status", "sending")
-    .not("approved_by", "is", null)
-    .maybeSingle();
+    .eq("delivery_status", "sending");
+  const msg = await (autoReplyFlag
+    ? msgQuery.in("from", ["vv", "ai"])
+    : msgQuery.eq("from", "vv").not("approved_by", "is", null)
+  ).maybeSingle();
   if (msg.error) return json({ ok: false, reason: "lookup_failed" }, 500);
   if (!msg.data) return json({ ok: false, reason: "not_sendable" }, 409);
   const {
     company_id: companyId,
     thread_id: threadId,
     text,
-  } = msg.data as { company_id: string; thread_id: string; text: string };
+    from: senderKind,
+    approved_by: approvedBy,
+    document_ids: documentIds,
+  } = msg.data as {
+    company_id: string;
+    thread_id: string;
+    text: string;
+    from: string;
+    approved_by: string | null;
+    document_ids?: unknown;
+  };
+  const isAutoReply = autoReplyFlag && senderKind === "ai";
+  if (senderKind === "vv" && !approvedBy) {
+    return json({ ok: false, reason: "not_sendable" }, 409);
+  }
+  if (isAutoReply) {
+    const verified = await db.rpc("estim_channel_autoreply_verify_email_send", { p_message_id: messageId });
+    if (verified.error || verified.data !== true) {
+      return json({ ok: false, reason: "not_sendable" }, 409);
+    }
+  }
 
   const [thread, conn, parent] = await Promise.all([
     db
@@ -76,7 +204,7 @@ Deno.serve(async (req) => {
     // The customer's latest mail in this thread: the reply goes into the same mail thread.
     db
       .from("messages")
-      .select("provider_message_id,email_subject")
+      .select("provider_message_id,email_subject,text")
       .eq("company_id", companyId)
       .eq("thread_id", threadId)
       .eq("from", "kund")
@@ -124,17 +252,52 @@ Deno.serve(async (req) => {
   const to = customer.data?.email?.trim().toLowerCase();
   if (!to || !EMAIL_RE.test(to)) return json({ ok: false, reason: "no_recipient" });
 
+  let attachments: LibraryEmailAttachment[] | undefined;
+  let manualRows: ManualAttachment[] = [];
+  if (isAutoReply) {
+    const loaded = await loadReservedEmailAttachments(db, companyId, messageId, text, documentIds);
+    if (!loaded.ok) return json({ ok: false, reason: loaded.reason });
+    if (loaded.attachments.length > 0) attachments = loaded.attachments;
+  } else {
+    // An approved reply carries the library documents reserved from its draft and the files a person attached.
+    // Without either, nothing is loaded and the send is exactly as before.
+    const manual = await loadManualAttachments(db, companyId, messageId);
+    if (!manual.ok) return json({ ok: false, reason: "lookup_failed" }, 500);
+    manualRows = manual.rows;
+    const libraryIds = Array.isArray(documentIds) ? documentIds.filter((x) => typeof x === "string" && x.length > 0) : [];
+    if (libraryIds.length > 0 || manualRows.length > 0) {
+      const library = libraryIds.length > 0
+        ? await loadReservedEmailAttachments(db, companyId, messageId, text, documentIds)
+        : { ok: true as const, attachments: [] as LibraryEmailAttachment[] };
+      if (!library.ok) return json({ ok: false, reason: library.reason });
+      const used = library.attachments.reduce((sum, a) => sum + a.bytes.byteLength, 0);
+      const extra = await loadManualEmailAttachments(db, companyId, manualRows, MAX_ATTACHMENT_BYTES - used);
+      if (!extra.ok) return json({ ok: false, reason: extra.reason });
+      const all = [...library.attachments, ...extra.attachments];
+      if (all.length > 0) attachments = all;
+      // Claim each reserved attachment once; another delivery that took one already must not send it again.
+      for (const a of manualRows) {
+        if (!(await claimManualAttachment(db, a.id))) return json({ ok: false, reason: "document_unavailable" });
+      }
+    }
+  }
+
   const base =
     String(parent.data?.email_subject ?? thread.data.job ?? "Din förfrågan").trim() ||
     "Din förfrågan";
   const subject = /^(re|sv):/i.test(base) ? base : `Re: ${base}`;
   try {
+    const html = renderHtml(text);
+    const parentText = typeof parent.data?.text === "string" ? parent.data.text : null;
     const { id, rfcMessageId } = await sendReplyWithRfcId({
       grantId: mailbox,
       to: { email: to, ...(customer.data?.name ? { name: customer.data.name } : {}) },
       subject,
-      html: renderHtml(text),
+      html,
+      fallbackHtml: parentText ? renderHtmlWithQuote(text, parentText) : null,
       replyToMessageId: parent.data?.provider_message_id ?? null,
+      ...(attachments ? { attachments } : {}),
+      ...(isAutoReply ? { requireProviderId: true } : {}),
     });
     if (rfcMessageId) {
       const savedRfc = await db
@@ -144,9 +307,11 @@ Deno.serve(async (req) => {
         .eq("company_id", companyId);
       if (savedRfc.error) console.error("[email-send] could not save rfc_message_id");
     }
+    for (const a of manualRows) await markManualAttachment(db, a.id, "sent", id ?? null);
     return json({ ok: true, provider_message_id: id });
   } catch (e) {
+    for (const a of manualRows) await markManualAttachment(db, a.id, "unknown");
     console.error("[email-send] send failed:", e instanceof Error ? e.message : "unknown"); // never log mail content
-    return json({ ok: false, reason: "send_failed" });
+    return json({ ok: false, reason: sendFailureReason(e) });
   }
 });

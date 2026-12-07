@@ -9,6 +9,7 @@ import {
   sendReplyWithMeta as nylasSendReplyWithMeta,
 } from "./nylas.ts";
 import { deleteAccount, isUnipileAccount, normalizeMessageId, sendEmail } from "./unipile.ts";
+import type { LibraryEmailAttachment } from "./library-email-request.ts";
 
 export type ProviderName = "nylas" | "unipile";
 
@@ -27,6 +28,7 @@ export async function sendReply(args: {
   subject: string;
   html: string;
   replyToMessageId?: string | null | undefined;
+  fallbackHtml?: string | null | undefined;
 }): Promise<string> {
   if (providerOf(args.grantId) === "unipile") {
     return await sendEmail({
@@ -35,6 +37,7 @@ export async function sendReply(args: {
       subject: args.subject,
       html: args.html,
       replyToId: args.replyToMessageId ?? null,
+      fallbackHtml: args.fallbackHtml ?? null,
     });
   }
   return await nylasSendReply(args);
@@ -47,6 +50,9 @@ export async function sendReplyWithRfcId(args: {
   subject: string;
   html: string;
   replyToMessageId?: string | null | undefined;
+  fallbackHtml?: string | null | undefined;
+  attachments?: LibraryEmailAttachment[] | undefined;
+  requireProviderId?: boolean | undefined;
 }): Promise<{ id: string; rfcMessageId: string | null }> {
   if (providerOf(args.grantId) === "unipile") {
     const id = await sendEmail({
@@ -55,6 +61,9 @@ export async function sendReplyWithRfcId(args: {
       subject: args.subject,
       html: args.html,
       replyToId: args.replyToMessageId ?? null,
+      fallbackHtml: args.fallbackHtml ?? null,
+      attachments: args.attachments,
+      requireProviderId: args.requireProviderId,
     });
     return { id, rfcMessageId: normalizeMessageId(id) };
   }

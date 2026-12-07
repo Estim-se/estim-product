@@ -15,7 +15,7 @@ import { useTenderCalculationDraft, type CalculationBindingPatch } from '../use-
 import type { TenderWorkspace } from '../use-tender-workspace';
 
 type Nav = (s: { anbud?: string; steg?: number }) => void;
-type Props = { w: TenderWorkspace; tender: Tender; steg: number; insights: TenderInsights | null; quantities: unknown; onNavigate: Nav };
+type Props = { w: TenderWorkspace; tender: Tender; steg: number; insights: TenderInsights | null; quantities: unknown; onNavigate: Nav; onOpenSettings?: () => void };
 type Draft = ReturnType<typeof useTenderCalculationDraft>;
 type Calc = { d: Draft; settings: CalculationSettings; cost: TenderCost; saved: TenderCost } | null;
 
@@ -58,7 +58,7 @@ function WithCalculation(props: Props) {
   return <Frame {...props} calc={calc} />;
 }
 
-function Frame({ w, tender, steg, insights, quantities, onNavigate, calc }: Props & { calc: Calc }) {
+function Frame({ w, tender, steg, insights, quantities, onNavigate, onOpenSettings, calc }: Props & { calc: Calc }) {
   const visited = useVisited(tender.id, steg);
   const [risk, setRisk] = useState<TenderInsights['risks'][number] | null>(null);
   const [all, setAll] = useState(false);
@@ -71,6 +71,11 @@ function Frame({ w, tender, steg, insights, quantities, onNavigate, calc }: Prop
   const leave = async (to: { anbud: string; steg?: number }) => {
     if (calc && !(await calc.d.saveIfChanged())) return;
     onNavigate(to);
+  };
+  const openSettings = async () => {
+    if (calc && !(await calc.d.saveIfChanged())) return;
+    onOpenSettings?.();
+    onNavigate({ anbud: tender.id });
   };
   const back = () => void leave(steg > 1 ? { anbud: tender.id, steg: steg - 1 } : { anbud: tender.id });
 
@@ -110,11 +115,12 @@ function Frame({ w, tender, steg, insights, quantities, onNavigate, calc }: Prop
 
         {steg === 1 && <>
           {insights ? <>
-            <Card><div className="v2-walk-keys">{insights.key_data.filter(k => k.value !== NOT_SPECIFIED).map(k => {
+            <div className="v2-walk-keys">{insights.key_data.filter(k => k.value !== NOT_SPECIFIED).map(k => {
               const ref = sourceText(k.source, docs);
-              return <div key={k.field} className="v2-walk-key"><span className="v2-muted">{k.field}</span><b>{k.value}</b>
-                {k.source?.flag || !ref ? <span><Pill tone="risk">Källa saknas</Pill></span> : <span className="v2-walk-ref">{ref}</span>}</div>;
-            })}</div></Card>
+              const doc = k.source ? docs.find(d => d.id === k.source!.document_id) : undefined;
+              return <Card key={k.field} className="v2-walk-key"><b>{k.field}</b><span>{k.value}</span>
+                {k.source?.flag || !ref ? <span><Pill tone="risk">Källa saknas</Pill></span> : doc ? <button type="button" className="v2-walk-ref v2-walk-ref-btn" aria-label={`Öppna källa: ${ref}`} onClick={() => void w.open(doc, k.source?.page ?? undefined)}><Icon name="doc" />{ref}</button> : <span className="v2-walk-ref">{ref}</span>}</Card>;
+            })}</div>
             {insights.key_data.filter(k => k.value === NOT_SPECIFIED).map(k => <Card key={k.field} className="v2-walk-card">
               <span><Pill tone="warn">Saknas i underlaget</Pill></span><b className="v2-walk-title">{k.field}</b>
             </Card>)}
@@ -135,6 +141,7 @@ function Frame({ w, tender, steg, insights, quantities, onNavigate, calc }: Prop
         {steg === 3 && (!calc ? <Card><p className="v2-muted">Kalkylen är inte beräknad än.</p></Card> : <fieldset disabled={busy} className="v2-walk-cards">
           {unpriced.length === 0 && <Card><p className="v2-muted">Alla poster har pris.</p></Card>}
           {unpriced.map(saved => { const r = live(saved.post) ?? saved; const typed = calc.settings.post_types.some(t => t.id === r.type_id);
+            // Time and price are asked for only once the post has an article: the calculation ignores them without one.
             return <Card key={r.post} className="v2-walk-card">
               <div className="v2-walk-head"><b className="v2-walk-title">{r.post}</b><span className="v2-muted">{r.quantity.replace('.', ',')} {r.unit}</span></div>
               {r.total !== null ? <span><Pill tone="ok" icon="check">Har pris</Pill></span> : null}
@@ -146,6 +153,8 @@ function Frame({ w, tender, steg, insights, quantities, onNavigate, calc }: Prop
                   <label className="v2-walk-field"><span>Timmar per enhet</span><input className="v2-input" type="number" min="0" max="10000" step="0.000001" aria-label={`Tid för ${r.post}`} value={r.hours_per_unit ?? ''} onChange={e => change(r.post, { manual_hours: e.target.value === '' ? null : Number(e.target.value) })} /></label>
                   <label className="v2-walk-field"><span>Listpris per enhet, kr</span><input className="v2-input" type="number" min="0" max="100000000" step="0.000001" aria-label={`Listpris för ${r.post}`} value={r.list_price ?? ''} onChange={e => change(r.post, { manual_list_price: e.target.value === '' ? null : Number(e.target.value) })} /></label>
                 </div>}
+                {calc.settings.post_types.length === 0 && <div className="v2-walk-empty"><p className="v2-muted">Du har inga artiklar i anbudskatalogen än.</p>
+                  <Btn variant="tonal" onClick={() => void openSettings()}>Öppna kalkylinställningar</Btn></div>}
               </div>
             </Card>; })}
           <Btn variant="tonal" className="w-full" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Dölj alla poster' : 'Visa alla poster'}</Btn>

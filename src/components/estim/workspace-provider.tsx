@@ -27,6 +27,13 @@ import {
   realtimeLiveAfter,
   shouldSubscribeToRealtime,
 } from "@/lib/realtime-refresh";
+import {
+  createWorkspaceVersionGate,
+  readWorkspaceVersion,
+  scheduledWorkspacePoll,
+  workspaceVersionEnabled,
+  type VersionRpcClient,
+} from "@/lib/workspace-version";
 export { useWorkspace } from "./workspace-context";
 
 /**
@@ -78,6 +85,8 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const lastFingerprint = useRef("");
   const hasDataRef = useRef(false);
   const lastHydrate = useRef(0);
+  // Last snapshot handed to the store, so a poll skipped by the version check can still rehydrate time-derived state.
+  const lastData = useRef<WorkspaceData | null>(null);
   // The user whose workspace is loaded; a SIGNED_IN event for the same user is a session recovery, not a sign-in.
   const sessionUser = useRef<string | null>(null);
   // The user whose last workspace read had a company; a later read for the same user without one means removal.
@@ -122,6 +131,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       lastFingerprint.current = fp;
       hasDataRef.current = true;
       lastHydrate.current = Date.now();
+      lastData.current = next;
       setData(next);
       realStore.hydrate(next);
       return next;
@@ -166,6 +176,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       sessionUser.current = null;
       companyUser.current = null;
       hasDataRef.current = false;
+      lastData.current = null;
       lastFingerprint.current = "";
       setSignedIn(false);
       setMode("demo");
@@ -215,6 +226,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         generation++;
         identityEpoch.current++;
         hasDataRef.current = false;
+        lastData.current = null;
         lastFingerprint.current = "";
         setSignedIn(false);
         setMode("demo");
@@ -238,6 +250,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     onRemoved.current = () => {
       identityEpoch.current++;
       hasDataRef.current = false;
+      lastData.current = null;
       lastFingerprint.current = "";
       setSignOutNotice(REMOVED_NOTICE);
       void (async () => {
@@ -275,17 +288,20 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   // One workspace read at a time: a realtime event during a read reruns once afterwards, so an older snapshot
   // never overwrites a newer one.
-  const reading = useRef<Promise<unknown> | null>(null);
+  // Resolves true when the read succeeded (the version check below remembers only successful reads).
+  const reading = useRef<Promise<boolean> | null>(null);
   const readAgain = useRef(false);
   const serialRefresh = useCallback(
-    (force: boolean): Promise<unknown> => {
+    (force: boolean): Promise<boolean> => {
       if (reading.current) {
         readAgain.current = true;
         return reading.current;
       }
       const run = refresh({ force })
+        .then(() => true)
         .catch((e: unknown) => {
           if (e instanceof Error && e.message === "Logga in igen.") void confirmSession();
+          return false;
         })
         .finally(() => {
           reading.current = null;
@@ -331,6 +347,35 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     };
   }, [mode, signedIn, companyId, realtimeFlag, serialRefresh]);
 
+  // Cheap poll (flag VITE_WORKSPACE_VERSION, off by default): a scheduled poll first reads the workspace
+  // fingerprint under the user's own session and skips the full read when nothing changed. Explicit refreshes after
+  // mutations and realtime refreshes call refresh/serialRefresh directly and always read in full.
+  const versionFlag = import.meta.env["VITE_WORKSPACE_VERSION"];
+  const [versionGate] = useState(() =>
+    createWorkspaceVersionGate({
+      fetchVersion: () => readWorkspaceVersion(supabase as unknown as VersionRpcClient),
+    }),
+  );
+  const scheduledRefresh = useCallback(
+    (force: boolean) =>
+      scheduledWorkspacePoll({
+        enabled: workspaceVersionEnabled(versionFlag),
+        gate: versionGate,
+        scope: `${identityEpoch.current}:${sessionUser.current ?? ""}`,
+        load: () => serialRefresh(force),
+        // Nothing changed on the server: rehydrate the last snapshot whenever the full read would have (every poll
+        // while analysing, else after REHYDRATE_MS), so time-derived thread state stays as current as before.
+        onSkip: () => {
+          const snapshot = lastData.current;
+          if (!snapshot || !hasDataRef.current) return;
+          if (!force && Date.now() - lastHydrate.current < REHYDRATE_MS) return;
+          lastHydrate.current = Date.now();
+          realStore.hydrate(snapshot);
+        },
+      }),
+    [versionFlag, versionGate, serialRefresh, realStore],
+  );
+
   // Poll while visible (4 s during AI analysis, 10 s idle). A hidden tab keeps polling every 30 s so unread counts
   // still update, and catches up at once when it becomes visible again. With live realtime, polling is a slow
   // safety net (5 s / 30 s) and a hidden tab relies on events.
@@ -341,7 +386,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     const poll = () => {
       if (reading.current) return;
       lastPoll = Date.now();
-      void serialRefresh(analysing);
+      void scheduledRefresh(analysing);
     };
     const timer = setInterval(
       () => {
@@ -359,7 +404,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [mode, analysing, signedIn, realtimeLive, serialRefresh]);
+  }, [mode, analysing, signedIn, realtimeLive, scheduledRefresh]);
 
   const signOut = useCallback(async () => {
     await Promise.race([
@@ -368,6 +413,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     ]);
     identityEpoch.current++;
     hasDataRef.current = false;
+    lastData.current = null;
     lastFingerprint.current = "";
     companyUser.current = null;
     await queryClient.cancelQueries();

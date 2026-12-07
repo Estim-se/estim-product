@@ -1,0 +1,160 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+
+// Customer onboarding wizard and Hem card (ONBOARDING_V2 + VITE_NEW_UI) with mocked server functions.
+const fx = vi.hoisted(() => ({
+  get: vi.fn(), save: vi.fn(), dismiss: vi.fn(), resume: vi.fn(), approve: vi.fn(), resendInvites: vi.fn(), flag: vi.fn(),
+  adminGet: vi.fn(), adminList: vi.fn(), navigate: vi.fn(), role: 'ägare' as string,
+}));
+vi.mock('@tanstack/react-start', () => {
+  const chain = (): Record<string, unknown> => { const c: Record<string, unknown> = {}; for (const k of ['middleware', 'inputValidator', 'server', 'client']) c[k] = () => c; c['handler'] = () => vi.fn(); return c; };
+  return { useServerFn: (fn: unknown) => fn, createServerFn: chain, createMiddleware: chain };
+});
+vi.mock('@tanstack/react-router', () => ({
+  useNavigate: () => fx.navigate,
+  Link: ({ to, children, className }: { to: string; children: ReactNode; className?: string }) => <a href={to} className={className}>{children}</a>,
+}));
+vi.mock('@/lib/onboarding.functions', () => ({
+  getOnboarding: fx.get, saveOnboardingStep: fx.save, dismissOnboarding: fx.dismiss, resumeOnboarding: fx.resume,
+  approveOnboarding: fx.approve, resendOnboardingInvitations: fx.resendInvites, getOnboardingFlag: fx.flag, adminGetOnboarding: fx.adminGet, adminListOnboardings: fx.adminList,
+}));
+vi.mock('@/lib/whatsapp-onboarding.functions', () => ({ getWhatsAppStatus: async () => ({ enabled: true, connected: true, request: null }) }));
+vi.mock('@/lib/email-client', () => ({ getEmailConnection: async () => null }));
+vi.mock('@/components/estim/email-channel-card', () => ({ EmailChannelCard: () => <div>E-postkort</div> }));
+vi.mock('@/lib/new-ui', () => ({ useNewUi: () => true }));
+vi.mock('@/lib/tenders.functions', () => ({ listTenders: async () => [] }));
+vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: { threads: [], drafts: {} }, actions: { send: vi.fn(), select: vi.fn() } }) }));
+vi.mock('@/components/estim/workspace-provider', () => ({
+  useWorkspace: () => ({ signedIn: true, mode: 'real', data: { role: fx.role, company: { id: 'c1', name: 'Elfirma Norr AB' }, profile: { display_name: 'Anna Berg' }, messages: [] } }),
+}));
+
+import { CustomerOnboardingPage } from '@/components/estim/v2/customer-onboarding';
+import { HemPage } from '@/components/estim/v2/hem-page';
+
+const confirmed = { status: 'confirmed' };
+const base = {
+  status: 'ready_for_customer', dismissed: false, finishMode: 'customer_approves', steps: {}, invitations: { sent: [], failed: [] }, files: [{ id: 'f1', kind: 'price_file', file_name: 'faktura-2026-03.pdf', doc_type: null, status: 'staged' }],
+  draft: {
+    company: { signature: 'Hälsningar, Elfirma Norr', reply_to_email: 'info@elfirmanorr.se' },
+    team: [{ email: 'anna@elfirmanorr.se', role: 'ägare' }],
+    prices: { hourly_rate_ex_vat: 680, travel_fee: 450 },
+    moments: [{ name: 'Byte av vägguttag', unit: 'st', hours_per_unit: 0.5, material_per_unit_ex_vat: 120 }],
+    ai: { send_documents: true },
+  },
+};
+const wrap = (ui: ReactNode) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
+function owner(data: Record<string, unknown> = base) {
+  fx.role = 'ägare'; fx.flag.mockResolvedValue({ enabled: true }); fx.get.mockResolvedValue(data);
+}
+afterEach(() => { cleanup(); vi.resetAllMocks(); });
+
+describe('customer onboarding', () => {
+  it('is shown only to owners; members never request it', async () => {
+    fx.role = 'användare'; fx.flag.mockResolvedValue({ enabled: true }); fx.get.mockResolvedValue(base);
+    const view = wrap(<CustomerOnboardingPage />);
+    expect(view.getByText('Det finns ingen uppstart att göra.')).toBeDefined();
+    const hem = wrap(<HemPage />);
+    expect(hem.queryByText('Kom igång med estim')).toBeNull();
+    await new Promise(r => setTimeout(r, 0));
+    expect(fx.get).not.toHaveBeenCalled(); expect(fx.flag).not.toHaveBeenCalled();
+    expect(fx.navigate).not.toHaveBeenCalled();
+  });
+
+  it('shows prefilled values and confirms a step with the edited value', async () => {
+    owner(); fx.save.mockResolvedValue({ ok: true });
+    const view = wrap(<CustomerOnboardingPage />);
+    expect(await view.findByText('Steg 1 av 8')).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Sätt igång' }));
+    expect(await view.findByText('Hälsningar, Elfirma Norr')).toBeDefined();
+    expect(view.getByText('info@elfirmanorr.se')).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Ändra e-post på offerter' }));
+    fireEvent.change(view.getByLabelText('E-post på offerter'), { target: { value: 'offert@elfirmanorr.se' } });
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    await waitFor(() => expect(fx.save).toHaveBeenCalledWith({ data: { step: 'company', values: { signature: 'Hälsningar, Elfirma Norr', reply_to_email: 'offert@elfirmanorr.se' } } }));
+    expect(await view.findByText('Steg 3 av 8')).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    expect(await view.findByText('680 kr')).toBeDefined();
+    expect(view.getByText('450 kr')).toBeDefined();
+    expect(view.getByText('1 st, till exempel byte av vägguttag')).toBeDefined();
+    expect(view.getByText(/faktura-2026-03\.pdf/)).toBeDefined();
+  });
+
+  it('Gör klart senare dismisses and goes to Hem; the Hem card resumes', async () => {
+    owner(); fx.dismiss.mockResolvedValue({ ok: true });
+    const view = wrap(<CustomerOnboardingPage />);
+    fireEvent.click(await view.findByRole('button', { name: 'Gör klart senare' }));
+    await waitFor(() => expect(fx.dismiss).toHaveBeenCalledTimes(1));
+    expect(fx.navigate).toHaveBeenCalledWith({ to: '/' });
+    cleanup(); fx.navigate.mockReset();
+
+    owner({ ...base, dismissed: true, steps: { company: confirmed, team: confirmed } }); fx.resume.mockResolvedValue({ ok: true });
+    const hem = wrap(<HemPage />);
+    expect(await hem.findByText('Kom igång med estim')).toBeDefined();
+    expect(hem.getByText('3 av 8 klart')).toBeDefined();
+    expect(hem.getByText(/Nästa: kontrollera era priser/)).toBeDefined();
+    expect(fx.navigate).not.toHaveBeenCalled(); // dismissed: no automatic redirect
+    fireEvent.click(hem.getByRole('button', { name: 'Fortsätt' }));
+    await waitFor(() => expect(fx.resume).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(fx.navigate).toHaveBeenCalledWith({ to: '/kom-igang' }));
+  });
+
+  it('an owner who has not dismissed lands in the wizard from Hem', async () => {
+    owner();
+    wrap(<HemPage />);
+    await waitFor(() => expect(fx.navigate).toHaveBeenCalledWith({ to: '/kom-igang' }));
+  });
+
+  it('Godkänn och starta calls approve once, shows who was invited and goes to Hem', async () => {
+    owner({ ...base, status: 'in_progress', steps: { company: confirmed, team: confirmed, prices: confirmed, ai: confirmed } });
+    let finish: (v: unknown) => void = () => undefined;
+    fx.approve.mockImplementation(() => new Promise(r => { finish = r; }));
+    const view = wrap(<CustomerOnboardingPage />);
+    expect(await view.findByText('Steg 8 av 8')).toBeDefined();
+    expect(await view.findByRole('button', { name: 'Anslut: E-post inte ansluten' })).toBeDefined();
+    const button = view.getByRole('button', { name: 'Godkänn och starta' });
+    fireEvent.click(button); fireEvent.click(button);
+    finish({ sent: ['anna@elfirmanorr.se'], failed: [] });
+    expect(await view.findByText('Inbjudan skickad')).toBeDefined();
+    expect(view.getByText('anna@elfirmanorr.se')).toBeDefined();
+    expect(view.queryByRole('button', { name: 'Försök igen' })).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: 'Till Hem' }));
+    await waitFor(() => expect(fx.navigate).toHaveBeenCalledWith({ to: '/' }));
+    expect(fx.approve).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed invitation shows Försök igen, which resends and updates the list', async () => {
+    owner({ ...base, status: 'in_progress', steps: { company: confirmed, team: confirmed, prices: confirmed, ai: confirmed } });
+    fx.approve.mockResolvedValue({ sent: ['anna@elfirmanorr.se'], failed: [{ email: 'per@elfirmanorr.se', error: 'Inbjudan kunde inte mejlas.' }] });
+    fx.resendInvites.mockResolvedValue({ sent: ['anna@elfirmanorr.se', 'per@elfirmanorr.se'], failed: [] });
+    const view = wrap(<CustomerOnboardingPage />);
+    fireEvent.click(await view.findByRole('button', { name: 'Godkänn och starta' }));
+    expect(await view.findByText('Inbjudan kunde inte mejlas.')).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Försök igen' }));
+    await waitFor(() => expect(view.queryByRole('button', { name: 'Försök igen' })).toBeNull());
+    expect(fx.resendInvites).toHaveBeenCalledTimes(1);
+    expect(view.getByText('per@elfirmanorr.se')).toBeDefined();
+  });
+
+
+  it('applied on the phone shows a short summary with Ser bra ut', async () => {
+    owner({ ...base, status: 'applied', finishMode: 'approved_on_phone' }); fx.dismiss.mockResolvedValue({ ok: true });
+    const view = wrap(<CustomerOnboardingPage />);
+    expect(await view.findByRole('heading', { name: 'Allt är uppsatt av estim' })).toBeDefined();
+    expect(await view.findByText('E-post inte ansluten')).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Ser bra ut' }));
+    await waitFor(() => expect(fx.navigate).toHaveBeenCalledWith({ to: '/' }));
+  });
+
+  it('never requests admin-only data', async () => {
+    owner();
+    const view = wrap(<CustomerOnboardingPage />);
+    fireEvent.click(await view.findByRole('button', { name: 'Sätt igång' }));
+    await view.findByText('Hälsningar, Elfirma Norr');
+    wrap(<HemPage />);
+    await new Promise(r => setTimeout(r, 0));
+    expect(fx.adminGet).not.toHaveBeenCalled(); expect(fx.adminList).not.toHaveBeenCalled();
+    expect(JSON.stringify(view.container.innerHTML)).not.toContain('internal');
+  });
+});

@@ -36,7 +36,7 @@ export function Conversation({ thread, contained = false, header }: { thread: Th
   }, [contained, thread.id, content, draftContent]);
   useEffect(() => {
     const el = scroll.current;
-    if (!contained || !el) return;
+    if (!contained || !el || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => { if (nearBottom.current) goBottom(); });
     observer.observe(el);
     return () => observer.disconnect();

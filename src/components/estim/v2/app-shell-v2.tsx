@@ -5,7 +5,6 @@ import demo from '@/data/demo.json';
 import { newUiMode, saveNewUiChoice } from '@/lib/new-ui';
 import { Icon } from '../icon';
 import { Logo } from '../logo';
-import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
 import { WorkspaceAccess } from '../workspace-access';
 import { SamtalNavLink } from '../samtal-nav';
@@ -16,7 +15,6 @@ type NavItem = { to: '/' | '/inkorg' | '/offerter' | '/anbud'; label: string; ic
 
 /** New app shell (flag VITE_NEW_UI): sidebar on desktop, bottom nav with a "Mer" sheet below 960px. */
 export function AppShellV2({ children, waiting, onReset }: { children: ReactNode; waiting: number; onReset: () => void }) {
-  const { actions } = useEstim();
   const workspace = useWorkspace();
   const path = useLocation().pathname;
   const [moreOpen, setMoreOpen] = useState(false);
@@ -25,7 +23,8 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
   const company = real ? workspace.data?.company?.name ?? 'Ditt företag' : demo.company.name;
   const badge = real ? initials(company) : demo.company.initials;
   const platform = real && !!workspace.data?.platform;
-  const preview = newUiMode(import.meta.env['VITE_NEW_UI']) === 'preview';
+  const lookMode = newUiMode(import.meta.env['VITE_NEW_UI']);
+  const preview = lookMode === 'preview' || lookMode === 'default';
   const nav: NavItem[] = [
     { to: '/', label: 'Hem', icon: 'home', exact: true },
     { to: '/inkorg', label: 'Inkorg', icon: 'inbox', count: waiting },
@@ -42,14 +41,12 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
   const close = () => setMoreOpen(false);
   // The same choices are used in the desktop account menu and the mobile "Mer" sheet.
   const accountItems = (mobile: boolean) => {
-    const items: Array<{ key: string; label: string; to?: '/kanaler' | '/mobil' | '/admin' | '/installningar' | '/samtal'; onSelect?: () => void }> = [];
-    if (mobile) items.push({ key: 'settings', label: 'Inställningar', to: '/installningar' });
-    items.push({ key: 'kanaler', label: 'Kanaler', to: '/kanaler' });
-    items.push({ key: 'mobil', label: 'Appen i mobilen', to: '/mobil', onSelect: () => actions.openMobile(path) });
+    const items: Array<{ key: string; label: string; to?: '/kanaler' | '/admin' | '/installningar' | '/samtal'; onSelect?: () => void }> = [];
+    if (mobile) items.push({ key: 'kanaler', label: 'Kanaler', to: '/kanaler' }, { key: 'settings', label: 'Inställningar', to: '/installningar' });
     if (real) items.push({ key: 'demo', label: 'Visa demoföretag', onSelect: () => workspace.setMode('demo') });
-    else items.push({ key: 'reset', label: 'Återställ demo', onSelect: onReset });
+    else items.push({ key: 'reset', label: 'Återställ', onSelect: onReset });
     if (platform) items.push({ key: 'admin', label: 'Administration', to: '/admin' });
-    if (preview) items.push({ key: 'look', label: 'Tillbaka till gamla utseendet', onSelect: () => saveNewUiChoice(false) });
+    if (preview) items.push({ key: 'look', label: 'Använd gamla utseendet', onSelect: () => saveNewUiChoice(false) });
     items.push({ key: 'out', label: 'Logga ut', onSelect: () => void workspace.signOut() });
     return items;
   };
@@ -58,7 +55,10 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
       <div className="v2-side-logo"><Logo /></div>
       <nav className="v2-side-nav">{nav.map(item => navLink(item, false))}<SamtalNavLink /></nav>
       <div className="v2-side-bottom">
-        <Link to="/installningar" className="v2-side-item" data-active={path.startsWith('/installningar')}><Icon name="settings" /><span>Inställningar</span></Link>
+        {([['/kanaler', 'Kanaler', 'plug'], ['/installningar', 'Inställningar', 'settings']] as const).map(([to, label, icon]) => {
+          const active = path.startsWith(to);
+          return <Link key={to} to={to} className="v2-side-item" data-active={active} aria-current={active ? 'page' : undefined}><Icon name={icon} /><span>{label}</span></Link>;
+        })}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
             <button type="button" className="v2-account" aria-label={`Konto: ${company}`}>
@@ -66,7 +66,7 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
               <span className="v2-account-name">{company}</span>
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" side="top">
+          <DropdownMenuContent align="start" side="top" className="ui-v2 v2-menu">
             {accountItems(false).map(item => item.key === 'out'
               ? [<DropdownMenuSeparator key="sep" />, <DropdownMenuItem key={item.key} onSelect={() => item.onSelect?.()}>{item.label}</DropdownMenuItem>]
               : item.to
@@ -78,7 +78,6 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
     </aside>
     <main className="v2-main">
       {!real && <div className="v2-demo-banner" role="status">
-        <span>Du tittar på demoföretaget.</span>
         <Btn variant="light" onClick={() => workspace.setMode('real')}>Tillbaka till {ownCompany}</Btn>
       </div>}
       <div className="v2-content"><WorkspaceAccess>{children}</WorkspaceAccess></div>
@@ -89,10 +88,9 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
     </nav>
     <Sheet open={moreOpen} onOpenChange={setMoreOpen} title="Mer">
       <div className="v2-more">
-        <SamtalNavLink />
-        {accountItems(true).map(item => item.to
+        {accountItems(true).flatMap((item, i) => [...(i === 2 ? [<SamtalNavLink key="samtal" />] : []), item.to
           ? <Link key={item.key} to={item.to} className="v2-btn v2-btn-tonal" onClick={() => { item.onSelect?.(); close(); }}>{item.label}</Link>
-          : <Btn key={item.key} variant={item.key === 'out' ? 'primary' : 'tonal'} onClick={() => { item.onSelect?.(); close(); }}>{item.label}</Btn>)}
+          : <Btn key={item.key} variant={item.key === 'out' ? 'primary' : 'tonal'} onClick={() => { item.onSelect?.(); close(); }}>{item.label}</Btn>])}
       </div>
     </Sheet>
   </div>;

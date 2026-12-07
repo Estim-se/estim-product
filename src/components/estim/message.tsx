@@ -5,8 +5,10 @@ import { Icon } from "./icon";
 import { AiSymbol } from "./ai-symbol";
 import { useWorkspace } from "./workspace-provider";
 import { companyInitials } from "@/lib/real-presentation";
+import { formatFullSwedishDateTime } from "@/lib/format-time";
 import { SentDocument } from "./sent-document";
 import { MailAttachment } from "./mail-attachment";
+import { SentAttachments } from "./sent-attachments";
 import { remainingPlainAttachments } from "@/lib/mail-attachments";
 import { Button } from "@/components/ui/button";
 
@@ -23,11 +25,18 @@ export function Message({
   const workspace = useWorkspace(),
     real = workspace.mode === "real";
   const company = workspace.data?.company?.name ?? "";
+  const timestamp = m.sentAt ? (
+    <time dateTime={m.sentAt} title={formatFullSwedishDateTime(m.sentAt)}>
+      {m.time}
+    </time>
+  ) : (
+    m.time
+  );
   if (m.from === "sys")
     return (
       <div className="sys">
         <Icon name="trygg" />
-        {m.text} · {m.time}
+        {m.text} · {timestamp}
       </div>
     );
   const out = m.from !== "kund";
@@ -60,7 +69,7 @@ export function Message({
       <div className="message-content">
         <div className="meta">
           {m.ch && <Icon name={channelIcon(m.ch)} />}
-          {who} · {ch?.[0]} · {m.time}
+          {who} · {ch?.[0]} · {timestamp}
           {m.auto && (
             <>
               {" "}
@@ -102,6 +111,9 @@ export function Message({
           {m.documents?.map((doc) => (
             <SentDocument key={doc.id} document={doc} />
           ))}
+          {real && m.id && m.from === "vv" && (m.ch === "email" || m.ch === "wa") && (
+            <SentAttachments threadId={t.id} messageId={m.id} sentAt={m.sentAt} />
+          )}
           {m.quote && t.q && (
             <div className="qcard">
               <div className="row between">

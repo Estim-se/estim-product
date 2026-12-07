@@ -23,6 +23,39 @@ export function renderHtml(text: string): string {
   return `<div style="font-family:Arial,Helvetica,sans-serif;font-size:15px;line-height:1.5;color:#222">${html}</div>`;
 }
 
+/**
+ * Plain reply text + the customer's latest message quoted below (used ONLY when a reply cannot be threaded onto
+ * the original mail in the connected mailbox, so the customer still sees what we are replying to).
+ * Uses "--- Ursprungligt meddelande ---" so stripQuoted() cleanly drops the quote if the customer replies back.
+ * Everything is HTML-escaped and the quote is length-bounded.
+ */
+export function renderHtmlWithQuote(text: string, quotedText: string | null | undefined, maxQuoteChars = 1500): string {
+  const base = renderHtml(text);
+  const cleaned = typeof quotedText === "string" ? quotedText.replace(/\r\n/g, "\n").trim() : "";
+  if (!cleaned) return base;
+  const cutEnd =
+    cleaned.length > maxQuoteChars &&
+    cleaned.charCodeAt(maxQuoteChars - 1) >= 0xd800 &&
+    cleaned.charCodeAt(maxQuoteChars - 1) <= 0xdbff
+      ? maxQuoteChars - 1
+      : maxQuoteChars;
+  const truncated = cleaned.length > maxQuoteChars
+    ? `${cleaned.slice(0, cutEnd).trimEnd()}…`
+    : cleaned;
+  const quotedBody = truncated
+    .split(/\n{2,}/)
+    .filter((b) => b.trim())
+    .map((b) => `<p style="margin:0 0 8px">${escapeHtml(b).replace(/\n/g, "<br>")}</p>`)
+    .join("");
+  if (!quotedBody) return base;
+  const quoteBlock =
+    `<div style="margin-top:20px;padding-top:12px;border-top:1px solid #e5e5e5;color:#666;font-size:13px">` +
+    `<p style="margin:0 0 8px">--- Ursprungligt meddelande ---</p>` +
+    `<blockquote style="margin:0;padding:0 0 0 12px;border-left:3px solid #d4d4d4;color:#555">${quotedBody}</blockquote>` +
+    `</div>`;
+  return base.endsWith("</div>") ? `${base.slice(0, -6)}${quoteBlock}</div>` : `${base}${quoteBlock}`;
+}
+
 /** File names go into storage paths: keep letters, digits, dot, dash, underscore. */
 export function safeFileName(name: string): string {
   const base = name.split(/[\\/]/).pop() ?? "fil";

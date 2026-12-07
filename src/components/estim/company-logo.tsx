@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
 import { Upload, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { InfoNote } from './info-note';
 import { supabase } from '@/integrations/supabase/client';
 import { companyLogoError, companyLogoPath } from '@/lib/company-logo';
 import { getCompanyBranding, saveCompanyLogo } from '@/lib/company-logo.functions';
@@ -31,7 +32,7 @@ export function CompanyLogo({ companyId, enabled = true }: { companyId: string; 
     finally { setBusy(false); if (input.current) input.current.value = ''; }
   }
   return <div className="field">
-    <span>Företagslogotyp (valfri)</span>
+    <div className="flex items-center gap-2"><span>Företagslogotyp (valfri)</span><InfoNote align="start" label="Mer om företagslogotyp"><p>Visas på exporterade anbuds-PDF:er. Utan logotyp visas företagets initialer i stället. Ändringar sparas direkt.</p></InfoNote></div>
     {logo.data?.logoUrl && <img src={logo.data.logoUrl} alt="Företagslogotyp" className="h-20 w-32 object-contain object-left" />}
     <input ref={input} aria-label="Ladda upp företagslogotyp" type="file" accept="image/png,image/jpeg,image/webp" className="sr-only" disabled={busy} onChange={e => { const file = e.target.files?.[0]; if (file) void change(file); }} />
     <div className="row wrap gap-2"><Button type="button" variant="prototype" className="btn btn-ghost btn-sm" disabled={busy || logo.isPending || logo.isError} onClick={() => input.current?.click()}><Upload size={16}/>{busy ? 'Sparar…' : logo.data?.logoUrl ? 'Byt logotyp' : 'Ladda upp logotyp'}</Button>{logo.data?.logoUrl && <Button type="button" variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void change(null)}><Trash2 size={16}/>Ta bort logotyp</Button>}</div>

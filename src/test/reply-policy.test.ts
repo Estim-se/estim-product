@@ -25,6 +25,9 @@ describe('real AI estimate and conversation rules', () => {
     expect(findUnknownAmounts('ca 6 419–7 706 kr, 5 356–6 407 kr efter ROT', quote)).toEqual([]);
     expect(findUnknownAmounts('ca 1 234–7 706 kr', quote)).toEqual([1234]);
   });
+  it('does not treat a quantity range such as "6–8 spotlights" as an amount', () => {
+    expect(findUnknownAmounts('Vi räknar med ca 6–8 spotlights', quote)).toEqual([]);
+  });
   it('does not apply ROT to non-eligible work', () => {
     const range = estimateRange({ ...quote, lines: lines.map(line => ({ ...line, rot: false })) });
     expect(range.low.av).toBe(0);

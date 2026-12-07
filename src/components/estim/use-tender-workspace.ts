@@ -177,16 +177,17 @@ export function useTenderWorkspace() {
       setMessage(cleanupFailed ? 'Uppladdningen avbröts. Vissa filer finns kvar i det ofullständiga anbudet.' : error instanceof Error ? error.message : 'Anbudet kunde inte sparas. Försök igen.');
     } finally { setBusy(false); setProgress(''); }
   }
-  async function open(d: TenderDocument) {
+  async function open(d: TenderDocument, page?: number) {
+    const hash = page ? `#page=${page}` : '';
     const tab = window.open('about:blank', '_blank');
     if (tab) tab.opener = null;
     try {
-      if (real) { const r = await openFile({ data: { id: d.id } }); if (tab) tab.location.href = r.url; }
+      if (real) { const r = await openFile({ data: { id: d.id } }); if (tab) tab.location.href = r.url + hash; }
       else {
         const local = localDocuments.find(f => f.id === d.id);
         if (!local) throw new Error('Filen kunde inte öppnas.');
         const url = URL.createObjectURL(local.blob);
-        if (tab) tab.location.href = url;
+        if (tab) tab.location.href = url + hash;
         setTimeout(() => URL.revokeObjectURL(url), 60000);
       }
       if (!tab) setMessage('Tillåt nya flikar för att öppna filen.');

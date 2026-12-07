@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Skeleton } from './scope';
 import { useServerFn } from '@tanstack/react-start';
 import { tenderExportBlock, tenderJobStepLabel, tenderStatus } from '@/lib/tender-analysis';
 import { tenderInsightsSchema, type TenderInsights } from '@/lib/tender-insights';
@@ -17,6 +18,7 @@ import { Icon } from '../icon';
 import { useTenderWorkspace, type TenderWorkspace } from '../use-tender-workspace';
 import { NewTenderDialog } from '../tender-new-dialog';
 import { TenderExport } from '../tender-export';
+import { useCardCols } from './card-cols';
 import { TenderWatch } from '../tender-watch';
 import { TenderCalculationSettings } from '../tender-calculation-settings';
 import { TenderCalculation } from '../tender-calculation';
@@ -78,17 +80,18 @@ function TenderCardV2({ tender, company, real, onOpen }: { tender: Tender; compa
 }
 
 function TenderList({ w, onNavigate }: { w: TenderWorkspace; onNavigate: (s: TenderSearch) => void }) {
-  const newBtn = <Btn variant="light" icon="plus" onClick={() => w.setDialogOpen(true)}>Nytt anbud</Btn>;
+  const { cols, button: colsButton } = useCardCols('estim.anbud.cols');
+  const newBtn = <Btn variant="primary" className="v2-new-quote" icon="plus" onClick={() => w.setDialogOpen(true)}>Nytt anbud</Btn>;
   return <Page title="Anbud" actions={newBtn}>
     <NewTenderDialog w={w} />
-    <div role="tablist" aria-label="Anbud" className="v2-tabs">
+    <div className="v2-quote-toolbar"><div role="tablist" aria-label="Anbud" className="v2-tabs">
       <button type="button" role="tab" aria-selected={w.tab !== 'watch'} className="v2-tab" onClick={() => w.setTab('tenders')}>Pågående <span className="v2-tab-n">{w.rows.length}</span></button>
       {w.watchEnabled && <button type="button" role="tab" aria-selected={w.tab === 'watch'} className="v2-tab" onClick={() => w.setTab('watch')}>Bevakning</button>}
-    </div>
-    {w.tab === 'watch' && w.watchEnabled ? <Card><TenderWatch company={w.company} onStart={w.startFromWatch} /></Card>
+    </div>{w.tab !== 'watch' && w.rows.length > 0 && colsButton}</div>
+    {w.tab === 'watch' && w.watchEnabled ? <TenderWatch v2 company={w.company} onStart={w.startFromWatch} />
       : w.tenders.isError ? <Card><p role="alert">Anbuden kunde inte hämtas.</p><Btn onClick={() => void w.tenders.refetch()}>Försök igen</Btn></Card>
-      : w.real && w.tenders.isPending ? <p className="v2-muted">Hämtar anbud…</p>
-      : w.rows.length ? <div className="v2-tender-grid">{w.rows.map(t => <TenderCardV2 key={t.id} tender={t} company={w.company} real={w.real} onOpen={() => onNavigate({ anbud: t.id })} />)}</div>
+      : w.real && w.tenders.isPending ? <Skeleton label="Hämtar anbud…" />
+      : w.rows.length ? <div className="v2-tender-grid" data-cols={cols}>{w.rows.map(t => <TenderCardV2 key={t.id} tender={t} company={w.company} real={w.real} onOpen={() => onNavigate({ anbud: t.id })} />)}</div>
       : <Card><EmptyState title="Inga anbud ännu" text="Ladda upp förfrågningsunderlaget så läser estim det åt dig." action={<Btn variant="primary" icon="plus" onClick={() => w.setDialogOpen(true)}>Nytt anbud</Btn>} /></Card>}
     {!w.show && w.message && <p role="status" className="v2-muted">{w.message}</p>}
   </Page>;
@@ -107,7 +110,7 @@ function TenderDetail({ w, tender, steg, onNavigate }: { w: TenderWorkspace; ten
   const busy = w.analyzing || w.documents.isFetching;
   const status = w.currentTender?.status ?? tender.status;
   const run = (fn: () => void) => { setMore(false); fn(); };
-  if (steg) return <TenderWalkthrough w={w} tender={tender} steg={steg} insights={r.insights} quantities={r.quantities} onNavigate={onNavigate} />;
+  if (steg) return <TenderWalkthrough w={w} tender={tender} steg={steg} insights={r.insights} quantities={r.quantities} onNavigate={onNavigate} onOpenSettings={() => setView('settings')} />;
   const back = <Btn variant="link" icon="back" onClick={() => view === 'overview' ? onNavigate({}) : setView('overview')}>{view === 'overview' ? 'Alla anbud' : 'Översikt'}</Btn>;
 
   return <div className="v2-page v2-detail">
@@ -129,7 +132,7 @@ function TenderDetail({ w, tender, steg, onNavigate }: { w: TenderWorkspace; ten
       {w.fileRows.length ? w.fileRows.map(d => <FileTile key={d.id} d={d} w={w} />) : <p className="v2-muted">Inga filer sparade.</p>}
     </div></Card>
     : view === 'settings' ? <Card><TenderCalculationSettings company={w.company} real={w.real} /></Card>
-    : view === 'calc' ? <Card>{w.quantities.data?.status === 'analysed' && !w.analyzing
+    : view === 'calc' ? <Card className="v2-legacy-calc">{w.quantities.data?.status === 'analysed' && !w.analyzing
         ? <TenderQuantitiesSections part="calc" result={w.quantities.data.result} documents={w.fileRows} calculation={w.real ? <TenderCalculation id={tender.id} company={w.company} quantities={w.quantities.data.result} documents={w.fileRows} /> : null} />
         : <p className="v2-muted">Kalkylen är inte beräknad än.</p>}</Card>
     : <div className="v2-detail-grid">
@@ -146,10 +149,10 @@ function TenderDetail({ w, tender, steg, onNavigate }: { w: TenderWorkspace; ten
           </ol>
         </Card>
         {todos.length > 0 && <section aria-labelledby="v2-todo"><h2 id="v2-todo" className="v2-sec-title">Att se över</h2><div className="v2-todo-grid">
-          {todos.map((t, i) => <Card as="article" key={`${t.kind}-${i}`} className="v2-todo">
+          {todos.map((t, i) => <Card as="article" key={`${t.kind}-${i}`} className="v2-todo"><button type="button" className="v2-todo-link" onClick={() => onNavigate({ anbud: tender.id, steg: t.kind === 'mangd' ? 2 : t.kind === 'pris' ? 3 : 4 })}>
             {t.kind === 'risk' ? <Pill tone="risk">Hög risk</Pill> : t.kind === 'mangd' ? <Pill tone="warn">Saknar mängd</Pill> : t.kind === 'pris' ? <Pill tone="warn">Saknar pris</Pill> : <Pill grey>Fråga</Pill>}
             <b>{t.title}</b><span className="v2-muted">{t.detail}</span>
-          </Card>)}
+          </button></Card>)}
         </div></section>}
       </div>
       <TenderCalcCard cost={r.cost} settings={r.settings} onOpen={() => setView('calc')} empty={w.real && (r.insights
@@ -197,6 +200,6 @@ export function TendersPageV2({ anbud, steg, onNavigate }: TenderSearch & { onNa
   useEffect(() => { if (selected && selected.id !== anbud) onNavigate({ anbud: selected.id }); }, [selected?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const tender = anbud ? rows.find(t => t.id === anbud) : undefined;
   if (anbud && tender && selected?.id === tender.id) return <TenderDetail w={w} tender={tender} steg={steg} onNavigate={onNavigate} />;
-  if (anbud && real && !tenders.isSuccess) return <div className="v2-page"><p className="v2-muted">Hämtar anbud…</p></div>;
+  if (anbud && real && !tenders.isSuccess) return <div className="v2-page"><Skeleton label="Hämtar anbud…" /></div>;
   return <TenderList w={w} onNavigate={onNavigate} />;
 }

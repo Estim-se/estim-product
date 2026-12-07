@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { QuotePdf } from '@/components/estim/quote-pdf';
 import { initialThreads } from '@/data/inbox';
 
@@ -13,7 +14,8 @@ function openPreview() {
   const opener = document.createElement('button');
   document.body.append(opener);
   opener.focus();
-  const view = render(<QuotePdf thread={thread} onClose={onClose} />);
+  // The preview reads the connected mailbox with useQuery, so it needs a client like the app has.
+  const view = render(<QueryClientProvider client={new QueryClient()}><QuotePdf thread={thread} onClose={onClose} /></QueryClientProvider>);
   return { ...view, onClose, opener, thread };
 }
 

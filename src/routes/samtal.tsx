@@ -1,4 +1,5 @@
 import { createFileRoute } from '@tanstack/react-router';
+import { V2Scope } from '@/components/estim/v2/scope';
 import { PrototypePageShell } from '@/components/estim/prototype-page-shell';
 import { SamtalPage } from '@/components/estim/samtal-page';
 
@@ -12,5 +13,5 @@ export const Route = createFileRoute('/samtal')({
     { property: 'og:type', content: 'website' },
     { name: 'twitter:card', content: 'summary_large_image' },
   ] }),
-  component: () => <PrototypePageShell><SamtalPage /></PrototypePageShell>,
+  component: () => <PrototypePageShell><V2Scope><SamtalPage /></V2Scope></PrototypePageShell>,
 });

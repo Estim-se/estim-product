@@ -28,24 +28,31 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
 afterEach(() => { cleanup(); vi.clearAllMocks(); fixture.mode = 'real'; fixture.signedIn = true; fixture.platform = true; });
 
 describe('mobile actions outside the workspace access gate', () => {
-  it('retains logout, authorized administration and the phone return path', () => {
+  it('retains logout and authorized administration without the phone app link', () => {
     const view = render(<AppShell waiting={0} onReset={fixture.reset}>Content</AppShell>);
     const menu = view.getByRole('menu');
     fireEvent.click(view.getByRole('menuitem', { name: 'Logga ut' }));
     expect(fixture.signOut).toHaveBeenCalledTimes(1);
     expect(menu.querySelector('a[href="/admin"]')).not.toBeNull();
-    const mobile = menu.querySelector('a[href="/mobil"]');
-    if (!mobile) throw new Error('Missing phone link');
-    fireEvent.click(mobile);
-    expect(fixture.openMobile).toHaveBeenCalledWith('/kanaler');
+    expect(menu.querySelector('a[href="/mobil"]')).toBeNull();
+    expect(fixture.openMobile).not.toHaveBeenCalled();
   });
   it('allows signed-in visitors to return to Demo without exposing administration to ordinary members', () => {
     fixture.platform = false;
     const view = render(<AppShell waiting={0} onReset={fixture.reset}>Content</AppShell>);
-    fireEvent.click(view.getByRole('menuitem', { name: 'Demo' }));
+    fireEvent.click(view.getByRole('menuitem', { name: 'Visa demoföretag' }));
     expect(fixture.setMode).toHaveBeenCalledWith('demo');
     expect(fixture.navigate).not.toHaveBeenCalled();
     expect(view.getByRole('menu').querySelector('a[href="/admin"]')).toBeNull();
+  });
+  it('returns to the real company and resets the demo from the same menu', () => {
+    fixture.mode = 'demo';
+    const view = render(<AppShell waiting={0} onReset={fixture.reset}>Content</AppShell>);
+    expect(view.queryByRole('menuitem', { name: 'Visa demoföretag' })).toBeNull();
+    fireEvent.click(view.getByRole('menuitem', { name: 'Tillbaka till ditt företag' }));
+    expect(fixture.setMode).toHaveBeenCalledWith('real');
+    fireEvent.click(view.getByRole('menuitem', { name: 'Återställ' }));
+    expect(fixture.reset).toHaveBeenCalledTimes(1);
   });
   it.each(['real', 'demo'])('preserves the main project login requirement in %s mode', mode => {
     fixture.mode = mode; fixture.signedIn = false;

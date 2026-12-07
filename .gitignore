@@ -33,3 +33,8 @@ dist-ssr
 
 # Python bytecode (the review gate in .github/review/)
 __pycache__/
+
+# Lovable plan files stay out of the repo
+.lovable/drafts/
+.lovable/plan.md
+.lovable/plan/

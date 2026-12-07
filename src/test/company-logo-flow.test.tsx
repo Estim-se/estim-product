@@ -29,3 +29,10 @@ it('removes the stored branding and reads back the initials fallback state',asyn
   fireEvent.click(screen.getByRole('button',{name:'Ta bort logotyp'}));await screen.findByText('Logotypen är borttagen.');
   expect(fixture.save).toHaveBeenCalledWith({path:null});expect(screen.queryByAltText('Företagslogotyp')).toBeNull();
 });
+it('shows an info button after the logo label',async()=>{
+  start();
+  const button=screen.getByRole('button',{name:'Mer om företagslogotyp'});
+  expect(button.previousElementSibling?.textContent).toBe('Företagslogotyp (valfri)');
+  fireEvent.click(button);
+  expect(await screen.findByText(/exporterade anbuds-PDF:er/)).toBeDefined();
+});

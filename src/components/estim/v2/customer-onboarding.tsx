@@ -1,0 +1,294 @@
+// Customer onboarding wizard (flags ONBOARDING_V2 and VITE_NEW_UI), mobile first. The owner reviews what estim
+// prepared; 'Stämmer, nästa' confirms a step through saveOnboardingStep and only 'Godkänn och starta' applies it.
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link, useNavigate } from '@tanstack/react-router';
+import { useServerFn } from '@tanstack/react-start';
+import { approveOnboarding, dismissOnboarding, resendOnboardingInvitations, saveOnboardingStep } from '@/lib/onboarding.functions';
+import { getWhatsAppStatus } from '@/lib/whatsapp-onboarding.functions';
+import { getEmailConnection } from '@/lib/email-client';
+import { CUSTOMER_STEPS, customerOnboardingOpen, nextStepIndex, type CustomerStepId } from '@/lib/onboarding-customer';
+import { DOC_TYPES } from '@/lib/documents';
+import { STATUS_TEXT } from '../whatsapp-admin';
+import { EmailChannelCard } from '../email-channel-card';
+import { useWorkspace } from '../workspace-provider';
+import { Btn, Card, Progress, Sheet, Tile } from './index';
+import { CUSTOMER_ONBOARDING_KEY, useCustomerOnboarding } from './use-customer-onboarding';
+
+type Role = 'ägare' | 'användare';
+type Moment = { name: string; unit: string; hours_per_unit: number; material_per_unit_ex_vat: number; [k: string]: unknown };
+type Onboarding = NonNullable<ReturnType<typeof useCustomerOnboarding>['onboarding']>;
+
+const rec = (v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {});
+const num = (v: string) => { const n = Number(v.replace(',', '.').replace(/\s|kr/g, '')); return Number.isFinite(n) ? n : NaN; };
+const kr = (v: unknown) => (typeof v === 'number' ? `${v.toLocaleString('sv-SE')} kr` : 'Inte ifyllt');
+
+/** A prepared value with 'Ändra' that turns into a field in place. */
+function Value({ label, value, children, editing, onEdit, action = 'Ändra' }: { label: string; value: ReactNode; children?: ReactNode; editing?: boolean; onEdit?: () => void; action?: string }) {
+  return <Tile className="v2-co-value">
+    <div className="min-w-0"><span className="v2-co-label">{label}</span>{editing ? children : <b className="v2-co-text">{value}</b>}</div>
+    {onEdit && !editing && <Btn variant="tonal" onClick={onEdit} aria-label={`${action} ${label.toLowerCase()}`}>{action}</Btn>}
+  </Tile>;
+}
+
+export function CustomerOnboardingPage() {
+  const { enabled, onboarding, loading } = useCustomerOnboarding();
+  const workspace = useWorkspace();
+  const navigate = useNavigate();
+  const toHem = useCallback(() => void navigate({ to: '/' }), [navigate]);
+  if (!enabled || workspace.data?.role !== 'ägare') return <div className="v2-page"><Card><p>Det finns ingen uppstart att göra.</p><Link to="/" className="v2-hem-link">Till Hem</Link></Card></div>;
+  if (loading) return <div className="v2-page"><p role="status">Läser…</p></div>;
+  if (!onboarding) return <div className="v2-page"><Card><p>Det finns ingen uppstart att göra.</p><Link to="/" className="v2-hem-link">Till Hem</Link></Card></div>;
+  if (onboarding.status === 'applied' && onboarding.finishMode === 'customer_approves' && onboarding.invitations?.failed.length) return <InvitationsResult initial={onboarding.invitations} onDone={toHem} />;
+  if (onboarding.status === 'applied') return <AppliedSummary onboarding={onboarding} onDone={toHem} />;
+  if (!customerOnboardingOpen(onboarding.status)) return <div className="v2-page"><Card><p>estim förbereder fortfarande ert konto.</p></Card></div>;
+  return <Wizard onboarding={onboarding} onLeave={toHem} />;
+}
+
+function useChannelStatus() {
+  const wa = useServerFn(getWhatsAppStatus);
+  const email = useQuery({ queryKey: ['onboarding-email'], queryFn: () => getEmailConnection(), retry: false, staleTime: 30_000 });
+  const whatsapp = useQuery({ queryKey: ['onboarding-whatsapp'], queryFn: () => wa(), retry: false, staleTime: 30_000 });
+  const w = whatsapp.data && whatsapp.data.enabled ? whatsapp.data : null;
+  return {
+    emailConnected: email.data?.status === 'active',
+    whatsappText: !w ? 'WhatsApp inte begärt' : w.connected ? 'WhatsApp ansluten' : w.request ? `WhatsApp ${STATUS_TEXT[w.request.status].toLowerCase()}` : 'WhatsApp inte begärt',
+    whatsappConnected: Boolean(w?.connected),
+    whatsappRequest: w?.request ?? null,
+  };
+}
+
+type Invitations = Onboarding['invitations'];
+
+/** The owner's final screen after 'Godkänn och starta': who was invited, and 'Försök igen' for failed invitations. */
+function InvitationsResult({ initial, onDone }: { initial: Invitations; onDone: () => void }) {
+  const client = useQueryClient();
+  const resend = useServerFn(resendOnboardingInvitations);
+  const [result, setResult] = useState(initial);
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  async function retry() {
+    setBusy(true); setError('');
+    try { setResult(await resend()); }
+    catch (e) { setError(e instanceof Error ? e.message : 'Det gick inte att skicka.'); }
+    finally { setBusy(false); }
+  }
+  return <div className="v2-page v2-co" data-testid="onboarding-invitations">
+    <header className="v2-co-head"><h1>Nu är ni igång</h1></header>
+    <div className="v2-co-body">
+      <Card><p>Företaget, priserna och reglerna är aktiva.</p></Card>
+      {error && <p className="v2-ob-error" role="alert">{error}</p>}
+      {result.sent.length > 0 && <Card><h2 className="v2-co-h2">Inbjudna</h2><div className="v2-tiles">{result.sent.map(e => <Tile key={e} className="v2-co-value"><span className="v2-co-text">{e}</span><span className="v2-co-muted">Inbjudan skickad</span></Tile>)}</div></Card>}
+      {result.failed.length > 0 && <Card><h2 className="v2-co-h2">Kunde inte bjudas in</h2><div className="v2-tiles">{result.failed.map(f => <Tile key={f.email} className="v2-co-value"><div className="min-w-0"><span className="v2-co-text">{f.email}</span><span className="v2-co-muted">{f.error}</span></div></Tile>)}</div>
+        <div className="v2-co-actions"><Btn variant="tonal" disabled={busy} onClick={() => void retry()}>Försök igen</Btn></div></Card>}
+      <Btn variant="primary" disabled={busy} onClick={() => void client.invalidateQueries({ queryKey: [CUSTOMER_ONBOARDING_KEY] }).finally(onDone)}>Till Hem</Btn>
+    </div>
+  </div>;
+}
+
+/** Applied by estim on the phone: a short summary with what is left for the owner. */
+function AppliedSummary({ onboarding, onDone }: { onboarding: Onboarding; onDone: () => void }) {
+  const dismiss = useServerFn(dismissOnboarding);
+  const channels = useChannelStatus();
+  const [busy, setBusy] = useState(false);
+  const show = onboarding.finishMode === 'approved_on_phone' && !onboarding.dismissed;
+  useEffect(() => { if (!show) onDone(); }, [show, onDone]);
+  if (!show) return null;
+  return <div className="v2-page v2-co">
+    <header className="v2-co-head"><h1>Allt är uppsatt av estim</h1></header>
+    <div className="v2-page-body">
+      <Card><p>Företaget, priserna och reglerna är aktiva. Du har godkänt uppsättningen i telefon.</p></Card>
+      {!channels.emailConnected && <Card><div className="v2-tiles"><Tile className="v2-co-value"><span className="v2-co-text">E-post inte ansluten</span><Link to="/kanaler" className="v2-btn v2-btn-tonal">Anslut</Link></Tile></div></Card>}
+      <Btn variant="primary" disabled={busy} onClick={() => { setBusy(true); void dismiss().catch(() => undefined).finally(onDone); }}>Ser bra ut</Btn>
+    </div>
+  </div>;
+}
+
+function Wizard({ onboarding, onLeave }: { onboarding: Onboarding; onLeave: () => void }) {
+  const client = useQueryClient();
+  const save = useServerFn(saveOnboardingStep), dismiss = useServerFn(dismissOnboarding), approve = useServerFn(approveOnboarding);
+  const steps = rec(onboarding.steps);
+  const [index, setIndex] = useState(() => nextStepIndex(steps));
+  const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const pending = useRef<() => Promise<void>>(async () => undefined);
+  const approving = useRef(false);
+  const [invited, setInvited] = useState<Invitations | null>(null);
+  const step = CUSTOMER_STEPS[index]!;
+  const channels = useChannelStatus();
+  useEffect(() => { window.scrollTo?.(0, 0); }, [index]);
+
+  async function run(fn: () => Promise<void>) {
+    setBusy(true); setError('');
+    try { await fn(); return true; } catch (e) { setError(e instanceof Error ? e.message : 'Det gick inte att spara.'); return false; } finally { setBusy(false); }
+  }
+  const next = () => void run(async () => {
+    await pending.current();
+    await client.invalidateQueries({ queryKey: [CUSTOMER_ONBOARDING_KEY] });
+    setIndex(i => Math.min(CUSTOMER_STEPS.length - 1, i + 1));
+  });
+  const later = () => void run(async () => { await dismiss(); await client.invalidateQueries({ queryKey: [CUSTOMER_ONBOARDING_KEY] }); onLeave(); });
+  const start = () => void run(async () => {
+    if (approving.current) return;
+    approving.current = true;
+    let result: Invitations;
+    try { result = await approve(); } catch (e) { approving.current = false; throw e; }
+    // The list is refreshed when the owner leaves the result screen, so it stays visible until then.
+    setInvited(result);
+  });
+  const saveStep = (key: string, values: unknown) => save({ data: { step: key, values } }).then(() => undefined);
+  const register = (fn: () => Promise<void>) => { pending.current = fn; };
+  const goTo = (id: CustomerStepId) => setIndex(CUSTOMER_STEPS.findIndex(s => s.id === id));
+  if (invited) return <InvitationsResult initial={invited} onDone={onLeave} />;
+
+  return <div className="v2-co" data-testid="customer-onboarding">
+    <header className="v2-co-head">
+      <div className="v2-co-head-row"><span className="v2-co-count">Steg {index + 1} av {CUSTOMER_STEPS.length}</span><Btn variant="dark" disabled={busy} onClick={later}>Gör klart senare</Btn></div>
+      <Progress done={index + 1} total={CUSTOMER_STEPS.length} label={`Steg ${index + 1} av ${CUSTOMER_STEPS.length}`} />
+      <h1>{step.title}</h1>
+    </header>
+    <div className="v2-co-body">
+      {error && <p className="v2-ob-error" role="alert">{error}</p>}
+      <StepView key={step.id} id={step.id} onboarding={onboarding} register={register} saveStep={saveStep} channels={channels} goTo={goTo} />
+    </div>
+    <footer className="v2-co-foot">
+      <Btn variant="tonal" disabled={busy || index === 0} onClick={() => setIndex(i => Math.max(0, i - 1))}>Tillbaka</Btn>
+      {step.id === 'review'
+        ? <Btn variant="primary" disabled={busy} onClick={start}>Godkänn och starta</Btn>
+        : <Btn variant="primary" disabled={busy} onClick={next}>{index === 0 ? 'Sätt igång' : 'Stämmer, nästa'}</Btn>}
+    </footer>
+  </div>;
+}
+
+interface ViewProps {
+  onboarding: Onboarding; register: (fn: () => Promise<void>) => void; saveStep: (key: string, values: unknown) => Promise<void>;
+  channels: ReturnType<typeof useChannelStatus>; goTo: (id: CustomerStepId) => void;
+}
+
+function StepView(props: ViewProps & { id: CustomerStepId }) {
+  props.register(async () => undefined);
+  switch (props.id) {
+    case 'welcome': return <Welcome />;
+    case 'company': return <CompanyView {...props} />;
+    case 'team': return <TeamView {...props} />;
+    case 'prices': return <PricesView {...props} />;
+    case 'documents': return <DocumentsView {...props} />;
+    case 'channels': return <ChannelsView {...props} />;
+    case 'ai': return <AiView {...props} />;
+    case 'review': return <Review {...props} />;
+  }
+}
+
+function Welcome() {
+  const workspace = useWorkspace();
+  const first = workspace.data?.profile?.display_name?.trim().split(/\s+/)[0];
+  return <>
+    <Card><p className="v2-co-big">{first ? `Hej ${first}! ` : ''}estim har förberett ert konto. Gå igenom stegen, ändra det som inte stämmer och godkänn sist.</p><p className="v2-co-muted">Det tar ungefär 5 minuter. Inget blir aktivt förrän du godkänner.</p></Card>
+    <Card><h2 className="v2-co-h2">Det här gör estim åt er</h2><p>Samlar förfrågningar från e-post och WhatsApp på ett ställe och förbereder svar och offerter med era priser.</p><p>Ni godkänner allt innan det skickas.</p></Card>
+  </>;
+}
+
+function CompanyView({ onboarding, register, saveStep }: ViewProps) {
+  const workspace = useWorkspace();
+  const d = rec(rec(onboarding.draft)['company']);
+  const [signature, setSignature] = useState(String(d['signature'] ?? '')), [reply, setReply] = useState(String(d['reply_to_email'] ?? ''));
+  const [edit, setEdit] = useState<string | null>(null);
+  register(() => saveStep('company', { signature, reply_to_email: reply.trim() }));
+  const logo = onboarding.files.find(f => f.kind === 'logo');
+  return <Card><div className="v2-tiles">
+    <Value label="Företagsnamn" value={workspace.data?.company?.name ?? ''} />
+    <Value label="Signatur" value={signature || 'Inte ifylld'} editing={edit === 'signature'} onEdit={() => setEdit('signature')}><textarea className="v2-input v2-ob-text" aria-label="Signatur" rows={4} maxLength={2000} value={signature} onChange={e => setSignature(e.target.value)} /></Value>
+    <Value label="E-post på offerter" value={reply || 'Inte ifylld'} editing={edit === 'reply'} onEdit={() => setEdit('reply')}><input className="v2-input" aria-label="E-post på offerter" type="email" maxLength={254} value={reply} onChange={e => setReply(e.target.value)} /></Value>
+    <Value label="Logga" value={logo ? logo.file_name : 'Ingen logga'} />
+  </div></Card>;
+}
+
+function TeamView({ onboarding, register, saveStep }: ViewProps) {
+  const [team, setTeam] = useState<{ email: string; role: Role }[]>((rec(onboarding.draft)['team'] as { email: string; role: Role }[] | undefined) ?? []);
+  const [edit, setEdit] = useState<number | null>(null);
+  register(() => saveStep('team', team.filter(m => m.email.trim())));
+  return <Card><div className="v2-tiles">
+    {team.map((m, i) => <Value key={i} label={m.role === 'ägare' ? 'Ägare' : 'Användare'} value={m.email} editing={edit === i} onEdit={() => setEdit(i)}>
+      <div className="v2-co-edit">
+        <input className="v2-input" aria-label={`E-post för ${m.email || 'ny person'}`} type="email" value={m.email} onChange={e => setTeam(t => t.map((x, j) => j === i ? { ...x, email: e.target.value } : x))} />
+        <select className="v2-input" aria-label={`Roll för ${m.email || 'ny person'}`} value={m.role} onChange={e => setTeam(t => t.map((x, j) => j === i ? { ...x, role: e.target.value as Role } : x))}><option value="användare">Användare</option><option value="ägare">Ägare</option></select>
+      </div>
+    </Value>)}
+    {!team.length && <p className="v2-co-muted">Inga fler personer är förberedda.</p>}
+  </div>
+  <div className="v2-co-actions"><Btn variant="tonal" onClick={() => { setTeam(t => [...t, { email: '', role: 'användare' }]); setEdit(team.length); }}>Lägg till person</Btn></div>
+  <p className="v2-co-muted">Nya personer bjuds in från inställningarna efter start.</p>
+  </Card>;
+}
+
+function PricesView({ onboarding, register, saveStep }: ViewProps) {
+  const draft = rec(onboarding.draft), p = rec(draft['prices']);
+  const [rate, setRate] = useState(p['hourly_rate_ex_vat'] === undefined ? '' : String(p['hourly_rate_ex_vat']));
+  const [travel, setTravel] = useState(p['travel_fee'] === undefined ? '' : String(p['travel_fee']));
+  const [moments, setMoments] = useState<Moment[]>((draft['moments'] as Moment[] | undefined) ?? []);
+  const [edit, setEdit] = useState<string | null>(null), [all, setAll] = useState(false), [touched, setTouched] = useState(false);
+  register(async () => {
+    const r = num(rate), t = num(travel);
+    if (!(r >= 0) || !(t >= 0)) throw new Error('Fyll i timpris och framkörning.');
+    await saveStep('prices', { hourly_rate_ex_vat: r, travel_fee: t });
+    if (touched || draft['moments']) await saveStep('moments', moments.filter(m => m.name.trim()).map(({ name, unit, hours_per_unit, material_per_unit_ex_vat }) => ({ name: name.trim(), unit: unit || 'st', hours_per_unit, material_per_unit_ex_vat })));
+  });
+  const files = onboarding.files.filter(f => f.kind === 'price_file');
+  const editM = (i: number, patch: Partial<Moment>) => { setTouched(true); setMoments(ms => ms.map((m, j) => j === i ? { ...m, ...patch } : m)); };
+  return <>
+    <Card><div className="v2-tiles">
+      <Value label="Timpris exkl. moms" value={kr(num(rate))} editing={edit === 'rate'} onEdit={() => setEdit('rate')}><input className="v2-input" aria-label="Timpris exkl. moms" inputMode="decimal" value={rate} onChange={e => setRate(e.target.value)} /></Value>
+      <Value label="Framkörning" value={kr(num(travel))} editing={edit === 'travel'} onEdit={() => setEdit('travel')}><input className="v2-input" aria-label="Framkörning" inputMode="decimal" value={travel} onChange={e => setTravel(e.target.value)} /></Value>
+      <Value label="Arbetsmoment" value={moments.length ? `${moments.length} st, till exempel ${moments[0]!.name.toLowerCase()}` : 'Inga förberedda'} action="Visa" onEdit={() => setAll(true)} />
+    </div></Card>
+    <Sheet open={all} onOpenChange={setAll} title="Arbetsmoment" description="Ändra det som inte stämmer. Sparas med Stämmer, nästa.">
+      <div className="v2-tiles">{moments.map((m, i) => <Tile key={i} className="v2-ob-moment">
+        <input className="v2-input" aria-label={`Namn moment ${i + 1}`} value={m.name} onChange={e => editM(i, { name: e.target.value })} />
+        <input className="v2-input" aria-label={`Timmar moment ${i + 1}`} inputMode="decimal" value={m.hours_per_unit} onChange={e => editM(i, { hours_per_unit: Number(e.target.value.replace(',', '.')) || 0 })} />
+        <input className="v2-input" aria-label={`Material moment ${i + 1}`} inputMode="decimal" value={m.material_per_unit_ex_vat} onChange={e => editM(i, { material_per_unit_ex_vat: Number(e.target.value.replace(',', '.')) || 0 })} />
+        <Btn variant="tonal" icon="x" aria-label={`Ta bort moment ${i + 1}`} onClick={() => { setTouched(true); setMoments(ms => ms.filter((_, j) => j !== i)); }} />
+      </Tile>)}</div>
+    </Sheet>
+    {files.length > 0 && <Card><h2 className="v2-co-h2">{files.length} {files.length === 1 ? 'fil' : 'filer'} från estim</h2><p className="v2-co-muted">{files.map(f => f.file_name).join(' och ')}. Efter start kan du granska priserna från dem under Inställningar, Priser. Inget hamnar i prislistan utan ditt ja.</p></Card>}
+  </>;
+}
+
+function DocumentsView({ onboarding }: ViewProps) {
+  const docs = onboarding.files.filter(f => f.kind === 'document');
+  const label = (id: string | null) => DOC_TYPES.find(d => d.id === id)?.label ?? 'Dokument';
+  return <Card>{docs.length ? <div className="v2-tiles">{docs.map(f => <Value key={f.id} label={label(f.doc_type)} value={f.file_name} />)}</div> : <p className="v2-co-muted">Inga dokument är förberedda. Du kan lägga till dem i inställningarna efter start.</p>}</Card>;
+}
+
+function ChannelsView({ channels }: ViewProps) {
+  return <>
+    <EmailChannelCard isOwner />
+    <Card><div className="v2-tiles"><Value label="WhatsApp" value={channels.whatsappRequest ? `${channels.whatsappRequest.phone} · ${channels.whatsappText.replace(/^WhatsApp /, '')}` : channels.whatsappText} /></div></Card>
+  </>;
+}
+
+function AiView({ onboarding, register, saveStep }: ViewProps) {
+  const [send, setSend] = useState(Boolean(rec(rec(onboarding.draft)['ai'])['send_documents']));
+  register(() => saveStep('ai', { send_documents: send }));
+  return <Card><div className="v2-tiles">
+    <Tile className="v2-co-value"><label className="v2-ob-check"><input type="checkbox" checked={send} onChange={e => setSend(e.target.checked)} /><span>AI får bifoga dokument ur biblioteket (WhatsApp och mejl)</span></label><span className="v2-co-muted">Du kan ställa in det per kanal senare</span></Tile>
+    {/* Onboarding never turns on automatic sending: the customer chooses it after start. */}
+    <Tile className="v2-co-value"><span>AI svarar själv på WhatsApp och mejl</span><span className="v2-co-muted">Du slår på det själv efter start under Inställningar → AI-inställningar. Där väljer du också hur länge AI:n väntar och tider då den inte ska svara.</span></Tile>
+  </div></Card>;
+}
+
+function Review({ onboarding, channels, goTo }: ViewProps) {
+  const steps = rec(onboarding.steps);
+  const ok = (k: string) => (rec(steps[k])['status'] === 'confirmed');
+  const rows: [boolean, string, CustomerStepId, string][] = [
+    [ok('company') && ok('team'), 'Företaget och team', ok('company') ? 'team' : 'company', 'Gå till steget'],
+    [ok('prices'), 'Priser och dokument', 'prices', 'Gå till steget'],
+    [ok('ai'), 'Vad estim får göra', 'ai', 'Gå till steget'],
+    [channels.whatsappConnected, channels.whatsappText, 'channels', 'Visa'],
+    [channels.emailConnected, channels.emailConnected ? 'E-post ansluten' : 'E-post inte ansluten', 'channels', 'Anslut'],
+  ];
+  return <>
+    <Card><div className="v2-tiles">{rows.map(([done, text, id, action]) => <Tile key={text} className="v2-co-value">
+      <span className="v2-co-check"><span className="v2-ob-dot" data-on={done} aria-hidden="true">{done ? '✓' : '!'}</span>{text}</span>
+      {!done && <Btn variant="tonal" aria-label={`${action}: ${text}`} onClick={() => goTo(id)}>{action}</Btn>}
+    </Tile>)}</div></Card>
+    <p className="v2-co-muted">Du kan ansluta e-posten senare. Allt kan ändras i inställningarna efter start.</p>
+  </>;
+}

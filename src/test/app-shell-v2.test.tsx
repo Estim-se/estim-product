@@ -30,35 +30,92 @@ vi.mock('@/components/ui/dropdown-menu', () => ({
 }));
 
 import { AppShell } from '@/components/estim/app-shell';
+import { NEW_UI_STORAGE_KEY } from '@/lib/new-ui';
 const shell = () => render(<AppShell waiting={3} onReset={fx.reset}>Innehåll</AppShell>);
-afterEach(() => { cleanup(); vi.clearAllMocks(); Object.assign(fx, { mode: 'real', signedIn: true, platform: false, newUi: true }); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllEnvs(); window.localStorage.clear(); Object.assign(fx, { mode: 'real', signedIn: true, platform: false, newUi: true }); });
 
 describe('AppShellV2', () => {
+  it('saves the old-layout choice from the default-mode desktop menu', () => {
+    vi.stubEnv('VITE_NEW_UI', 'default');
+    const view = shell();
+    fireEvent.click(view.getByRole('menuitem', { name: 'Använd gamla utseendet' }));
+    expect(window.localStorage.getItem(NEW_UI_STORAGE_KEY)).toBe('0');
+    expect(fx.setMode).not.toHaveBeenCalled();
+  });
+  it('saves the old-layout choice from the default-mode mobile menu', async () => {
+    vi.stubEnv('VITE_NEW_UI', 'default');
+    const view = shell();
+    fireEvent.click(view.getByRole('button', { name: 'Mer' }));
+    const dialog = await view.findByRole('dialog');
+    const button = [...dialog.querySelectorAll('button')].find(item => item.textContent === 'Använd gamla utseendet');
+    expect(button).toBeDefined();
+    if (!button) throw new Error('Missing layout switch');
+    fireEvent.click(button);
+    expect(window.localStorage.getItem(NEW_UI_STORAGE_KEY)).toBe('0');
+    expect(fx.setMode).not.toHaveBeenCalled();
+  });
+  it('saves the v2 choice from the old default-mode shell', () => {
+    vi.stubEnv('VITE_NEW_UI', 'default');
+    fx.newUi = false;
+    const view = shell();
+    fireEvent.click(view.getByRole('button', { name: 'Prova nya utseendet' }));
+    expect(window.localStorage.getItem(NEW_UI_STORAGE_KEY)).toBe('1');
+    expect(fx.setMode).not.toHaveBeenCalled();
+  });
   it('lists the account menu items and hides Administration from ordinary members', () => {
     const menu = shell().getByRole('menu');
-    expect(menu.querySelector('a[href="/kanaler"]')?.textContent).toBe('Kanaler');
-    expect(menu.querySelector('a[href="/mobil"]')?.textContent).toBe('Appen i mobilen');
+    expect(menu.querySelector('a[href="/kanaler"]')).toBeNull();
+    expect(menu.querySelector('a[href="/mobil"]')).toBeNull();
     expect(menu.querySelector('a[href="/admin"]')).toBeNull();
     expect(menu.textContent).toContain('Visa demoföretag');
     expect(menu.textContent).toContain('Logga ut');
+  });
+  it('shows Kanaler and Inställningar as sidebar links above the account button', () => {
+    const side = shell().getByRole('complementary', { name: 'Huvudnavigation' });
+    const links = [...side.querySelectorAll('.v2-side-bottom > a')].map(a => [a.getAttribute('href'), a.textContent]);
+    expect(links).toEqual([['/kanaler', 'Kanaler'], ['/installningar', 'Inställningar']]);
+    expect(side.querySelector('.v2-side-bottom [aria-label="Konto: Testbolag"]')).not.toBeNull();
+  });
+  it('lists Kanaler and Inställningar first in the mobile Mer sheet', async () => {
+    const view = shell();
+    fireEvent.click(view.getByRole('button', { name: 'Mer' }));
+    const dialog = await view.findByRole('dialog');
+    const items = [...dialog.querySelectorAll('.v2-more > a, .v2-more > button')].map(el => el.textContent);
+    expect(items.slice(0, 2)).toEqual(['Kanaler', 'Inställningar']);
+    expect(dialog.querySelector('a[href="/mobil"]')).toBeNull();
+    expect(items).toContain('Logga ut');
+    expect(items).not.toContain('Administration');
+  });
+  it('shows Administration in the Mer sheet only to platform admins', async () => {
+    fx.platform = true;
+    const view = shell();
+    fireEvent.click(view.getByRole('button', { name: 'Mer' }));
+    expect((await view.findByRole('dialog')).querySelector('a[href="/admin"]')).not.toBeNull();
   });
   it('shows Administration to platform admins', () => {
     fx.platform = true;
     expect(shell().getByRole('menu').querySelector('a[href="/admin"]')).not.toBeNull();
   });
-  it('opens demo from the menu and has no Live/Demo switch', () => {
+  it.each([true, false])('opens the isolated demo through the menu in newUi=%s', newUi => {
+    fx.newUi = newUi;
     const view = shell();
     fireEvent.click(view.getByRole('menuitem', { name: 'Visa demoföretag' }));
     expect(fx.setMode).toHaveBeenCalledWith('demo');
     expect(view.queryByLabelText('Välj läge')).toBeNull();
     expect(view.queryByText('Du tittar på demoföretaget.')).toBeNull();
   });
-  it('shows the demo banner with a way back to the company', () => {
+  it('keeps a way back to the company', () => {
     fx.mode = 'demo';
     const view = shell();
-    expect(view.getByText('Du tittar på demoföretaget.')).toBeTruthy();
     fireEvent.click(view.getByRole('button', { name: 'Tillbaka till Testbolag' }));
     expect(fx.setMode).toHaveBeenCalledWith('real');
+  });
+  it('preserves resetting the isolated demo', () => {
+    fx.mode = 'demo';
+    const view = shell();
+    fireEvent.click(view.getByRole('menuitem', { name: 'Återställ' }));
+    expect(fx.reset).toHaveBeenCalledTimes(1);
+    expect(fx.setMode).not.toHaveBeenCalled();
   });
   it.each(['real', 'demo'])('redirects to /auth when signed out in %s mode', mode => {
     fx.mode = mode; fx.signedIn = false;

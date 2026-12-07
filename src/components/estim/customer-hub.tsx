@@ -2,13 +2,14 @@ import type { Thread } from '@/data/inbox';
 import { channelIcon, threadStatus } from '@/data/inbox';
 import { Button } from '@/components/ui/button';
 import { Icon } from './icon';
+import { avatarTone } from './v2/controls';
 import { realSentStatus } from '@/lib/real-presentation';
+import { formatFullSwedishDateTime } from '@/lib/format-time';
 import { calc, kr } from '@/lib/quote';
 
 export function CustomerHub({
   customerName,
   customerInitials,
-  customerPlace,
   threads,
   selectedThreadId,
   onSelectThread,
@@ -27,24 +28,23 @@ export function CustomerHub({
   return (
     <div className="customer-hub">
       <div className="card tight thead customer-hub-head">
-        <div className="avatar">{customerInitials}</div>
+        <div className="avatar v2-avatar" data-tone={avatarTone(customerName)} aria-hidden="true">{customerInitials}</div>
         <div className="grow">
           <div className="row wrap customer-hub-title">
             <b>{customerName}</b>
-            <span className="chip chip-line">{threads.length} {threads.length === 1 ? 'konversation' : 'konversationer'}</span>
-          </div>
-          <div className="small muted mt4">
-            {customerPlace ? `${customerPlace} · ` : ''}Välj ett ärende nedan för att öppna chatten
           </div>
         </div>
+      </div>
+
+      <div className="customer-hub-listhead mt16">
+        <h3 className="customer-hub-count">{threads.length} {threads.length === 1 ? 'konversation' : 'konversationer'}</h3>
         {onNewConversation && (
-          <Button variant="prototype" className="btn btn-ghost btn-sm new-request-button" onClick={onNewConversation}>
+          <Button variant="prototype" className="btn btn-ghost btn-sm new-request-button v2-btn v2-btn-primary" onClick={onNewConversation}>
             <Icon name="plus" />Ny förfrågan
           </Button>
         )}
       </div>
-
-      <div className="customer-hub-list mt16" role="region" aria-label={`Konversationer för ${customerName}`}>
+      <div className="customer-hub-list mt8" role="region" aria-label={`Konversationer för ${customerName}`}>
         {threads.map(t => {
           const status = real && t.status === 'skickad' ? realSentStatus(t) : threadStatus(t);
           const last = [...t.msgs].reverse().find(m => m.text);
@@ -72,7 +72,7 @@ export function CustomerHub({
                     <b className="customer-hub-job">{t.job || 'Ny förfrågan'}</b>
                     {isWaiting && <span className="hub-waiting-dot" title="Väntar på dig" />}
                   </div>
-                  <span className="xs muted">{t.time}</span>
+                  <span className="xs muted">{t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</span>
                 </div>
                 <div className="snip">
                   {who + (last?.text ?? 'Inga meddelanden').replace(/\n/g, ' ')}
