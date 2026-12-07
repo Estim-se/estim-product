@@ -19,6 +19,7 @@ import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
 import { Avatar, Btn, EmptyState, Pill, Progress } from './controls';
 import { useTenderReview } from './tenders-v2';
+import { anbudVisible } from '@/lib/anbud-flag';
 import { Section } from './layout';
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useConfirmSend } from '../use-confirm-send';
@@ -43,9 +44,11 @@ export function HemPage() {
   const quotes = quoteDraftThreads(state.threads, state.drafts);
   const company = workspace.data?.company?.id;
   const list = useServerFn(listTenders);
+  // Server flag ANBUD_ENABLED (off by default): off means no tender read and no Anbud section, link or count.
+  const anbud = anbudVisible(workspace);
   // Same query key as the Anbud page, so the list is shared from cache.
-  const tenders = useQuery({ queryKey: ['tenders', company], queryFn: () => list(), enabled: real && !!company });
-  const tenderRows = real ? tenders.data ?? [] : [];
+  const tenders = useQuery({ queryKey: ['tenders', company], queryFn: () => list(), enabled: real && !!company && anbud });
+  const tenderRows = real && anbud ? tenders.data ?? [] : [];
   const firstName = real ? workspace.data?.profile?.display_name?.trim().split(/\s+/)[0] : undefined;
   const open = (id: string) => { actions.select(id); markOpenFromHem(); void navigate({ to: '/inkorg' }); };
   const { onboarding, refetch } = useCustomerOnboarding();

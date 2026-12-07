@@ -1,16 +1,17 @@
 import { createServerFn } from '@tanstack/react-start';
+import { requireAnbudEnabled } from './anbud-flag.server';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import { z } from 'zod';
 
 const idSchema = z.object({ id: z.string().uuid() });
-export const getTenderInsights = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => idSchema.parse(v)).handler(async ({ data, context }) => {
+export const getTenderInsights = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => idSchema.parse(v)).handler(async ({ data, context }) => { requireAnbudEnabled();
   const r = await context.supabase.from('tender_insights').select('status,result,error,updated_at,steps').eq('tender_id', data.id).maybeSingle();
   if (r.error) throw new Error('Anbudsanalysen kunde inte hämtas.');
   return r.data;
 });
 const stepSchema = idSchema.extend({ run: z.string().uuid(), step: z.enum(['key_data', 'risks', 'questions']) });
 // One request per step keeps each AI call short and lets the page show progress; earlier steps stay saved on failure.
-export const analyzeTenderInsights = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => stepSchema.parse(v)).handler(async ({ data, context }) => {
+export const analyzeTenderInsights = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator((v: unknown) => stepSchema.parse(v)).handler(async ({ data, context }) => { requireAnbudEnabled();
   const db = context.supabase;
   if (data.step === 'key_data') {
     const claim = await db.rpc('estim_claim_tender_insights', { tid: data.id, rid: data.run });

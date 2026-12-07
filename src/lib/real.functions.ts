@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { parseMutation } from "./real.schemas";
 import { saveCompanyAutoReply } from "./company-auto-reply";
+import { anbudEnabled } from "./anbud-flag.server";
 import { WORKSPACE_AUDIT_COLUMNS, WORKSPACE_THREAD_COLUMNS, slimAudit } from "./workspace-columns";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
@@ -40,6 +41,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         moments: [],
         audit: [],
         channels: [],
+        anbudEnabled: anbudEnabled(),
       };
     const cid = membership.data.company_id;
     // Wave 2: load all company-scoped tables in a single parallel RTT (RLS enforces my_company()).
@@ -106,6 +108,8 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       documentLibrary: library.data ?? [],
       documentDeliveries: documents.data ?? [],
       whatsAppSendingConnected: Boolean(process.env["N8N_WA_SEND_URL"]?.trim()),
+      // Server flag ANBUD_ENABLED (off by default): every Anbud entry in the app is shown only when this is true.
+      anbudEnabled: anbudEnabled(),
     };
   });
 export type WorkspaceData = Awaited<ReturnType<typeof loadWorkspace>>;

@@ -8,6 +8,7 @@ const fx = vi.hoisted(() => ({
   get: vi.fn(), start: vi.fn(), saveStep: vi.fn(), saveAdmin: vi.fn(), send: vi.fn(), phone: vi.fn(), cleanup: vi.fn(),
   prepare: vi.fn(), confirm: vi.fn(), whatsapp: vi.fn(), flag: vi.fn(), list: vi.fn(), load: vi.fn(),
   search: {} as { foretag?: string; visa?: 'nytt' | 'radering' },
+  anbud: true,
 }));
 vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock('@/lib/onboarding.functions', () => ({
@@ -28,7 +29,8 @@ vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to, search }: { children: ReactNode; to: string; search?: Record<string, string> }) => <a href={`${to}?${new URLSearchParams(search ?? {}).toString()}`}>{children}</a>,
   useSearch: () => fx.search, useNavigate: () => vi.fn(), useBlocker: () => ({ status: 'idle' }),
 }));
-vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ signedIn: true, mode: 'real', setMode: vi.fn(), signOut: vi.fn() }) }));
+// ANBUD_ENABLED as loadWorkspace reports it; on by default here so the existing step numbers stay.
+vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ signedIn: true, mode: 'real', setMode: vi.fn(), signOut: vi.fn(), data: { anbudEnabled: fx.anbud } }) }));
 vi.mock('@/components/estim/retention-settings', () => ({ RetentionSettingsCard: () => null }));
 vi.mock('@/components/estim/logo', () => ({ Logo: () => null }));
 
@@ -42,7 +44,7 @@ const loaded = {
   admin: { internal_notes: '', contact_name: null, contact_phone: null, preferred_method: null, follow_up_at: null }, files: [], whatsapp: null,
 };
 const wrap = (ui: ReactNode) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
-afterEach(() => { cleanup(); vi.resetAllMocks(); fx.search = {}; });
+afterEach(() => { cleanup(); vi.resetAllMocks(); fx.search = {}; fx.anbud = true; });
 
 function openWizard() {
   fx.get.mockResolvedValue(loaded); fx.cleanup.mockResolvedValue({ ok: true });
@@ -116,6 +118,24 @@ describe('admin onboarding wizard', () => {
     fireEvent.click(button);
     await waitFor(() => expect(fx.phone).toHaveBeenCalledWith({ data: { companyId: CID, note: 'Anna, 2 dec kl 10' } }));
     expect(fx.send).not.toHaveBeenCalled();
+  });
+
+  it('shows the optional Anbud step and its summary line when ANBUD_ENABLED is on', async () => {
+    const view = openWizard();
+    expect(await view.findByText('Steg 1 av 9')).toBeDefined();
+    expect(view.getByRole('button', { name: /Anbud/ })).toBeDefined();
+    await goTo(view, 'Klart');
+    expect(view.getByText('Anbud hoppades över')).toBeDefined();
+  });
+
+  it('leaves out the Anbud step and its summary line when ANBUD_ENABLED is off', async () => {
+    fx.anbud = false;
+    const view = openWizard();
+    expect(await view.findByText('Steg 1 av 8')).toBeDefined();
+    expect(view.queryByRole('button', { name: /Anbud/ })).toBeNull();
+    await goTo(view, 'Klart');
+    expect(view.getByText('Steg 8 av 8')).toBeDefined();
+    expect(view.queryByText(/Anbud/)).toBeNull();
   });
 });
 
