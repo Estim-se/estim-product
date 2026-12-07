@@ -3,15 +3,22 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { ManagementPage } from '@/components/estim/management-page';
+import { EMPTY_DASHBOARD_HEALTH, type AdminDashboardHealth } from '@/lib/admin-dashboard';
 
 const fixture = vi.hoisted(() => ({
   load: vi.fn(), write: vi.fn(), preview: vi.fn(),
+  wa: vi.fn(async () => ({ enabled: false }) as Record<string, unknown>),
+  health: vi.fn(async (): Promise<AdminDashboardHealth> => ({
+    expiredEmails: [], failedWhatsApp: [], onboardings: [],
+    retention: { enabled: false, accounts: false, companies: false, accountDeletionEnabled: false, companyDeletionEnabled: false, waiting: { accounts: 0, companies: 0 } },
+  })),
   search: {} as { foretag?: string; visa?: 'nytt' | 'radering' },
 }));
 vi.mock(import('@tanstack/react-start'), async (importOriginal) => ({ ...(await importOriginal()), useServerFn: ((fn: unknown) => fn) as never }));
 vi.mock('@/lib/access.functions', () => ({ loadManagement: fixture.load, manageAccess: fixture.write, previewMemberRemoval: fixture.preview }));
 // WhatsApp onboarding is a server flag, off by default: the admin panel reads { enabled: false } and stays hidden.
-vi.mock('@/lib/whatsapp-admin.functions', () => ({ loadWhatsAppAdmin: vi.fn(async () => ({ enabled: false })), manageWhatsAppRequest: vi.fn() }));
+vi.mock('@/lib/whatsapp-admin.functions', () => ({ loadWhatsAppAdmin: fixture.wa, manageWhatsAppRequest: vi.fn() }));
+vi.mock('@/lib/admin-dashboard.functions', () => ({ loadAdminDashboard: fixture.health }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to, search, className, ...rest }: { children: ReactNode; to: string; search?: Record<string, string>; className?: string }) =>
     <a href={`${to}?${new URLSearchParams(search ?? {}).toString()}`} className={className} {...rest}>{children}</a>,
@@ -33,7 +40,7 @@ function show() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(<QueryClientProvider client={client}><ManagementPage /></QueryClientProvider>);
 }
-afterEach(() => { cleanup(); vi.resetAllMocks(); fixture.search = {}; });
+afterEach(() => { cleanup(); vi.resetAllMocks(); fixture.wa.mockResolvedValue({ enabled: false }); fixture.health.mockResolvedValue(EMPTY_DASHBOARD_HEALTH); fixture.search = {}; });
 
 describe('administration: companies list and one company at a time', () => {
   it('lists companies by name with their counts and filters to deactivated ones', async () => {
@@ -85,5 +92,71 @@ describe('administration: companies list and one company at a time', () => {
     fixture.load.mockRejectedValue(new Error(message));
     const view = show();
     expect(await view.findByRole('heading', { name: heading })).toBeDefined();
+  });
+
+  it('shows Dashboard heading, Inkomna ärenden with WhatsApp – Förfrågan, open-case badge in sidebar, and Dashboard link from a company', async () => {
+    fixture.load.mockResolvedValue(companies);
+    fixture.wa.mockResolvedValue({
+      enabled: true,
+      requests: [{
+        id: 'req-1', companyId: companies[0]!.id, companyName: 'Volt El',
+        phone: '+46700000000', displayName: 'Volt El', createdAt: '2026-12-07T08:16:00Z', status: 'requested',
+      }],
+      companies: [{ companyId: companies[0]!.id, phoneNumberId: null, requestStatus: 'requested' }],
+    });
+    const view = show();
+    expect(await view.findByRole('heading', { level: 1, name: 'Dashboard' })).toBeDefined();
+    expect(await view.findByRole('heading', { level: 2, name: 'Inkomna ärenden' })).toBeDefined();
+    expect(view.getByText('WhatsApp – Förfrågan')).toBeDefined();
+    const voltLink = view.getAllByRole('link', { name: /Volt El/ }).find(a => a.classList.contains('admin-company-link'));
+    expect(voltLink?.textContent).toContain('1 ärende');
+    const dashLink = view.getByRole('link', { name: /Dashboard/ });
+    expect(dashLink.getAttribute('aria-current')).toBe('page');
+
+    // Inside a company view, the Dashboard link in the left column stays available to navigate back.
+    cleanup();
+    fixture.search = { foretag: companies[0]!.id };
+    const companyView = show();
+    expect(await companyView.findByRole('heading', { level: 1, name: 'Volt El' })).toBeDefined();
+    const dashLinks = companyView.getAllByRole('link', { name: /Dashboard/ });
+    expect(dashLinks.length).toBeGreaterThanOrEqual(1);
+    expect(dashLinks.some(l => l.classList.contains('admin-dash-link') && l.getAttribute('href') === '/admin?')).toBe(true);
+  });
+
+  it('renders the scrolling jump bar and all dashboard sections (onboardings, deletions, health signals, events)', async () => {
+    fixture.load.mockResolvedValue([
+      ...companies,
+      {
+        id: '33333333-3333-4333-8333-333333333333', name: 'Ny El AB', active: true,
+        updated_at: '2026-12-01T10:00:00Z', activity: '2026-12-01T10:00:00Z', requests: 0,
+        audit: [], members: [], invitations: [],
+      },
+      {
+        id: '44444444-4444-4444-8444-444444444444', name: 'Gamla El AB', active: false,
+        updated_at: '2026-10-01T10:00:00Z', activity: '2026-10-01T10:00:00Z', requests: 0,
+        audit: [], members: [], invitations: [],
+        mailboxConnected: true, mailboxText: 'E-posten är fortfarande kopplad.',
+        deletionText: 'Raderas om 12 dagar.',
+      },
+    ]);
+    fixture.health.mockResolvedValue({
+      expiredEmails: [{ companyId: companies[0]!.id, email: 'info@volt.test', provider: 'google' }],
+      failedWhatsApp: [{ id: 'f1', companyId: '33333333-3333-4333-8333-333333333333', phone: '+46701112233', displayName: 'Ny El', failureReason: 'code_not_received', createdAt: '2026-12-06T10:00:00Z' }],
+      onboardings: [{ companyId: '33333333-3333-4333-8333-333333333333', status: 'draft', followUpAt: '2020-01-01', contactName: 'Eva', contactPhone: '070-123', preferredMethod: 'phone' }],
+      retention: { enabled: true, accounts: true, companies: true, accountDeletionEnabled: false, companyDeletionEnabled: true, waiting: { accounts: 3, companies: 1 } },
+    });
+    const view = show();
+    expect(await view.findByRole('navigation', { name: 'Hoppa till' })).toBeDefined();
+    expect(await view.findByText('E-post – Koppling har gått ut')).toBeDefined();
+    expect(view.getByText('E-post – Kvar efter avaktivering')).toBeDefined();
+    expect(view.getByText('WhatsApp – Misslyckad anslutning')).toBeDefined();
+    expect(view.getByRole('heading', { level: 2, name: 'Pågående onboardings' })).toBeDefined();
+    expect(view.getByRole('heading', { level: 2, name: 'Pågående raderingar' })).toBeDefined();
+    expect(view.getByRole('heading', { level: 2, name: 'Företag att se över' })).toBeDefined();
+    expect(view.getByRole('heading', { level: 2, name: 'Senaste händelser' })).toBeDefined();
+    expect(view.getByText('Raderas om 12 dagar.')).toBeDefined();
+    const nyElSidebar = view.getAllByRole('link', { name: /Ny El AB/ }).find(a => a.classList.contains('admin-company-link'));
+    expect(nyElSidebar?.textContent).toContain('Onboarding');
+    expect(nyElSidebar?.textContent).toContain('1 ärende');
   });
 });

@@ -11,10 +11,13 @@ import { useWorkspace } from './workspace-provider';
 import { Icon } from './icon';
 import { Logo } from './logo';
 import { RetentionSettingsCard } from './retention-settings';
-import { CompanyWhatsApp, WhatsAppRequestsPanel, useWhatsAppAdmin } from './whatsapp-admin';
+import { CompanyWhatsApp, useWhatsAppAdmin } from './whatsapp-admin';
 import { adminListOnboardings, getOnboardingFlag } from '@/lib/onboarding.functions';
+import { loadAdminDashboard } from '@/lib/admin-dashboard.functions';
+import { buildAdminDashboard, EMPTY_DASHBOARD_HEALTH } from '@/lib/admin-dashboard';
 import { useNewUi } from '@/lib/new-ui';
 import { OnboardingAdminWizard } from './onboarding-admin-wizard';
+import { AdminDashboard } from './admin-dashboard';
 import { Loading } from './v2/scope';
 
 type ManagedCompany = Awaited<ReturnType<typeof loadManagement>>[number];
@@ -116,7 +119,25 @@ function useOnboardingAdmin(enabled: boolean) {
   const on = useQuery({ queryKey: ['onboarding-flag'], queryFn: () => flag(), enabled: enabled && newUi, staleTime: 300_000, retry: false });
   const active = newUi && on.data?.enabled === true;
   const rows = useQuery({ queryKey: ['onboarding-admin-list'], queryFn: () => list(), enabled: enabled && active, staleTime: 30_000, retry: false });
-  return { active, open: new Set((rows.data ?? []).filter(r => r.status !== 'applied').map(r => r.companyId)) };
+  const listRows = rows.data ?? [];
+  return { active, rows: listRows, open: new Set(listRows.filter(r => r.status !== 'applied').map(r => r.companyId)) };
+}
+
+/** Platform-admin Dashboard health signals (expired mailboxes, failed WhatsApp, onboarding follow-ups, retention). */
+function useAdminDashboardHealth(enabled: boolean) {
+  const workspace = useWorkspace();
+  const read = useServerFn(loadAdminDashboard);
+  return useQuery({
+    queryKey: ['admin-dashboard-health'],
+    queryFn: async () => {
+      try { return await read(); }
+      catch { return EMPTY_DASHBOARD_HEALTH; }
+    },
+    enabled: enabled && workspace.signedIn && workspace.mode === 'real',
+    staleTime: 60_000,
+    refetchOnWindowFocus: false,
+    retry: false,
+  });
 }
 
 /** Mounted only with the flags on, so the old page keeps its exact behaviour. */
@@ -140,6 +161,7 @@ export function ManagementPage() {
   const waCompanyIds = (query.data ?? []).map(c => c.id).sort();
   const wa = useWhatsAppAdmin(waCompanyIds, query.isSuccess);
   const onboarding = useOnboardingAdmin(query.isSuccess);
+  const health = useAdminDashboardHealth(query.isSuccess && !(onboarding.active && search.visa === 'nytt'));
   if (!workspace.signedIn) return <main className="onboarding-page"><h1>Logga in</h1><Link to="/auth" className="link mt16">Till inloggningen</Link></main>;
   if (workspace.mode !== 'real') return <main className="onboarding-page"><h1>Administration</h1><Button variant="prototype" className="btn btn-primary mt16" onClick={() => workspace.setMode('real')}>Verkligt läge</Button></main>;
   if (query.isPending) return <Loading label="Läser uppgifter…" className="mt24" />;
@@ -159,6 +181,13 @@ export function ManagementPage() {
     && (!needle || c.name.toLowerCase().includes(needle) || c.members.some(m => m.email.toLowerCase().includes(needle) || m.name.toLowerCase().includes(needle))));
   const selected = search.visa ? undefined : companies.find(c => c.id === search.foretag);
   const hasDetail = Boolean(search.visa || selected);
+  const dashboard = buildAdminDashboard({
+    companies,
+    waRequests: wa.data?.requests ?? [],
+    onboardingRows: onboarding.rows,
+    health: health.data,
+  });
+  const openOnboardings = new Set([...onboarding.open, ...dashboard.onboardings.map(o => o.companyId)]);
 
   return <main className="admin">
     <header className="admin-top">
@@ -167,29 +196,43 @@ export function ManagementPage() {
       <div className="admin-top-links"><Link to="/" className="link">Till inkorgen</Link><Button variant="prototype" className="btn btn-ghost btn-sm" onClick={() => void workspace.signOut()}>Logga ut</Button></div>
     </header>
     <div className={`admin-body${hasDetail ? ' has-detail' : ''}`}>
-      <aside className="admin-list" aria-label="Företag">
+      <aside id="admin-dash-companies" className="admin-list" aria-label="Företag">
+        <div className="admin-dash-nav">
+          <Link to="/admin" search={{}} className="admin-dash-link" aria-current={!hasDetail ? 'page' : undefined}>
+            <Icon name="home" />
+            <span>Dashboard</span>
+            {dashboard.openCasesTotal > 0 && <span className="admin-dash-count" aria-label={count(dashboard.openCasesTotal, 'inkommet ärende', 'inkomna ärenden')}>{dashboard.openCasesTotal}</span>}
+          </Link>
+        </div>
         <div className="admin-list-tools">
           <label className="admin-search"><Icon name="search" /><span className="sr-only">Sök företag eller person</span><input className="input" type="search" placeholder="Sök företag eller person" value={term} onChange={e => setTerm(e.target.value)} /></label>
           <Button asChild variant="prototype" className="btn btn-primary btn-sm"><Link to="/admin" search={{ visa: 'nytt' }}><Icon name="plus" />Nytt företag</Link></Button>
         </div>
         <div className="admin-filter" role="group" aria-label="Visa företag">{([['alla', 'Alla'], ['aktiva', 'Aktiva'], ['avaktiverade', 'Avaktiverade']] as const).map(([key, label]) => <Button key={key} type="button" variant="prototype" className={`fchip${filter === key ? ' on' : ''}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}<span className="admin-filter-n">{totals[key]}</span></Button>)}</div>
         <ul className="admin-companies">
-          {shown.map(company => <li key={company.id}><Link to="/admin" search={{ foretag: company.id }} className="admin-company-link" aria-current={selected?.id === company.id ? 'page' : undefined}>
-            <span className={`admin-co-badge${company.active ? '' : ' is-off'}`} aria-hidden="true">{initials(company.name)}</span>
-            <span className="admin-co-text"><b>{company.name}</b><small>{count(company.members.length, 'medlem', 'medlemmar')}, {count(company.requests, 'förfrågan', 'förfrågningar')}</small></span>
-            {!company.active && <span className="chip chip-pink">Avaktiverat</span>}
-          </Link></li>)}
+          {shown.map(company => {
+            const openCases = dashboard.openCasesByCompany.get(company.id) ?? 0;
+            const hasOnboarding = openOnboardings.has(company.id);
+            return <li key={company.id}><Link to="/admin" search={{ foretag: company.id }} className="admin-company-link" aria-current={selected?.id === company.id ? 'page' : undefined}>
+              <span className={`admin-co-badge${company.active ? '' : ' is-off'}`} aria-hidden="true">{initials(company.name)}</span>
+              <span className="admin-co-text"><b>{company.name}</b><small>{count(company.members.length, 'medlem', 'medlemmar')}, {count(company.requests, 'förfrågan', 'förfrågningar')}</small></span>
+              {(openCases > 0 || hasOnboarding || !company.active) && <span className="admin-co-badges">
+                {openCases > 0 && <span className="chip admin-case-chip"><span className="dot amber" aria-hidden="true" />{count(openCases, 'ärende', 'ärenden')}</span>}
+                {hasOnboarding && <span className="chip chip-sage">Onboarding</span>}
+                {!company.active && <span className="chip chip-pink">Avaktiverat</span>}
+              </span>}
+            </Link></li>;
+          })}
           {!shown.length && <li className="admin-none small muted">{companies.length ? 'Inga företag matchar sökningen.' : 'Inga företag ännu. Skapa det första med Nytt företag.'}</li>}
         </ul>
         <Link to="/admin" search={{ visa: 'radering' }} className="admin-foot-link" aria-current={search.visa === 'radering' ? 'page' : undefined}><Icon name="tid" />Radering av konton och företag</Link>
       </aside>
       <section className="admin-detail" aria-live="polite">
-        {!hasDetail && <WhatsAppRequestsPanel admin={wa} />}
-        {hasDetail && <Link to="/admin" search={{}} className="admin-back"><Icon name="back" />Alla företag</Link>}
+        {hasDetail && <Link to="/admin" search={{}} className="admin-back"><Icon name="back" />Dashboard</Link>}
         {search.visa === 'nytt' ? <CreateCompany busy={busy} message={message} act={act} />
           : search.visa === 'radering' ? <RetentionSettingsCard fallback={<div className="admin-empty"><h2>Radering av konton och företag</h2><p>Inställningarna för radering är inte påslagna i den här miljön, eller kunde inte läsas.</p></div>} />
           : selected ? <>{onboarding.active && onboarding.open.has(selected.id) && <Button asChild variant="prototype" className="btn btn-primary btn-sm mt12"><Link to="/admin" search={{ visa: 'nytt', foretag: selected.id }}>Fortsätt onboarding</Link></Button>}<CompanyDetail key={selected.id} company={selected} busy={busy} message={message} act={act} remove={remove} /><CompanyWhatsApp companyId={selected.id} admin={wa} /></>
-          : <div className="admin-empty"><Icon name="building" /><h2>Välj ett företag</h2><p>Där ser du medlemmar, inbjudningar och händelser, och kan aktivera eller avaktivera företaget.</p><p className="small muted">{count(totals.aktiva, 'aktivt företag', 'aktiva företag')} av {totals.alla}.</p></div>}
+          : <AdminDashboard totals={totals} wa={wa} dashboard={dashboard} onboardingActive={onboarding.active} busy={busy} message={message} act={act} />}
       </section>
     </div>
   </main>;

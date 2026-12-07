@@ -2,9 +2,11 @@
 import { useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
+import { Link } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { loadWhatsAppAdmin, manageWhatsAppRequest } from '@/lib/whatsapp-admin.functions';
 import type { WhatsAppFailureReason, WhatsAppRequestStatus } from '@/lib/whatsapp-onboarding';
+import { Icon } from './icon';
 
 export const STATUS_TEXT: Record<WhatsAppRequestStatus, string> = { requested: 'Begärd', in_progress: 'Pågår', connected: 'Ansluten', failed: 'Misslyckad', cancelled: 'Avbruten' };
 const REASONS: [WhatsAppFailureReason, string][] = [['number_in_whatsapp_app', 'Numret används i WhatsApp-appen'], ['code_not_received', 'Koden kom inte fram'], ['display_name_rejected', 'Visningsnamnet nekades'], ['other', 'Annat']];
@@ -33,34 +35,43 @@ function ConnectForm({ companyId, requestId, busy, act }: { companyId: string; r
     event.preventDefault();
     if (await act({ kind: 'connect', companyId, phoneNumberId: value.trim(), ...(requestId ? { requestId } : {}) })) setValue('');
   }
-  return <form className="row wrap mt8" onSubmit={e => void submit(e)}>
+  return <form className="admin-wa-connect mt12" onSubmit={e => void submit(e)}>
     <label className="field"><span>phone_number_id</span><input className="input" inputMode="numeric" pattern="\d{1,100}" required maxLength={100} value={value} onChange={e => setValue(e.target.value.replace(/\D/g, ''))} /></label>
     <Button variant="prototype" className="btn btn-primary" type="submit" disabled={busy}>Koppla nummer</Button>
   </form>;
 }
 
-function RequestRow({ request, busy, act }: { request: NonNullable<ReturnType<typeof useWhatsAppAdmin>['data']>['requests'][number]; busy: boolean; act: (i: Manage) => Promise<boolean> }) {
+export function WhatsAppRequestCard({ request, busy, act }: { request: NonNullable<ReturnType<typeof useWhatsAppAdmin>['data']>['requests'][number]; busy: boolean; act: (i: Manage) => Promise<boolean> }) {
   const [reason, setReason] = useState<WhatsAppFailureReason>('other');
-  return <li className="card mt8">
-    <div className="row wrap"><b>{request.companyName}</b><span className="chip chip-line">{STATUS_TEXT[request.status]}</span></div>
-    <p className="small">{request.phone} · {request.displayName}</p>
-    <p className="small muted">Begärd {when(request.createdAt)}</p>
-    <div className="row wrap mt8">
-      {request.status === 'requested' && <Button variant="prototype" className="btn" disabled={busy} onClick={() => void act({ kind: 'in_progress', id: request.id })}>Markera pågår</Button>}
-      <label className="field"><span className="sr-only">Orsak</span><select className="input" value={reason} disabled={busy} onChange={e => setReason(e.target.value as WhatsAppFailureReason)}>{REASONS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-      <Button variant="prototype" className="btn" disabled={busy} onClick={() => void act({ kind: 'failed', id: request.id, reason })}>Markera misslyckad</Button>
+  return <li className="card admin-case-card">
+    <div className="admin-case-top">
+      <span className="admin-case-kind"><Icon name="wa" /><span>WhatsApp – Förfrågan</span></span>
+      <span className="chip chip-line">{STATUS_TEXT[request.status]}</span>
+    </div>
+    <div className="admin-case-meta">
+      <Link to="/admin" search={{ foretag: request.companyId }} className="admin-case-company">{request.companyName}</Link>
+      <p className="small">{request.phone} · {request.displayName}</p>
+      <p className="small muted">Begärd {when(request.createdAt)}</p>
+    </div>
+    <div className="row wrap mt12">
+      {request.status === 'requested' && <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void act({ kind: 'in_progress', id: request.id })}>Markera pågår</Button>}
+      <label className="field admin-wa-reason"><span className="sr-only">Orsak</span><select className="input sm" value={reason} disabled={busy} onChange={e => setReason(e.target.value as WhatsAppFailureReason)}>{REASONS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
+      <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => void act({ kind: 'failed', id: request.id, reason })}>Markera misslyckad</Button>
     </div>
     <ConnectForm companyId={request.companyId} requestId={request.id} busy={busy} act={act} />
   </li>;
 }
 
-/** 'WhatsApp att ansluta' at the top of the platform admin view; renders nothing while the flag is off. */
+/** Open incoming cases ('Inkomna ärenden') on the platform admin dashboard; renders nothing while the flag is off. */
 export function WhatsAppRequestsPanel({ admin }: { admin: ReturnType<typeof useWhatsAppAdmin> }) {
   if (!admin.data) return null;
-  return <section className="admin-wa" aria-label="WhatsApp att ansluta">
-    <h2>WhatsApp att ansluta</h2>
-    {admin.message && <p role="status" className="small">{admin.message}</p>}
-    {admin.data.requests.length ? <ul>{admin.data.requests.map(r => <RequestRow key={r.id} request={r} busy={admin.busy} act={admin.act} />)}</ul> : <p className="small muted">Inga öppna förfrågningar.</p>}
+  return <section className="admin-wa" aria-label="Inkomna ärenden">
+    <div className="admin-wa-head">
+      <h2>Inkomna ärenden</h2>
+      {admin.data.requests.length > 0 && <span className="admin-tab-n">{admin.data.requests.length}</span>}
+    </div>
+    {admin.message && <p role="status" className="team-message mt8">{admin.message}</p>}
+    {admin.data.requests.length ? <ul className="admin-case-list">{admin.data.requests.map(r => <WhatsAppRequestCard key={r.id} request={r} busy={admin.busy} act={admin.act} />)}</ul> : <p className="small muted mt8">Inga inkomna ärenden just nu.</p>}
   </section>;
 }
 
