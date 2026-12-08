@@ -59,7 +59,7 @@ export const loadManagement = createServerFn({ method: 'POST' }).middleware([req
 export const manageAccess = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(parseManagement).handler(async ({ context, data }) => {
   const { requireManager } = await import('./access.server');
   const access = await requireManager(context.supabase, context.userId, data.kind === 'company' ? undefined : data.companyId);
-  if ((data.kind === 'active' || data.kind === 'disconnect-email') && !access.platform) throw new Error('Du saknar behörighet.');
+  if ((data.kind === 'active' || data.kind === 'disconnect-email' || data.kind === 'delete-company') && !access.platform) throw new Error('Du saknar behörighet.');
   const { supabaseAdmin: db } = await import('@/integrations/supabase/client.server');
   const origin = getRequestHeader('origin');
   const request = new URL((await import('@tanstack/react-start/server')).getRequest().url);
@@ -114,6 +114,15 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     const { disconnectAfterDeactivation, MAILBOX_DISCONNECTED } = await import('./deactivation-email.server');
     return (await disconnectAfterDeactivation(db, data.companyId, context.userId, process.env, fetch, false)) ?? { notice: MAILBOX_DISCONNECTED };
   }
+  if (data.kind === 'delete-company') {
+    const company = await db.from('companies').select('name,active').eq('id', data.companyId).maybeSingle();
+    if (company.error) throw new Error('Kunde inte läsa företaget.');
+    if (!company.data) throw new Error('Företaget finns inte längre.');
+    if (company.data.active) throw new Error('Företaget måste avaktiveras innan det kan raderas.');
+    if (data.confirmName.trim() !== company.data.name.trim()) throw new Error('Skriv in företagets exakta namn för att bekräfta raderingen.');
+    const { deleteDeactivatedCompany } = await import('./retention.server');
+    return deleteDeactivatedCompany(db, data.companyId, context.userId);
+  }
   const invitation = await db.from('company_invitations').select('*').eq('id', data.id).eq('company_id', data.companyId).single();
   if (!invitation.data || invitation.data.accepted_at || invitation.data.revoked_at) throw new Error('Inbjudan kan inte ändras.');
   if (data.kind === 'resend') return invite(data.companyId, invitation.data.email, invitation.data.role as 'ägare' | 'användare', data.id);
@@ -164,8 +173,14 @@ export const acceptInvitation = createServerFn({ method: 'POST' }).middleware([r
   const user = await context.supabase.auth.getUser();
   if (!invitation.data || invitationStatus(invitation.data) !== 'Skickad' || invitation.data.email !== user.data.user?.email?.toLowerCase()) throw new Error('Inbjudan är ogiltig, använd eller har gått ut.');
   const company = await db.from('companies').select('active').eq('id', invitation.data.company_id).single();
-  const membership = await db.from('company_members').select('id').eq('user_id', context.userId).maybeSingle();
-  if (!company.data?.active || membership.data || membership.error) throw new Error('Inbjudan kan inte användas för detta konto.');
+  const membership = await db.from('company_members').select('company_id').eq('user_id', context.userId).maybeSingle();
+  if (membership.error) throw new Error('Inbjudan kan inte användas för detta konto.');
+  let inActiveCompany = false;
+  if (membership.data) {
+    const currentCompany = await db.from('companies').select('active').eq('id', membership.data.company_id).maybeSingle();
+    if (currentCompany.error || currentCompany.data?.active !== false) inActiveCompany = true;
+  }
+  if (!company.data?.active || inActiveCompany) throw new Error('Inbjudan kan inte användas för detta konto.');
   const accepted = await db.rpc('estim_accept_invitation', { iid: invitation.data.id, uid: context.userId, expected_hash: token_hash, display: data.name });
   if (accepted.error) throw new Error('Inbjudan är ogiltig, använd eller har gått ut.');
   // Consume first: a revoked or losing concurrent request must never change credentials.

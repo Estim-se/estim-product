@@ -9,7 +9,11 @@ import { INVITE_UNCERTAIN_MESSAGE } from './invite-rules';
 
 type Db = SupabaseClient<Database>;
 export type Audit = (cid: string, event: string, after: Json) => Promise<void>;
-export interface InviterContext { actorId: string; membershipCompanyId: string | null | undefined; redirectOrigin: string; audit: Audit }
+export interface InviterContext {
+  actorId: string; membershipCompanyId: string | null | undefined; redirectOrigin: string; audit: Audit;
+  /** Names someone other than the caller in the mail (onboarding sent by an admin names the company's owner). */
+  inviterName?: ((cid: string) => Promise<string | null>) | undefined;
+}
 
 /** Creates an active company; seeds standard electrician moments unless seedMoments is false. Refuses an owner address that is already a member. */
 export async function createCompanyRecord(
@@ -42,17 +46,22 @@ export function companyInviter(db: Db, ctx: InviterContext) {
     const { cleanInviteeName } = await import('./invitee-name');
     const personName = cleanInviteeName(inviteeName) ?? (previousId ? await names.readInviteeName(db, previousId, cid) : null);
     // The inviter's name only personalises the mail; if it cannot be read the invitation is still sent.
-    const inviterProfile = await db.from('profiles').select('display_name').eq('id', ctx.actorId).maybeSingle();
+    const ownName = async () => {
+      const profile = await db.from('profiles').select('display_name').eq('id', ctx.actorId).maybeSingle();
+      return profile.error ? null : profile.data?.display_name ?? null;
+    };
+    const inviterName = ctx.inviterName ? await ctx.inviterName(cid).catch(() => null) : await ownName();
     const token = crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID().replaceAll('-', '');
     const token_hash = await hashInvitation(token);
     const expires_at = new Date(Date.now() + INVITATION_DAYS * 86400000).toISOString();
     const recipient = email.toLowerCase();
     if (process.env['INVITE_FLOW_V2'] === 'true') {
       const { sendInvitation } = await import('./invite.server');
-      // Only someone in the company is named in the mail; an admin from the admin panel stays anonymous.
-      const inviterInCompany = ctx.membershipCompanyId === cid;
+      // Only someone in the company is named in the mail; an admin from the admin panel stays anonymous unless the
+      // caller names the company's owner instead.
+      const named = ctx.inviterName !== undefined || ctx.membershipCompanyId === cid;
       // v2: our own link by Resend; "Skicka igen" saves a new row and the old link works until the new mail is out.
-      const outcome = await sendInvitation(db, { companyId: cid, actor: ctx.actorId, recipient, role, companyName: company.data.name, inviterName: inviterInCompany && !inviterProfile.error ? inviterProfile.data?.display_name ?? null : null, newCompany, origin: ctx.redirectOrigin, expiresAt: expires_at });
+      const outcome = await sendInvitation(db, { companyId: cid, actor: ctx.actorId, recipient, role, companyName: company.data.name, inviterName: named ? inviterName : null, newCompany, origin: ctx.redirectOrigin, expiresAt: expires_at });
       // The row exists whether or not the mail surely went out, so the name is kept for the link either way.
       await names.saveInviteeName(db, outcome.invitationId, cid, personName);
       await ctx.audit(cid, outcome.result === 'sent' ? (previousId ? 'Inbjudan skickad igen' : 'Inbjudan skickad') : 'Inbjudan kanske inte skickad', { invitation_id: outcome.invitationId, email: recipient, role });
@@ -63,7 +72,7 @@ export function companyInviter(db: Db, ctx: InviterContext) {
     if (saved.error || !saved.data) throw new Error(accessErrorMessage(saved.error, 'Kunde inte skapa inbjudan.'));
     await names.saveInviteeName(db, saved.data, cid, personName);
     const redirectTo = `${ctx.redirectOrigin}/inbjudan?token=${token}`;
-    const templateData = inviteTemplateData(inviterProfile.error ? null : inviterProfile.data?.display_name, company.data.name);
+    const templateData = inviteTemplateData(inviterName, company.data.name);
     const sent = await db.auth.admin.inviteUserByEmail(recipient, { redirectTo, data: templateData });
     // Existing recipients receive a sign-in email pointing to the same bound invitation.
     if (sent.error?.code === 'email_exists' || sent.error?.message.toLowerCase().includes('already')) {

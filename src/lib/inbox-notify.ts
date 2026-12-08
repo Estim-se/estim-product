@@ -1,0 +1,261 @@
+// Inbox notifications for every channel (flag INBOX_NOTIFY): pure rules for when a conversation with new customer
+// messages is ready for a notice, which notice it gets, and the mail itself (one mail per conversation, with a button
+// that opens it). Draft and no-draft notices show the request as the company sees it in estim; links in customer text
+// are removed. Notices about an unverified sender or a sender to approve carry no customer content at all.
+import type { CardMail, CardSection } from './email-card';
+
+/** Channels whose customer messages show in Inkorgen and get notices. SMS is hidden; Samtal has its own flow. */
+export const NOTIFY_CHANNELS = ['email', 'wa', 'form'] as const;
+
+/** Messages older than this when first seen are never notified (no flood of old notices when the flag turns on). */
+export const WINDOW_MS = 60 * 60_000;
+/** A finished AI job waits this long first, so the email pipeline's own notice (if any) is recorded before we look. */
+export const SETTLE_MS = 60_000;
+/** After this long a conversation is notified whatever its AI job is doing. Counted per conversation, in parallel. */
+export const GIVE_UP_MS = 4 * 60_000;
+/** The worker's heartbeat counts as running for this long; the email pipeline stays silent only meanwhile. */
+export const HEARTBEAT_FRESH_MS = 5 * 60_000;
+
+export type NoticeKind = 'draft' | 'no_draft' | 'unverified' | 'approve';
+/** What the worker records for a conversation: a notice to send, or a reason to send none. */
+export type ThreadOutcome = NoticeKind | 'covered' | 'answered';
+
+export interface ThreadFacts {
+  /** created_at (ms) of the newest customer message without a notice. */
+  newestAt: number;
+  /** created_at (ms) of the oldest customer message without a notice. */
+  oldestAt: number;
+  /** The AI job bound to the newest message, if any. */
+  job: { state: string; updatedAt: number } | null;
+  draftText: string;
+  /** 'unverified': the sender could not be verified; 'approve': the sender waits for approval (form, no-reply). */
+  review: 'unverified' | 'approve' | null;
+  /** The email pipeline already sent "Notis skickad" for this conversation at or after oldestAt. */
+  notifiedSince: boolean;
+  /** Someone (a person or the auto-reply) already answered after newestAt. */
+  answeredSince: boolean;
+}
+
+/** The outcome for a conversation, or null while it should wait for its AI job. */
+export function decideThread(f: ThreadFacts, now: number): ThreadOutcome | null {
+  if (f.notifiedSince) return 'covered';
+  if (f.answeredSince) return 'answered';
+  const finished = f.job !== null && (f.job.state === 'done' || f.job.state === 'failed');
+  const ready = (finished && now - f.job!.updatedAt >= SETTLE_MS) || now - f.newestAt >= GIVE_UP_MS;
+  if (!ready) return null;
+  if (f.review) return f.review;
+  if (f.job?.state === 'done' && f.draftText.trim()) return 'draft';
+  return 'no_draft';
+}
+
+export function isNoticeKind(o: ThreadOutcome): o is NoticeKind {
+  return o !== 'covered' && o !== 'answered';
+}
+
+/** Which notice the pending sender asks for: verification failed, or a sender (form, no-reply) to approve. */
+export function reviewOf(pendingSender: unknown, unverifiedAudit: boolean): ThreadFacts['review'] {
+  if (unverifiedAudit) return 'unverified';
+  if (pendingSender == null) return null;
+  const source = typeof pendingSender === 'object' ? (pendingSender as { source?: unknown }).source : null;
+  return source === 'unverified' ? 'unverified' : 'approve';
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Mail content
+
+export interface QuoteLine { t: string; q: number; u: string; p: number; opt?: boolean }
+
+export interface NoticeContent {
+  kind: NoticeKind;
+  channel: string;
+  /** No earlier customer message in the conversation: a new request. */
+  firstContact: boolean;
+  customerName: string | null;
+  address: string | null;
+  job: string | null;
+  /** The newest customer message and when it arrived (ms). */
+  message: { text: string; at: number } | null;
+  quote: { lines: QuoteLine[]; addOn: boolean } | null;
+  draftText: string;
+  /** Something the AI was unsure about, shown as "Att kontrollera". */
+  check: string | null;
+}
+
+const VIA: Record<string, string> = { email: 'e-post', wa: 'WhatsApp', form: 'webbformulär' };
+const MAX_QUOTE_CHARS = 400;
+const MAX_LINES = 8;
+
+/** Plain one-line text: control characters and line breaks become spaces. */
+function oneLine(value: string | null | undefined, max = 120): string {
+  const spaced = Array.from(value ?? '', ch => (ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f ? ' ' : ch)).join('');
+  const text = spaced.replace(/\s+/g, ' ').trim();
+  return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+}
+
+const WEB_LINK = /\b(?:https?:\/\/|www\.)[^\s<>"]+/gi;
+const BARE_DOMAIN = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:se|com|nu|net|org|io|eu|info|biz|co|me|app|dev|xyz|online|site|link|shop)\b(?:\/[^\s<>"]*)?/gi;
+
+/**
+ * Short customer fields (name, address, job) with every link removed: http(s) and www addresses and bare domains with
+ * a path or a common top-level domain. The message itself keeps its links, under a warning.
+ */
+export function withoutLinks(text: string): string {
+  return text
+    .replace(WEB_LINK, '[länk]')
+    .replace(BARE_DOMAIN, (m, offset: number, all: string) => (all[offset - 1] === '@' ? m : '[länk]'));
+}
+
+/** Whether customer text contains something a mail program shows as a link (an email address does not count). */
+export function hasLink(text: string): boolean {
+  return withoutLinks(text) !== text;
+}
+
+export const LINK_WARNING = 'Meddelandet innehåller en länk. Öppna den bara om du känner igen och litar på avsändaren.';
+
+/** Like oneLine, but a cut never leaves half a link behind (a cut link would point somewhere else). */
+function messageText(text: string, max: number): string {
+  const full = oneLine(text, Number.MAX_SAFE_INTEGER);
+  if (full.length <= max) return full;
+  const cut = full.slice(0, max - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  // The word the cut falls in, whole: if it is a link, end before it instead.
+  const word = full.slice(lastSpace + 1).split(' ')[0] ?? '';
+  return `${(lastSpace > 0 && hasLink(word) ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
+}
+
+const clean = (value: string | null | undefined, max = 120) => oneLine(withoutLinks(value ?? ''), max);
+const cleanFirm = (name: string | null | undefined) => oneLine(name, 120).replace(/\*/g, '') || 'ditt företag';
+
+export function kr(n: number): string {
+  return `${Math.round(n).toLocaleString('sv-SE').replace(/\s/g, ' ')} kr`;
+}
+
+/** "idag 09:12", "igår 16:40" or "3 dec 09:12", in Swedish time. */
+export function whenText(at: number, now: number): string {
+  const day = (t: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
+  const time = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', hour: '2-digit', minute: '2-digit' }).format(at);
+  if (day(at) === day(now)) return `idag ${time}`;
+  if (day(at) === day(now - 86_400_000)) return `igår ${time}`;
+  const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', day: 'numeric', month: 'short' }).format(at).replace('.', '');
+  return `${date} ${time}`;
+}
+
+function quoteLines(quote: NoticeContent['quote']): { lines: [string, string][]; total: [string, string] } | null {
+  if (!quote) return null;
+  const used = quote.lines.filter(l => l && typeof l.p === 'number' && typeof l.q === 'number' && (!l.opt || quote.addOn));
+  if (!used.length) return null;
+  const qty = (n: number) => n.toLocaleString('sv-SE').replace(/\s/g, ' ');
+  const rows: [string, string][] = used.slice(0, MAX_LINES).map(l => [
+    l.q === 1 ? clean(l.t, 80) : `${clean(l.t, 70)}, ${qty(l.q)} ${clean(l.u, 10)}`.trim(),
+    kr(l.q * l.p),
+  ]);
+  if (used.length > MAX_LINES) rows.push([`+ ${used.length - MAX_LINES} rader till`, '']);
+  return { lines: rows, total: ['Summa exkl. moms', kr(used.reduce((s, l) => s + l.q * l.p, 0))] };
+}
+
+export interface NoticeMail { subject: string; card: Omit<CardMail, 'appUrl'> }
+
+/** The mail for one conversation and one recipient role. */
+export function noticeMail(c: NoticeContent, input: { companyName: string | null | undefined; role: string; threadUrl: string; now: number }): NoticeMail {
+  const firm = cleanFirm(input.companyName);
+  const via = VIA[c.channel] ? ` via ${VIA[c.channel]}` : '';
+  const footer = [`Du får det här mejlet eftersom du är ${input.role === 'ägare' ? 'ägare' : 'användare'} i ${firm} i estim.`, 'estim · estim.se'];
+  const button = (label: string) => ({ label, url: input.threadUrl });
+
+  if (c.kind === 'unverified') {
+    return {
+      subject: 'Nytt meddelande att granska i estim',
+      card: {
+        preheader: 'Avsändaren kunde inte verifieras. Kontrollera innan du svarar.',
+        pill: { text: 'Att granska', tone: 'red' },
+        heading: 'Nytt meddelande att granska',
+        intro: [
+          `Ett nytt meddelande har kommit in${via} till **${firm}**, men avsändaren kunde inte verifieras. Det kan vara förfalskat.`,
+          'Öppna det i estim och kontrollera avsändaren innan du svarar. Var försiktig med länkar och bilagor.',
+        ],
+        sections: [],
+        button: button('Öppna och kontrollera'),
+        buttonNote: 'Inget skickas till kunden utan ditt ja',
+        footer,
+      },
+    };
+  }
+  if (c.kind === 'approve') {
+    return {
+      subject: 'Ny avsändare att godkänna i estim',
+      card: {
+        preheader: 'Godkänn avsändaren i estim innan du svarar.',
+        pill: { text: 'Godkänn avsändare', tone: 'amber' },
+        heading: 'Ny avsändare att godkänna',
+        intro: [
+          `Ett nytt meddelande har kommit in${via} till **${firm}** från en avsändare som behöver godkännas, till exempel ett webbformulär eller en adress som inte tar emot svar.`,
+          'Godkänn avsändaren i estim innan du svarar.',
+        ],
+        sections: [],
+        button: button('Öppna och godkänn'),
+        buttonNote: 'Inget skickas till kunden utan ditt ja',
+        footer,
+      },
+    };
+  }
+
+  const name = clean(c.customerName, 80) || 'en kund';
+  const job = clean(c.job, 80), address = clean(c.address, 80);
+  const lines = quoteLines(c.quote);
+  const sections: CardSection[] = [];
+  if (c.message?.text.trim()) {
+    const text = messageText(c.message.text, MAX_QUOTE_CHARS);
+    if (hasLink(text)) sections.push({ kind: 'warning', text: LINK_WARNING });
+    sections.push({
+      kind: 'quote',
+      label: c.firstContact ? 'Förfrågan' : 'Meddelande',
+      text,
+      links: true,
+      meta: [clean(c.customerName, 80) || null, VIA[c.channel] ? `via ${VIA[c.channel]}` : null, whenText(c.message.at, input.now)].filter(Boolean).join(' · '),
+    });
+  }
+  const rows: [string, string][] = [];
+  if (clean(c.customerName, 80)) rows.push(['Kund', name]);
+  if (address) rows.push(['Adress', address]);
+  if (job) rows.push(['Uppdrag', job]);
+  if (rows.length) sections.push({ kind: 'rows', rows });
+
+  const subjectBase = c.firstContact
+    ? `Ny offertförfrågan${job ? `: ${job}` : ''}${job && address ? `, ${address}` : ''}`
+    : `Nytt meddelande från ${name}`;
+
+  if (c.kind === 'no_draft') {
+    return {
+      subject: `${subjectBase} – inget utkast`,
+      card: {
+        preheader: 'estim kunde inte ta fram ett svarsutkast. Läs meddelandet i estim.',
+        pill: { text: 'Inget utkast', tone: 'amber' },
+        heading: c.firstContact ? `Ny offertförfrågan från ${name}` : `Nytt meddelande från ${name}`,
+        intro: ['estim kunde inte ta fram ett svarsutkast automatiskt. Läs meddelandet och svara i estim, där kan du också försöka igen.'],
+        sections,
+        button: button('Öppna konversationen'),
+        footer,
+      },
+    };
+  }
+
+  if (lines) sections.push({ kind: 'lines', label: 'Utkast', lines: lines.lines, total: lines.total });
+  else if (c.draftText.trim()) sections.push({ kind: 'quote', label: 'Utkast', text: oneLine(c.draftText, MAX_QUOTE_CHARS) });
+  const check = clean(c.check, 200);
+  if (check) sections.push({ kind: 'note', title: 'Att kontrollera', text: check });
+  return {
+    subject: subjectBase,
+    card: {
+      preheader: lines ? `Utkast klart: ${lines.total[1]} exkl. moms.` : 'Ett svarsutkast är klart att granska.',
+      pill: { text: 'Utkast påbörjat', tone: 'green' },
+      heading: c.firstContact ? `Ny offertförfrågan från ${name}` : `Nytt meddelande från ${name}`,
+      intro: [lines
+        ? 'estim har läst förfrågan och tagit fram ett första utkast utifrån era priser. Granska, justera och skicka när det ser rätt ut.'
+        : 'estim har läst meddelandet och skrivit ett svarsutkast. Granska, justera och skicka när det ser rätt ut.'],
+      sections,
+      button: button(lines ? 'Granska och skicka offerten' : 'Granska och skicka svaret'),
+      buttonNote: 'Inget skickas till kunden utan ditt ja',
+      footer,
+    },
+  };
+}

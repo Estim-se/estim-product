@@ -21,6 +21,9 @@ export const getOnboardingFlag = createServerFn({ method: 'POST' }).handler(asyn
   return { enabled: onboardingEnabled() };
 });
 
+/** Invitations an admin sends for an onboarding read as coming from the company's owner (role rows, never input). */
+const ownerNamed = (s: typeof import('./onboarding.server'), admin: never) => (cid: string) => s.onboardingInviterName(admin, cid);
+
 async function adminContext(context: { supabase: never; userId: string }) {
   const s = await import('./onboarding.server');
   s.requireOnboarding();
@@ -30,7 +33,7 @@ async function adminContext(context: { supabase: never; userId: string }) {
 }
 
 /** The existing invitation sender, bound to this admin and request origin (same checks as manageAccess). */
-async function inviter(admin: never, actorId: string, membershipCompanyId: string | null = null) {
+async function inviter(admin: never, actorId: string, membershipCompanyId: string | null = null, inviterName?: (cid: string) => Promise<string | null>) {
   const { getRequestHeader, getRequest } = await import('@tanstack/react-start/server');
   const origin = getRequestHeader('origin');
   if (!origin || origin !== new URL(getRequest().url).origin) throw new Error('Ogiltig avsändare.');
@@ -42,7 +45,7 @@ async function inviter(admin: never, actorId: string, membershipCompanyId: strin
     const saved = await db.from('audit_log').insert({ company_id: cid, user_id: actorId, event, after });
     if (saved.error) throw new Error('Kunde inte spara händelsen.');
   };
-  return { db, audit, invite: companyInviter(db, { actorId, membershipCompanyId, redirectOrigin, audit }) };
+  return { db, audit, invite: companyInviter(db, { actorId, membershipCompanyId, redirectOrigin, audit, inviterName }) };
 }
 
 export const adminStartOnboarding = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
@@ -145,7 +148,7 @@ export const adminSendToCustomer = createServerFn({ method: 'POST' }).middleware
   .inputValidator(parse(z.object({ companyId: uuid })))
   .handler(async ({ context, data }) => {
     const { s, admin } = await adminContext(context as never);
-    const { invite } = await inviter(admin, context.userId);
+    const { invite } = await inviter(admin, context.userId, null, ownerNamed(s, admin));
     const result = await s.adminSendToCustomer(admin, context.userId, data.companyId, invite);
     return { ok: true, sent: result.sent };
   });
@@ -154,7 +157,7 @@ export const adminApplyApprovedOnPhone = createServerFn({ method: 'POST' }).midd
   .inputValidator(parse(z.object({ companyId: uuid, note: z.string().trim().min(1).max(1000) })))
   .handler(async ({ context, data }) => {
     const { s, admin } = await adminContext(context as never);
-    const { invite } = await inviter(admin, context.userId);
+    const { invite } = await inviter(admin, context.userId, null, ownerNamed(s, admin));
     const result = await s.adminApplyOnPhone(admin, context.userId, data.companyId, data.note, invite);
     return { ok: true, sent: result.sent };
   });
@@ -163,7 +166,7 @@ export const adminResendOnboardingInvitations = createServerFn({ method: 'POST' 
   .inputValidator(parse(z.object({ companyId: uuid })))
   .handler(async ({ context, data }) => {
     const { s, admin } = await adminContext(context as never);
-    const { invite } = await inviter(admin, context.userId);
+    const { invite } = await inviter(admin, context.userId, null, ownerNamed(s, admin));
     await s.adminResendInvitations(admin, data.companyId, invite);
     return { ok: true };
   });

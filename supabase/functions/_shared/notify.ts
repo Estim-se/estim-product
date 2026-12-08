@@ -92,6 +92,22 @@ function draftCopy(kind: DraftNotifyKind, firm: string, appUrl: string, branded 
   };
 }
 
+/**
+ * INBOX_NOTIFY=true and the inbox worker (src/lib/inbox-notify-worker.server.ts) ran in the last 5 minutes: it sends
+ * one notice per conversation after the AI, so this pipeline sends none. Flag off: no database read at all. A missing
+ * or stale heartbeat (schedule stopped, SQL not applied, read failed) keeps today's notice.
+ */
+export async function inboxNotifyTakesOver(db: SupabaseClient): Promise<boolean> {
+  if ((Deno.env.get("INBOX_NOTIFY") ?? "").trim().toLowerCase() !== "true") return false;
+  try {
+    const beat = await db.from("inbox_notify_heartbeat").select("last_run_at").eq("id", true).maybeSingle();
+    const at = Date.parse(String((beat.data as { last_run_at?: unknown } | null)?.last_run_at ?? ""));
+    return !beat.error && Number.isFinite(at) && Date.now() - at < 5 * 60_000;
+  } catch {
+    return false;
+  }
+}
+
 export async function notifyDraftReady(
   db: SupabaseClient,
   companyId: string,
@@ -101,6 +117,7 @@ export async function notifyDraftReady(
 ): Promise<void> {
   const appUrl = (Deno.env.get("APP_URL") ?? "").trim().replace(/\/$/, "");
   if (!/^https?:\/\//i.test(appUrl) || Deno.env.get("NOTIFY_ENABLED") === "false") return;
+  if (await inboxNotifyTakesOver(db)) return; // INBOX_NOTIFY: the inbox worker sends the one notice for this message
 
   const useResend = resendEnabled();
   let legacyGrantId = "";

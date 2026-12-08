@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { DAY_MS } from '@/lib/retention-rules';
-import { runAccounts, runCompanies, runMailboxRetries, runRetention, removeCompanyFiles, type RetentionDeps } from '@/lib/retention.server';
+import { runAccounts, runCompanies, runMailboxRetries, runRetention, removeCompanyFiles, deleteDeactivatedCompany, type RetentionDeps } from '@/lib/retention.server';
 
 // The daily run against an in-memory fake of the calls it makes. No network: fetch and mail are spies.
 const NOW = Date.parse('2027-03-01T08:00:00Z');
@@ -143,6 +143,25 @@ describe('companies', () => {
     await runCompanies(raw(), env, deps);
     expect(deps.deleteUser).toHaveBeenCalledWith('u9');
   });
+  it('disconnects a remaining mailbox automatically on deletion day (90 days) and deletes the company', async () => {
+    fake.answers['estim_company_retention_sync'] = [company({ deactivated_since: daysAgo(90), first_warned_at: daysAgo(14), last_warned_at: daysAgo(1), last_warning_day: 89 })];
+    let checks = 0;
+    fake.answers['estim_company_retention_blocker'] = () => (++checks === 1 ? 'email' : 'ok');
+    fake.answers['estim_company_retention_delete'] = 'deleted';
+    deps.fetcher.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    expect(await runCompanies(raw(), env, deps)).toMatchObject({ deleted: 1, blocked: 0 });
+    expect(deps.fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(deps.fetcher.mock.calls[0]![1].body)).toMatchObject({ action: 'disconnect', company_id: 'c1' });
+    expect(fake.rpcs.map(c => c.fn)).toContain('estim_company_retention_delete');
+  });
+  it('blocks deletion at 90 days and deletes nothing when automatic mailbox disconnect fails', async () => {
+    fake.answers['estim_company_retention_sync'] = [company({ deactivated_since: daysAgo(90), first_warned_at: daysAgo(14), last_warned_at: daysAgo(1), last_warning_day: 89 })];
+    fake.answers['estim_company_retention_blocker'] = 'email';
+    deps.fetcher.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'x' }), { status: 502 }));
+    expect(await runCompanies(raw(), env, deps)).toMatchObject({ deleted: 0, blocked: 1 });
+    expect(fake.rpcs.map(c => c.fn)).not.toContain('estim_company_retention_delete');
+    expect(fake.audit[0]).toMatchObject({ company_id: 'c1', event: 'E-post kunde inte kopplas från', after: { reason: 'provider', automatic: true } });
+  });
   it('reports files it could not remove, so the next run tries again', async () => {
     fake.files = { 'price-files': ['c1/p.xlsx'] };
     const storage = fake.storage;
@@ -198,6 +217,41 @@ describe('runRetention', () => {
     expect(fake.files['draft-attachments']).toEqual(['c1/t/r/sent.pdf']);
     const missing = Object.assign(fake, { rpc: async () => ({ data: null, error: { code: 'PGRST202', message: 'x' } }) });
     expect((await runRetention(missing as never, { MANUAL_ATTACHMENTS: '1' }, deps)).draftAttachments).toEqual({ removed: 0, failed: 0 });
+  });
+});
+
+describe('manual permanent company deletion', () => {
+  it('automatically disconnects a connected mailbox, deletes the company, files and eligible accounts', async () => {
+    fake.mailboxes = { c1: 'active' };
+    fake.answers['estim_admin_delete_company'] = 'deleted';
+    fake.answers['estim_company_retention_release'] = (a: Record<string, unknown>) => a['uid'] === 'u1';
+    fake.pendingAfterDelete = ['u1', 'u2'];
+    fake.files = { 'company-documents': ['c1/doc.pdf', 'c2/keep.pdf'] };
+    deps.fetcher.mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }));
+    expect(await deleteDeactivatedCompany(fake as never, 'c1', 'admin-1', env, deps)).toBeUndefined();
+    expect(deps.fetcher).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(deps.fetcher.mock.calls[0]![1].body)).toEqual({ action: 'disconnect', company_id: 'c1', actor: 'admin-1' });
+    expect(fake.rpcs.map(c => c.fn)).toEqual(['estim_admin_delete_company', 'estim_company_retention_files_removed', 'estim_company_retention_release', 'estim_company_retention_release']);
+    expect(fake.files).toEqual({ 'company-documents': ['c2/keep.pdf'] });
+    expect(deps.deleteUser.mock.calls).toEqual([['u1']]);
+  });
+
+  it('aborts before deleting anything when mailbox disconnect fails', async () => {
+    fake.mailboxes = { c1: 'active' };
+    deps.fetcher.mockResolvedValueOnce(new Response(JSON.stringify({ error: 'x' }), { status: 502 }));
+    await expect(deleteDeactivatedCompany(fake as never, 'c1', 'admin-1', env, deps)).rejects.toThrow('e-posten inte gick att koppla från');
+    expect(fake.rpcs).toEqual([]);
+    expect(fake.audit[0]).toMatchObject({ company_id: 'c1', event: 'E-post kunde inte kopplas från', after: { reason: 'provider', automatic: false } });
+  });
+
+  it('skips mailbox disconnect when no mailbox is connected and reports database blockers clearly', async () => {
+    fake.mailboxes = {};
+    fake.answers['estim_admin_delete_company'] = 'samtal';
+    await expect(deleteDeactivatedCompany(fake as never, 'c1', 'admin-1', env, deps)).rejects.toThrow('Samtal-data');
+    expect(deps.fetcher).not.toHaveBeenCalled();
+
+    fake.answers['estim_admin_delete_company'] = 'active';
+    await expect(deleteDeactivatedCompany(fake as never, 'c1', 'admin-1', env, deps)).rejects.toThrow('avaktiveras');
   });
 });
 
