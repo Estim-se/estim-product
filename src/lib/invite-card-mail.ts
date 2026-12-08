@@ -20,9 +20,16 @@ export interface InviteCardInput {
   appUrl: string;
 }
 
-export function inviteCard(input: InviteCardInput): { subject: string; card: CardMail } {
-  const company = cleanName(input.companyName)?.replace(/\*/g, '') || 'ett företag';
-  const inviter = input.newCompany ? null : cleanName(input.inviterName)?.replace(/\*/g, '') ?? null;
+/** What the product is for, after the invitation line. */
+const ESTIM_PITCH = 'Där samlar ni förfrågningar och offerter på ett ställe.';
+/** Pitch of the tender-only product. Kept for that product's invitations; no estim mail uses it. */
+const ANBUD_PITCH = 'Där räknar ni anbud tillsammans, post för post.';
+
+const clean = (value: string | null | undefined) => cleanName(value)?.replace(/\*/g, '') || null;
+
+function card(input: InviteCardInput, pitch: string): { subject: string; card: CardMail } {
+  const company = clean(input.companyName) ?? 'ett företag';
+  const inviter = input.newCompany ? null : clean(input.inviterName);
   const rows: [string, string][] = [
     ['Företag', company],
     ['Din roll', input.role === 'ägare' ? 'Ägare' : 'Användare'],
@@ -30,13 +37,13 @@ export function inviteCard(input: InviteCardInput): { subject: string; card: Car
   let heading: string, intro: string;
   if (input.newCompany) {
     heading = 'Du är inbjuden till estim';
-    intro = `**${company}** har lagts upp i estim, och du är inbjuden som ägare. Där samlar ni förfrågningar, anbud och offerter på ett ställe. Inget skickas utan ert ja.`;
+    intro = `**${company}** har lagts upp i estim, och du är inbjuden som ägare. ${pitch}`;
     rows.push(['Inbjuden av', 'estim']);
   } else {
     heading = `Du är inbjuden till ${company}`;
     intro = inviter
-      ? `**${inviter}** har bjudit in dig till företagets konto i estim. Där räknar ni anbud tillsammans, post för post.`
-      : 'Du har blivit inbjuden till företagets konto i estim. Där räknar ni anbud tillsammans, post för post.';
+      ? `**${inviter}** har bjudit in dig till företagets konto i estim. ${pitch}`
+      : `Du har blivit inbjuden till företagets konto i estim. ${pitch}`;
     if (inviter) rows.push(['Inbjuden av', inviter]);
   }
   return {
@@ -55,8 +62,17 @@ export function inviteCard(input: InviteCardInput): { subject: string; card: Car
   };
 }
 
-/** Subject, HTML and plain text of the invitation mail in the card layout. */
+/** The estim invitation mail (sent by sendInvitation when INVITE_MAIL_CARD is on). */
+export const inviteCard = (input: InviteCardInput) => card(input, ESTIM_PITCH);
+
+/**
+ * The same mail for the tender-only product ("Där räknar ni anbud tillsammans, post för post."). Not linked to any
+ * invitation: nothing in estim sends it.
+ */
+export const anbudInviteCard = (input: InviteCardInput) => card(input, ANBUD_PITCH);
+
+/** Subject, HTML and plain text of the estim invitation mail in the card layout. */
 export function inviteCardMail(input: InviteCardInput): { subject: string; html: string; text: string } {
-  const { subject, card } = inviteCard(input);
-  return { subject, html: cardMailHtml(card), text: cardMailText(card) };
+  const { subject, card: c } = inviteCard(input);
+  return { subject, html: cardMailHtml(c), text: cardMailText(c) };
 }
