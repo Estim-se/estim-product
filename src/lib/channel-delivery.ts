@@ -4,6 +4,7 @@ interface DeliveryInput {
   channel: string; text: string; lastCustomerWaAt: string | null;
   target?: string; secret?: string; phoneNumberId?: string; to?: string;
   messageId?: string; emailTarget?: string; internalKey?: string;
+  quotePortalUrl?: string;
 }
 
 export const SMS_NOT_CONNECTED = 'SMS-utskick är inte kopplat. Svara via WhatsApp eller e-post.';
@@ -27,7 +28,7 @@ async function deliverEmail(input: DeliveryInput, request: typeof fetch) {
     if (new URL(emailTarget).protocol !== 'https:') throw new Error('Invalid URL');
     const response = await request(emailTarget, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-internal-key': internalKey },
-      body: JSON.stringify({ message_id: input.messageId }), signal: AbortSignal.timeout(30000), redirect: 'manual',
+      body: JSON.stringify({ message_id: input.messageId, ...(input.quotePortalUrl ? { quote_portal_url: input.quotePortalUrl } : {}) }), signal: AbortSignal.timeout(30000), redirect: 'manual',
     });
     const result = await response.json().catch(() => null);
     if (result?.ok === true && result.skipped === true) return { sent: true, error: null, providerId: null };

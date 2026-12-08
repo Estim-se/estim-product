@@ -12,12 +12,35 @@ export interface SentQuoteRecord {
   quoteVersion: number;
   prisform: "fast" | "ungefar";
   pdfPath: string;
+  tokenHash: string;
   snapshot: QuoteEmailCardSnapshot;
 }
 
 export function isQuoteDeliveryEnabled(flagValue: string | undefined | null): boolean {
   const v = (flagValue ?? "").trim().toLowerCase();
   return v === "true" || v === "1";
+}
+
+export function isQuotePortalEnabled(flagValue: string | undefined | null): boolean {
+  const v = (flagValue ?? "").trim().toLowerCase();
+  return v === "true" || v === "1";
+}
+
+/** Verifies an https://<host>/offert/<64-hex> URL matches the DB row's SHA-256 token_hash. */
+export async function verifyPortalUrlMatchesHash(url: unknown, expectedHash: string): Promise<string | null> {
+  if (typeof url !== "string" || !expectedHash || !/^[0-9a-f]{64}$/.test(expectedHash)) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(url.trim());
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:") return null;
+  const match = parsed.pathname.match(/^\/offert\/([0-9a-f]{64})$/);
+  if (!match) return null;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(match[1]!));
+  const hex = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  return hex === expectedHash ? parsed.toString() : null;
 }
 
 export function sentQuoteFilename(quoteNr: string, prisform: "fast" | "ungefar"): string {
@@ -35,7 +58,7 @@ export async function loadSentQuoteForMessage(
 ): Promise<{ ok: true; quote: SentQuoteRecord | null } | { ok: false }> {
   const res = await db
     .from("sent_quotes")
-    .select("id,quote_nr,quote_version,prisform,pdf_path,snapshot")
+    .select("id,quote_nr,quote_version,prisform,pdf_path,token_hash,snapshot")
     .eq("company_id", companyId)
     .eq("message_id", messageId)
     .maybeSingle();
@@ -49,6 +72,7 @@ export async function loadSentQuoteForMessage(
   const quoteVersion = r["quote_version"];
   const prisform = r["prisform"];
   const pdfPath = r["pdf_path"];
+  const tokenHash = typeof r["token_hash"] === "string" ? r["token_hash"] : "";
   const snapshot = r["snapshot"];
   if (
     typeof id !== "string" ||
@@ -71,6 +95,7 @@ export async function loadSentQuoteForMessage(
       quoteVersion,
       prisform,
       pdfPath,
+      tokenHash,
       snapshot: snapshot as QuoteEmailCardSnapshot,
     },
   };

@@ -25,9 +25,11 @@ import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SamtalRouteImport } from './routes/samtal'
 import { Route as AuthCallbackRouteImport } from './routes/auth.callback'
+import { Route as OffertTokenRouteImport } from './routes/offert.$token'
 import { Route as ApiPublicAccountRetentionRouteImport } from './routes/api/public/account-retention'
 import { Route as ApiPublicChannelAutoreplyWorkerRouteImport } from './routes/api/public/channel-autoreply-worker'
 import { Route as ApiPublicInboxNotifyWorkerRouteImport } from './routes/api/public/inbox-notify-worker'
+import { Route as ApiPublicQuotePdfRouteImport } from './routes/api/public/quote-pdf'
 import { Route as ApiPublicReceiveMessageRouteImport } from './routes/api/public/receive-message'
 import { Route as ApiPublicSamtalPurgeRouteImport } from './routes/api/public/samtal-purge'
 import { Route as ApiPublicSamtalWorkerRouteImport } from './routes/api/public/samtal-worker'
@@ -113,6 +115,11 @@ const AuthCallbackRoute = AuthCallbackRouteImport.update({
   path: '/callback',
   getParentRoute: () => AuthRoute,
 } as any)
+const OffertTokenRoute = OffertTokenRouteImport.update({
+  id: '/offert/$token',
+  path: '/offert/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicAccountRetentionRoute =
   ApiPublicAccountRetentionRouteImport.update({
     id: '/api/public/account-retention',
@@ -131,6 +138,11 @@ const ApiPublicInboxNotifyWorkerRoute =
     path: '/api/public/inbox-notify-worker',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicQuotePdfRoute = ApiPublicQuotePdfRouteImport.update({
+  id: '/api/public/quote-pdf',
+  path: '/api/public/quote-pdf',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiPublicReceiveMessageRoute = ApiPublicReceiveMessageRouteImport.update({
   id: '/api/public/receive-message',
   path: '/api/public/receive-message',
@@ -169,9 +181,11 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/samtal': typeof SamtalRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/offert/$token': typeof OffertTokenRoute
   '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
   '/api/public/channel-autoreply-worker': typeof ApiPublicChannelAutoreplyWorkerRoute
   '/api/public/inbox-notify-worker': typeof ApiPublicInboxNotifyWorkerRoute
+  '/api/public/quote-pdf': typeof ApiPublicQuotePdfRoute
   '/api/public/receive-message': typeof ApiPublicReceiveMessageRoute
   '/api/public/samtal-purge': typeof ApiPublicSamtalPurgeRoute
   '/api/public/samtal-worker': typeof ApiPublicSamtalWorkerRoute
@@ -194,9 +208,11 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/samtal': typeof SamtalRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/offert/$token': typeof OffertTokenRoute
   '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
   '/api/public/channel-autoreply-worker': typeof ApiPublicChannelAutoreplyWorkerRoute
   '/api/public/inbox-notify-worker': typeof ApiPublicInboxNotifyWorkerRoute
+  '/api/public/quote-pdf': typeof ApiPublicQuotePdfRoute
   '/api/public/receive-message': typeof ApiPublicReceiveMessageRoute
   '/api/public/samtal-purge': typeof ApiPublicSamtalPurgeRoute
   '/api/public/samtal-worker': typeof ApiPublicSamtalWorkerRoute
@@ -220,9 +236,11 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/samtal': typeof SamtalRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/offert/$token': typeof OffertTokenRoute
   '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
   '/api/public/channel-autoreply-worker': typeof ApiPublicChannelAutoreplyWorkerRoute
   '/api/public/inbox-notify-worker': typeof ApiPublicInboxNotifyWorkerRoute
+  '/api/public/quote-pdf': typeof ApiPublicQuotePdfRoute
   '/api/public/receive-message': typeof ApiPublicReceiveMessageRoute
   '/api/public/samtal-purge': typeof ApiPublicSamtalPurgeRoute
   '/api/public/samtal-worker': typeof ApiPublicSamtalWorkerRoute
@@ -247,9 +265,11 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/samtal'
     | '/auth/callback'
+    | '/offert/$token'
     | '/api/public/account-retention'
     | '/api/public/channel-autoreply-worker'
     | '/api/public/inbox-notify-worker'
+    | '/api/public/quote-pdf'
     | '/api/public/receive-message'
     | '/api/public/samtal-purge'
     | '/api/public/samtal-worker'
@@ -272,9 +292,11 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/samtal'
     | '/auth/callback'
+    | '/offert/$token'
     | '/api/public/account-retention'
     | '/api/public/channel-autoreply-worker'
     | '/api/public/inbox-notify-worker'
+    | '/api/public/quote-pdf'
     | '/api/public/receive-message'
     | '/api/public/samtal-purge'
     | '/api/public/samtal-worker'
@@ -297,9 +319,11 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/samtal'
     | '/auth/callback'
+    | '/offert/$token'
     | '/api/public/account-retention'
     | '/api/public/channel-autoreply-worker'
     | '/api/public/inbox-notify-worker'
+    | '/api/public/quote-pdf'
     | '/api/public/receive-message'
     | '/api/public/samtal-purge'
     | '/api/public/samtal-worker'
@@ -322,9 +346,11 @@ export interface RootRouteChildren {
   OnboardingRoute: typeof OnboardingRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SamtalRoute: typeof SamtalRoute
+  OffertTokenRoute: typeof OffertTokenRoute
   ApiPublicAccountRetentionRoute: typeof ApiPublicAccountRetentionRoute
   ApiPublicChannelAutoreplyWorkerRoute: typeof ApiPublicChannelAutoreplyWorkerRoute
   ApiPublicInboxNotifyWorkerRoute: typeof ApiPublicInboxNotifyWorkerRoute
+  ApiPublicQuotePdfRoute: typeof ApiPublicQuotePdfRoute
   ApiPublicReceiveMessageRoute: typeof ApiPublicReceiveMessageRoute
   ApiPublicSamtalPurgeRoute: typeof ApiPublicSamtalPurgeRoute
   ApiPublicSamtalWorkerRoute: typeof ApiPublicSamtalWorkerRoute
@@ -445,6 +471,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthCallbackRouteImport
       parentRoute: typeof AuthRoute
     }
+    '/offert/$token': {
+      id: '/offert/$token'
+      path: '/offert/$token'
+      fullPath: '/offert/$token'
+      preLoaderRoute: typeof OffertTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/account-retention': {
       id: '/api/public/account-retention'
       path: '/api/public/account-retention'
@@ -464,6 +497,13 @@ declare module '@tanstack/react-router' {
       path: '/api/public/inbox-notify-worker'
       fullPath: '/api/public/inbox-notify-worker'
       preLoaderRoute: typeof ApiPublicInboxNotifyWorkerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/public/quote-pdf': {
+      id: '/api/public/quote-pdf'
+      path: '/api/public/quote-pdf'
+      fullPath: '/api/public/quote-pdf'
+      preLoaderRoute: typeof ApiPublicQuotePdfRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/public/receive-message': {
@@ -523,9 +563,11 @@ const rootRouteChildren: RootRouteChildren = {
   OnboardingRoute: OnboardingRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SamtalRoute: SamtalRoute,
+  OffertTokenRoute: OffertTokenRoute,
   ApiPublicAccountRetentionRoute: ApiPublicAccountRetentionRoute,
   ApiPublicChannelAutoreplyWorkerRoute: ApiPublicChannelAutoreplyWorkerRoute,
   ApiPublicInboxNotifyWorkerRoute: ApiPublicInboxNotifyWorkerRoute,
+  ApiPublicQuotePdfRoute: ApiPublicQuotePdfRoute,
   ApiPublicReceiveMessageRoute: ApiPublicReceiveMessageRoute,
   ApiPublicSamtalPurgeRoute: ApiPublicSamtalPurgeRoute,
   ApiPublicSamtalWorkerRoute: ApiPublicSamtalWorkerRoute,

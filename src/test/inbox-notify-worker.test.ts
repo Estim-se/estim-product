@@ -216,4 +216,13 @@ describe('runInboxNotify', () => {
     await runInboxNotify(deps);
     expect(db.tables['inbox_notices']!.map(r => r['message_id'])).toEqual(['new']);
   });
+
+  it('does not treat a system notice (from=sys) as a company reply', async () => {
+    const { db, deps, sent } = setup();
+    db.thread('t1');
+    db.tables['messages']!.push({ id: 'sys-1', company_id: 'c1', thread_id: 't1', from: 'sys', channel: null, created_at: ago(1), text: 'Kunden godkände Offert #1004' });
+    const res = await runInboxNotify(deps);
+    expect(res).toMatchObject({ ready: true, notified: 1 });
+    expect(sent.length).toBeGreaterThan(0);
+  });
 });
