@@ -274,7 +274,7 @@ Deno.serve(async (req) => {
     if (!manual.ok) return json({ ok: false, reason: "lookup_failed" }, 500);
     manualRows = manual.rows;
     const quoteAttachments: LibraryEmailAttachment[] = [];
-    if (isQuoteDeliveryEnabled(Deno.env.get("QUOTE_DELIVERY"))) {
+    if (isQuoteDeliveryEnabled(Deno.env?.get?.("QUOTE_DELIVERY"))) {
       const sq = await loadSentQuoteForMessage(db, companyId, messageId);
       if (!sq.ok) return json({ ok: false, reason: "document_unavailable" });
       if (sq.quote) {

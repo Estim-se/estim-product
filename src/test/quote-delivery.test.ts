@@ -192,7 +192,7 @@ describe('quote delivery helpers, PDF and card email (M2)', () => {
     const sentPayloads: Record<string, unknown>[] = [];
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_u, init) => {
       sentPayloads.push(JSON.parse(String(init?.body ?? '{}')));
-      return new Response(JSON.stringify({ ok: true, message_id: 'wamid.1' }), { status: 200 });
+      return new Response(JSON.stringify({ ok: true, message_id: 'wamid.1', phone_number_id: '123456789' }), { status: 200 });
     });
     try {
       const makeDb = (sentQuote: Record<string, unknown> | null) => ({
@@ -250,9 +250,9 @@ describe('quote delivery helpers, PDF and card email (M2)', () => {
     const emailSend = readFileSync(resolve(root, 'supabase/functions/email-send/index.ts'), 'utf8');
     const autoBranch = emailSend.slice(emailSend.indexOf('if (isAutoReply)'), emailSend.indexOf('} else {'));
     expect(autoBranch).not.toContain('loadSentQuoteForMessage');
-    expect(emailSend).toContain('isQuoteDeliveryEnabled(Deno.env.get("QUOTE_DELIVERY"))');
+    expect(emailSend).toContain('isQuoteDeliveryEnabled(Deno.env?.get?.("QUOTE_DELIVERY"))');
 
     const writeReply = readFileSync(resolve(root, 'supabase/functions/write-reply/index.ts'), 'utf8');
-    expect(writeReply).toContain('isQuoteDeliveryEnabled(Deno.env.get("QUOTE_DELIVERY"))');
+    expect(writeReply).toContain('isQuoteDeliveryEnabled(Deno.env?.get?.("QUOTE_DELIVERY"))');
   });
 });

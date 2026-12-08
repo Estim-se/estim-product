@@ -137,7 +137,7 @@ Deno.serve(async (req) => {
     `TILLGÄNGLIGT (enda nästa steg du får nämna):\n${[
       "Kunden svarar på det här meddelandet",
       ...(needsVisit ? ["Kunden föreslår tider för ett platsbesök"] : []),
-      ...(isQuoteDeliveryEnabled(Deno.env.get("QUOTE_DELIVERY")) && body.attachments?.some((a) => a.startsWith("Offert"))
+      ...(isQuoteDeliveryEnabled(Deno.env?.get?.("QUOTE_DELIVERY")) && body.attachments?.some((a) => a.startsWith("Offert"))
         ? [quote?.prisform === "fast" ? "Slutgiltig offert bifogas som PDF" : "Prisuppskattningen bifogas som PDF (ej slutgiltig)"]
         : []),
       ...(body.attachments?.length ? ["Bifogade dokument: " + body.attachments.join(", ")] : []),
