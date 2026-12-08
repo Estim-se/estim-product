@@ -202,7 +202,7 @@ describe('administration: companies list and one company at a time', () => {
     fixture.write.mockResolvedValue({});
     const view = show();
     expect(await view.findByRole('heading', { level: 1, name: 'Ampere AB' })).toBeDefined();
-    fireEvent.pointerDown(view.getByRole('button', { name: 'Åtgärder' }));
+    fireEvent.keyDown(view.getByRole('button', { name: 'Åtgärder' }), { key: 'Enter' });
     const deleteItem = await view.findByRole('menuitem', { name: 'Radera företag permanent' });
     fireEvent.click(deleteItem);
     const confirmInput = await view.findByLabelText('Skriv Ampere AB för att bekräfta');
