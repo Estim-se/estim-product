@@ -604,6 +604,9 @@
 .ui-v2 .v2-ob-autoreply .kop .input { background: var(--v2-card); min-height: 38px; border: 1px solid rgba(24, 24, 27, .14); border-radius: 10px; }
 .ui-v2 .v2-ob-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; }
 .ui-v2 .v2-ob-row .v2-ob-role { width: auto; grid-column: 1; }
+/* With a name field (flag INVITEE_NAMES): name, e-mail and role stack beside the remove button on a phone. */
+.ui-v2 .v2-ob-row.has-name > * { grid-column: 1; }
+.ui-v2 .v2-ob-row.has-name > :last-child { grid-column: 2; grid-row: 1; }
 .ui-v2 .v2-ob-line { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; font-size: 17px; }
 .ui-v2 .v2-ob-moment { display: grid; grid-template-columns: minmax(0, 1fr) 80px 96px auto; gap: 8px; align-items: center; }
 .ui-v2 .v2-ob-check { display: flex; gap: 12px; align-items: center; min-height: 44px; }
@@ -630,6 +633,8 @@
   .ui-v2 .v2-ob-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); max-width: 640px; }
   .ui-v2 .v2-ob-row { grid-template-columns: minmax(0, 1fr) 160px auto; }
   .ui-v2 .v2-ob-row .v2-ob-role { grid-column: auto; }
+  .ui-v2 .v2-ob-row.has-name { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 160px auto; }
+  .ui-v2 .v2-ob-row.has-name > * { grid-column: auto; grid-row: auto; }
   .ui-v2 .v2-ob-line { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
   .ui-v2 .v2-ob-modes { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ui-v2 .v2-ob-main > :not(footer) { margin-left: 36px; margin-right: 36px; }

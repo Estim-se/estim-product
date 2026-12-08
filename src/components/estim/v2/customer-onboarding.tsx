@@ -22,6 +22,7 @@ import { EmailChannelCard } from '../email-channel-card';
 import { useWorkspace } from '../workspace-provider';
 import { Btn, Card, Progress, Sheet, Tile } from './index';
 import { CUSTOMER_ONBOARDING_KEY, useCustomerOnboarding } from './use-customer-onboarding';
+import { useInviteeNames } from '../use-invitee-names';
 
 type Role = 'ägare' | 'användare';
 type Moment = { name: string; unit: string; hours_per_unit: number; material_per_unit_ex_vat: number; [k: string]: unknown };
@@ -268,18 +269,23 @@ function CompanyView({ onboarding, busy, register, saveStep, uploadFile, removeF
   </div></Card>;
 }
 
+type Person = { email: string; role: Role; name?: string };
+
 function TeamView({ onboarding, register, saveStep }: ViewProps) {
-  const [team, setTeam] = useState<{ email: string; role: Role }[]>((rec(onboarding.draft)['team'] as { email: string; role: Role }[] | undefined) ?? []);
+  const withNames = useInviteeNames();
+  const [team, setTeam] = useState<Person[]>((rec(onboarding.draft)['team'] as Person[] | undefined) ?? []);
   const [edit, setEdit] = useState<number | null>(null);
   register(async () => {
     const nonEmpty = team.filter(m => m.email.trim());
     const bad = nonEmpty.find(m => !validEmail(m.email));
     if (bad) throw new Error(`Ange en giltig e-postadress (${bad.email.trim()}).`);
-    await saveStep('team', nonEmpty.map(m => ({ ...m, email: m.email.trim() })));
+    // A typed name (flag INVITEE_NAMES) is filled in when the person creates the account; blank names are left out.
+    await saveStep('team', nonEmpty.map(m => ({ email: m.email.trim(), role: m.role, ...(withNames && m.name?.trim() ? { name: m.name.trim() } : {}) })));
   });
   return <Card><div className="v2-tiles">
-    {team.map((m, i) => <Value key={i} label={m.role === 'ägare' ? 'Ägare' : 'Användare'} value={m.email || 'Ny person'} editing={edit === i} onEdit={() => setEdit(i)}>
+    {team.map((m, i) => <Value key={i} label={m.role === 'ägare' ? 'Ägare' : 'Användare'} value={(withNames && m.name?.trim() ? `${m.name.trim()} · ` : '') + (m.email || 'Ny person')} editing={edit === i} onEdit={() => setEdit(i)}>
       <div className="v2-co-edit">
+        {withNames && <input className="v2-input" aria-label={`Namn för ${m.email || 'ny person'} (valfritt)`} placeholder="Namn (valfritt)" maxLength={100} autoComplete="off" value={m.name ?? ''} onChange={e => setTeam(t => t.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />}
         <input className="v2-input" aria-label={`E-post för ${m.email || 'ny person'}`} type="email" placeholder="namn@foretag.se" value={m.email} onChange={e => setTeam(t => t.map((x, j) => j === i ? { ...x, email: e.target.value } : x))} />
         <select className="v2-input" aria-label={`Roll för ${m.email || 'ny person'}`} value={m.role} onChange={e => setTeam(t => t.map((x, j) => j === i ? { ...x, role: e.target.value as Role } : x))}><option value="användare">Användare</option><option value="ägare">Ägare</option></select>
         {team.length > 1 && <div><Btn variant="tonal" onClick={() => { setTeam(t => t.filter((_, j) => j !== i)); setEdit(null); }}>Ta bort</Btn></div>}

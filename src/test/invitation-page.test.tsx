@@ -95,6 +95,28 @@ describe('InvitationPage', () => {
     expect(fx.setSession).toHaveBeenCalledWith(session);
   });
 
+  it('fills in the name typed when inviting, and the person can correct it (INVITEE_NAMES)', async () => {
+    fx.inspect.mockResolvedValue(pending({ inviteeName: 'Maja Svenson' }));
+    fx.acceptNew.mockResolvedValue({ ok: true, session });
+    open();
+    await screen.findByText(/Skapa konto för/);
+    await waitFor(() => expect((screen.getByLabelText('Visningsnamn') as HTMLInputElement).value).toBe('Maja Svenson'));
+    type('Visningsnamn', 'Maja Svensson'); type(/Lösenord \(minst/, 'hemligt-lösen-1'); type('Bekräfta lösenord', 'hemligt-lösen-1');
+    fireEvent.click(screen.getByRole('button', { name: 'Skapa konto och gå med' }));
+    await waitFor(() => expect(fx.acceptNew).toHaveBeenCalledWith({ data: { token: TOKEN, name: 'Maja Svensson', password: 'hemligt-lösen-1' } }));
+  });
+
+  it('leaves the name empty when none was typed, and never creates an account with a blank name', async () => {
+    fx.inspect.mockResolvedValue(pending({ inviteeName: null }));
+    open();
+    await screen.findByText(/Skapa konto för/);
+    expect((screen.getByLabelText('Visningsnamn') as HTMLInputElement).value).toBe('');
+    type('Visningsnamn', '   '); type(/Lösenord \(minst/, 'hemligt-lösen-1'); type('Bekräfta lösenord', 'hemligt-lösen-1');
+    fireEvent.submit(screen.getByRole('button', { name: 'Skapa konto och gå med' }).closest('form')!);
+    expect(await screen.findByText('Fyll i ditt namn.')).toBeTruthy();
+    expect(fx.acceptNew).not.toHaveBeenCalled();
+  });
+
   it('stops before the server when the passwords differ', async () => {
     fx.inspect.mockResolvedValue(pending());
     open();

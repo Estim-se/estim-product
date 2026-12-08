@@ -1144,6 +1144,7 @@ code,kbd,.mono{font-family:'Geist Mono',ui-monospace,monospace}
 .team-invite{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;margin-top:16px;padding-top:16px;border-top:1px solid var(--line)}
 .team-invite>.field:first-child{flex:1 1 220px;min-width:0}
 .team-invite>.field:nth-child(2){flex:0 1 150px;min-width:124px}
+.team-invite>.team-invite-name{flex:1 1 180px;min-width:0}
 .team-invite>.btn{flex:0 0 auto}
 .team-invite>.prototype-control.btn{height:38px}
 .team-message{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:13px}

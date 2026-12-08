@@ -27,7 +27,7 @@ export type InspectResult =
   | { status: 'invalid'; inviterName: string | null }
   | { status: 'member'; companyName: string; email: string }
   | { status: 'other_company'; email: string }
-  | { status: 'pending'; email: string; companyName: string; inviterName: string | null; account: InviteAccount; platform: boolean };
+  | { status: 'pending'; email: string; companyName: string; inviterName: string | null; account: InviteAccount; platform: boolean; inviteeName?: string | null };
 
 /** The database lookup (estim_invitation_lookup), as the server reads it. */
 export interface InvitationLookup {

@@ -12,11 +12,12 @@ import {
   type FileKind, type MarkableStepKey, type OnboardingStatus, type StepKey,
 } from './onboarding';
 import { maskPhone } from './whatsapp-onboarding';
+import { cleanInviteeName } from './invitee-name';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = SupabaseClient<any>;
 type Env = Record<string, string | undefined>;
-export type Invite = (cid: string, email: string, role: 'ägare' | 'användare', previousId?: string, newCompany?: boolean) => Promise<void>;
+export type Invite = (cid: string, email: string, role: 'ägare' | 'användare', previousId?: string, newCompany?: boolean, inviteeName?: string | null) => Promise<void>;
 
 export const onboardingEnabled = (env: Env = process.env) => env['ONBOARDING_V2'] === '1';
 export function requireOnboarding(env: Env = process.env) {
@@ -56,13 +57,16 @@ async function editableRow(admin: Db, companyId: string) {
 
 // ---------- Admin ----------
 
-export interface StartInput { companyName: string; owner: { email: string }; members: { email: string; role: 'ägare' | 'användare' }[] }
+type TeamMember = { email: string; role: 'ägare' | 'användare'; name?: string | undefined };
+export interface StartInput { companyName: string; owner: { email: string; name?: string | undefined }; members: TeamMember[] }
 type CreateCompany = (name: string, ownerEmail: string) => Promise<string>;
 
 /** Creates the company (shared manageAccess creation) and its staged onboarding; invitations wait in draft.team. */
 export async function startOnboarding(admin: Db, actor: string, input: StartInput, createCompany: CreateCompany) {
   const companyId = await createCompany(input.companyName, input.owner.email);
-  const team = [{ email: input.owner.email.toLowerCase(), role: 'ägare' as const }, ...input.members.map(m => ({ email: m.email.toLowerCase(), role: m.role }))];
+  // A typed name (flag INVITEE_NAMES) travels with the person; a blank one is left out.
+  const named = (m: TeamMember): TeamMember => { const name = cleanInviteeName(m.name); return { email: m.email.toLowerCase(), role: m.role, ...(name ? { name } : {}) }; };
+  const team = [named({ ...input.owner, role: 'ägare' }), ...input.members.map(named)];
   const unique = team.filter((m, i) => team.findIndex(o => o.email === m.email) === i);
   const created = await admin.from('company_onboarding').insert({ company_id: companyId, status: 'draft', draft: { team: unique }, steps: {}, prepared_by: actor });
   if (created.error) throw new Error('Företaget skapades, men onboardingen kunde inte sparas.');
@@ -247,14 +251,14 @@ function readInvitations(steps: Record<string, unknown>): InvitationResult {
 async function sendTeamInvitations(
   admin: Db, companyId: string, row: Row, invite: Invite, roles?: ('ägare' | 'användare')[],
 ): Promise<InvitationResult> {
-  const team = Array.isArray(row.draft['team']) ? row.draft['team'] as { email: string; role: 'ägare' | 'användare' }[] : [];
+  const team = Array.isArray(row.draft['team']) ? row.draft['team'] as TeamMember[] : [];
   const targets = roles ? team.filter(m => roles.includes(m.role)) : team;
   const record = (row.steps['_invitations'] ?? {}) as { sent?: string[] };
   const sent = new Set(record.sent ?? []);
   const failed: InvitationResult['failed'] = [];
   for (const member of targets) {
     if (sent.has(member.email)) continue;
-    try { await invite(companyId, member.email, member.role, undefined, member.role === 'ägare'); sent.add(member.email); }
+    try { await invite(companyId, member.email, member.role, undefined, member.role === 'ägare', member.name ?? null); sent.add(member.email); }
     catch (e) { failed.push({ email: member.email, error: e instanceof Error ? e.message : 'En inbjudan kunde inte skickas.' }); }
   }
   const steps = { ...row.steps, _invitations: { sent: [...sent], failed, updated_at: new Date().toISOString() } };
