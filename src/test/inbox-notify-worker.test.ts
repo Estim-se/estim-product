@@ -1,0 +1,219 @@
+import { describe, expect, it, vi } from 'vitest';
+import { runInboxNotify } from '@/lib/inbox-notify-worker.server';
+import type { SystemEmailInput } from '@/lib/resend.server';
+
+type Row = Record<string, unknown>;
+const NOW = Date.parse('2026-12-08T10:00:00Z');
+const ago = (min: number) => new Date(NOW - min * 60_000).toISOString();
+const ENV = { RESEND_NOTIFY_ENABLED: 'true', RESEND_API_KEY: 're_test', RESEND_FROM: 'estim <notiser@estim.se>', APP_URL: 'https://app.estim.se' };
+const SECRET = 'Svartbäcksgatan 18';
+
+/** In-memory tables with just the query operations the worker uses. */
+class FakeDb {
+  tables: Record<string, Row[]> = {
+    inbox_notices: [], inbox_notify_heartbeat: [], messages: [], threads: [], drafts: [], ai_jobs: [], audit_log: [],
+    quotes: [], customers: [],
+    companies: [{ id: 'c1', name: 'Hjo Installation' }, { id: 'c2', name: 'Bygg AB' }],
+    company_members: [
+      { company_id: 'c1', user_id: 'u1', role: 'ägare' }, { company_id: 'c1', user_id: 'u2', role: 'användare' },
+      { company_id: 'c1', user_id: 'sys', role: 'användare' }, { company_id: 'c2', user_id: 'u3', role: 'ägare' },
+    ],
+  };
+  missing = new Set<string>();
+  auth = { admin: { getUserById: vi.fn() } };
+
+  from = (table: string) => {
+    const preds: ((r: Row) => boolean)[] = [];
+    let op: 'select' | 'delete' | 'upsert' = 'select';
+    let head = false, count = false, single = false, upsertRows: Row[] = [];
+    const run = () => {
+      if (this.missing.has(table)) return { data: null, error: { code: '42P01' }, count: null };
+      const rows = this.tables[table]!;
+      if (op === 'delete') { this.tables[table] = rows.filter(r => !preds.every(p => p(r))); return { data: null, error: null }; }
+      if (op === 'upsert') {
+        if (table === 'inbox_notify_heartbeat') { this.tables[table] = upsertRows; return { data: null, error: null }; }
+        const inserted = upsertRows.filter(r => !rows.some(x => x['message_id'] === r['message_id']));
+        rows.push(...inserted.map(r => ({ ...r, created_at: new Date(NOW).toISOString() })));
+        return { data: inserted.map(r => ({ message_id: r['message_id'] })), error: null };
+      }
+      const found = rows.filter(r => preds.every(p => p(r)));
+      if (single) return { data: found[0] ?? null, error: null };
+      return { data: head ? null : found, error: null, count: count ? found.length : null };
+    };
+    const q: Record<string, unknown> = {
+      select: (_c?: string, o?: { count?: string; head?: boolean }) => { count = !!o?.count; head = !!o?.head; return q; },
+      eq: (c: string, v: unknown) => { preds.push(r => r[c] === v); return q; },
+      neq: (c: string, v: unknown) => { preds.push(r => r[c] !== v); return q; },
+      in: (c: string, v: unknown[]) => { preds.push(r => v.includes(r[c])); return q; },
+      gte: (c: string, v: string) => { preds.push(r => String(r[c]) >= v); return q; },
+      lt: (c: string, v: string) => { preds.push(r => String(r[c]) < v); return q; },
+      order: () => q, limit: () => q,
+      delete: () => { op = 'delete'; return q; },
+      upsert: (rows: Row | Row[]) => { op = 'upsert'; upsertRows = Array.isArray(rows) ? rows : [rows]; return q; },
+      insert: async (row: Row) => { this.tables[table]!.push({ ...row, created_at: new Date(NOW).toISOString() }); return { error: null }; },
+      maybeSingle: async () => { single = true; return run(); },
+      then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(run()).then(res, rej),
+    };
+    return q;
+  };
+
+  /** A conversation with one customer message, a customer, a quote and an AI job bound to the message. */
+  thread(id: string, o: { company?: string; channel?: string; at?: number; job?: string | null; jobAt?: number; draft?: string; pending?: Row; providerId?: string } = {}) {
+    const company = o.company ?? 'c1', channel = o.channel ?? 'email', at = ago(o.at ?? 5);
+    this.tables['customers']!.push({ id: `k-${id}`, company_id: company, name: 'Karin Svensson', address: SECRET, place: 'Umeå' });
+    this.tables['threads']!.push({ id, company_id: company, customer_id: `k-${id}`, job: 'Riva vägg', place: null, pending_sender: o.pending ?? null, interpretation: { unclear: ['Är väggen bärande?'] } });
+    this.tables['drafts']!.push({ thread_id: id, text: o.draft ?? 'Hej Karin! Här är vårt förslag.' });
+    this.tables['quotes']!.push(
+      { thread_id: id, company_id: company, version: 1, add_on: false, lines: [{ t: 'Gammal rad', q: 1, u: 'st', p: 1 }] },
+      { thread_id: id, company_id: company, version: 2, add_on: false, lines: [{ t: 'Rivning av vägg', q: 12, u: 'h', p: 650 }] },
+    );
+    this.tables['messages']!.push({ id: `m-${id}`, company_id: company, thread_id: id, channel, from: 'kund', text: `Hej! Se https://evil.example/x om väggen.`, created_at: at, provider_message_id: o.providerId ?? null });
+    if (o.job !== null) this.tables['ai_jobs']!.push({ incoming_message_id: `m-${id}`, state: o.job ?? 'done', updated_at: ago(o.jobAt ?? 3) });
+  }
+}
+
+function setup() {
+  const db = new FakeDb();
+  const sent: SystemEmailInput[] = [];
+  const deps = {
+    db: db as never, env: ENV, now: () => NOW,
+    send: vi.fn(async (m: SystemEmailInput) => { sent.push(m); return 'id'; }),
+    userEmails: vi.fn(async (ids: string[]) => ids.map(id => (id === 'sys' ? 'notiser@estim.se' : `${id}@kund.se`))),
+  };
+  return { db, sent, deps };
+}
+
+describe('runInboxNotify', () => {
+  it('does nothing without Resend, and reports a missing table', async () => {
+    const { db, deps } = setup();
+    db.thread('t1');
+    expect(await runInboxNotify({ ...deps, env: {} })).toMatchObject({ ready: false, reason: 'resend_off' });
+    db.missing.add('inbox_notify_heartbeat');
+    expect(await runInboxNotify(deps)).toMatchObject({ ready: false, reason: 'table_missing' });
+    db.missing.add('inbox_notices');
+    expect(await runInboxNotify(deps)).toMatchObject({ ready: false, reason: 'table_missing' });
+    expect(deps.send).not.toHaveBeenCalled();
+  });
+
+  it('records a heartbeat on every run, also with nothing to send', async () => {
+    const { db, deps } = setup();
+    await runInboxNotify(deps);
+    expect(db.tables['inbox_notify_heartbeat']).toEqual([{ id: true, last_run_at: new Date(NOW).toISOString() }]);
+  });
+
+  it('mails a WhatsApp draft once, with the full template and a link to the conversation', async () => {
+    const { db, sent, deps } = setup();
+    db.thread('t1', { channel: 'wa' });
+    expect(await runInboxNotify(deps)).toMatchObject({ ready: true, notified: 1, mails: 2 });
+    expect(sent.map(m => m.to)).toEqual(['u1@kund.se', 'u2@kund.se']);
+    const mail = sent[0]!;
+    expect(mail.subject).toBe('Ny offertförfrågan: Riva vägg, Svartbäcksgatan 18');
+    expect(mail.text).toContain('Karin Svensson · via WhatsApp');
+    expect(mail.text).toContain('Rivning av vägg, 12 h: 7 800 kr');
+    expect(mail.text).not.toContain('Gammal rad');
+    expect(mail.text).toContain('Att kontrollera: Är väggen bärande?');
+    expect(mail.html).toContain('https://app.estim.se/inkorg?konversation=t1');
+    expect(mail.text).toContain('OBS: Meddelandet innehåller en länk.');
+    expect(mail.html).toContain('>https://evil.example/x</a>');
+    expect(mail.text).toContain('du är ägare i Hjo Installation');
+    expect(sent[1]!.text).toContain('du är användare i Hjo Installation');
+    expect(db.tables['inbox_notices']).toEqual([expect.objectContaining({ message_id: 'm-t1', kind: 'draft', company_id: 'c1' })]);
+    expect(db.tables['audit_log']).toEqual([expect.objectContaining({ event: 'Notis skickad', after: expect.objectContaining({ thread_id: 't1', source: 'inbox_notify' }) })]);
+
+    expect(await runInboxNotify(deps)).toMatchObject({ notified: 0, mails: 0 });
+    expect(sent).toHaveLength(2);
+  });
+
+  it('sends one mail per conversation, never a bundle', async () => {
+    const { db, sent, deps } = setup();
+    db.thread('t1');
+    db.thread('t2', { job: 'failed' });
+    await runInboxNotify(deps);
+    const toOwner = sent.filter(m => m.to === 'u1@kund.se');
+    expect(toOwner.map(m => m.subject)).toEqual([
+      'Ny offertförfrågan: Riva vägg, Svartbäcksgatan 18',
+      'Ny offertförfrågan: Riva vägg, Svartbäcksgatan 18 – inget utkast',
+    ]);
+    expect(toOwner[0]!.html).toContain('konversation=t1');
+    expect(toOwner[1]!.html).toContain('konversation=t2');
+  });
+
+  it('carries no customer content for an unverified sender or a sender to approve', async () => {
+    const { db, sent, deps } = setup();
+    db.thread('t1', { providerId: 'p-1' });
+    db.tables['audit_log']!.push({ company_id: 'c1', event: 'Overifierad avsändare', created_at: ago(5), after: { thread_id: 't1', provider_message_id: 'p-1' } });
+    db.thread('t2', { company: 'c2', pending: { source: 'form', name: 'Karin' } });
+    await runInboxNotify(deps);
+    expect(sent.find(m => m.to === 'u1@kund.se')!.subject).toBe('Nytt meddelande att granska i estim');
+    expect(sent.find(m => m.to === 'u3@kund.se')!.subject).toBe('Ny avsändare att godkänna i estim');
+    for (const m of sent) expect(`${m.subject}${m.html}${m.text}`).not.toMatch(/Karin|Svartbäcksgatan|Riva vägg|7 800/);
+  });
+
+  it('waits for a running AI job, then gives up after 4 minutes', async () => {
+    const { db, sent, deps } = setup();
+    db.thread('t1', { job: 'running', at: 3, jobAt: 0 });
+    expect(await runInboxNotify(deps)).toMatchObject({ notified: 0 });
+    expect(db.tables['inbox_notices']).toHaveLength(0);
+    db.tables['messages']![0]!['created_at'] = ago(4);
+    await runInboxNotify(deps);
+    expect(sent[0]!.subject).toContain('– inget utkast');
+  });
+
+  it('records but does not mail what the email pipeline notified or someone answered', async () => {
+    const { db, deps } = setup();
+    db.thread('t1');
+    db.tables['audit_log']!.push({ company_id: 'c1', event: 'Notis skickad', created_at: ago(2), after: { thread_id: 't1', key: 'job' } });
+    db.thread('t2');
+    db.tables['messages']!.push({ id: 'out', company_id: 'c1', thread_id: 't2', channel: 'wa', from: 'ai', created_at: ago(1) });
+    expect(await runInboxNotify(deps)).toMatchObject({ notified: 0, mails: 0, recorded: 2 });
+    expect(db.tables['inbox_notices']!.map(r => r['kind']).sort()).toEqual(['answered', 'covered']);
+    expect(deps.send).not.toHaveBeenCalled();
+  });
+
+  it('writes a later message in a known conversation as a new message, not a new request', async () => {
+    const { db, sent, deps } = setup();
+    db.thread('t1');
+    db.tables['messages']!.push({ id: 'old', company_id: 'c1', thread_id: 't1', channel: 'email', from: 'kund', text: 'första', created_at: ago(2 * 24 * 60) });
+    await runInboxNotify(deps);
+    expect(sent[0]!.subject).toBe('Nytt meddelande från Karin Svensson');
+  });
+
+  it('skips SMS and Samtal, and messages older than an hour', async () => {
+    const { db, deps } = setup();
+    db.thread('t1', { channel: 'sms' });
+    db.thread('t2', { channel: 'samtal' });
+    db.thread('t3', { at: 61 });
+    expect(await runInboxNotify(deps)).toMatchObject({ notified: 0, recorded: 0 });
+  });
+
+  it('respects the hourly cap shared with the email pipeline and retries later', async () => {
+    const { db, deps } = setup();
+    for (let i = 0; i < 19; i++) db.tables['audit_log']!.push({ company_id: 'c1', event: 'Notis skickad', created_at: ago(30), after: { thread_id: `old${i}` } });
+    db.thread('t1');
+    db.thread('t2');
+    expect(await runInboxNotify(deps)).toMatchObject({ notified: 1 });
+    expect(db.tables['inbox_notices']).toHaveLength(1);
+  });
+
+  it('does not send twice when another run claimed the message first', async () => {
+    const { db, deps } = setup();
+    db.thread('t1');
+    const realFrom = db.from;
+    db.from = (table: string) => {
+      const q = realFrom(table) as Record<string, unknown>;
+      if (table === 'inbox_notices') {
+        const upsert = q['upsert'] as (rows: Row[]) => unknown;
+        q['upsert'] = (rows: Row[]) => { db.tables['inbox_notices']!.push({ message_id: 'm-t1', kind: 'draft', created_at: ago(0) }); return upsert(rows); };
+      }
+      return q;
+    };
+    expect(await runInboxNotify(deps)).toMatchObject({ notified: 0, mails: 0 });
+  });
+
+  it('removes handled rows older than 30 days', async () => {
+    const { db, deps } = setup();
+    db.tables['inbox_notices']!.push({ message_id: 'old', created_at: ago(31 * 24 * 60) }, { message_id: 'new', created_at: ago(60) });
+    await runInboxNotify(deps);
+    expect(db.tables['inbox_notices']!.map(r => r['message_id'])).toEqual(['new']);
+  });
+});
