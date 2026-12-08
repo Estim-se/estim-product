@@ -108,7 +108,7 @@ beforeEach(() => {
     company_onboarding_admin: [], company_onboarding_files: [], company_channel_autoreply: [], audit_log: [], moments: [],
   };
 });
-afterEach(() => { delete process.env['ONBOARDING_V2']; delete process.env['INVITE_FLOW_V2']; });
+afterEach(() => { delete process.env['ONBOARDING_V2']; delete process.env['INVITE_FLOW_V2']; delete process.env['INVITEE_NAMES']; });
 
 describe('admin "Godkänt per telefon"', () => {
   it("names the company's owner, never the admin, and invites a team-step owner the same way", async () => {
@@ -151,6 +151,35 @@ describe('admin "Godkänt per telefon"', () => {
       'medagare@firma.se': 'Du har blivit inbjuden till **Elfirman AB** i estim.',
       'kollega@firma.se': 'Du har blivit inbjuden till **Elfirman AB** i estim.',
     });
+  });
+});
+
+describe('the name typed for the owner (INVITEE_NAMES)', () => {
+  const typedTeam = () => [{ email: 'agare@firma.se', role: 'ägare', name: 'Nils Nilsson' }, { email: 'kollega@firma.se', role: 'användare' }];
+
+  it('names the owner the admin typed when no owner has an account yet', async () => {
+    process.env['INVITEE_NAMES'] = 'true';
+    fake.tables['company_members'] = [];
+    fake.tables['company_onboarding'] = [{ ...onboarding(), draft: { team: typedTeam() } }];
+    await fns.adminApplyApprovedOnPhone({ data: { companyId: A, note: 'Nils' }, context: admin() } as never);
+    expect(intros()).toEqual({
+      'agare@firma.se': '**Elfirman AB** har lagts upp i estim, och du är inbjuden som ägare.',
+      'kollega@firma.se': 'Nils Nilsson har bjudit in dig till **Elfirman AB** i estim.',
+    });
+  });
+
+  it("prefers the owner's account name once the owner has one", async () => {
+    process.env['INVITEE_NAMES'] = 'true';
+    fake.tables['company_onboarding'] = [{ ...onboarding(ownerInvited), draft: { team: typedTeam() } }];
+    await fns.adminApplyApprovedOnPhone({ data: { companyId: A, note: 'Anna' }, context: admin() } as never);
+    expect(intros()).toEqual({ 'kollega@firma.se': 'Anna Ägare har bjudit in dig till **Elfirman AB** i estim.' });
+  });
+
+  it('keeps the nameless text while the flag is off', async () => {
+    fake.tables['company_members'] = [];
+    fake.tables['company_onboarding'] = [{ ...onboarding(), draft: { team: typedTeam() } }];
+    await fns.adminApplyApprovedOnPhone({ data: { companyId: A, note: 'Nils' }, context: admin() } as never);
+    expect(intros()['kollega@firma.se']).toBe('Du har blivit inbjuden till **Elfirman AB** i estim.');
   });
 });
 

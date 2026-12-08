@@ -102,15 +102,27 @@ describe('admin onboarding wizard', () => {
     fireEvent.change(view.getByLabelText('Företagsnamn'), { target: { value: 'Elfirma Norr AB' } });
     fireEvent.change(view.getByLabelText('Ägarens e-post'), { target: { value: 'anna@elfirmanorr.se' } });
     // The hint sits in the field's label, so its accessible name starts with the label text.
-    fireEvent.change(await view.findByLabelText(/^Ägarens namn \(valfritt\)/), { target: { value: ' Anna Norr ' } });
+    fireEvent.change(await view.findByLabelText(/^Ägarens namn/), { target: { value: ' Anna Norr ' } });
+    expect(view.getByText('Står i inbjudan till medarbetarna och fylls i när ägaren skapar sitt konto.')).toBeDefined();
     fireEvent.click(view.getByRole('button', { name: 'Lägg till person' }));
     fireEvent.change(view.getByLabelText('E-post för person 1'), { target: { value: 'johan@elfirmanorr.se' } });
     fireEvent.change(view.getByLabelText('Namn för person 1 (valfritt)'), { target: { value: 'Johan' } });
     fireEvent.click(view.getByRole('button', { name: 'Lägg till person' }));
     fireEvent.change(view.getByLabelText('E-post för person 2'), { target: { value: 'eva@elfirmanorr.se' } });
-    expect(view.getAllByText('Lämnas namnet tomt fyller personen i det själv.')).toHaveLength(2);
+    expect(view.getAllByText('Lämnas namnet tomt fyller personen i det själv.')).toHaveLength(1);
     fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
     await waitFor(() => expect(fx.start).toHaveBeenCalledWith({ data: { companyName: 'Elfirma Norr AB', owner: { email: 'anna@elfirmanorr.se', name: 'Anna Norr' }, members: [{ email: 'johan@elfirmanorr.se', role: 'användare', name: 'Johan' }, { email: 'eva@elfirmanorr.se', role: 'användare' }] } }));
+  });
+
+  it("with INVITEE_NAMES on, the owner's name is required before the company is created", async () => {
+    fx.names.mockResolvedValue({ enabled: true });
+    const view = wrap(<OnboardingAdminWizard onClose={vi.fn()} />);
+    fireEvent.change(view.getByLabelText('Företagsnamn'), { target: { value: 'Elfirma Norr AB' } });
+    fireEvent.change(view.getByLabelText('Ägarens e-post'), { target: { value: 'anna@elfirmanorr.se' } });
+    fireEvent.change(await view.findByLabelText(/^Ägarens namn/), { target: { value: '   ' } });
+    fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
+    expect((await view.findByRole('alert')).textContent).toBe('Ange ägarens namn.');
+    expect(fx.start).not.toHaveBeenCalled();
   });
 
   it('shows no name fields while INVITEE_NAMES is off', async () => {
