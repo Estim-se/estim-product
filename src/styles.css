@@ -1190,7 +1190,11 @@ code,kbd,.mono{font-family:'Geist Mono',ui-monospace,monospace}
 .admin-list-tools .prototype-control.btn-sm{height:32px;flex:none}
 .admin-filter{display:flex;gap:4px;padding:0 16px 12px;border-bottom:1px solid var(--line)}
 .admin-filter-n{margin-left:2px;color:var(--muted);font-variant-numeric:tabular-nums}
-.admin-companies{flex:1;overflow:auto;list-style:none;margin:0;padding:6px 8px}
+.admin-companies{flex:1;overflow:auto;margin:0;padding:6px 8px}
+.admin-company-list{list-style:none;margin:0;padding:0}
+.admin-company-group.has-divider{margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+.admin-companies-heading{display:flex;align-items:center;justify-content:space-between;padding:4px 8px 6px;margin:0;font-size:11.5px;font-weight:700;text-transform:uppercase;color:var(--muted)}
+.admin-companies-heading-n{font-variant-numeric:tabular-nums}
 .admin-company-link{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px 8px;border-radius:8px;color:var(--ink);text-decoration:none}
 .admin-company-link:hover{background:var(--bg)}
 .admin-company-link[aria-current="page"]{background:var(--line)}

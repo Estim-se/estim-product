@@ -23,16 +23,23 @@ const fake = vi.hoisted(() => ({
   signIn: vi.fn(),
   rpc: vi.fn(),
   signOut: vi.fn(),
+  updateUserById: vi.fn(),
   rows: {} as Record<string, { data: unknown; error: unknown }>,
+  rowQueues: {} as Record<string, Array<{ data: unknown; error: unknown }>>,
   inserts: [] as string[],
 }));
 vi.mock('@supabase/supabase-js', () => ({ createClient: () => ({ auth: { signInWithPassword: fake.signIn } }) }));
 vi.mock('@/integrations/supabase/client.server', () => {
+  const nextRow = (table: string) => {
+    const queue = fake.rowQueues[table];
+    if (queue && queue.length > 0) return queue.shift()!;
+    return fake.rows[table] ?? { data: null, error: null };
+  };
   const from = (table: string) => {
-    const query = { select: () => query, eq: () => query, maybeSingle: async () => fake.rows[table] ?? { data: null, error: null }, insert: async () => { fake.inserts.push(table); return { error: null }; } };
+    const query = { select: () => query, eq: () => query, single: async () => nextRow(table), maybeSingle: async () => nextRow(table), insert: async () => { fake.inserts.push(table); return { error: null }; } };
     return query;
   };
-  return { supabaseAdmin: { from, rpc: fake.rpc, auth: { admin: { signOut: fake.signOut } } } };
+  return { supabaseAdmin: { from, rpc: fake.rpc, auth: { admin: { signOut: fake.signOut, updateUserById: fake.updateUserById } } } };
 });
 
 const session = { access_token: 'access', refresh_token: 'refresh' };
@@ -41,11 +48,13 @@ const input = { email: 'Ex@Example.com', password: '1234567890' };
 beforeEach(() => {
   vi.clearAllMocks();
   fake.rows = {};
+  fake.rowQueues = {};
   fake.inserts = [];
   process.env['SUPABASE_URL'] = 'https://db.test';
   process.env['SUPABASE_PUBLISHABLE_KEY'] = 'public';
   fake.rpc.mockImplementation(async (name: string) => (name === 'estim_login_begin' ? { data: 'lease', error: null } : { data: null, error: null }));
   fake.signOut.mockResolvedValue({ error: null });
+  fake.updateUserById.mockResolvedValue({ error: null });
   // The committed .env may switch the no-company page on; these tests state it.
   vi.stubEnv('VITE_NO_COMPANY_PAGE', '');
 });
@@ -168,5 +177,35 @@ describe('manageAccess: create company', () => {
     fake.rpc.mockImplementation(async (name: string) => (name === 'estim_email_is_member' ? { data: null, error: { message: 'boom' } } : { data: null, error: null }));
     await expect(manageAccess({ data: create, context } as never)).rejects.toThrow('Kunde inte skapa företaget.');
     expect(fake.inserts).toEqual([]);
+  });
+});
+
+describe('acceptInvitation: deactivated-company membership', () => {
+  const token = 'b'.repeat(64);
+  const inv = { id: '00000000-0000-4000-8000-0000000000i1', company_id: '00000000-0000-4000-8000-0000000000c1', email: 'b@example.com', accepted_at: null, revoked_at: null, expires_at: '2999-01-01T00:00:00Z' };
+  const context = { userId: '00000000-0000-4000-8000-0000000000u1', supabase: { auth: { getUser: async () => ({ data: { user: { email: 'b@example.com' } }, error: null }) } } };
+  const payload = { token, name: 'Bo', password: 'Password123!' };
+
+  it('allows accepting when the user only belongs to a deactivated company', async () => {
+    const { acceptInvitation } = await import('@/lib/access.functions');
+    fake.rows['company_invitations'] = { data: inv, error: null };
+    fake.rows['company_members'] = { data: { company_id: '00000000-0000-4000-8000-0000000000c9' }, error: null };
+    fake.rowQueues['companies'] = [{ data: { active: true }, error: null }, { data: { active: false }, error: null }];
+    fake.rpc.mockResolvedValue({ data: inv.company_id, error: null });
+    expect(await acceptInvitation({ data: payload, context } as never)).toEqual({ companyId: inv.company_id });
+    expect(fake.rpc).toHaveBeenCalledWith('estim_accept_invitation', expect.objectContaining({ iid: inv.id, uid: context.userId }));
+  });
+
+  it('refuses accepting when the user belongs to an active company or the check fails', async () => {
+    const { acceptInvitation } = await import('@/lib/access.functions');
+    fake.rows['company_invitations'] = { data: inv, error: null };
+    fake.rows['company_members'] = { data: { company_id: '00000000-0000-4000-8000-0000000000c9' }, error: null };
+    fake.rowQueues['companies'] = [{ data: { active: true }, error: null }, { data: { active: true }, error: null }];
+    await expect(acceptInvitation({ data: payload, context } as never)).rejects.toThrow('Inbjudan kan inte användas för detta konto.');
+    expect(fake.rpc).not.toHaveBeenCalled();
+
+    fake.rowQueues['companies'] = [{ data: { active: true }, error: null }, { data: null, error: { message: 'boom' } }];
+    await expect(acceptInvitation({ data: payload, context } as never)).rejects.toThrow('Inbjudan kan inte användas för detta konto.');
+    expect(fake.rpc).not.toHaveBeenCalled();
   });
 });

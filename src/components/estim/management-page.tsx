@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
 import { Link, useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
@@ -33,18 +34,22 @@ function useManagement(companyId: string | undefined, enabled: boolean) {
   const workspace = useWorkspace();
   const read = useServerFn(loadManagement), write = useServerFn(manageAccess), previewRemoval = useServerFn(previewMemberRemoval);
   const query = useQuery({ queryKey: ['management', companyId ?? 'platform'], queryFn: () => read({ data: companyId ? { companyId } : {} }), enabled: enabled && workspace.signedIn && workspace.mode === 'real', staleTime: 60_000, retry: false });
-  const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<{ text: string; kind: ManagementInput['kind'] | null } | null>(null);
+  const setMessage = useCallback((text: string, kind: ManagementInput['kind'] | null = null) => {
+    setNotice(text ? { text, kind } : null);
+  }, []);
   async function act(input: ManagementInput) {
-    setBusy(true); setMessage('');
+    setBusy(true); setNotice(null);
     let ok = false;
     try {
       const parsed = parseManagement(input);
       const result = await write({ data: parsed });
-      const notice = result && typeof result === 'object' && 'notice' in result && typeof result.notice === 'string' ? result.notice : '';
-      setMessage(savedChangeMessage(parsed, notice));
+      const extra = result && typeof result === 'object' && 'notice' in result && typeof result.notice === 'string' ? result.notice : '';
+      setNotice({ text: savedChangeMessage(parsed, extra), kind: parsed.kind });
       ok = true;
     }
-    catch (error) { setMessage(error instanceof Error ? error.message : 'Ändringen kunde inte sparas.'); }
+    catch (error) { setNotice({ text: error instanceof Error ? error.message : 'Ändringen kunde inte sparas.', kind: input.kind }); }
     finally { await query.refetch(); setBusy(false); }
     return ok;
   }
@@ -54,14 +59,17 @@ function useManagement(companyId: string | undefined, enabled: boolean) {
     let preview: RemovalPreview;
     setBusy(true);
     try { preview = await previewRemoval({ data: { companyId, userId: member.user_id } }); }
-    catch (error) { setMessage(error instanceof Error ? error.message : 'Kunde inte läsa vad borttagningen påverkar.'); setBusy(false); return; }
+    catch (error) { setMessage(error instanceof Error ? error.message : 'Kunde inte läsa vad borttagningen påverkar.', 'member'); setBusy(false); return; }
     setBusy(false);
     if (window.confirm(removalConfirmText(name, preview))) await act({ kind: 'member', companyId, userId: member.user_id, role: null });
   }
-  return { workspace, query, busy, message, setMessage, act, remove };
+  const message = notice?.text ?? '';
+  const inviteMessage = notice?.kind === 'invite' ? notice.text : '';
+  const bannerMessage = notice && notice.kind !== 'invite' ? notice.text : '';
+  return { workspace, query, busy, message, bannerMessage, inviteMessage, setMessage, act, remove };
 }
 
-function MembersPanel({ company, busy, act, remove }: { company: ManagedCompany; busy: boolean; act: Act; remove: (companyId: string, member: Member) => Promise<void> }) {
+function MembersPanel({ company, busy, inviteMessage, act, remove }: { company: ManagedCompany; busy: boolean; inviteMessage: string; act: Act; remove: (companyId: string, member: Member) => Promise<void> }) {
   return <>
     {!company.members.length && <p className="muted small">Inga medlemmar ännu.</p>}
     {company.members.length > 0 && <ul className="team-list">{company.members.map(member => <li className="team-row" key={member.user_id}>
@@ -70,7 +78,7 @@ function MembersPanel({ company, busy, act, remove }: { company: ManagedCompany;
       <label className="field team-role"><span className="sr-only">Roll för {member.email}</span><select className="input sm" value={member.role} disabled={busy} onChange={e => void act({ kind: 'member', companyId: company.id, userId: member.user_id, role: e.target.value as 'ägare' | 'användare' })}><option value="ägare">Ägare</option><option value="användare">Användare</option></select></label>
       <Button variant="prototype" className="xbtn" title={`Ta bort ${member.email}`} aria-label={`Ta bort ${member.email}`} disabled={busy} onClick={() => void remove(company.id, member)}><Icon name="trash" /></Button>
     </li>)}</ul>}
-    <InviteForm companyId={company.id} busy={busy || !company.active} onInvite={act} />
+    <InviteForm companyId={company.id} busy={busy || !company.active} message={inviteMessage} onInvite={act} />
   </>;
 }
 
@@ -88,15 +96,18 @@ function InvitationsPanel({ company, busy, act }: { company: ManagedCompany; bus
 }
 
 // Owners and platform admins may both invite owners; the last-owner rule stays in the database.
-function InviteForm({ companyId, busy, onInvite }: { companyId: string; busy: boolean; onInvite: Act }) {
+function InviteForm({ companyId, busy, message, onInvite }: { companyId: string; busy: boolean; message: string; onInvite: Act }) {
   const [email, setEmail] = useState(''), [role, setRole] = useState<'ägare' | 'användare'>('användare');
   async function submit(event: FormEvent) { event.preventDefault(); if (await onInvite({ kind: 'invite', companyId, email, role })) setEmail(''); }
-  return <form className="team-invite" onSubmit={e => void submit(e)}><label className="field">Bjud in med e-post<input className="input" type="email" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" placeholder="namn@foretag.se" /></label><label className="field">Roll<select className="input" value={role} onChange={e => setRole(e.target.value as 'ägare' | 'användare')}><option value="användare">Användare</option><option value="ägare">Ägare</option></select></label><Button variant="prototype" className="btn btn-primary" type="submit" disabled={busy}>Bjud in</Button></form>;
+  return <>
+    <form className="team-invite" onSubmit={e => void submit(e)}><label className="field">Bjud in med e-post<input className="input" type="email" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" placeholder="namn@foretag.se" /></label><label className="field">Roll<select className="input" value={role} onChange={e => setRole(e.target.value as 'ägare' | 'användare')}><option value="användare">Användare</option><option value="ägare">Ägare</option></select></label><Button variant="prototype" className="btn btn-primary" type="submit" disabled={busy}>Bjud in</Button></form>
+    {message && <p role="status" className="team-message mt12">{message}</p>}
+  </>;
 }
 
 /** The owner's own team, shown as the Team section of the company page. Loads only once the section is opened. */
 export function TeamSettings({ companyId, enabled }: { companyId: string; enabled: boolean }) {
-  const { query, busy, message, act, remove } = useManagement(companyId, enabled);
+  const { query, busy, bannerMessage, inviteMessage, act, remove } = useManagement(companyId, enabled);
   if (!enabled && !query.data) return null;
   if (query.isPending) return <Loading label="Läser teamet…" className="small muted" />;
   if (query.error) return <p className="flag" role="alert">{import.meta.env.DEV ? 'Teamet kunde inte läsas. Lokalt behöver servern SUPABASE_SERVICE_ROLE_KEY i .env.local för teamet.' : 'Teamet kunde inte läsas. Ladda om sidan och försök igen.'}</p>;
@@ -104,8 +115,8 @@ export function TeamSettings({ companyId, enabled }: { companyId: string; enable
   if (!company) return null;
   const open = company.invitations.filter(i => invitationStatus(i) === 'Skickad').length;
   return <div className="col settings-column">
-    {message && <p role="status" className="team-message">{message}</p>}
-    <section className="card"><h3>Medlemmar</h3><p className="sub">{count(company.members.length, 'person', 'personer')} har tillgång till {company.name} i estim.</p><div className="mt12"><MembersPanel company={company} busy={busy} act={act} remove={remove} /></div></section>
+    {bannerMessage && <p role="status" className="team-message">{bannerMessage}</p>}
+    <section className="card"><h3>Medlemmar</h3><p className="sub">{count(company.members.length, 'person', 'personer')} har tillgång till {company.name} i estim.</p><div className="mt12"><MembersPanel company={company} busy={busy} inviteMessage={inviteMessage} act={act} remove={remove} /></div></section>
     <section className="card"><h3>Inbjudningar</h3><p className="sub">{open ? `${count(open, 'inbjudan väntar', 'inbjudningar väntar')} på svar.` : 'Inga inbjudningar väntar på svar.'}</p><div className="mt12"><InvitationsPanel company={company} busy={busy} act={act} /></div></section>
   </div>;
 }
@@ -153,7 +164,7 @@ function WizardScreen({ companyId }: { companyId?: string | undefined }) {
 
 /** Platform administration: a list of companies on the left, the chosen company (or a form) on the right. */
 export function ManagementPage() {
-  const { workspace, query, busy, message, setMessage, act, remove } = useManagement(undefined, true);
+  const { workspace, query, busy, message, bannerMessage, inviteMessage, setMessage, act, remove } = useManagement(undefined, true);
   const search = useSearch({ from: '/admin' });
   const [filter, setFilter] = useState<Filter>('alla'), [term, setTerm] = useState('');
   // A saved-change notice belongs to the view it was made in.
@@ -179,6 +190,8 @@ export function ManagementPage() {
   const needle = term.trim().toLowerCase();
   const shown = companies.filter(c => (filter === 'alla' || (filter === 'aktiva') === c.active)
     && (!needle || c.name.toLowerCase().includes(needle) || c.members.some(m => m.email.toLowerCase().includes(needle) || m.name.toLowerCase().includes(needle))));
+  const activeShown = shown.filter(c => c.active);
+  const deactivatedShown = shown.filter(c => !c.active);
   const selected = search.visa ? undefined : companies.find(c => c.id === search.foretag);
   const hasDetail = Boolean(search.visa || selected);
   const dashboard = buildAdminDashboard({
@@ -188,6 +201,20 @@ export function ManagementPage() {
     health: health.data,
   });
   const openOnboardings = new Set([...onboarding.open, ...dashboard.onboardings.map(o => o.companyId)]);
+
+  function renderCompany(company: ManagedCompany) {
+    const openCases = dashboard.openCasesByCompany.get(company.id) ?? 0;
+    const hasOnboarding = openOnboardings.has(company.id);
+    return <li key={company.id}><Link to="/admin" search={{ foretag: company.id }} className="admin-company-link" aria-current={selected?.id === company.id ? 'page' : undefined}>
+      <span className={`admin-co-badge${company.active ? '' : ' is-off'}`} aria-hidden="true">{initials(company.name)}</span>
+      <span className="admin-co-text"><b>{company.name}</b><small>{count(company.members.length, 'medlem', 'medlemmar')}, {count(company.requests, 'förfrågan', 'förfrågningar')}</small></span>
+      {(openCases > 0 || hasOnboarding || !company.active) && <span className="admin-co-badges">
+        {openCases > 0 && <span className="chip admin-case-chip"><span className="dot amber" aria-hidden="true" />{count(openCases, 'ärende', 'ärenden')}</span>}
+        {hasOnboarding && <span className="chip chip-sage">Onboarding</span>}
+        {!company.active && <span className="chip chip-pink">Avaktiverat</span>}
+      </span>}
+    </Link></li>;
+  }
 
   return <main className="admin">
     <header className="admin-top">
@@ -209,30 +236,25 @@ export function ManagementPage() {
           <Button asChild variant="prototype" className="btn btn-primary btn-sm"><Link to="/admin" search={{ visa: 'nytt' }}><Icon name="plus" />Nytt företag</Link></Button>
         </div>
         <div className="admin-filter" role="group" aria-label="Visa företag">{([['alla', 'Alla'], ['aktiva', 'Aktiva'], ['avaktiverade', 'Avaktiverade']] as const).map(([key, label]) => <Button key={key} type="button" variant="prototype" className={`fchip${filter === key ? ' on' : ''}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}<span className="admin-filter-n">{totals[key]}</span></Button>)}</div>
-        <ul className="admin-companies">
-          {shown.map(company => {
-            const openCases = dashboard.openCasesByCompany.get(company.id) ?? 0;
-            const hasOnboarding = openOnboardings.has(company.id);
-            return <li key={company.id}><Link to="/admin" search={{ foretag: company.id }} className="admin-company-link" aria-current={selected?.id === company.id ? 'page' : undefined}>
-              <span className={`admin-co-badge${company.active ? '' : ' is-off'}`} aria-hidden="true">{initials(company.name)}</span>
-              <span className="admin-co-text"><b>{company.name}</b><small>{count(company.members.length, 'medlem', 'medlemmar')}, {count(company.requests, 'förfrågan', 'förfrågningar')}</small></span>
-              {(openCases > 0 || hasOnboarding || !company.active) && <span className="admin-co-badges">
-                {openCases > 0 && <span className="chip admin-case-chip"><span className="dot amber" aria-hidden="true" />{count(openCases, 'ärende', 'ärenden')}</span>}
-                {hasOnboarding && <span className="chip chip-sage">Onboarding</span>}
-                {!company.active && <span className="chip chip-pink">Avaktiverat</span>}
-              </span>}
-            </Link></li>;
-          })}
-          {!shown.length && <li className="admin-none small muted">{companies.length ? 'Inga företag matchar sökningen.' : 'Inga företag ännu. Skapa det första med Nytt företag.'}</li>}
-        </ul>
+        <div className="admin-companies">
+          {!shown.length && <p className="admin-none small muted">{companies.length ? 'Inga företag matchar sökningen.' : 'Inga företag ännu. Skapa det första med Nytt företag.'}</p>}
+          {activeShown.length > 0 && <ul className="admin-company-list" aria-label="Aktiva företag">{activeShown.map(renderCompany)}</ul>}
+          {deactivatedShown.length > 0 && <section className={`admin-company-group${activeShown.length > 0 ? ' has-divider' : ''}`} aria-labelledby="admin-deactivated-heading">
+            <h2 id="admin-deactivated-heading" className="admin-companies-heading">
+              <span>Avaktiverade företag</span>
+              <span className="admin-companies-heading-n">{deactivatedShown.length}</span>
+            </h2>
+            <ul className="admin-company-list">{deactivatedShown.map(renderCompany)}</ul>
+          </section>}
+        </div>
         <Link to="/admin" search={{ visa: 'radering' }} className="admin-foot-link" aria-current={search.visa === 'radering' ? 'page' : undefined}><Icon name="tid" />Radering av konton och företag</Link>
       </aside>
       <section className="admin-detail" aria-live="polite">
         {hasDetail && <Link to="/admin" search={{}} className="admin-back"><Icon name="back" />Dashboard</Link>}
         {search.visa === 'nytt' ? <CreateCompany busy={busy} message={message} act={act} />
           : search.visa === 'radering' ? <RetentionSettingsCard fallback={<div className="admin-empty"><h2>Radering av konton och företag</h2><p>Inställningarna för radering är inte påslagna i den här miljön, eller kunde inte läsas.</p></div>} />
-          : selected ? <>{onboarding.active && onboarding.open.has(selected.id) && <Button asChild variant="prototype" className="btn btn-primary btn-sm mt12"><Link to="/admin" search={{ visa: 'nytt', foretag: selected.id }}>Fortsätt onboarding</Link></Button>}<CompanyDetail key={selected.id} company={selected} busy={busy} message={message} act={act} remove={remove} /><CompanyWhatsApp companyId={selected.id} admin={wa} /></>
-          : <AdminDashboard totals={totals} wa={wa} dashboard={dashboard} onboardingActive={onboarding.active} busy={busy} message={message} act={act} />}
+          : selected ? <>{onboarding.active && onboarding.open.has(selected.id) && <Button asChild variant="prototype" className="btn btn-primary btn-sm mt12"><Link to="/admin" search={{ visa: 'nytt', foretag: selected.id }}>Fortsätt onboarding</Link></Button>}<CompanyDetail key={selected.id} company={selected} busy={busy} message={bannerMessage} inviteMessage={inviteMessage} act={act} remove={remove} /><CompanyWhatsApp companyId={selected.id} admin={wa} /></>
+          : <AdminDashboard totals={totals} wa={wa} dashboard={dashboard} onboardingActive={onboarding.active} busy={busy} message={bannerMessage} act={act} />}
       </section>
     </div>
   </main>;
@@ -252,16 +274,25 @@ function CreateCompany({ busy, message, act }: { busy: boolean; message: string;
 
 type Tab = 'medlemmar' | 'inbjudningar' | 'handelser';
 
-function CompanyDetail({ company, busy, message, act, remove }: { company: ManagedCompany; busy: boolean; message: string; act: Act; remove: (companyId: string, member: Member) => Promise<void> }) {
+function CompanyDetail({ company, busy, message, inviteMessage, act, remove }: { company: ManagedCompany; busy: boolean; message: string; inviteMessage: string; act: Act; remove: (companyId: string, member: Member) => Promise<void> }) {
   const [tab, setTab] = useState<Tab>('medlemmar');
+  const [deleteOpen, setDeleteOpen] = useState(false), [confirmName, setConfirmName] = useState('');
   const open = company.invitations.filter(i => invitationStatus(i) === 'Skickad').length;
   const mailboxConnected = 'mailboxConnected' in company && company.mailboxConnected;
+  const confirmMatches = confirmName.trim() === company.name.trim();
   function toggleActive() {
     if (company.active && !window.confirm(`Avaktivera ${company.name}? Ingen i företaget kommer åt estim förrän det aktiveras igen.`)) return;
     void act({ kind: 'active', companyId: company.id, active: !company.active });
   }
   function disconnect() {
     if (window.confirm(`Koppla från e-posten för ${company.name}? Inga nya mejl tas emot förrän någon ansluter igen.`)) void act({ kind: 'disconnect-email', companyId: company.id });
+  }
+  async function confirmDelete(event: FormEvent) {
+    event.preventDefault();
+    if (!confirmMatches || busy) return;
+    const ok = await act({ kind: 'delete-company', companyId: company.id, confirmName: confirmName.trim() });
+    if (ok) { setDeleteOpen(false); setConfirmName(''); }
+    else setDeleteOpen(false);
   }
   const tabs: [Tab, string, number | null][] = [['medlemmar', 'Medlemmar', company.members.length], ['inbjudningar', 'Inbjudningar', open], ['handelser', 'Händelser', null]];
   return <article className="admin-company">
@@ -274,15 +305,36 @@ function CompanyDetail({ company, busy, message, act, remove }: { company: Manag
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={toggleActive}>{company.active ? 'Avaktivera företaget' : 'Aktivera företaget'}</DropdownMenuItem>
           {!company.active && mailboxConnected && <DropdownMenuItem onSelect={disconnect}>Koppla från e-post</DropdownMenuItem>}
+          {!company.active && <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => { setConfirmName(''); setDeleteOpen(true); }}>Radera företag permanent</DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
+    <AlertDialog.Root open={deleteOpen} onOpenChange={openState => { if (!busy) { setDeleteOpen(openState); if (!openState) setConfirmName(''); } }}>
+      <AlertDialog.Portal>
+        <AlertDialog.Overlay className="ov confirm-overlay" />
+        <AlertDialog.Content className="md confirm-modal">
+          <form onSubmit={e => void confirmDelete(e)}>
+            <div className="md-h"><AlertDialog.Title className="overlay-heading">Radera {company.name} permanent</AlertDialog.Title></div>
+            <div className="md-b">
+              <AlertDialog.Description className="small muted">
+                {company.name} ({count(company.members.length, 'medlem', 'medlemmar')}, {count(company.requests, 'förfrågan', 'förfrågningar')}) raderas permanent tillsammans med meddelanden, offerter, kunder och filer. Eventuell ansluten e-post kopplas från automatiskt. Medlemmarnas konton raderas om de inte tillhör eller är inbjudna till ett annat företag.
+              </AlertDialog.Description>
+              <label className="field mt12">Skriv {company.name} för att bekräfta<input className="input" value={confirmName} onChange={e => setConfirmName(e.target.value)} autoComplete="off" placeholder={company.name} /></label>
+            </div>
+            <div className="md-f">
+              <AlertDialog.Cancel asChild><Button type="button" variant="prototype" className="btn btn-ghost btn-sm" disabled={busy}>Avbryt</Button></AlertDialog.Cancel>
+              <Button type="submit" variant="prototype" className="btn btn-primary btn-sm" disabled={busy || !confirmMatches}>{busy ? 'Raderar…' : 'Radera permanent'}</Button>
+            </div>
+          </form>
+        </AlertDialog.Content>
+      </AlertDialog.Portal>
+    </AlertDialog.Root>
     {'mailboxText' in company && company.mailboxText && <p className="price-warn small mt12" role="note">{company.mailboxText}</p>}
     {'deletionText' in company && company.deletionText && <p className="muted small mt8">{company.deletionText}</p>}
     {message && <p role="status" className="team-message mt12">{message}</p>}
     <div className="admin-tabs" role="tablist" aria-label={`Om ${company.name}`}>{tabs.map(([key, label, n]) => <Button key={key} type="button" variant="prototype" role="tab" id={`admin-tab-${key}`} aria-controls={`admin-panel-${key}`} aria-selected={tab === key} className={`admin-tab${tab === key ? ' on' : ''}`} onClick={() => setTab(key)}>{label}{n !== null && <span className="admin-tab-n">{n}</span>}</Button>)}</div>
     <div role="tabpanel" id={`admin-panel-${tab}`} aria-labelledby={`admin-tab-${tab}`} className="admin-panel">
-      {tab === 'medlemmar' && <MembersPanel company={company} busy={busy} act={act} remove={remove} />}
+      {tab === 'medlemmar' && <MembersPanel company={company} busy={busy} inviteMessage={inviteMessage} act={act} remove={remove} />}
       {tab === 'inbjudningar' && <InvitationsPanel company={company} busy={busy} act={act} />}
       {tab === 'handelser' && (company.audit.length ? <ol className="admin-events">{company.audit.map(event => <li key={event.id}><time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' })}</time><span>{event.event}{event.actor_name ? <span className="muted"> av {event.actor_name}</span> : null}</span></li>)}</ol> : <p className="muted small">Inga händelser ännu.</p>)}
     </div>

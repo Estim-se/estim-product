@@ -22,7 +22,7 @@ const C = '00000000-0000-4000-8000-0000000000c1';
 const ADMIN = '00000000-0000-4000-8000-000000000001';
 const fx = vi.hoisted(() => ({
   access: { platform: true, membership: null as null | { company_id: string; role: string } },
-  company: { active: true },
+  company: { name: 'Test AB', active: true },
   mailbox: null as null | { status: string },
   mailboxError: false,
   calls: [] as string[],
@@ -59,7 +59,7 @@ beforeEach(() => {
   vi.stubEnv('SUPABASE_URL', 'https://db.test/');
   vi.stubEnv('INTERNAL_FUNCTION_KEY', 'k'.repeat(40));
   fx.access = { platform: true, membership: null };
-  fx.company = { active: true };
+  fx.company = { name: 'Test AB', active: true };
   fx.mailbox = { status: 'active' };
   fx.mailboxError = false;
   fx.calls = [];
@@ -122,7 +122,7 @@ describe('deactivating a company with DEACTIVATION_DISCONNECTS_EMAIL', () => {
 describe('"Koppla från e-post" in the admin panel', () => {
   it('disconnects a deactivated company\'s mailbox for a platform admin', async () => {
     const { manageAccess } = await import('@/lib/access.functions');
-    fx.company = { active: false };
+    fx.company = { name: 'Test AB', active: false };
     expect(await manageAccess({ data: { kind: 'disconnect-email', companyId: C }, context } as never)).toEqual({ notice: 'E-posten är frånkopplad.' });
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
@@ -130,10 +130,22 @@ describe('"Koppla från e-post" in the admin panel', () => {
   it('refuses an active company, and anyone who is not a platform admin', async () => {
     const { manageAccess } = await import('@/lib/access.functions');
     await expect(manageAccess({ data: { kind: 'disconnect-email', companyId: C }, context } as never)).rejects.toThrow('under Kanaler');
-    fx.company = { active: false };
+    fx.company = { name: 'Test AB', active: false };
     fx.access = { platform: false, membership: { company_id: C, role: 'ägare' } };
     await expect(manageAccess({ data: { kind: 'disconnect-email', companyId: C }, context } as never)).rejects.toThrow('Du saknar behörighet.');
     await expect(manageAccess({ data: deactivate, context } as never)).rejects.toThrow('Du saknar behörighet.');
+    await expect(manageAccess({ data: { kind: 'delete-company', companyId: C, confirmName: 'Test AB' }, context } as never)).rejects.toThrow('Du saknar behörighet.');
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+});
+
+describe('manual company deletion guards in manageAccess', () => {
+  it('refuses an active company and a mismatched confirmation name', async () => {
+    const { manageAccess } = await import('@/lib/access.functions');
+    fx.company = { name: 'Test AB', active: true };
+    await expect(manageAccess({ data: { kind: 'delete-company', companyId: C, confirmName: 'Test AB' }, context } as never)).rejects.toThrow('avaktiveras');
+    fx.company = { name: 'Test AB', active: false };
+    await expect(manageAccess({ data: { kind: 'delete-company', companyId: C, confirmName: 'Fel namn' }, context } as never)).rejects.toThrow('exakta namn');
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 });
