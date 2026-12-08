@@ -178,7 +178,7 @@ describe('public quote portal /offert/$token (M3)', () => {
             return { data: { path }, error: null };
           },
           download: async () => ({
-            data: new Blob([new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d])], { type: 'application/pdf' }),
+            data: { arrayBuffer: async () => new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d]).buffer },
             error: null,
           }),
         }),
