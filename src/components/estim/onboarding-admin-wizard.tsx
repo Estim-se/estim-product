@@ -21,7 +21,7 @@ import { ChannelAutoReplyRows } from './channel-autoreply-settings';
 import { STATUS_TEXT, useWhatsAppAdmin } from './whatsapp-admin';
 import type { WhatsAppRequestStatus } from '@/lib/whatsapp-onboarding';
 import { useInviteeNames } from './use-invitee-names';
-import { INVITEE_NAME_HINT } from '@/lib/invitee-name';
+import { INVITEE_NAME_HINT, OWNER_NAME_HINT, OWNER_NAME_MISSING } from '@/lib/invitee-name';
 
 type Role = 'ägare' | 'användare';
 type Person = { email: string; role: Role; name?: string };
@@ -261,6 +261,8 @@ function PeopleStep({ data, companyId, setCompanyId, register, applied }: StepPr
     const ownerEntry = person({ email: owner, role: 'ägare', name: ownerName });
     const validEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
     if (!validEmail(owner)) throw new Error('Ange en giltig e-postadress för ägaren.');
+    // Employees' invitations name the owner, also before the owner has an account (flag INVITEE_NAMES).
+    if (withNames && !applied && !ownerName.trim()) throw new Error(OWNER_NAME_MISSING);
     const bad = members.findIndex(m => m.email.trim() && !validEmail(m.email));
     if (bad >= 0) throw new Error(`Ange en giltig e-postadress för person ${bad + 1}.`);
     if (!companyId) {
@@ -274,7 +276,7 @@ function PeopleStep({ data, companyId, setCompanyId, register, applied }: StepPr
   return <>
     <Field label="Företagsnamn" {...(companyId ? { hint: 'Namnet ändras under företaget i administrationen.' } : {})}><input className="v2-input" required maxLength={120} value={name} disabled={Boolean(companyId)} onChange={e => setName(e.target.value)} /></Field>
     <Field label="Ägarens e-post"><input className="v2-input" type="email" maxLength={254} value={owner} disabled={applied} onChange={e => setOwner(e.target.value)} /></Field>
-    {withNames && <Field label="Ägarens namn (valfritt)" hint={INVITEE_NAME_HINT}><input className="v2-input" maxLength={100} value={ownerName} disabled={applied} autoComplete="off" onChange={e => setOwnerName(e.target.value)} /></Field>}
+    {withNames && <Field label="Ägarens namn" hint={OWNER_NAME_HINT}><input className="v2-input" aria-required="true" maxLength={100} value={ownerName} disabled={applied} autoComplete="off" onChange={e => setOwnerName(e.target.value)} /></Field>}
     <div className="v2-ob-field"><span className="v2-ob-label">Fler i företaget</span>
       <div className="v2-tiles">{members.map((m, i) => <Tile key={i} className={withNames ? 'v2-ob-row has-name' : 'v2-ob-row'}>
         {withNames && <input className="v2-input" aria-label={`Namn för person ${i + 1} (valfritt)`} placeholder="Namn (valfritt)" maxLength={100} autoComplete="off" value={m.name ?? ''} disabled={applied} onChange={e => setMembers(ms => ms.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />}

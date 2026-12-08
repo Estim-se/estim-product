@@ -595,3 +595,22 @@ describe('9. invitee names (INVITEE_NAMES)', () => {
     expect(fake.invite.mock.calls.map(c => [c[1], c[5]])).toEqual([['agare@firma.se', 'Anna Ägare'], ['kollega@firma.se', null]]);
   });
 });
+
+describe("10. the owner's name is required with INVITEE_NAMES on", () => {
+  beforeEach(() => { process.env['INVITEE_NAMES'] = 'true'; });
+  afterEach(() => { delete process.env['INVITEE_NAMES']; });
+
+  it('refuses to start without it and creates no company', async () => {
+    await expect(fns.adminStartOnboarding({ data: { companyName: 'Ny firma', owner: { email: 'ny@firma.se', name: '  ' }, members: [] }, context: admin() } as never)).rejects.toThrow('Ange ägarens namn.');
+    expect(fake.createCompany).not.toHaveBeenCalled();
+    await fns.adminStartOnboarding({ data: { companyName: 'Ny firma', owner: { email: 'ny@firma.se', name: 'Nils' }, members: [] }, context: admin() } as never);
+    expect(fake.createCompany).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses an admin team step whose owner has no name, and leaves the draft as it was", async () => {
+    const before = JSON.stringify(fake.tables['company_onboarding']![0]!['draft']);
+    await expect(fns.adminSaveOnboardingStep({ data: { companyId: A, step: 'team', values: [{ email: 'agare@firma.se', role: 'ägare' }, { email: 'kollega@firma.se', role: 'användare', name: 'Kalle' }] }, context: admin() } as never)).rejects.toThrow('Ange ägarens namn.');
+    expect(JSON.stringify(fake.tables['company_onboarding']![0]!['draft'])).toBe(before);
+    await fns.adminSaveOnboardingStep({ data: { companyId: A, step: 'team', values: [{ email: 'agare@firma.se', role: 'ägare', name: 'Anna' }] }, context: admin() } as never);
+  });
+});

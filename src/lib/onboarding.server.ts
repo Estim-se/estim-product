@@ -12,7 +12,8 @@ import {
   type FileKind, type MarkableStepKey, type OnboardingStatus, type StepKey,
 } from './onboarding';
 import { maskPhone } from './whatsapp-onboarding';
-import { cleanInviteeName } from './invitee-name';
+import { cleanInviteeName, firstOwnerName, OWNER_NAME_MISSING } from './invitee-name';
+import { inviteeNamesEnabled } from './invitee-name.server';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = SupabaseClient<any>;
@@ -62,7 +63,15 @@ export interface StartInput { companyName: string; owner: { email: string; name?
 type CreateCompany = (name: string, ownerEmail: string) => Promise<string>;
 
 /** Creates the company (shared manageAccess creation) and its staged onboarding; invitations wait in draft.team. */
+/** With INVITEE_NAMES on, an admin-prepared team needs the owner's name (employees' invitations name the owner). */
+function requireOwnerName(team: unknown, env: Env = process.env) {
+  if (!inviteeNamesEnabled(env) || !Array.isArray(team) || !team.some((m: { role?: unknown }) => m?.role === 'ägare')) return;
+  if (!firstOwnerName(team)) throw new Error(OWNER_NAME_MISSING);
+}
+
 export async function startOnboarding(admin: Db, actor: string, input: StartInput, createCompany: CreateCompany) {
+  // Checked before the company is created, so a missing name never leaves an empty company.
+  requireOwnerName([{ ...input.owner, role: 'ägare' }]);
   const companyId = await createCompany(input.companyName, input.owner.email);
   // A typed name (flag INVITEE_NAMES) travels with the person; a blank one is left out.
   const named = (m: TeamMember): TeamMember => { const name = cleanInviteeName(m.name); return { email: m.email.toLowerCase(), role: m.role, ...(name ? { name } : {}) }; };
@@ -89,6 +98,7 @@ async function withoutDuplicateMoments(db: Db, companyId: string, step: StepKey,
 
 export async function adminSaveStep(admin: Db, actor: string, companyId: string, step: unknown, values: unknown) {
   const parsed = parseStep(step, values);
+  if (parsed.step === 'team') requireOwnerName(parsed.values);
   const row = await editableRow(admin, companyId);
   parsed.values = await withoutDuplicateMoments(admin, companyId, parsed.step, parsed.values);
   const now = new Date().toISOString();
@@ -252,26 +262,30 @@ async function hasOwner(admin: Db, companyId: string): Promise<boolean> {
   return Boolean(owners.error) || Boolean(owners.data?.length);
 }
 
-/** The owner named in onboarding invitations an admin sends: the owner who approved, else the company's first owner.
- * Read from role rows (company_members role 'ägare'), never from input; null when neither has a name, so the mail
- * falls back to "Du har blivit inbjuden". */
-export async function onboardingInviterName(admin: Db, companyId: string): Promise<string | null> {
+/** The owner named in onboarding invitations an admin sends: the owner who approved, else the company's first owner,
+ * read from role rows (company_members role 'ägare'), never from request input. With INVITEE_NAMES on and no owner
+ * name yet, the name the admin typed for the owner in draft.team; otherwise null, and the mail falls back to
+ * "Du har blivit inbjuden". */
+export async function onboardingInviterName(admin: Db, companyId: string, env: Env = process.env): Promise<string | null> {
   const [owners, row] = await Promise.all([
     admin.from('company_members').select('user_id').eq('company_id', companyId).eq('role', 'ägare').order('created_at', { ascending: true }),
-    admin.from('company_onboarding').select('approved_by').eq('company_id', companyId).maybeSingle(),
+    admin.from('company_onboarding').select('approved_by,draft').eq('company_id', companyId).maybeSingle(),
   ]);
-  if (owners.error) return null;
+  const onboarding = row.error ? null : (row.data as { approved_by?: string | null; draft?: Record<string, unknown> } | null);
+  // INVITEE_NAMES: until an owner has an account with a name, the name the admin typed for the owner is used.
+  const typed = inviteeNamesEnabled(env) ? firstOwnerName(onboarding?.draft?.['team']) : null;
+  if (owners.error) return typed;
   const ids = (owners.data ?? []).map((o: { user_id: string }) => o.user_id);
-  const approver = row.error ? null : (row.data as { approved_by?: string | null } | null)?.approved_by ?? null;
+  const approver = onboarding?.approved_by ?? null;
   const candidates = [...new Set([approver && ids.includes(approver) ? approver : null, ids[0]].filter((id): id is string => Boolean(id)))];
-  if (!candidates.length) return null;
+  if (!candidates.length) return typed;
   const profiles = await admin.from('profiles').select('id,display_name').in('id', candidates);
-  if (profiles.error) return null;
+  if (profiles.error) return typed;
   for (const id of candidates) {
     const name = (profiles.data ?? []).find((p: { id: string }) => p.id === id)?.display_name?.trim();
     if (name) return name;
   }
-  return null;
+  return typed;
 }
 
 /** Sends draft.team invitations not yet sent (optionally limited to specific roles) and records sent and failed
