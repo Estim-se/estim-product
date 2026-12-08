@@ -1,16 +1,21 @@
 import { useMemo, useState } from 'react';
-import { useCardCols } from './card-cols';
 import { useNavigate } from '@tanstack/react-router';
+import demo from '@/data/demo.json';
+import { channelIcon } from '@/data/inbox';
+import { formatFullSwedishDateTime } from '@/lib/format-time';
 import { calc, kr } from '@/lib/quote';
 import { quoteUiStatus } from '@/lib/ui-status';
 import { QUOTE_TABS, filterQuotes, quoteMetaFromData, quoteSummary, quoteTab, sentLabel, tabCounts, type QuoteTab } from '@/lib/quotes-overview';
+import { Icon } from '../icon';
 import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
 import { NewRequest } from '../new-request';
-import { Avatar, Btn, Card, EmptyState, Page, Pill } from './index';
+import { Btn, Card, EmptyState, Page, Pill, StatStrip } from './index';
 
-const COLS_KEY = 'estim.offerter.cols';
+const channelName = (ch: string) => (demo.channels as Record<string, string[]>)[ch]?.[0] ?? ch;
+const offers = (n: number) => `${n} ${n === 1 ? 'offert' : 'offerter'}`;
 
+/** Offerter (new look): key figures, tabs and one row per quote. A click on a row opens the quote. */
 export function OfferterV2() {
   const { state, actions } = useEstim();
   const workspace = useWorkspace();
@@ -22,43 +27,51 @@ export function OfferterV2() {
   const summary = quoteSummary(state.threads, meta);
   const counts = tabCounts(state.threads);
   const list = filterQuotes(state.threads, tab);
-  const { cols, button: colsButton } = useCardCols(COLS_KEY);
-  const firstFollowUp = list.find(t => quoteTab(t) === 'skickade')?.id;
+  const draftTotal = filterQuotes(state.threads, 'utkast').reduce((sum, t) => sum + calc(t.q).betala, 0);
 
-  const followUp = (id: string) => { actions.select(id); void navigate({ to: '/inkorg' }); };
+  const toInbox = (id: string) => { actions.select(id); void navigate({ to: '/inkorg' }); };
   const newQuote = () => { if (real) setNewRequest(true); else { actions.simNew(); void navigate({ to: '/inkorg' }); } };
 
-  return <Page title="Offerter" actions={<Btn variant="primary" className="v2-new-quote" icon="plus" onClick={newQuote}>Ny offert</Btn>}>
-    <Card className="v2-quote-summary">
-      <div><p className="v2-stat-label">Skickade, väntar på svar</p><p className="v2-stat">{kr(summary.openTotal)}</p><p className="v2-stat-sub">{summary.openCount} {summary.openCount === 1 ? 'offert' : 'offerter'}</p></div>
-      <div><p className="v2-stat-label">Vunnet i {summary.month}</p><p className="v2-stat">{kr(summary.wonTotal)}</p><p className="v2-stat-sub">{summary.wonCount} {summary.wonCount === 1 ? 'offert' : 'offerter'}</p></div>
-    </Card>
+  return <Page title="Offerter" subtitle="Utkasten är förberedda av estim utifrån era priser. Granska, justera och skicka."
+    actions={<Btn variant="primary" className="v2-new-quote" icon="plus" onClick={newQuote}>Ny offert</Btn>}>
+    <StatStrip label="Offerter i siffror" items={[
+      { label: 'Utkast att granska', value: kr(draftTotal), sub: offers(counts.utkast) },
+      { label: 'Skickade, väntar på svar', value: kr(summary.openTotal), sub: offers(summary.openCount) },
+      { label: `Vunnet i ${summary.month}`, value: kr(summary.wonTotal), sub: offers(summary.wonCount) },
+    ]} />
     <div className="v2-quote-toolbar">
       <div className="v2-tabs" role="tablist" aria-label="Visa offerter">
         {QUOTE_TABS.map(t => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className="v2-tab" onClick={() => setTab(t.id)}>
-          {t.label}{t.id !== 'alla' && <span> {counts[t.id]}</span>}
+          {t.label}<span> {counts[t.id]}</span>
         </button>)}
       </div>
-      {colsButton}
     </div>
     {list.length === 0 ? <Card><EmptyState title="Inga offerter här" text="Offerter skapas från förfrågningar i Inkorgen." /></Card> :
-      <div className="v2-grid v2-quote-grid" data-cols={cols}>{list.map(t => {
-        const status = quoteUiStatus(t);
-        const sent = quoteTab(t) !== 'utkast';
-        return <article key={t.id} className="v2-card v2-quote-card" data-testid="quote-card" onClick={() => actions.openDrawer(t.id)}>
-          <div className="v2-quote-top">
-            <Avatar name={t.name || t.job} />
-            <div className="min-w-0"><h3 className="v2-quote-job">{t.job}</h3><p className="v2-quote-who">{[t.name, t.place].filter(Boolean).join(', ')}</p></div>
-            <p className="v2-quote-total">{kr(calc(t.q).betala)}</p>
-          </div>
-          <div className="v2-quote-meta"><Pill tone={status.tone}>{status.label}</Pill><span>#{t.q.nr}{sent ? `, ${sentLabel(t, meta.get(t.id))}` : ''}</span></div>
-          <div className="v2-quote-actions" onClick={e => e.stopPropagation()}>
-            <Btn variant="tonal" icon="inbox" onClick={() => { actions.select(t.id); void navigate({ to: '/inkorg' }); }}>Inkorgen</Btn>
-            <Btn variant="tonal" onClick={() => actions.openDrawer(t.id)}>Öppna</Btn>
-            {quoteTab(t) === 'skickade' && <Btn variant={t.id === firstFollowUp ? 'primary' : 'tonal'} onClick={() => followUp(t.id)}>Följ upp</Btn>}
-          </div>
-        </article>;
-      })}</div>}
+      <div className="v2-quote-table" role="table" aria-label="Offerter">
+        <div className="v2-quote-row v2-quote-headrow" role="row">
+          {['Nr', 'Offert', 'Kund', 'Kanal', 'Status', 'Senast'].map(h => <span key={h} role="columnheader">{h}</span>)}
+          <span role="columnheader" className="v2-quote-num">Belopp</span>
+          <span role="columnheader"><span className="sr-only">Åtgärder</span></span>
+        </div>
+        {list.map(t => {
+          const status = quoteUiStatus(t);
+          const sent = quoteTab(t) !== 'utkast';
+          return <article key={t.id} role="row" className="v2-quote-row" data-testid="quote-card" onClick={() => actions.openDrawer(t.id)}>
+            <span role="cell" className="v2-quote-nr">#{t.q.nr}</span>
+            <span role="cell" className="v2-quote-what"><h3 className="v2-quote-job">{t.job}</h3><span className="v2-quote-who">{t.place || '–'}</span></span>
+            <span role="cell" className="v2-quote-customer">{t.name}</span>
+            <span role="cell" className="v2-quote-ch"><Icon name={channelIcon(t.ch)} />{channelName(t.ch)}</span>
+            <span role="cell" className="v2-quote-status"><Pill tone={status.tone}>{status.label}</Pill></span>
+            <span role="cell" className="v2-quote-when">{sent ? sentLabel(t, meta.get(t.id)) : t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</span>
+            <span role="cell" className="v2-quote-total v2-quote-num">{kr(calc(t.q).betala)}</span>
+            <span role="cell" className="v2-quote-actions" onClick={e => e.stopPropagation()}>
+              {quoteTab(t) === 'skickade' && <Btn variant="tonal" onClick={() => toInbox(t.id)}>Följ upp</Btn>}
+              <Btn variant="link" icon="inbox" aria-label="Inkorgen" title="Visa i Inkorgen" onClick={() => toInbox(t.id)} />
+              <Btn variant="link" icon="chev" aria-label="Öppna" title="Öppna offerten" onClick={() => actions.openDrawer(t.id)} />
+            </span>
+          </article>;
+        })}
+      </div>}
     {real && newRequest && <NewRequest onClose={() => setNewRequest(false)} />}
   </Page>;
 }

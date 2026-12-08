@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { List } from 'lucide-react';
-import { consumeOpenFromHem } from './open-from-hem';
+import { consumeOpenFromHem, onOpenFromHem } from './open-from-hem';
 import { inboxChannels } from './inbox-channels';
 import demo from '@/data/demo.json';
 import { channelIcon, filterThreads, waitingThreads, type Thread } from '@/data/inbox';
@@ -41,6 +41,8 @@ export function InboxV2() {
   const [viewingHubKey, setViewingHubKey] = useState<string | null>(null);
   const [callsOnly, setCallsOnly] = useState(false);
   const [callSel, setCallSel] = useState<string | null>(null);
+  // The search can ask for a conversation while the inbox is already on screen.
+  useEffect(() => onOpenFromHem(() => { setCallSel(null); setViewingHubKey(null); setMobileThread(true); }), []);
 
   // Same ordering as the existing inbox.
   const orderedThreads = useMemo(() => {
@@ -61,6 +63,9 @@ export function InboxV2() {
     for (const t of list) { const k = customerKeyOf(t); if (!seen.has(k)) seen.set(k, { key: k, primary: t, all: byCustomer.get(k) ?? [t] }); }
     return [...seen.values()];
   }, [callItems, orderedThreads, filter, callsOnly]);
+
+  // Customers in "Alla", shown as a quiet number beside the filter.
+  const allCount = useMemo(() => new Set([...callItems, ...orderedThreads].map(customerKeyOf)).size, [callItems, orderedThreads]);
 
   const currentKey = current ? customerKeyOf(current) : '';
   const customerThreads = useMemo(() => currentKey ? orderedThreads.filter(t => customerKeyOf(t) === currentKey) : [], [orderedThreads, currentKey]);
@@ -88,7 +93,7 @@ export function InboxV2() {
         </div>
         <div className="v2-ib-filters" aria-label="Filtrera inkorgen">
           {filterBtn(!callsOnly && filter === 'mig', <><span className="v2-count" aria-hidden="true">{waiting}</span><span className="sr-only">{waiting} </span>Väntar på dig</>, () => { setCallsOnly(false); actions.update(s => { s.filter = 'mig'; }); })}
-          {filterBtn(!callsOnly && filter === 'alla', 'Alla', () => { setCallsOnly(false); actions.update(s => { s.filter = 'alla'; }); })}
+          {filterBtn(!callsOnly && filter === 'alla', <>Alla<span className="v2-ib-filter-num" aria-hidden="true">{allCount}</span></>, () => { setCallsOnly(false); actions.update(s => { s.filter = 'alla'; }); })}
           {callItems.length > 0 && filterBtn(callsOnly, 'Samtal', () => setCallsOnly(true))}
         </div>
         <div className="v2-ib-cards" role="region" aria-label="Förfrågningar" tabIndex={0}>

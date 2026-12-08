@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, within } from '@testing-library/react';
 import type { Thread } from '@/data/inbox';
-import { calc } from '@/lib/quote';
+import { calc, kr } from '@/lib/quote';
 import { filterQuotes, quoteMetaFromData, quoteSummary } from '@/lib/quotes-overview';
 
 const fx = vi.hoisted(() => ({ openDrawer: vi.fn(), select: vi.fn(), simNew: vi.fn(), navigate: vi.fn(), threads: [] as unknown[] }));
@@ -73,22 +73,14 @@ describe('Offerter v2', () => {
     expect(fx.openDrawer).not.toHaveBeenCalled();
   });
 
-  it('lays out cards automatically until a person steps to 1, 2 or 3 per row, and stepping back to Automatiskt forgets it', () => {
-    window.localStorage.removeItem('estim.offerter.cols');
+  it('sums the drafts among the key figures and lists quotes as rows, with no cards-per-row control', () => {
     fx.threads = threads;
     const view = render(<OfferterV2 />);
-    fireEvent.click(view.getByRole('tab', { name: /Skickade/ }));
-    const grid = () => view.getAllByTestId('quote-card')[0]!.parentElement!;
-    const button = () => view.getByRole('button', { name: /^Kort per rad:/ });
-    expect(grid().getAttribute('data-cols')).toBe('auto');
-    expect(button().getAttribute('aria-label')).toBe('Kort per rad: Automatiskt, byt till 1 kort per rad');
-    fireEvent.click(button());
-    fireEvent.click(button());
-    expect(grid().getAttribute('data-cols')).toBe('2');
-    expect(window.localStorage.getItem('estim.offerter.cols')).toBe('2');
-    fireEvent.click(button());
-    fireEvent.click(button());
-    expect(grid().getAttribute('data-cols')).toBe('auto');
-    expect(window.localStorage.getItem('estim.offerter.cols')).toBeNull();
+    const figure = view.getByText('Utkast att granska').parentElement!;
+    expect(figure.textContent).toContain(kr(calc(threads[0]!.q!).betala));
+    expect(figure.textContent).toContain('1 offert');
+    fireEvent.click(view.getByRole('tab', { name: /Alla/ }));
+    expect(view.getAllByTestId('quote-card').map(row => within(row).getByRole('heading').textContent)).toEqual(['Jobb 1', 'Jobb 2', 'Jobb 3', 'Jobb 4']);
+    expect(view.queryByRole('button', { name: /^Kort per rad:/ })).toBeNull();
   });
 });

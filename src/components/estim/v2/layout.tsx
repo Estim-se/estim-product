@@ -42,3 +42,14 @@ export function Section({ id, label, count, action, children }: {
     <div className="v2-tiles">{children}</div>
   </Card>;
 }
+
+/** One outlined card of key figures, divided by hairlines: label, large value, small note. */
+export function StatStrip({ label, items }: { label: string; items: { label: string; value: ReactNode; sub?: ReactNode }[] }) {
+  return <dl className="v2-stats" aria-label={label} data-count={items.length}>
+    {items.map(item => <div key={item.label} className="v2-stats-item">
+      <dt className="v2-stat-label">{item.label}</dt>
+      <dd className="v2-stat">{item.value}</dd>
+      {item.sub !== undefined && <dd className="v2-stat-sub">{item.sub}</dd>}
+    </div>)}
+  </dl>;
+}

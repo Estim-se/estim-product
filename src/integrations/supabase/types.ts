@@ -256,6 +256,154 @@ export type Database = {
           },
         ]
       }
+      channel_autoreply_leases: {
+        Row: {
+          created_at: string
+          dispatch_attempted_at: string | null
+          job_id: string
+          lease_expires_at: string
+          lease_token: string
+          message_id: string | null
+          reservation_token: string | null
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          created_at?: string
+          dispatch_attempted_at?: string | null
+          job_id: string
+          lease_expires_at: string
+          lease_token: string
+          message_id?: string | null
+          reservation_token?: string | null
+          updated_at?: string
+        }
+        Update: {
+          created_at?: string
+          dispatch_attempted_at?: string | null
+          job_id?: string
+          lease_expires_at?: string
+          lease_token?: string
+          message_id?: string | null
+          reservation_token?: string | null
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "channel_autoreply_leases_job_id_fkey"
+            columns: ["job_id"]
+            isOneToOne: true
+            referencedRelation: "channel_autoreply_jobs"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "channel_autoreply_leases_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      channel_autoreply_sender_proof: {
+        Row: {
+          checked: boolean
+          checked_at: string
+          company_id: string
+          created_at: string
+          message_id: string
+          status: string
+        }
+        ComputedFields: never
+        Insert: {
+          checked?: boolean
+          checked_at?: string
+          company_id: string
+          created_at?: string
+          message_id: string
+          status: string
+        }
+        Update: {
+          checked?: boolean
+          checked_at?: string
+          company_id?: string
+          created_at?: string
+          message_id?: string
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "channel_autoreply_sender_proof_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "channel_autoreply_sender_proof_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: true
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      channel_autoreply_thread_overrides: {
+        Row: {
+          company_id: string
+          enabled: boolean
+          thread_id: string
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          enabled: boolean
+          thread_id: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          company_id?: string
+          enabled?: boolean
+          thread_id?: string
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "channel_autoreply_thread_overrides_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "channel_autoreply_thread_overrides_thread_id_fkey"
+            columns: ["thread_id"]
+            isOneToOne: true
+            referencedRelation: "threads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      channel_autoreply_worker_heartbeat: {
+        Row: {
+          id: boolean
+          last_run_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: boolean
+          last_run_at?: string
+        }
+        Update: {
+          id?: boolean
+          last_run_at?: string
+        }
+        Relationships: []
+      }
       channels: {
         Row: {
           company_id: string
@@ -383,6 +531,8 @@ export type Database = {
           company_id: string
           lead_minutes: number | null
           mode: string
+          quiet_from: number | null
+          quiet_to: number | null
           updated_at: string
           updated_by: string | null
           wait_minutes: number | null
@@ -393,6 +543,8 @@ export type Database = {
           company_id: string
           lead_minutes?: number | null
           mode?: string
+          quiet_from?: number | null
+          quiet_to?: number | null
           updated_at?: string
           updated_by?: string | null
           wait_minutes?: number | null
@@ -402,6 +554,8 @@ export type Database = {
           company_id?: string
           lead_minutes?: number | null
           mode?: string
+          quiet_from?: number | null
+          quiet_to?: number | null
           updated_at?: string
           updated_by?: string | null
           wait_minutes?: number | null
@@ -858,6 +1012,67 @@ export type Database = {
           },
         ]
       }
+      draft_attachments: {
+        Row: {
+          added_by: string | null
+          company_id: string
+          content_sha256: string | null
+          created_at: string
+          document_id: string | null
+          file_name: string
+          file_path: string
+          id: string
+          kind: string
+          mime: string
+          size_bytes: number | null
+          thread_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          added_by?: string | null
+          company_id: string
+          content_sha256?: string | null
+          created_at?: string
+          document_id?: string | null
+          file_name: string
+          file_path: string
+          id?: string
+          kind: string
+          mime: string
+          size_bytes?: number | null
+          thread_id: string
+        }
+        Update: {
+          added_by?: string | null
+          company_id?: string
+          content_sha256?: string | null
+          created_at?: string
+          document_id?: string | null
+          file_name?: string
+          file_path?: string
+          id?: string
+          kind?: string
+          mime?: string
+          size_bytes?: number | null
+          thread_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "draft_attachments_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "draft_attachments_company_id_thread_id_fkey"
+            columns: ["company_id", "thread_id"]
+            isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["company_id", "id"]
+          },
+        ]
+      }
       drafts: {
         Row: {
           attachments: NonNullable<Json>
@@ -1003,6 +1218,76 @@ export type Database = {
           updated_at?: string
         }
         Relationships: []
+      }
+      message_attachments: {
+        Row: {
+          company_id: string
+          content_sha256: string | null
+          created_at: string
+          document_id: string | null
+          file_name: string
+          file_path: string
+          id: string
+          kind: string
+          message_id: string
+          mime: string
+          provider_message_id: string | null
+          size_bytes: number | null
+          state: string
+          thread_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          content_sha256?: string | null
+          created_at?: string
+          document_id?: string | null
+          file_name: string
+          file_path: string
+          id?: string
+          kind: string
+          message_id: string
+          mime: string
+          provider_message_id?: string | null
+          size_bytes?: number | null
+          state?: string
+          thread_id: string
+          updated_at?: string
+        }
+        Update: {
+          company_id?: string
+          content_sha256?: string | null
+          created_at?: string
+          document_id?: string | null
+          file_name?: string
+          file_path?: string
+          id?: string
+          kind?: string
+          message_id?: string
+          mime?: string
+          provider_message_id?: string | null
+          size_bytes?: number | null
+          state?: string
+          thread_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "message_attachments_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "message_attachments_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       messages: {
         Row: {
@@ -3980,6 +4265,15 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      _estim_channel_autoreply_build_snapshot: {
+        Args: {
+          p_company_id: string
+          p_job_id: string
+          p_thread_id: string
+          p_trigger_message_id: string
+        }
+        Returns: Json
+      }
       estim_abort_tender_analysis: {
         Args: { failure: string; rid: string; tid: string }
         Returns: undefined
@@ -4016,6 +4310,42 @@ export type Database = {
         Returns: boolean
       }
       estim_account_without_company: { Args: { uid: string }; Returns: boolean }
+      estim_add_draft_attachment: {
+        Args: {
+          p_document: string
+          p_mime: string
+          p_name: string
+          p_path: string
+          p_replace: string
+          p_sha256: string
+          p_size: number
+          p_thread: string
+        }
+        Returns: {
+          added_by: string | null
+          company_id: string
+          content_sha256: string | null
+          created_at: string
+          document_id: string | null
+          file_name: string
+          file_path: string
+          id: string
+          kind: string
+          mime: string
+          size_bytes: number | null
+          thread_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "draft_attachments"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      estim_admin_delete_company: {
+        Args: { actor: string; cid: string }
+        Returns: string
+      }
       estim_apply_onboarding: {
         Args: { approver: string; company: string; mode: string; note: string }
         Returns: {
@@ -4054,6 +4384,92 @@ export type Database = {
       estim_cancel_whatsapp_request: {
         Args: { request_id: string }
         Returns: undefined
+      }
+      estim_channel_autoreply_abort_send: {
+        Args: { p_job_id: string; p_lease: string; p_reservation: string }
+        Returns: undefined
+      }
+      estim_channel_autoreply_begin_dispatch: {
+        Args: { p_job_id: string; p_lease: string; p_reservation: string }
+        Returns: boolean
+      }
+      estim_channel_autoreply_capabilities: {
+        Args: Record<PropertyKey, never>
+        Returns: Json
+      }
+      estim_channel_autoreply_claim: {
+        Args: { p_job_id: string }
+        Returns: Json
+      }
+      estim_channel_autoreply_due: { Args: { p_limit?: number }; Returns: Json }
+      estim_channel_autoreply_enqueue: {
+        Args: {
+          p_ai_job_id: string
+          p_due_at: string
+          p_expires_at: string
+          p_trigger_message_id: string
+        }
+        Returns: boolean
+      }
+      estim_channel_autoreply_finish: {
+        Args: {
+          p_job_id: string
+          p_lease: string
+          p_reason: string
+          p_status: string
+        }
+        Returns: undefined
+      }
+      estim_channel_autoreply_heartbeat: {
+        Args: Record<PropertyKey, never>
+        Returns: undefined
+      }
+      estim_channel_autoreply_hold: {
+        Args: { p_due_at: string; p_job_id: string; p_lease: string }
+        Returns: undefined
+      }
+      estim_channel_autoreply_prepare_send: {
+        Args: {
+          p_job_id: string
+          p_lease: string
+          p_trigger_message_id: string
+        }
+        Returns: Json
+      }
+      estim_channel_autoreply_record_delivery: {
+        Args: {
+          p_delivered: boolean
+          p_error: string
+          p_job_id: string
+          p_lease: string
+          p_provider_id: string
+          p_reservation: string
+        }
+        Returns: undefined
+      }
+      estim_channel_autoreply_require_approval: {
+        Args: {
+          p_ai_job_id: string
+          p_reason: string
+          p_trigger_message_id: string
+        }
+        Returns: undefined
+      }
+      estim_channel_autoreply_snapshot: {
+        Args: { p_job_id: string; p_lease: string }
+        Returns: Json
+      }
+      estim_channel_autoreply_source: {
+        Args: { p_ai_job_id: string }
+        Returns: Json
+      }
+      estim_channel_autoreply_verify_email_send: {
+        Args: { p_message_id: string }
+        Returns: boolean
+      }
+      estim_channel_autoreply_worker_live: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
       }
       estim_claim_job: { Args: { jid: string }; Returns: boolean }
       estim_claim_tender_document: {
@@ -4142,6 +4558,16 @@ export type Database = {
           txt: string
         }
         Returns: boolean
+      }
+      estim_draft_attachment_cleanup: {
+        Args: {
+          p_draft_days?: number
+          p_limit?: number
+          p_orphan_hours?: number
+        }
+        Returns: {
+          path: string
+        }[]
       }
       estim_email_connection: {
         Args: Record<PropertyKey, never>
@@ -4232,6 +4658,15 @@ export type Database = {
         Args: { cid: string; payload: Json }
         Returns: Json
       }
+      estim_record_email_sender_proof: {
+        Args: {
+          p_checked: boolean
+          p_company_id: string
+          p_message_id: string
+          p_status: string
+        }
+        Returns: boolean
+      }
       estim_request: { Args: { payload: Json }; Returns: string }
       estim_request_whatsapp: {
         Args: { display_name: string; phone: string }
@@ -4266,6 +4701,32 @@ export type Database = {
         Args: { actor: string; cid: string; iid: string }
         Returns: undefined
       }
+      estim_save_channel_autoreply: {
+        Args: {
+          p_channel: string
+          p_mode: string
+          p_quiet_from: number
+          p_quiet_to: number
+          p_wait: number
+        }
+        Returns: {
+          channel: string
+          company_id: string
+          lead_minutes: number | null
+          mode: string
+          quiet_from: number | null
+          quiet_to: number | null
+          updated_at: string
+          updated_by: string | null
+          wait_minutes: number | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "company_channel_autoreply"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       estim_save_invitation: {
         Args: {
           actor: string
@@ -4298,6 +4759,8 @@ export type Database = {
           company_id: string
           lead_minutes: number | null
           mode: string
+          quiet_from: number | null
+          quiet_to: number | null
           updated_at: string
           updated_by: string | null
           wait_minutes: number | null
@@ -4308,6 +4771,10 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      estim_set_thread_autoreply: {
+        Args: { p_enabled: boolean; p_thread_id: string }
+        Returns: boolean
       }
       estim_set_won: { Args: { tid: string; won: boolean }; Returns: string }
       estim_split_thread: { Args: { mid: string; tid: string }; Returns: Json }
@@ -4337,6 +4804,74 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      estim_workspace_audit: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          actor_name: string
+          approved_name: string
+          created_at: string
+          event: string
+          id: string
+          thread_id: string
+        }[]
+      }
+      estim_workspace_messages: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          approved_by: string | null
+          attachment_files: NonNullable<Json>
+          attachments: NonNullable<Json>
+          channel: string | null
+          company_id: string
+          created_at: string
+          delivery_error: string | null
+          delivery_status: string
+          document_ids: NonNullable<Json>
+          email_subject: string | null
+          from: string
+          id: string
+          in_reply_to: string | null
+          provider_message_id: string | null
+          rfc_message_id: string | null
+          sent_at: string
+          text: string
+          thread_id: string
+          updated_at: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "messages"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      estim_workspace_quotes: {
+        Args: Record<PropertyKey, never>
+        Returns: {
+          add_on: boolean
+          company_id: string
+          created_at: string
+          id: string
+          lines: NonNullable<Json>
+          nr: string
+          owners: number
+          prisform: string
+          status: string
+          thread_id: string
+          updated_at: string
+          version: number
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "quotes"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      estim_workspace_version: {
+        Args: Record<PropertyKey, never>
+        Returns: string
       }
       my_company: { Args: Record<PropertyKey, never>; Returns: string }
       samtal_a10_commit_quote: {

@@ -17,8 +17,10 @@ import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
 import { Avatar, Btn, EmptyState, Pill } from './controls';
 import { anbudVisible } from '@/lib/anbud-flag';
-import { Section } from './layout';
-import { lazy, Suspense, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
+import { Section, StatStrip } from './layout';
+import { NewRequest } from '../new-request';
+import { filterQuotes, quoteMetaFromData, quoteSummary } from '@/lib/quotes-overview';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useConfirmSend } from '../use-confirm-send';
 import { Composer } from '../composer';
 import { AttachedQuoteCard } from './attached-quote-card';
@@ -66,10 +68,27 @@ export function HemPage() {
     finally { setResuming(false); }
   }
   const empty = !pending.length && !unread.length && !quotes.length && !tenderRows.length;
+  // Key figures: read-only sums of what the lists below already show.
+  const meta = useMemo(() => (real && workspace.data?.messages && workspace.data.audit ? quoteMetaFromData(workspace.data) : new Map()), [real, workspace.data]);
+  const summary = quoteSummary(state.threads, meta);
+  // Same figures as Offerter and the menu: every quote that is still a draft.
+  const draftQuotes = filterQuotes(state.threads, 'utkast');
+  const draftTotal = draftQuotes.reduce((sum, t) => sum + calc(t.q).betala, 0);
+  const perChannel = new Map<string, number>();
+  for (const t of pending) { const ch = state.drafts[t.id]?.ch ?? t.ch; perChannel.set(ch, (perChannel.get(ch) ?? 0) + 1); }
+  const channelSplit = [...perChannel].map(([ch, n]) => `${n} ${ch === 'email' ? 'e-post' : channelName(ch)}`).join(' · ');
+  const offers = (n: number) => `${n} ${n === 1 ? 'offert' : 'offerter'}`;
+  const waitingParts = [pending.length ? `${pending.length} svar` : '', draftQuotes.length ? offers(draftQuotes.length) : ''].filter(Boolean);
+  const waitingLine = waitingParts.length
+    ? `${waitingParts.join(' och ')} väntar på din granskning. Inget skickas utan ditt ja.`
+    : 'Inget väntar på dig just nu. Inget skickas utan ditt ja.';
+  const [newRequest, setNewRequest] = useState(false);
+  const startRequest = () => { if (real) setNewRequest(true); else { actions.simNew(); void navigate({ to: '/inkorg' }); } };
 
   return <div className="v2-page v2-hem">
     <header className="v2-page-head">
-      <div className="min-w-0"><h1>{firstName ? `Hej ${firstName}!` : 'Hej!'}</h1></div>
+      <div className="min-w-0"><h1>{firstName ? `Hej ${firstName}!` : 'Hej!'}</h1><p className="v2-page-sub">{waitingLine}</p></div>
+      <div className="v2-page-actions"><Btn variant="primary" className="v2-new-quote" icon="plus" onClick={startRequest}>Ny förfrågan</Btn></div>
     </header>
     {!empty && <nav className="v2-hem-jump" aria-label="Hoppa till">
       {pending.length > 0 && <a href="#hem-approve-heading">Svarsutkast <b>{pending.length}</b></a>}
@@ -78,6 +97,12 @@ export function HemPage() {
       {tenderRows.length > 0 && <a href="#hem-tenders-heading">Anbud <b>{tenderRows.length}</b></a>}
     </nav>}
     <div className="v2-page-body">
+      <StatStrip label="Läget just nu" items={[
+        { label: 'Svar att godkänna', value: pending.length, sub: channelSplit || 'Inga just nu' },
+        { label: 'Offertutkast att granska', value: kr(draftTotal), sub: `${draftQuotes.length} utkast` },
+        { label: 'Skickade, väntar på svar', value: kr(summary.openTotal), sub: offers(summary.openCount) },
+        { label: `Vunnet i ${summary.month}`, value: kr(summary.wonTotal), sub: offers(summary.wonCount) },
+      ]} />
       {openOnboarding && <OnboardingHemCard steps={openOnboarding.steps} busy={resuming} onContinue={() => void continueOnboarding()} />}
       {empty ? <EmptyState title="Allt är besvarat. Nya förfrågningar hamnar här." /> : <div className="v2-hem-grid">
         <div className="v2-hem-main">
@@ -99,8 +124,8 @@ export function HemPage() {
           </Section>}
           {quotes.length > 0 && <Section id="hem-quotes" label="Offertutkast" count={quotes.length} action={<Link to="/offerter" className="v2-hem-link">Visa alla</Link>}>
             {quotes.slice(0, 5).map(t => <button type="button" key={t.id} className="v2-tile v2-hem-row v2-hem-row-plain" aria-label={`Granska offertutkast till ${t.name}`} onClick={() => reviewQuote(t.id)}>
-                <span className="min-w-0"><b className="truncate">{t.job || t.name}</b><span className="v2-hem-muted truncate">{t.name}{t.q ? ` · Offert #${t.q.nr}` : ''} · {t.q ? kr(calc(t.q).betala) : ''}</span></span>
-                <span className="v2-hem-muted shrink-0 ml-auto" aria-hidden="true"><Icon name="chev" /></span>
+                <span className="min-w-0"><b className="truncate">{t.job || t.name}</b><span className="v2-hem-muted truncate">{t.name}{t.q ? ` · #${t.q.nr}` : ''}</span></span>
+                <span className="v2-hem-row-amount shrink-0 ml-auto">{t.q ? kr(calc(t.q).betala) : ''}<span aria-hidden="true"><Icon name="chev" /></span></span>
               </button>)}
           </Section>}
           {tenderRows.length > 0 && <Section id="hem-tenders" label="Anbud" count={tenderRows.length} action={<Link to="/anbud" className="v2-hem-link">Visa alla</Link>}>
@@ -109,6 +134,7 @@ export function HemPage() {
         </div>
       </div>}
     </div>
+    {real && newRequest && <NewRequest onClose={() => setNewRequest(false)} />}
   </div>;
 }
 
