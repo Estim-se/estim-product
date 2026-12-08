@@ -152,12 +152,27 @@ describe('noticeMail', () => {
     expect(card.button.label).toBe('Öppna konversationen');
   });
 
-  it('removes links from customer text and escapes HTML', () => {
-    const { html, text } = render(karin({ message: { text: 'Klicka <b>här</b>: https://evil.example/x', at: NOW }, customerName: 'Eva <script>' }));
-    expect(text).not.toContain('evil.example');
-    expect(html).not.toContain('evil.example');
+  it('keeps links in the message under a warning, showing their full address, and escapes HTML', () => {
+    const { html, text, card } = render(karin({ message: { text: 'Ritningar <b>här</b>: https://drive.example/d/1?a=1&b=2. Mvh', at: NOW }, customerName: 'Eva <script>' }));
+    const warning = 'Meddelandet innehåller en länk. Öppna den bara om du känner igen och litar på avsändaren.';
+    expect(card.sections[0]).toEqual({ kind: 'warning', text: warning });
+    expect(text).toContain(`OBS: ${warning}`);
+    expect(html).toContain('<a href="https://drive.example/d/1?a=1&amp;b=2" style="color:#2B2539;text-decoration:underline;word-break:break-all;">https://drive.example/d/1?a=1&amp;b=2</a>. Mvh');
     expect(html).not.toContain('<script>');
     expect(html).toContain('&lt;b&gt;här&lt;/b&gt;');
+  });
+
+  it('shows no warning without a link, and keeps links out of the short customer fields', () => {
+    const { card, text } = render(karin({ job: 'Se www.evil.example nu', message: { text: 'Mejla mig på karin@gmail.com', at: NOW } }));
+    expect(card.sections.some(s => s.kind === 'warning')).toBe(false);
+    expect(text).toContain('Uppdrag: Se [länk] nu');
+  });
+
+  it('never cuts a long message in the middle of a link', () => {
+    const long = `${'ord '.repeat(97)}https://drive.example/mapp/ritning-123 slut`;
+    const { text } = render(karin({ message: { text: long, at: NOW } }));
+    expect(text).not.toContain('https://drive');
+    expect(text).toContain('ord ord…"');
   });
 
   it('carries no customer content for an unverified sender or a sender to approve', () => {

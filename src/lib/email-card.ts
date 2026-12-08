@@ -4,7 +4,9 @@
 import { escapeHtml } from '../../supabase/functions/_shared/mail-format';
 
 export type CardSection =
-  | { kind: 'quote'; label?: string; text: string; meta?: string }
+  /** links: http(s) and www addresses in the text become links that show their full address. */
+  | { kind: 'quote'; label?: string; text: string; meta?: string; links?: boolean }
+  | { kind: 'warning'; text: string }
   | { kind: 'rows'; label?: string; rows: [string, string][] }
   | { kind: 'lines'; label?: string; lines: [string, string][]; total?: [string, string] }
   | { kind: 'note'; title: string; text: string };
@@ -47,12 +49,34 @@ function rowsTable(rows: [string, string][], bg: string, border: boolean): strin
                 </tr>`).join('').replace(/^/, `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:${bg};border-radius:12px;${border ? `border:1px solid ${LINE};` : ''}">`) + '</table>';
 }
 
+/**
+ * Escaped text where http(s) and www addresses become links whose visible text is the full address, so the reader
+ * always sees where a link goes. Trailing punctuation stays outside the link.
+ */
+export function linkedHtml(text: string): string {
+  let html = '', last = 0;
+  for (const m of text.matchAll(/\b(?:https?:\/\/|www\.)[^\s<>"]+/gi)) {
+    const url = m[0].replace(/[.,;:!?)\]]+$/, '');
+    const start = m.index!;
+    const href = /^www\./i.test(url) ? `https://${url}` : url;
+    html += `${escapeHtml(text.slice(last, start))}<a href="${escapeHtml(href)}" style="color:${INK};text-decoration:underline;word-break:break-all;">${escapeHtml(url)}</a>`;
+    last = start + url.length;
+  }
+  return html + escapeHtml(text.slice(last));
+}
+
 function section(s: CardSection): string {
+  if (s.kind === 'warning') {
+    return `
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:24px;background-color:${PILL.amber.bg};border-radius:12px;">
+                <tr><td style="padding:14px 20px;${FONT}font-size:14px;line-height:1.6;color:${PILL.amber.fg};">&#9888;&#65039;&nbsp; ${escapeHtml(s.text)}</td></tr>
+              </table>`;
+  }
   if (s.kind === 'quote') {
     return `${s.label ? label(s.label) : ''}
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid ${LINE};border-radius:12px;">
                 <tr><td style="padding:18px 20px;">
-                  <p style="margin:0;${FONT}font-size:15px;line-height:1.6;color:${INK};">&rdquo;${escapeHtml(s.text)}&rdquo;</p>
+                  <p style="margin:0;${FONT}font-size:15px;line-height:1.6;color:${INK};">&rdquo;${s.links ? linkedHtml(s.text) : escapeHtml(s.text)}&rdquo;</p>
                   ${s.meta ? `<p style="margin:10px 0 0 0;${FONT}font-size:12px;color:${MUTED};">${escapeHtml(s.meta)}</p>` : ''}
                 </td></tr>
               </table>`;
@@ -133,7 +157,8 @@ export function cardMailHtml(m: CardMail): string {
 export function cardMailText(m: CardMail): string {
   const parts = [m.heading, ...m.intro.map(p => p.replace(/\*\*/g, ''))];
   for (const s of m.sections) {
-    if (s.kind === 'quote') parts.push(`${s.label ? `${s.label}:\n` : ''}"${s.text}"${s.meta ? `\n${s.meta}` : ''}`);
+    if (s.kind === 'warning') parts.push(`OBS: ${s.text}`);
+    else if (s.kind === 'quote') parts.push(`${s.label ? `${s.label}:\n` : ''}"${s.text}"${s.meta ? `\n${s.meta}` : ''}`);
     else if (s.kind === 'rows') parts.push([s.label, ...s.rows.map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('\n'));
     else if (s.kind === 'lines') parts.push([s.label, ...s.lines.map(([k, v]) => `${k}: ${v}`), s.total ? `${s.total[0]}: ${s.total[1]}` : ''].filter(Boolean).join('\n'));
     else parts.push(`${s.title}: ${s.text}`);

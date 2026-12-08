@@ -113,7 +113,8 @@ describe('runInboxNotify', () => {
     expect(mail.text).not.toContain('Gammal rad');
     expect(mail.text).toContain('Att kontrollera: Är väggen bärande?');
     expect(mail.html).toContain('https://app.estim.se/inkorg?konversation=t1');
-    expect(`${mail.html}${mail.text}`).not.toContain('evil.example');
+    expect(mail.text).toContain('OBS: Meddelandet innehåller en länk.');
+    expect(mail.html).toContain('>https://evil.example/x</a>');
     expect(mail.text).toContain('du är ägare i Hjo Installation');
     expect(sent[1]!.text).toContain('du är användare i Hjo Installation');
     expect(db.tables['inbox_notices']).toEqual([expect.objectContaining({ message_id: 'm-t1', kind: 'draft', company_id: 'c1' })]);

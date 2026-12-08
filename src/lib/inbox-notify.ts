@@ -92,15 +92,35 @@ function oneLine(value: string | null | undefined, max = 120): string {
   return text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
 }
 
+const WEB_LINK = /\b(?:https?:\/\/|www\.)[^\s<>"]+/gi;
+const BARE_DOMAIN = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:se|com|nu|net|org|io|eu|info|biz|co|me|app|dev|xyz|online|site|link|shop)\b(?:\/[^\s<>"]*)?/gi;
+
 /**
- * Customer text with every link removed: http(s) and www addresses and bare domains with a path or a common top-level
- * domain. Mail programs turn such text into clickable links, which would look like links from estim.
+ * Short customer fields (name, address, job) with every link removed: http(s) and www addresses and bare domains with
+ * a path or a common top-level domain. The message itself keeps its links, under a warning.
  */
 export function withoutLinks(text: string): string {
   return text
-    .replace(/\b(?:https?:\/\/|www\.)[^\s<>"]+/gi, '[länk]')
-    .replace(/\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:se|com|nu|net|org|io|eu|info|biz|co|me|app|dev|xyz|online|site|link|shop)\b(?:\/[^\s<>"]*)?/gi,
-      (m, offset: number, all: string) => (all[offset - 1] === '@' ? m : '[länk]'));
+    .replace(WEB_LINK, '[länk]')
+    .replace(BARE_DOMAIN, (m, offset: number, all: string) => (all[offset - 1] === '@' ? m : '[länk]'));
+}
+
+/** Whether customer text contains something a mail program shows as a link (an email address does not count). */
+export function hasLink(text: string): boolean {
+  return withoutLinks(text) !== text;
+}
+
+export const LINK_WARNING = 'Meddelandet innehåller en länk. Öppna den bara om du känner igen och litar på avsändaren.';
+
+/** Like oneLine, but a cut never leaves half a link behind (a cut link would point somewhere else). */
+function messageText(text: string, max: number): string {
+  const full = oneLine(text, Number.MAX_SAFE_INTEGER);
+  if (full.length <= max) return full;
+  const cut = full.slice(0, max - 1);
+  const lastSpace = cut.lastIndexOf(' ');
+  // The word the cut falls in, whole: if it is a link, end before it instead.
+  const word = full.slice(lastSpace + 1).split(' ')[0] ?? '';
+  return `${(lastSpace > 0 && hasLink(word) ? cut.slice(0, lastSpace) : cut).trimEnd()}…`;
 }
 
 const clean = (value: string | null | undefined, max = 120) => oneLine(withoutLinks(value ?? ''), max);
@@ -184,10 +204,13 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
   const lines = quoteLines(c.quote);
   const sections: CardSection[] = [];
   if (c.message?.text.trim()) {
+    const text = messageText(c.message.text, MAX_QUOTE_CHARS);
+    if (hasLink(text)) sections.push({ kind: 'warning', text: LINK_WARNING });
     sections.push({
       kind: 'quote',
       label: c.firstContact ? 'Förfrågan' : 'Meddelande',
-      text: clean(c.message.text, MAX_QUOTE_CHARS),
+      text,
+      links: true,
       meta: [clean(c.customerName, 80) || null, VIA[c.channel] ? `via ${VIA[c.channel]}` : null, whenText(c.message.at, input.now)].filter(Boolean).join(' · '),
     });
   }
