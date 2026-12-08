@@ -152,7 +152,8 @@ export const inspectInvitation = createServerFn({ method: 'POST' }).middleware([
   // The name typed when inviting (flag INVITEE_NAMES) is offered only to the invited account itself.
   const { readInviteeName } = await import('./invitee-name.server');
   const inviteeName = matches ? await readInviteeName(db, invitation.data.id, invitation.data.company_id) : null;
-  return { status: 'pending' as const, invitedEmail: invitation.data.email, currentEmail: current, matches, inviteeName };
+  // Only added when there is one, so the answer is unchanged while the flag is off.
+  return { status: 'pending' as const, invitedEmail: invitation.data.email, currentEmail: current, matches, ...(inviteeName ? { inviteeName } : {}) };
 });
 
 export const acceptInvitation = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(parseAccept).handler(async ({ context, data }) => {

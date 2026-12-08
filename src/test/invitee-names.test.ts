@@ -22,11 +22,13 @@ vi.mock('@/integrations/supabase/auth-middleware', () => ({ requireSupabaseAuth:
 vi.mock('@/lib/access.server', async importOriginal => ({ ...(await importOriginal<object>()), requireManager: async () => ({ platform: false, membership: { company_id: C, role: 'ägare' } }) }));
 
 type Row = Record<string, unknown>;
+/** Invitation ids are uuids, as the management schema requires. */
+function inv(n: number) { return `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`; }
 const fake = vi.hoisted(() => ({ tables: {} as Record<string, Row[]>, sent: [] as Row[], touched: [] as string[], lookup: {} as Row, nextId: 0 }));
 vi.mock('@/lib/invite.server', async importOriginal => ({
   ...(await importOriginal<object>()),
   sendInvitation: async (_db: unknown, input: Row) => {
-    const id = `inv-${++fake.nextId}`;
+    const id = inv(++fake.nextId);
     fake.tables['company_invitations']!.push({ id, company_id: input['companyId'], email: input['recipient'], role: input['role'], accepted_at: null, revoked_at: null, expires_at: '2999-01-01T00:00:00Z' });
     fake.sent.push(input);
     return { result: 'sent', invitationId: id };
@@ -54,6 +56,7 @@ vi.mock('@/integrations/supabase/client.server', () => {
 });
 
 const C = '00000000-0000-4000-8000-0000000000c1', OTHER = '00000000-0000-4000-8000-0000000000c2';
+const OLD = '00000000-0000-4000-8000-0000000000d0';
 const OWNER = '00000000-0000-4000-8000-000000000001';
 const context = { supabase: {}, userId: OWNER };
 const names = () => fake.tables['company_invitee_names']!.map(r => [r['invitation_id'], r['company_id'], r['name']]);
@@ -97,22 +100,22 @@ describe('storing the name', () => {
   it('saves the name typed in company settings for the new invitation', async () => {
     const { manageAccess } = await import('@/lib/access.functions');
     await manageAccess({ data: { kind: 'invite', companyId: C, email: 'b@example.com', role: 'användare', name: ' Maja  Svensson ' }, context } as never);
-    expect(names()).toEqual([['inv-1', C, 'Maja Svensson']]);
+    expect(names()).toEqual([[inv(1), C, 'Maja Svensson']]);
   });
 
   it('keeps the name when the invitation is sent again', async () => {
     const { manageAccess } = await import('@/lib/access.functions');
     await manageAccess({ data: { kind: 'invite', companyId: C, email: 'b@example.com', role: 'användare', name: 'Maja' }, context } as never);
-    await manageAccess({ data: { kind: 'resend', companyId: C, id: 'inv-1' }, context } as never);
-    expect(names()).toEqual([['inv-1', C, 'Maja'], ['inv-2', C, 'Maja']]);
+    await manageAccess({ data: { kind: 'resend', companyId: C, id: inv(1) }, context } as never);
+    expect(names()).toEqual([[inv(1), C, 'Maja'], [inv(2), C, 'Maja']]);
   });
 
   it("never copies another company's name on resend", async () => {
-    fake.tables['company_invitations']!.push({ id: 'old', company_id: C, email: 'b@example.com', role: 'användare', accepted_at: null, revoked_at: null, expires_at: '2999-01-01T00:00:00Z' });
-    fake.tables['company_invitee_names']!.push({ invitation_id: 'old', company_id: OTHER, name: 'Fel Namn' });
+    fake.tables['company_invitations']!.push({ id: OLD, company_id: C, email: 'b@example.com', role: 'användare', accepted_at: null, revoked_at: null, expires_at: '2999-01-01T00:00:00Z' });
+    fake.tables['company_invitee_names']!.push({ invitation_id: OLD, company_id: OTHER, name: 'Fel Namn' });
     const { manageAccess } = await import('@/lib/access.functions');
-    await manageAccess({ data: { kind: 'resend', companyId: C, id: 'old' }, context } as never);
-    expect(names()).toEqual([['old', OTHER, 'Fel Namn']]);
+    await manageAccess({ data: { kind: 'resend', companyId: C, id: OLD }, context } as never);
+    expect(names()).toEqual([[OLD, OTHER, 'Fel Namn']]);
   });
 
   it('stores nothing without a name, and never touches the table while the flag is off', async () => {
@@ -136,7 +139,7 @@ describe('offering the name when the account is created', () => {
     const { inspectInvitationV2 } = await import('@/lib/invite.functions');
     expect(await inspectInvitationV2({ data: { token: 'a'.repeat(64) } } as never)).toMatchObject({ status: 'pending', inviteeName: 'Maja' });
     delete process.env['INVITEE_NAMES'];
-    expect(await inspectInvitationV2({ data: { token: 'a'.repeat(64) } } as never)).toMatchObject({ status: 'pending', inviteeName: null });
+    expect(await inspectInvitationV2({ data: { token: 'a'.repeat(64) } } as never)).not.toHaveProperty('inviteeName');
   });
 
   it('returns no name for an invitation that is not pending', async () => {
@@ -154,6 +157,8 @@ describe('offering the name when the account is created', () => {
     const { inspectInvitation } = await import('@/lib/access.functions');
     const as = (email: string) => ({ supabase: { auth: { getUser: async () => ({ data: { user: { email } }, error: null }) } }, userId: OWNER });
     expect(await inspectInvitation({ data: { token }, context: as('B@example.com') } as never)).toMatchObject({ matches: true, inviteeName: 'Maja' });
-    expect(await inspectInvitation({ data: { token }, context: as('x@example.com') } as never)).toMatchObject({ matches: false, inviteeName: null });
+    const other = await inspectInvitation({ data: { token }, context: as('x@example.com') } as never);
+    expect(other).toMatchObject({ matches: false });
+    expect(other).not.toHaveProperty('inviteeName');
   });
 });

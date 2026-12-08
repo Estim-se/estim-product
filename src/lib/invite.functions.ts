@@ -61,7 +61,9 @@ export const inspectInvitationV2 = createServerFn({ method: 'POST' }).inputValid
   if (result.status !== 'pending') return result;
   // The name typed when inviting (flag INVITEE_NAMES) is only a suggestion the page fills in; the person can change it.
   const { readInviteeName } = await import('./invitee-name.server');
-  return { ...result, inviteeName: await readInviteeName(db, lookup.id!, lookup.company_id!) };
+  const inviteeName = await readInviteeName(db, lookup.id!, lookup.company_id!);
+  // Only added when there is one, so the answer is unchanged while the flag is off.
+  return inviteeName ? { ...result, inviteeName } : result;
 });
 
 /** Public: creates the account for a new address (or confirms an unconfirmed one) and joins the company. */
