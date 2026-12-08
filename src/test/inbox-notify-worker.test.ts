@@ -18,15 +18,14 @@ class FakeDb {
   missing = new Set<string>();
   auth = { admin: { getUserById: vi.fn() } };
 
-  from(table: string) {
+  from = (table: string) => {
     const preds: ((r: Row) => boolean)[] = [];
     let op: 'select' | 'delete' | 'upsert' = 'select';
     let head = false, count = false, single = false, upsertRows: Row[] = [];
-    const db = this;
     const run = () => {
-      if (db.missing.has(table)) return { data: null, error: { code: '42P01' }, count: null };
-      const rows = db.tables[table]!;
-      if (op === 'delete') { db.tables[table] = rows.filter(r => !preds.every(p => p(r))); return { data: null, error: null }; }
+      if (this.missing.has(table)) return { data: null, error: { code: '42P01' }, count: null };
+      const rows = this.tables[table]!;
+      if (op === 'delete') { this.tables[table] = rows.filter(r => !preds.every(p => p(r))); return { data: null, error: null }; }
       if (op === 'upsert') {
         const inserted = upsertRows.filter(r => !rows.some(x => x['message_id'] === r['message_id']));
         rows.push(...inserted.map(r => ({ ...r, created_at: new Date(NOW).toISOString() })));
@@ -46,12 +45,12 @@ class FakeDb {
       order: () => q, limit: () => q,
       delete: () => { op = 'delete'; return q; },
       upsert: (rows: Row[]) => { op = 'upsert'; upsertRows = rows; return q; },
-      insert: async (row: Row) => { db.tables[table]!.push({ ...row, created_at: new Date(NOW).toISOString() }); return { error: null }; },
+      insert: async (row: Row) => { this.tables[table]!.push({ ...row, created_at: new Date(NOW).toISOString() }); return { error: null }; },
       maybeSingle: async () => { single = true; return run(); },
       then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(run()).then(res, rej),
     };
     return q;
-  }
+  };
 
   /** A thread with one customer message and an AI job bound to it. */
   thread(id: string, o: { company?: string; channel?: string; at?: number; job?: string | null; jobAt?: number; draft?: string; pending?: boolean; providerId?: string } = {}) {
