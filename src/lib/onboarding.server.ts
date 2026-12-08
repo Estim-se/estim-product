@@ -242,6 +242,34 @@ function readInvitations(steps: Record<string, unknown>): InvitationResult {
   return { sent: Array.isArray(r.sent) ? r.sent : [], failed: Array.isArray(r.failed) ? r.failed : [] };
 }
 
+/** Whether the company already has an owner; a failed read counts as yes, so nobody is wrongly welcomed. */
+async function hasOwner(admin: Db, companyId: string): Promise<boolean> {
+  const owners = await admin.from('company_members').select('user_id').eq('company_id', companyId).eq('role', 'ägare').limit(1);
+  return Boolean(owners.error) || Boolean(owners.data?.length);
+}
+
+/** The owner named in onboarding invitations an admin sends: the owner who approved, else the company's first owner.
+ * Read from role rows (company_members role 'ägare'), never from input; null when neither has a name, so the mail
+ * falls back to "Du har blivit inbjuden". */
+export async function onboardingInviterName(admin: Db, companyId: string): Promise<string | null> {
+  const [owners, row] = await Promise.all([
+    admin.from('company_members').select('user_id').eq('company_id', companyId).eq('role', 'ägare').order('created_at', { ascending: true }),
+    admin.from('company_onboarding').select('approved_by').eq('company_id', companyId).maybeSingle(),
+  ]);
+  if (owners.error) return null;
+  const ids = (owners.data ?? []).map((o: { user_id: string }) => o.user_id);
+  const approver = row.error ? null : (row.data as { approved_by?: string | null } | null)?.approved_by ?? null;
+  const candidates = [...new Set([approver && ids.includes(approver) ? approver : null, ids[0]].filter((id): id is string => Boolean(id)))];
+  if (!candidates.length) return null;
+  const profiles = await admin.from('profiles').select('id,display_name').in('id', candidates);
+  if (profiles.error) return null;
+  for (const id of candidates) {
+    const name = (profiles.data ?? []).find((p: { id: string }) => p.id === id)?.display_name?.trim();
+    if (name) return name;
+  }
+  return null;
+}
+
 /** Sends draft.team invitations not yet sent (optionally limited to specific roles) and records sent and failed
  * addresses in steps._invitations, so a retry or later approval never sends twice. */
 async function sendTeamInvitations(
@@ -252,9 +280,13 @@ async function sendTeamInvitations(
   const record = (row.steps['_invitations'] ?? {}) as { sent?: string[] };
   const sent = new Set(record.sent ?? []);
   const failed: InvitationResult['failed'] = [];
+  // Only the owner the company is created for (the first owner in draft.team, while the company has no owner yet) is
+  // welcomed to a new company; everyone else added in the team step is invited by the owner.
+  const firstOwner = team.find(m => m.role === 'ägare')?.email;
+  const welcome = firstOwner && !sent.has(firstOwner) && !(await hasOwner(admin, companyId)) ? firstOwner : null;
   for (const member of targets) {
     if (sent.has(member.email)) continue;
-    try { await invite(companyId, member.email, member.role, undefined, member.role === 'ägare'); sent.add(member.email); }
+    try { await invite(companyId, member.email, member.role, undefined, member.email === welcome); sent.add(member.email); }
     catch (e) { failed.push({ email: member.email, error: e instanceof Error ? e.message : 'En inbjudan kunde inte skickas.' }); }
   }
   const steps = { ...row.steps, _invitations: { sent: [...sent], failed, updated_at: new Date().toISOString() } };
