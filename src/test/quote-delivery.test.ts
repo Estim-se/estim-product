@@ -224,7 +224,7 @@ describe('quote delivery helpers, PDF and card email (M2)', () => {
 
       const sq = { id: 'sq1', quote_nr: '1004', quote_version: 1, prisform: 'ungefar', pdf_path: 'c1/t1/q.pdf', snapshot: SAMPLE_SNAPSHOT };
       const baseInput = {
-        channel: 'wa', text: 'Hej! Här kommer prisuppskattningen.', lastCustomerWaAt: new Date().toISOString(),
+        channel: 'wa', text: 'Hej! Här har du detaljerna för jobbet.', lastCustomerWaAt: new Date().toISOString(),
         target: 'https://n8n.test/wa', secret: 's'.repeat(32), to: '+46701234567',
       };
 
