@@ -1,0 +1,144 @@
+// estim's card mail layout (left-aligned logo, status pill, heading, quote, info rows, price lines, check note, dark
+// button), used by the inbox notices and meant for the invitation mails too. Pure: every dynamic value is escaped
+// here, so callers pass plain text. Tables and inline styles only, so it renders in Gmail, Outlook and Apple Mail.
+import { escapeHtml } from '../../supabase/functions/_shared/mail-format';
+
+export type CardSection =
+  | { kind: 'quote'; label?: string; text: string; meta?: string }
+  | { kind: 'rows'; label?: string; rows: [string, string][] }
+  | { kind: 'lines'; label?: string; lines: [string, string][]; total?: [string, string] }
+  | { kind: 'note'; title: string; text: string };
+
+export interface CardMail {
+  /** Hidden inbox preview line. */
+  preheader: string;
+  pill?: { text: string; tone: 'green' | 'amber' | 'red' };
+  heading: string;
+  /** Plain-text paragraphs; **double asterisks** mark bold parts. */
+  intro: string[];
+  sections: CardSection[];
+  button: { label: string; url: string };
+  /** Small line under the button, e.g. "Inget skickas till kunden utan ditt ja". */
+  buttonNote?: string;
+  /** Show the "copy the link" fallback under a divider. */
+  fallbackLink?: boolean;
+  footer: string[];
+  /** App origin for the logo image. */
+  appUrl: string;
+}
+
+const FONT = 'font-family:Arial,Helvetica,sans-serif;';
+const INK = '#2B2539', TEXT = '#4A4458', MUTED = '#7B7486', LINE = '#EBE9E4', PANEL = '#F3F2EF', PAGE = '#F5F4EF';
+const PILL = {
+  green: { bg: '#E8F1EA', fg: '#3C6E4A', dot: '#5A8F68' },
+  amber: { bg: '#F7EEDC', fg: '#7A5A1E', dot: '#C08A2B' },
+  red: { bg: '#F8ECE8', fg: '#8A3A2E', dot: '#C0594A' },
+} as const;
+
+const bold = (text: string) => escapeHtml(text).replace(/\*\*(.+?)\*\*/g, `<b style="color:${INK};">$1</b>`);
+const label = (text: string) =>
+  `<p style="margin:28px 0 10px 0;${FONT}font-size:12px;font-weight:700;letter-spacing:0.6px;text-transform:uppercase;color:${MUTED};">${escapeHtml(text)}</p>`;
+
+function rowsTable(rows: [string, string][], bg: string, border: boolean): string {
+  return rows.map(([k, v], i) => `
+                <tr>
+                  <td style="padding:14px 20px;${i ? `border-top:1px solid ${LINE};` : ''}${FONT}font-size:14px;color:${MUTED};">${escapeHtml(k)}</td>
+                  <td align="right" style="padding:14px 20px;${i ? `border-top:1px solid ${LINE};` : ''}${FONT}font-size:14px;font-weight:700;color:${INK};">${escapeHtml(v)}</td>
+                </tr>`).join('').replace(/^/, `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:${bg};border-radius:12px;${border ? `border:1px solid ${LINE};` : ''}">`) + '</table>';
+}
+
+function section(s: CardSection): string {
+  if (s.kind === 'quote') {
+    return `${s.label ? label(s.label) : ''}
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid ${LINE};border-radius:12px;">
+                <tr><td style="padding:18px 20px;">
+                  <p style="margin:0;${FONT}font-size:15px;line-height:1.6;color:${INK};">&rdquo;${escapeHtml(s.text)}&rdquo;</p>
+                  ${s.meta ? `<p style="margin:10px 0 0 0;${FONT}font-size:12px;color:${MUTED};">${escapeHtml(s.meta)}</p>` : ''}
+                </td></tr>
+              </table>`;
+  }
+  if (s.kind === 'rows') return `${s.label ? label(s.label) : '<div style="height:12px;line-height:12px;">&nbsp;</div>'}${rowsTable(s.rows, PANEL, false)}`;
+  if (s.kind === 'lines') {
+    const total = s.total ? `
+                <tr>
+                  <td style="padding:14px 20px;border-top:1px solid ${LINE};background-color:${PANEL};${FONT}font-size:14px;font-weight:700;color:${INK};">${escapeHtml(s.total[0])}</td>
+                  <td align="right" style="padding:14px 20px;border-top:1px solid ${LINE};background-color:${PANEL};${FONT}font-size:14px;font-weight:700;color:${INK};">${escapeHtml(s.total[1])}</td>
+                </tr>` : '';
+    const lines = s.lines.map(([k, v], i) => `
+                <tr>
+                  <td style="padding:14px 20px;${i ? `border-top:1px solid ${LINE};` : ''}${FONT}font-size:14px;color:${INK};">${escapeHtml(k)}</td>
+                  <td align="right" style="padding:14px 20px;white-space:nowrap;${i ? `border-top:1px solid ${LINE};` : ''}${FONT}font-size:14px;color:${INK};">${escapeHtml(v)}</td>
+                </tr>`).join('');
+    return `${s.label ? label(s.label) : ''}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border:1px solid ${LINE};border-radius:12px;border-collapse:separate;overflow:hidden;">${lines}${total}</table>`;
+  }
+  return `
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px;background-color:${PILL.red.bg};border-radius:12px;">
+                <tr><td style="padding:16px 20px;${FONT}font-size:14px;line-height:1.6;color:${INK};"><b>${escapeHtml(s.title)}:</b> ${escapeHtml(s.text)}</td></tr>
+              </table>`;
+}
+
+export function cardMailHtml(m: CardMail): string {
+  const url = escapeHtml(m.button.url);
+  const logo = escapeHtml(`${m.appUrl.replace(/\/+$/, '')}/email/logo.png`);
+  const pill = m.pill ? (() => {
+    const c = PILL[m.pill.tone];
+    return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0 0;"><tr><td style="padding:6px 12px;background-color:${c.bg};border-radius:999px;${FONT}font-size:12px;color:${c.fg};"><span style="color:${c.dot};">&#9679;</span>&nbsp; ${escapeHtml(m.pill.text)}</td></tr></table>`;
+  })() : '';
+  const intro = m.intro.map(p => `<p style="margin:14px 0 0 0;${FONT}font-size:15px;line-height:1.6;color:${TEXT};">${bold(p)}</p>`).join('');
+  const fallback = m.fallbackLink
+    ? `<p style="margin:28px 0 0 0;padding-top:20px;border-top:1px solid ${LINE};${FONT}font-size:12px;line-height:1.6;color:${MUTED};">Fungerar inte knappen? Kopiera länken till webbläsaren:<br><a href="${url}" style="color:${INK};text-decoration:none;word-break:break-all;">${url}</a></p>`
+    : '';
+  return `<!DOCTYPE html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>${escapeHtml(m.heading)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:${PAGE};">
+  <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent;">${escapeHtml(m.preheader)}</div>
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:${PAGE};">
+    <tr>
+      <td align="center" style="padding:40px 16px;">
+        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:#FFFFFF;border:1px solid ${LINE};border-radius:16px;">
+          <tr>
+            <td style="padding:36px 40px 36px 40px;">
+              <img src="${logo}" alt="estim" width="120" style="display:block;border:0;outline:none;height:auto;width:120px;${FONT}font-size:22px;font-weight:700;color:${INK};">
+              ${pill}
+              <h1 style="margin:${m.pill ? '16px' : '32px'} 0 0 0;${FONT}font-size:30px;line-height:1.2;font-weight:400;color:${INK};">${escapeHtml(m.heading)}</h1>
+              ${intro}
+              ${m.sections.map(section).join('')}
+              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0 0;">
+                <tr>
+                  <td align="center" bgcolor="${INK}" style="border-radius:999px;">
+                    <a href="${url}" style="display:block;padding:16px 24px;${FONT}font-size:15px;color:#FFFFFF;text-decoration:none;border-radius:999px;">${escapeHtml(m.button.label)}&nbsp;&nbsp;&rsaquo;</a>
+                  </td>
+                </tr>
+              </table>
+              ${m.buttonNote ? `<p style="margin:12px 0 0 0;${FONT}font-size:13px;color:${MUTED};text-align:center;">${escapeHtml(m.buttonNote)}</p>` : ''}
+              ${fallback}
+            </td>
+          </tr>
+        </table>
+        ${m.footer.map((f, i) => `<p style="margin:${i ? '4px' : '24px'} 0 0 0;${FONT}font-size:12px;line-height:1.6;color:${MUTED};text-align:center;">${escapeHtml(f)}</p>`).join('')}
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+/** Plain-text version of the same mail. */
+export function cardMailText(m: CardMail): string {
+  const parts = [m.heading, ...m.intro.map(p => p.replace(/\*\*/g, ''))];
+  for (const s of m.sections) {
+    if (s.kind === 'quote') parts.push(`${s.label ? `${s.label}:\n` : ''}"${s.text}"${s.meta ? `\n${s.meta}` : ''}`);
+    else if (s.kind === 'rows') parts.push([s.label, ...s.rows.map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('\n'));
+    else if (s.kind === 'lines') parts.push([s.label, ...s.lines.map(([k, v]) => `${k}: ${v}`), s.total ? `${s.total[0]}: ${s.total[1]}` : ''].filter(Boolean).join('\n'));
+    else parts.push(`${s.title}: ${s.text}`);
+  }
+  parts.push(`${m.button.label}: ${m.button.url}`);
+  if (m.buttonNote) parts.push(m.buttonNote);
+  return [...parts, ...m.footer].join('\n\n');
+}

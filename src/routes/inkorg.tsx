@@ -1,7 +1,13 @@
 import { createFileRoute } from '@tanstack/react-router';
 import { InboxScreen } from '@/components/estim/inbox-screen';
+import { conversationIdFrom, useConversationLink } from '@/components/estim/conversation-link';
 
 export const Route = createFileRoute('/inkorg')({
+  // ?konversation=<id> (from the inbox notice mails) opens that conversation; anything else is dropped.
+  validateSearch: (search: Record<string, unknown>): { konversation?: string } => {
+    const id = conversationIdFrom(search['konversation']);
+    return id ? { konversation: id } : {};
+  },
   head: () => ({ meta: [
     { title: 'estim · Inkorg' },
     { name: 'description', content: 'Alla kunder, alla kanaler. AI:n svarar, du godkänner.' },
@@ -10,5 +16,11 @@ export const Route = createFileRoute('/inkorg')({
     { property: 'og:type', content: 'website' },
     { name: 'twitter:card', content: 'summary_large_image' },
   ] }),
-  component: InboxScreen,
+  component: InboxRoute,
 });
+
+function InboxRoute() {
+  const { konversation } = Route.useSearch();
+  const ready = useConversationLink(konversation);
+  return ready ? <InboxScreen /> : <p role="status" className="muted" style={{ padding: 24 }}>Öppnar konversationen…</p>;
+}

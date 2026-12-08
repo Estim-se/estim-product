@@ -118,3 +118,22 @@ Deno.test("attachments: both providers keep at most 10 MB, raw or as base64 JSON
   await withFetch(() => Response.json({ nope: 1 }), () => assertRejects(() => unipileDownload("acc_1", "m", "a"), "unipile_attachment_format"));
   await withFetch(() => new Response("x", { status: 404 }), () => assertRejects(() => unipileDownload("acc_1", "m", "a"), "unipile_attachment_404"));
 });
+
+/* ---------- INBOX_NOTIFY: the inbox worker sends the one notice ---------- */
+
+Deno.test("notify: silent while INBOX_NOTIFY=true and the inbox worker's heartbeat is fresh", async () => {
+  const fresh = new Date(Date.now() - 60_000).toISOString(), stale = new Date(Date.now() - 6 * 60_000).toISOString();
+  const cases: [Record<string, string>, Row[], number][] = [
+    [{ INBOX_NOTIFY: "true" }, [{ id: true, last_run_at: fresh }], 0], // worker running: it sends the notice
+    [{ INBOX_NOTIFY: "true" }, [{ id: true, last_run_at: stale }], 1], // schedule stopped: today's notice comes back
+    [{ INBOX_NOTIFY: "true" }, [], 1], // SQL applied, never ran
+    [{ INBOX_NOTIFY: "false" }, [{ id: true, last_run_at: fresh }], 1], // flag off: unchanged
+  ];
+  for (const [vars, beat, expected] of cases) {
+    const db = notifyDb({ inbox_notify_heartbeat: beat });
+    const bodies: string[] = [];
+    await withFetch((_url, init) => { bodies.push(String(init?.body)); return Response.json({ data: { id: "s1" } }); },
+      () => notifyDraftReady(asClient(db), "c1", "t1", "j1"), vars);
+    assertEquals(bodies.length, expected, `${JSON.stringify(vars)} ${JSON.stringify(beat)}`);
+  }
+});

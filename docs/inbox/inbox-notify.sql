@@ -1,8 +1,8 @@
 -- Inbox notifications for every channel (flag INBOX_NOTIFY, off by default): a scheduled worker mails the company's
--- users when a customer message in Inkorgen has no notice yet: draft ready, no draft could be made, or a message to
--- review (unverified sender or quarantine). The notice never contains customer text, names, subjects or links.
--- New objects only: one table, one partial index on messages (read speed only, no behaviour change) and a cron job.
--- The email pipeline's own "Notis skickad" stays as it is; the worker treats it as already notified.
+-- users one mail per conversation when a customer message in Inkorgen has no notice yet: draft ready (with the request
+-- and the draft), no draft could be made, an unverified sender, or a sender to approve (these two without content).
+-- New objects only: two tables, one partial index on messages (read speed only, no behaviour change) and a cron job.
+-- While the worker's heartbeat is fresh the email pipeline sends no notice of its own.
 -- Rows are kept 30 days (the worker removes older ones) and go with their company, thread or message.
 -- One transaction for the table; the cron part follows. Safe to run again.
 BEGIN;
@@ -14,7 +14,7 @@ CREATE TABLE IF NOT EXISTS public.inbox_notices (
   company_id uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
   thread_id uuid NOT NULL REFERENCES public.threads(id) ON DELETE CASCADE,
   message_id uuid NOT NULL UNIQUE REFERENCES public.messages(id) ON DELETE CASCADE,
-  kind text NOT NULL CHECK (kind IN ('draft', 'no_draft', 'review', 'covered', 'answered')),
+  kind text NOT NULL CHECK (kind IN ('draft', 'no_draft', 'unverified', 'approve', 'covered', 'answered')),
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS inbox_notices_created_idx ON public.inbox_notices (created_at);
@@ -23,6 +23,16 @@ CREATE INDEX IF NOT EXISTS inbox_notices_company_idx ON public.inbox_notices (co
 -- Only the server (service_role) reads or writes it: RLS on, no policies, no grants to app roles.
 ALTER TABLE public.inbox_notices ENABLE ROW LEVEL SECURITY;
 REVOKE ALL ON public.inbox_notices FROM anon, authenticated;
+
+-- One row: when the worker last ran. While it is under 5 minutes old (and INBOX_NOTIFY=true for the Edge functions)
+-- the email pipeline sends no notice of its own, so each message gets one mail. If the schedule stops, the email
+-- pipeline's notice comes back by itself within 5 minutes.
+CREATE TABLE IF NOT EXISTS public.inbox_notify_heartbeat (
+  id boolean PRIMARY KEY DEFAULT true CHECK (id),
+  last_run_at timestamptz NOT NULL
+);
+ALTER TABLE public.inbox_notify_heartbeat ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.inbox_notify_heartbeat FROM anon, authenticated;
 
 -- 2. The worker reads the last hour of customer messages across companies every minute.
 CREATE INDEX IF NOT EXISTS messages_customer_created_idx ON public.messages (created_at) WHERE "from" = 'kund';
@@ -66,5 +76,5 @@ $cron$);
 --     WHERE jobid = (SELECT jobid FROM cron.job WHERE jobname = 'inbox-notify-worker') ORDER BY start_time DESC LIMIT 5;
 --   SELECT status_code, content FROM net._http_response ORDER BY created DESC LIMIT 5;
 --   SELECT kind, count(*) FROM public.inbox_notices WHERE created_at > now() - interval '1 day' GROUP BY kind;
--- Stop (no more inbox notices; the email pipeline's own notice is unaffected):
+-- Stop (no more inbox notices; the email pipeline's own notice comes back within 5 minutes):
 --   SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'inbox-notify-worker';

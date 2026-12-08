@@ -1,23 +1,26 @@
-// Inbox notifications for every channel (flag INBOX_NOTIFY): one scheduled run. Reads the last hour of customer
-// messages, waits for each thread's AI job, records every handled message in inbox_notices before sending, and mails
-// each company's users at most once per run through Resend. It reads only our own database and never changes
-// threads, messages, drafts or jobs; the email pipeline's own notice is left as it is and counts as already sent.
+// Inbox notifications for every channel (flag INBOX_NOTIFY): one scheduled run. Records a heartbeat (while it is
+// fresh the email pipeline sends no notice of its own, so each message gets one mail), reads the last hour of customer
+// messages, waits for each conversation's AI job, records every handled message in inbox_notices before sending, and
+// mails the company's users one mail per conversation through Resend. It never changes threads, messages, drafts or
+// jobs.
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { brandedEmailHtml } from '../../supabase/functions/_shared/notify-layout';
+import { cardMailHtml, cardMailText } from './email-card';
 import {
   NOTIFY_CHANNELS,
   WINDOW_MS,
   decideThread,
   isNoticeKind,
-  noticeCopy,
-  noticeText,
-  type NoticeItem,
+  noticeMail,
+  reviewOf,
+  type NoticeContent,
+  type NoticeKind,
+  type QuoteLine,
   type ThreadOutcome,
 } from './inbox-notify';
 import { isResendEnabled, parseResendFromAddress, sendResendSystemEmail, type SystemEmailInput } from './resend.server';
 
 type Env = Record<string, string | undefined>;
-// inbox_notices is an extension table outside the generated types.
+// inbox_notices and inbox_notify_heartbeat are extension tables outside the generated types.
 type Db = SupabaseClient;
 
 export interface InboxNotifyDeps {
@@ -25,14 +28,14 @@ export interface InboxNotifyDeps {
   env?: Env;
   now?: () => number;
   send?: (input: SystemEmailInput) => Promise<string>;
-  /** Login addresses of the given users; defaults to the Auth admin API. */
-  userEmails?: (userIds: string[]) => Promise<string[]>;
+  /** Login address of each user, in the same order (null when unknown); defaults to the Auth admin API. */
+  userEmails?: (userIds: string[]) => Promise<(string | null)[]>;
 }
 
 export interface InboxNotifyResult {
   ready: boolean;
   reason?: 'resend_off' | 'table_missing' | 'read_failed';
-  /** Threads that got a notice, mails sent, and messages recorded without a notice (covered or answered). */
+  /** Conversations that got a notice, mails sent, and messages recorded without a notice (covered or answered). */
   notified: number;
   mails: number;
   recorded: number;
@@ -44,8 +47,9 @@ const MAX_RECIPIENTS = 20;
 const NOTICE_EVENT = 'Notis skickad';
 const UNVERIFIED_EVENT = 'Overifierad avsändare';
 
-type Msg = { id: string; company_id: string; thread_id: string; channel: string; created_at: string; provider_message_id: string | null };
+type Msg = { id: string; company_id: string; thread_id: string; channel: string; created_at: string; provider_message_id: string | null; text: string | null };
 type Audit = { company_id: string; event: string; created_at: string; after: Record<string, unknown> | null };
+type ThreadRow = { id: string; company_id: string; customer_id: string | null; job: string | null; place: string | null; pending_sender: unknown; interpretation: unknown };
 
 const ms = (iso: string) => new Date(iso).getTime();
 const missingTable = (e: { code?: string } | null) => e?.code === '42P01' || e?.code === 'PGRST205';
@@ -60,17 +64,24 @@ function hourlyCap(env: Env): number {
   return Number.isFinite(n) && n >= 0 ? Math.floor(n) : 20;
 }
 
+/** The first thing the AI was unsure about, else its first assumption. */
+function checkOf(interpretation: unknown): string | null {
+  const i = interpretation && typeof interpretation === 'object' ? interpretation as { unclear?: unknown; assumptions?: unknown } : null;
+  const first = (v: unknown) => (Array.isArray(v) ? v.find(x => typeof x === 'string' && x.trim()) as string | undefined : undefined);
+  return first(i?.unclear) ?? first(i?.assumptions) ?? null;
+}
+
 function defaultUserEmails(db: Db) {
   return async (userIds: string[]) => {
-    const emails: string[] = [];
-    for (const id of userIds.slice(0, MAX_RECIPIENTS)) {
+    const emails: (string | null)[] = [];
+    for (const id of userIds) {
       try {
         // one broken account must not stop the others
         const u = await db.auth.admin.getUserById(id);
-        const e = u.data.user?.email?.trim().toLowerCase();
-        if (e) emails.push(e);
+        emails.push(u.data.user?.email?.trim().toLowerCase() || null);
       } catch {
         console.error('[inbox-notify]', { code: 'member-read-failed' });
+        emails.push(null);
       }
     }
     return emails;
@@ -90,10 +101,13 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
   // Retention: handled-message rows are kept 30 days. Also tells us whether the SQL is applied.
   const cleaned = await db.from('inbox_notices').delete().lt('created_at', new Date(now - RETENTION_MS).toISOString());
   if (cleaned.error) return { ...result, ready: false, reason: missingTable(cleaned.error) ? 'table_missing' : 'read_failed' };
+  // Heartbeat: only while this is fresh does the email pipeline leave its notice to us.
+  const beat = await db.from('inbox_notify_heartbeat').upsert({ id: true, last_run_at: new Date(now).toISOString() });
+  if (beat.error) return { ...result, ready: false, reason: missingTable(beat.error) ? 'table_missing' : 'read_failed' };
 
   // 1. Customer messages from the last hour in the notified channels, minus those already handled.
   const recent = await db.from('messages')
-    .select('id,company_id,thread_id,channel,created_at,provider_message_id')
+    .select('id,company_id,thread_id,channel,created_at,provider_message_id,text')
     .eq('from', 'kund').in('channel', [...NOTIFY_CHANNELS])
     .gte('created_at', new Date(now - WINDOW_MS).toISOString())
     .order('created_at', { ascending: true }).limit(MAX_MESSAGES);
@@ -111,14 +125,15 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
   }
   if (!byThread.size) return result;
 
-  // 2. What we need to decide: thread, draft, AI job of the newest message, later replies and audit events.
+  // 2. What we need to decide: conversation, draft, AI job of the newest message, later replies and audit events.
   const threadIds = [...byThread.keys()];
   const newest = new Map([...byThread].map(([t, list]) => [t, list[list.length - 1]!]));
-  const oldestIso = [...byThread.values()].map(l => l[0]!.created_at).sort()[0]!;
+  const firsts = [...byThread.values()].map(l => l[0]!.created_at).sort();
+  const oldestIso = firsts[0]!, latestFirstIso = firsts[firsts.length - 1]!;
   const companyIds = [...new Set(candidates.map(m => m.company_id))];
 
   const [threads, drafts, jobs, replies, audits] = await Promise.all([
-    db.from('threads').select('id,company_id,pending_sender').in('id', threadIds),
+    db.from('threads').select('id,company_id,customer_id,job,place,pending_sender,interpretation').in('id', threadIds),
     db.from('drafts').select('thread_id,text').in('thread_id', threadIds),
     db.from('ai_jobs').select('incoming_message_id,state,updated_at').in('incoming_message_id', [...newest.values()].map(m => m.id)),
     db.from('messages').select('thread_id,created_at').in('thread_id', threadIds).neq('from', 'kund').gte('created_at', oldestIso),
@@ -127,15 +142,16 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
   ]);
   if (threads.error || drafts.error || jobs.error || replies.error || audits.error) return { ...result, ready: false, reason: 'read_failed' };
 
-  const threadRow = new Map(((threads.data ?? []) as { id: string; company_id: string; pending_sender: unknown }[]).map(t => [t.id, t]));
+  const threadRow = new Map(((threads.data ?? []) as ThreadRow[]).map(t => [t.id, t]));
   const draftText = new Map(((drafts.data ?? []) as { thread_id: string; text: string | null }[]).map(d => [d.thread_id, d.text ?? '']));
   const jobOf = new Map(((jobs.data ?? []) as { incoming_message_id: string; state: string; updated_at: string }[])
     .map(j => [j.incoming_message_id, { state: j.state, updatedAt: ms(j.updated_at) }]));
   const replyList = (replies.data ?? []) as { thread_id: string; created_at: string }[];
   const auditList = (audits.data ?? []) as Audit[];
 
-  // 3. Decide per thread. A thread belongs to the company that owns it (never taken from the message alone).
-  const decided: { threadId: string; companyId: string; channel: string; outcome: ThreadOutcome; messages: Msg[] }[] = [];
+  // 3. Decide per conversation. It belongs to the company that owns the thread (never taken from the message alone).
+  type Decided = { thread: ThreadRow; outcome: ThreadOutcome; messages: Msg[] };
+  const decided: Decided[] = [];
   for (const [threadId, list] of byThread) {
     const thread = threadRow.get(threadId);
     if (!thread || list.some(m => m.company_id !== thread.company_id)) continue;
@@ -147,31 +163,31 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
       newestAt,
       job: jobOf.get(newestMsg.id) ?? null,
       draftText: draftText.get(threadId) ?? '',
-      needsReview: thread.pending_sender != null
-        || threadAudits.some(a => a.event === UNVERIFIED_EVENT && providerIds.has(a.after?.['provider_message_id'] as string)),
+      review: reviewOf(thread.pending_sender, threadAudits.some(a => a.event === UNVERIFIED_EVENT && providerIds.has(a.after?.['provider_message_id'] as string))),
       notifiedSince: threadAudits.some(a => a.event === NOTICE_EVENT && a.after?.['source'] !== 'inbox_notify' && ms(a.created_at) >= oldestAt),
       answeredSince: replyList.some(r => r.thread_id === threadId && ms(r.created_at) > newestAt),
     }, now);
-    if (outcome) decided.push({ threadId, companyId: thread.company_id, channel: newestMsg.channel, outcome, messages: list });
+    if (outcome) decided.push({ thread, outcome, messages: list });
   }
 
-  // 4. Per company: respect the hourly cap (shared with the email pipeline), claim, then send one mail.
+  // 4. Per company: respect the hourly cap (shared with the email pipeline), claim, then one mail per conversation.
   const cap = hourlyCap(env);
   const hourAgo = new Date(now - 3_600_000).toISOString();
-  for (const companyId of new Set(decided.map(d => d.companyId))) {
-    const mine = decided.filter(d => d.companyId === companyId);
+  const url = appUrl(env);
+  const system = parseResendFromAddress(env['RESEND_FROM']);
+  for (const companyId of new Set(decided.map(d => d.thread.company_id))) {
+    const mine = decided.filter(d => d.thread.company_id === companyId);
     const silent = mine.filter(d => !isNoticeKind(d.outcome));
     let notices = mine.filter(d => isNoticeKind(d.outcome));
     if (notices.length) {
       const lastHour = await db.from('audit_log').select('id', { count: 'exact', head: true })
         .eq('company_id', companyId).eq('event', NOTICE_EVENT).gte('created_at', hourAgo);
-      if (lastHour.error) notices = [];
-      else notices = notices.slice(0, Math.max(0, cap - (lastHour.count ?? 0)));
+      notices = lastHour.error ? [] : notices.slice(0, Math.max(0, cap - (lastHour.count ?? 0)));
       if (!notices.length) console.info('[inbox-notify]', { code: 'hourly-cap' });
     }
 
     // Claim before sending: a message another run already recorded is not sent again.
-    const rows = [...silent, ...notices].flatMap(d => d.messages.map(m => ({ company_id: companyId, thread_id: d.threadId, message_id: m.id, kind: d.outcome })));
+    const rows = [...silent, ...notices].flatMap(d => d.messages.map(m => ({ company_id: companyId, thread_id: d.thread.id, message_id: m.id, kind: d.outcome })));
     if (!rows.length) continue;
     const claim = await db.from('inbox_notices').upsert(rows, { onConflict: 'message_id', ignoreDuplicates: true }).select('message_id');
     if (claim.error) { console.error('[inbox-notify]', { code: 'claim-failed' }); continue; }
@@ -180,36 +196,69 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
     const toSend = notices.filter(d => d.messages.some(m => claimed.has(m.id)));
     if (!toSend.length) continue;
 
-    const [company, members] = await Promise.all([
+    // Content: company, recipients with their role, and for draft/no-draft notices the customer, quote and history.
+    const withContent = toSend.filter(d => d.outcome === 'draft' || d.outcome === 'no_draft');
+    const contentIds = withContent.map(d => d.thread.id);
+    const customerIds = [...new Set(withContent.map(d => d.thread.customer_id).filter((x): x is string => !!x))];
+    const [company, members, customers, quotes, earlier] = await Promise.all([
       db.from('companies').select('name').eq('id', companyId).maybeSingle(),
-      db.from('company_members').select('user_id').eq('company_id', companyId),
+      db.from('company_members').select('user_id,role').eq('company_id', companyId),
+      customerIds.length ? db.from('customers').select('id,name,address,place').eq('company_id', companyId).in('id', customerIds) : Promise.resolve({ data: [], error: null }),
+      contentIds.length ? db.from('quotes').select('thread_id,lines,add_on,version').eq('company_id', companyId).in('thread_id', contentIds) : Promise.resolve({ data: [], error: null }),
+      contentIds.length ? db.from('messages').select('thread_id,created_at').eq('company_id', companyId).in('thread_id', contentIds).eq('from', 'kund').lt('created_at', latestFirstIso) : Promise.resolve({ data: [], error: null }),
     ]);
     if (members.error) { console.error('[inbox-notify]', { code: 'members-read-failed' }); continue; }
-    const system = parseResendFromAddress(env['RESEND_FROM']);
-    const recipients = [...new Set(await userEmails(((members.data ?? []) as { user_id: string }[]).map(m => m.user_id)))]
-      .filter(e => e !== system).slice(0, MAX_RECIPIENTS);
+    const memberRows = ((members.data ?? []) as { user_id: string; role: string }[]).slice(0, MAX_RECIPIENTS);
+    const emails = await userEmails(memberRows.map(m => m.user_id));
+    const seen = new Set<string>();
+    const recipients = memberRows.flatMap((m, i) => {
+      const to = emails[i];
+      if (!to || to === system || seen.has(to)) return [];
+      seen.add(to);
+      return [{ to, role: m.role }];
+    });
+    const customerOf = new Map(((customers.data ?? []) as { id: string; name: string | null; address: string | null; place: string | null }[]).map(c => [c.id, c]));
+    const latestQuote = new Map<string, { lines: QuoteLine[]; addOn: boolean; version: number }>();
+    for (const q of (quotes.data ?? []) as { thread_id: string; lines: unknown; add_on: boolean; version: number }[]) {
+      const prev = latestQuote.get(q.thread_id);
+      if (!prev || q.version > prev.version) latestQuote.set(q.thread_id, { lines: Array.isArray(q.lines) ? q.lines as QuoteLine[] : [], addOn: q.add_on, version: q.version });
+    }
+    const earlierList = (earlier.data ?? []) as { thread_id: string; created_at: string }[];
+    const companyName = (company.data as { name?: string } | null)?.name;
 
     for (const d of toSend) {
       const audit = await db.from('audit_log').insert({
         company_id: companyId, event: NOTICE_EVENT,
-        after: { thread_id: d.threadId, key: `inbox:${d.messages[0]!.id}`, transport: 'resend', source: 'inbox_notify', kind: d.outcome },
+        after: { thread_id: d.thread.id, key: `inbox:${d.messages[0]!.id}`, transport: 'resend', source: 'inbox_notify', kind: d.outcome },
       });
       if (audit.error) console.error('[inbox-notify]', { code: 'audit-failed' });
-    }
-    result.notified += toSend.length;
-    if (!recipients.length) continue;
+      result.notified++;
 
-    const items: NoticeItem[] = toSend.map(d => ({ kind: d.outcome as NoticeItem['kind'], channel: d.channel }));
-    const url = appUrl(env);
-    const copy = noticeCopy(items, (company.data as { name?: string } | null)?.name, url);
-    const html = brandedEmailHtml({ preheader: copy.preheader, iconEntity: '&#9993;&#65038;', heading: copy.heading, paragraphs: copy.paragraphs, button: copy.button, footer: copy.footer, appUrl: url });
-    const key = `inbox:${companyId}:${toSend[0]!.messages[0]!.id}`;
-    for (const [i, to] of recipients.entries()) {
-      try {
-        await send({ to, subject: copy.subject, html, text: noticeText(copy), idempotencyKey: `${key}:${i}` });
-        result.mails++;
-      } catch (e) {
-        console.error('[inbox-notify]', { code: 'send-failed', reason: e instanceof Error ? e.message.slice(0, 40) : 'unknown' });
+      const newestMsg = d.messages[d.messages.length - 1]!;
+      const customer = d.thread.customer_id ? customerOf.get(d.thread.customer_id) : undefined;
+      const quote = latestQuote.get(d.thread.id);
+      const content: NoticeContent = {
+        kind: d.outcome as NoticeKind,
+        channel: newestMsg.channel,
+        firstContact: !earlierList.some(e => e.thread_id === d.thread.id && ms(e.created_at) < ms(d.messages[0]!.created_at)),
+        customerName: customer?.name ?? null,
+        address: customer?.address || d.thread.place || customer?.place || null,
+        job: d.thread.job,
+        message: newestMsg.text ? { text: newestMsg.text, at: ms(newestMsg.created_at) } : null,
+        quote: quote ? { lines: quote.lines, addOn: quote.addOn } : null,
+        draftText: draftText.get(d.thread.id) ?? '',
+        check: checkOf(d.thread.interpretation),
+      };
+      const threadUrl = `${url}/inkorg?konversation=${encodeURIComponent(d.thread.id)}`;
+      for (const [i, r] of recipients.entries()) {
+        const mail = noticeMail(content, { companyName, role: r.role, threadUrl, now });
+        const card = { ...mail.card, appUrl: url };
+        try {
+          await send({ to: r.to, subject: mail.subject, html: cardMailHtml(card), text: cardMailText(card), idempotencyKey: `inbox:${d.messages[0]!.id}:${i}` });
+          result.mails++;
+        } catch (e) {
+          console.error('[inbox-notify]', { code: 'send-failed', reason: e instanceof Error ? e.message.slice(0, 40) : 'unknown' });
+        }
       }
     }
   }

@@ -16,6 +16,7 @@ import { newUiMode, saveNewUiChoice, useNewUi } from '@/lib/new-ui';
 import { AppShellV2 } from './v2/app-shell-v2';
 import { useShowAfter } from './thread-history-hook';
 import { anbudVisible } from '@/lib/anbud-flag';
+import { takeConversationLink } from './conversation-link';
 
 // Route-aware links preserve native navigation and the shared prototype state.
 export function AppShell({ children, waiting, onReset }: {
@@ -29,6 +30,12 @@ export function AppShell({ children, waiting, onReset }: {
   const newUi = useNewUi();
   // App pages require a session: signed-out visitors are sent to the login page.
   useEffect(() => { if (!workspace.loading && !workspace.signedIn) void navigate({ to: '/auth', replace: true }); }, [workspace.loading, workspace.signedIn, navigate]);
+  // A conversation link opened while signed out (notice mail) opens once the person has logged in.
+  useEffect(() => {
+    if (workspace.loading || !workspace.signedIn || path === '/inkorg') return;
+    const id = takeConversationLink();
+    if (id) void navigate({ to: '/inkorg', search: { konversation: id }, replace: true });
+  }, [workspace.loading, workspace.signedIn, path, navigate]);
   // Unread count in the tab title (flag VITE_UNREAD_TITLE, real mode only): changed only while the tab is hidden,
   // and the page's own title is restored when it becomes visible.
   const titleOn = unreadTitleEnabled(import.meta.env['VITE_UNREAD_TITLE'], workspace.mode) && workspace.signedIn;
