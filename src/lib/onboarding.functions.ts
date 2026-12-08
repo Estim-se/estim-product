@@ -6,6 +6,7 @@ import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import type { Json } from '@/integrations/supabase/types';
 import { assertBoundedInput } from './input-limits';
 import { MARKABLE_STEP_KEYS } from './onboarding';
+import { inviteeNameField } from './invitee-name';
 
 const uuid = z.string().uuid();
 const email = z.string().trim().toLowerCase().email().max(254);
@@ -48,7 +49,7 @@ async function inviter(admin: never, actorId: string, membershipCompanyId: strin
 }
 
 export const adminStartOnboarding = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
-  .inputValidator(parse(z.object({ companyName: z.string().trim().min(1).max(120), owner: z.object({ email }), members: z.array(z.object({ email, role })).max(50) })))
+  .inputValidator(parse(z.object({ companyName: z.string().trim().min(1).max(120), owner: z.object({ email, name: inviteeNameField.optional() }), members: z.array(z.object({ email, role, name: inviteeNameField.optional() })).max(50) })))
   .handler(async ({ context, data }) => {
     const { s, admin } = await adminContext(context as never);
     const { db, audit } = await inviter(admin, context.userId);

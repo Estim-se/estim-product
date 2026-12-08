@@ -84,7 +84,7 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     }
     return;
   }
-  if (data.kind === 'invite') return invite(data.companyId, data.email, data.role);
+  if (data.kind === 'invite') return invite(data.companyId, data.email, data.role, undefined, false, data.name);
   if (data.kind === 'member') {
     // MEMBER_REMOVAL_V2: read what the removal affects first, so nothing has changed if that read fails.
     const removal = data.role === null && process.env['MEMBER_REMOVAL_V2'] === 'true' ? await import('./member-removal.server') : null;
@@ -151,13 +151,18 @@ export const inspectInvitation = createServerFn({ method: 'POST' }).middleware([
   const token_hash = await hashInvitation(data.token);
   const { supabaseAdmin: db } = await import('@/integrations/supabase/client.server');
   const [invitation, user] = await Promise.all([
-    db.from('company_invitations').select('email,accepted_at,revoked_at,expires_at').eq('token_hash', token_hash).maybeSingle(),
+    db.from('company_invitations').select('id,company_id,email,accepted_at,revoked_at,expires_at').eq('token_hash', token_hash).maybeSingle(),
     context.supabase.auth.getUser(),
   ]);
   if (invitation.error || user.error || !user.data.user) throw new Error('Inbjudan kunde inte kontrolleras. Försök igen.');
   if (!invitation.data || invitationStatus(invitation.data) !== 'Skickad') return { status: 'invalid' as const };
   const current = user.data.user.email?.toLowerCase() ?? '';
-  return { status: 'pending' as const, invitedEmail: invitation.data.email, currentEmail: current, matches: current === invitation.data.email };
+  const matches = current === invitation.data.email;
+  // The name typed when inviting (flag INVITEE_NAMES) is offered only to the invited account itself.
+  const { readInviteeName } = await import('./invitee-name.server');
+  const inviteeName = matches ? await readInviteeName(db, invitation.data.id, invitation.data.company_id) : null;
+  // Only added when there is one, so the answer is unchanged while the flag is off.
+  return { status: 'pending' as const, invitedEmail: invitation.data.email, currentEmail: current, matches, ...(inviteeName ? { inviteeName } : {}) };
 });
 
 export const acceptInvitation = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth]).inputValidator(parseAccept).handler(async ({ context, data }) => {

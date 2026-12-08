@@ -20,8 +20,11 @@ import { Btn, Card, Progress, Sheet, Tile } from './v2';
 import { ChannelAutoReplyRows } from './channel-autoreply-settings';
 import { STATUS_TEXT, useWhatsAppAdmin } from './whatsapp-admin';
 import type { WhatsAppRequestStatus } from '@/lib/whatsapp-onboarding';
+import { useInviteeNames } from './use-invitee-names';
+import { INVITEE_NAME_HINT } from '@/lib/invitee-name';
 
 type Role = 'ägare' | 'användare';
+type Person = { email: string; role: Role; name?: string };
 type Moment = { name: string; unit: string; hours_per_unit: number; material_per_unit_ex_vat: number };
 type Loaded = Awaited<ReturnType<typeof adminGetOnboarding>>;
 type Kind = 'logo' | 'document' | 'price_file';
@@ -245,33 +248,41 @@ function useSaveStep(companyId: string | undefined) {
 
 function PeopleStep({ data, companyId, setCompanyId, register, applied }: StepProps) {
   const start = useServerFn(adminStartOnboarding), saveStep = useSaveStep(companyId);
-  const team = (rec(data?.draft)['team'] as { email: string; role: Role }[] | undefined) ?? [];
+  const withNames = useInviteeNames();
+  const team = (rec(data?.draft)['team'] as Person[] | undefined) ?? [];
   const [name, setName] = useState(data?.companyName ?? '');
   const [owner, setOwner] = useState(team.find(m => m.role === 'ägare')?.email ?? '');
-  const [members, setMembers] = useState<{ email: string; role: Role }[]>(team.filter((m, i) => !(m.role === 'ägare' && i === team.findIndex(o => o.role === 'ägare'))));
+  const [ownerName, setOwnerName] = useState(team.find(m => m.role === 'ägare')?.name ?? '');
+  const [members, setMembers] = useState<Person[]>(team.filter((m, i) => !(m.role === 'ägare' && i === team.findIndex(o => o.role === 'ägare'))));
   register(async () => {
-    const extra = members.filter(m => m.email.trim());
+    // A typed name (flag INVITEE_NAMES) is filled in when the person creates the account; blank names are left out.
+    const person = (m: Person): Person => ({ email: m.email, role: m.role, ...(withNames && m.name?.trim() ? { name: m.name.trim() } : {}) });
+    const extra = members.filter(m => m.email.trim()).map(person);
+    const ownerEntry = person({ email: owner, role: 'ägare', name: ownerName });
     const validEmail = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim());
     if (!validEmail(owner)) throw new Error('Ange en giltig e-postadress för ägaren.');
     const bad = members.findIndex(m => m.email.trim() && !validEmail(m.email));
     if (bad >= 0) throw new Error(`Ange en giltig e-postadress för person ${bad + 1}.`);
     if (!companyId) {
-      const created = await start({ data: { companyName: name, owner: { email: owner }, members: extra } });
+      const created = await start({ data: { companyName: name, owner: { email: owner, ...(ownerEntry.name ? { name: ownerEntry.name } : {}) }, members: extra } });
       setCompanyId(created.companyId);
       return;
     }
     if (applied) return;
-    await saveStep('team', [{ email: owner, role: 'ägare' }, ...extra]);
+    await saveStep('team', [ownerEntry, ...extra]);
   });
   return <>
     <Field label="Företagsnamn" {...(companyId ? { hint: 'Namnet ändras under företaget i administrationen.' } : {})}><input className="v2-input" required maxLength={120} value={name} disabled={Boolean(companyId)} onChange={e => setName(e.target.value)} /></Field>
     <Field label="Ägarens e-post"><input className="v2-input" type="email" maxLength={254} value={owner} disabled={applied} onChange={e => setOwner(e.target.value)} /></Field>
+    {withNames && <Field label="Ägarens namn (valfritt)" hint={INVITEE_NAME_HINT}><input className="v2-input" maxLength={100} value={ownerName} disabled={applied} autoComplete="off" onChange={e => setOwnerName(e.target.value)} /></Field>}
     <div className="v2-ob-field"><span className="v2-ob-label">Fler i företaget</span>
-      <div className="v2-tiles">{members.map((m, i) => <Tile key={i} className="v2-ob-row">
+      <div className="v2-tiles">{members.map((m, i) => <Tile key={i} className={withNames ? 'v2-ob-row has-name' : 'v2-ob-row'}>
+        {withNames && <input className="v2-input" aria-label={`Namn för person ${i + 1} (valfritt)`} placeholder="Namn (valfritt)" maxLength={100} autoComplete="off" value={m.name ?? ''} disabled={applied} onChange={e => setMembers(ms => ms.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />}
         <input className="v2-input" type="email" aria-label={`E-post för person ${i + 1}`} placeholder="namn@foretag.se" value={m.email} disabled={applied} onChange={e => setMembers(ms => ms.map((x, j) => j === i ? { ...x, email: e.target.value } : x))} />
         <select className="v2-input v2-ob-role" aria-label={`Roll för person ${i + 1}`} value={m.role} disabled={applied} onChange={e => setMembers(ms => ms.map((x, j) => j === i ? { ...x, role: e.target.value as Role } : x))}><option value="användare">Användare</option><option value="ägare">Ägare</option></select>
         <Btn variant="tonal" icon="x" aria-label={`Ta bort person ${i + 1}`} disabled={applied} onClick={() => setMembers(ms => ms.filter((_, j) => j !== i))} />
       </Tile>)}</div>
+      {withNames && members.length > 0 && <span className="v2-ob-hint">{INVITEE_NAME_HINT}</span>}
       <div><Btn variant="tonal" disabled={applied} onClick={() => setMembers(ms => [...ms, { email: '', role: 'användare' }])}>Lägg till person</Btn></div>
     </div>
     <p className="v2-ob-hint">Inbjudningarna skickas först i sista steget.</p>

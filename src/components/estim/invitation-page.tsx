@@ -7,6 +7,7 @@ import { acceptExistingAccount, acceptNewAccount, acceptSignedIn, inspectInvitat
 import { chooseInvitationView, type InvitationView } from '@/lib/invite-rules';
 import { MIN_PASSWORD_LENGTH } from '@/lib/access-rules';
 import { assertBoundedInput } from '@/lib/input-limits';
+import { accountNameError } from '@/lib/invitee-name';
 import { Button } from '@/components/ui/button';
 import { useWorkspace } from './workspace-provider';
 import { PasswordPage } from './password-page';
@@ -46,6 +47,8 @@ export function InvitationPage() {
       if (result.status === 'disabled') { setPhase({ kind: 'legacy' }); return; }
       if (!TOKEN.test(token)) { setPhase({ kind: 'view', view: { view: 'invalid', inviterName: null } }); return; }
       dropLinkError();
+      // The name typed when the person was invited is filled in; they can still correct it.
+      if (result.status === 'pending' && result.inviteeName) { const suggested = result.inviteeName; setName(current => current || suggested); }
       const user = await supabase.auth.getUser();
       if (alive) setPhase({ kind: 'view', view: chooseInvitationView(result, user.data.user?.email ?? null) });
     })().catch(() => { if (alive) setPhase({ kind: 'failed', text: 'Inbjudan kunde inte kontrolleras. Ladda om sidan och försök igen.' }); });
@@ -74,6 +77,8 @@ export function InvitationPage() {
 
   function newPassword() {
     assertBoundedInput({ name, password, repeat });
+    const missing = accountNameError(name);
+    if (missing) throw new Error(missing);
     if (password.length < MIN_PASSWORD_LENGTH || password.length > 200 || password !== repeat) throw new Error('Lösenorden måste vara lika och ha minst 10 tecken.');
   }
 

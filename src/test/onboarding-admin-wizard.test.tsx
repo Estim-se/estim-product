@@ -6,7 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 // Admin onboarding wizard (ONBOARDING_V2 + VITE_NEW_UI) with mocked server functions.
 const fx = vi.hoisted(() => ({
   get: vi.fn(), start: vi.fn(), saveStep: vi.fn(), markStep: vi.fn(), saveAdmin: vi.fn(), send: vi.fn(), phone: vi.fn(), cleanup: vi.fn(),
-  prepare: vi.fn(), confirm: vi.fn(), removeFile: vi.fn(), whatsapp: vi.fn(), flag: vi.fn(), list: vi.fn(), load: vi.fn(),
+  prepare: vi.fn(), confirm: vi.fn(), removeFile: vi.fn(), whatsapp: vi.fn(), flag: vi.fn(), list: vi.fn(), load: vi.fn(), names: vi.fn(),
   search: {} as { foretag?: string; visa?: 'nytt' | 'radering' },
   anbud: true,
 }));
@@ -18,6 +18,7 @@ vi.mock('@/lib/onboarding.functions', () => ({
   getOnboardingFlag: fx.flag, adminListOnboardings: fx.list,
 }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { storage: { from: () => ({ uploadToSignedUrl: vi.fn() }) } } }));
+vi.mock('@/lib/invitee-name.functions', () => ({ getInviteeNamesFlag: fx.names }));
 vi.mock('@/components/estim/whatsapp-admin', () => ({
   STATUS_TEXT: { requested: 'Begärd', in_progress: 'Pågår', connected: 'Ansluten', failed: 'Misslyckad', cancelled: 'Avbruten' },
   useWhatsAppAdmin: () => ({ data: null, busy: false, message: '', act: vi.fn() }),
@@ -92,6 +93,34 @@ describe('admin onboarding wizard', () => {
     fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
     await waitFor(() => expect(fx.start).toHaveBeenCalledWith({ data: { companyName: 'Elfirma Norr AB', owner: { email: 'anna@elfirmanorr.se' }, members: [] } }));
     expect(fx.send).not.toHaveBeenCalled(); expect(fx.phone).not.toHaveBeenCalled();
+  });
+
+  it('with INVITEE_NAMES on, names typed for the owner and others go with the new company', async () => {
+    fx.names.mockResolvedValue({ enabled: true });
+    fx.start.mockResolvedValue({ companyId: CID }); fx.get.mockResolvedValue(loaded); fx.cleanup.mockResolvedValue({ ok: true });
+    const view = wrap(<OnboardingAdminWizard onClose={vi.fn()} />);
+    fireEvent.change(view.getByLabelText('Företagsnamn'), { target: { value: 'Elfirma Norr AB' } });
+    fireEvent.change(view.getByLabelText('Ägarens e-post'), { target: { value: 'anna@elfirmanorr.se' } });
+    // The hint sits in the field's label, so its accessible name starts with the label text.
+    fireEvent.change(await view.findByLabelText(/^Ägarens namn \(valfritt\)/), { target: { value: ' Anna Norr ' } });
+    fireEvent.click(view.getByRole('button', { name: 'Lägg till person' }));
+    fireEvent.change(view.getByLabelText('E-post för person 1'), { target: { value: 'johan@elfirmanorr.se' } });
+    fireEvent.change(view.getByLabelText('Namn för person 1 (valfritt)'), { target: { value: 'Johan' } });
+    fireEvent.click(view.getByRole('button', { name: 'Lägg till person' }));
+    fireEvent.change(view.getByLabelText('E-post för person 2'), { target: { value: 'eva@elfirmanorr.se' } });
+    expect(view.getAllByText('Lämnas namnet tomt fyller personen i det själv.')).toHaveLength(2);
+    fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
+    await waitFor(() => expect(fx.start).toHaveBeenCalledWith({ data: { companyName: 'Elfirma Norr AB', owner: { email: 'anna@elfirmanorr.se', name: 'Anna Norr' }, members: [{ email: 'johan@elfirmanorr.se', role: 'användare', name: 'Johan' }, { email: 'eva@elfirmanorr.se', role: 'användare' }] } }));
+  });
+
+  it('shows no name fields while INVITEE_NAMES is off', async () => {
+    fx.names.mockResolvedValue({ enabled: false });
+    const view = openWizard();
+    await view.findByDisplayValue('anna@elfirmanorr.se');
+    await waitFor(() => expect(fx.names).toHaveBeenCalled());
+    expect(view.queryByLabelText(/^Ägarens namn/)).toBeNull();
+    expect(view.queryByLabelText(/Namn för person/)).toBeNull();
+    expect(view.queryByText('Lämnas namnet tomt fyller personen i det själv.')).toBeNull();
   });
 
   it('marks the admin-only step and allows configuring full AI auto-reply settings', async () => {

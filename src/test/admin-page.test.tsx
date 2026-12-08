@@ -8,7 +8,7 @@ import { ManagementPage, TeamSettings } from '@/components/estim/management-page
 import { EMPTY_DASHBOARD_HEALTH, type AdminDashboardHealth } from '@/lib/admin-dashboard';
 
 const fixture = vi.hoisted(() => ({
-  load: vi.fn(), write: vi.fn(), preview: vi.fn(),
+  load: vi.fn(), write: vi.fn(), preview: vi.fn(), names: vi.fn(),
   wa: vi.fn(async () => ({ enabled: false }) as Record<string, unknown>),
   health: vi.fn(async (): Promise<AdminDashboardHealth> => ({
     expiredEmails: [], failedWhatsApp: [], onboardings: [],
@@ -21,6 +21,7 @@ vi.mock('@/lib/access.functions', () => ({ loadManagement: fixture.load, manageA
 // WhatsApp onboarding is a server flag, off by default: the admin panel reads { enabled: false } and stays hidden.
 vi.mock('@/lib/whatsapp-admin.functions', () => ({ loadWhatsAppAdmin: fixture.wa, manageWhatsAppRequest: vi.fn() }));
 vi.mock('@/lib/admin-dashboard.functions', () => ({ loadAdminDashboard: fixture.health }));
+vi.mock('@/lib/invitee-name.functions', () => ({ getInviteeNamesFlag: fixture.names }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to, search, className, ...rest }: { children: ReactNode; to: string; search?: Record<string, string>; className?: string }) =>
     <a href={`${to}?${new URLSearchParams(search ?? {}).toString()}`} className={className} {...rest}>{children}</a>,
@@ -111,6 +112,33 @@ describe('administration: companies list and one company at a time', () => {
     const form = input.closest('form');
     expect(form?.nextElementSibling).toBe(status);
     expect(form?.closest('section.card')?.contains(status)).toBe(true);
+  });
+
+  it('with INVITEE_NAMES on, sends the typed name and explains that a blank name is typed by the person', async () => {
+    fixture.search = { foretag: '11111111-1111-4111-8111-111111111111' };
+    fixture.load.mockResolvedValue(companies);
+    fixture.write.mockResolvedValue({});
+    fixture.names.mockResolvedValue({ enabled: true });
+    const view = show();
+    const name = await view.findByLabelText('Namn (valfritt)');
+    const hint = view.getByText('Lämnas namnet tomt fyller personen i det själv.');
+    expect(name.getAttribute('aria-describedby')).toBe(hint.id);
+    fireEvent.change(view.getByLabelText('Bjud in med e-post'), { target: { value: 'ny@volt.test' } });
+    fireEvent.change(name, { target: { value: 'Nora Ny' } });
+    fireEvent.click(view.getByRole('button', { name: 'Bjud in' }));
+    await waitFor(() => expect(fixture.write).toHaveBeenCalledWith({ data: { kind: 'invite', companyId: '11111111-1111-4111-8111-111111111111', email: 'ny@volt.test', role: 'användare', name: 'Nora Ny' } }));
+    await waitFor(() => expect((name as HTMLInputElement).value).toBe(''));
+  });
+
+  it('shows no name field or hint while INVITEE_NAMES is off', async () => {
+    fixture.search = { foretag: '11111111-1111-4111-8111-111111111111' };
+    fixture.load.mockResolvedValue(companies);
+    fixture.names.mockResolvedValue({ enabled: false });
+    const view = show();
+    await view.findByLabelText('Bjud in med e-post');
+    await waitFor(() => expect(fixture.names).toHaveBeenCalled());
+    expect(view.queryByLabelText('Namn (valfritt)')).toBeNull();
+    expect(view.queryByText('Lämnas namnet tomt fyller personen i det själv.')).toBeNull();
   });
 
   it('sizes the invite button to match the invite inputs in both v1 and v2 CSS', () => {

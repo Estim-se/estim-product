@@ -571,3 +571,27 @@ describe('8. staged price files after applying', () => {
     expect(await fns.listOnboardingPriceFiles({ context: member() } as never)).toEqual([]);
   });
 });
+
+describe('9. invitee names (INVITEE_NAMES)', () => {
+  it('keeps a typed name with each person from the start form, leaving out blank ones', async () => {
+    await fns.adminStartOnboarding({ data: { companyName: 'Ny firma', owner: { email: 'Ny@Firma.se', name: '  Nils  Nilsson ' }, members: [{ email: 'a@firma.se', role: 'användare', name: '   ' }, { email: 'b@firma.se', role: 'ägare', name: 'Bea' }] }, context: admin() } as never);
+    const row = fake.tables['company_onboarding']!.find(r => r['company_id'] === NEW)!;
+    expect((row['draft'] as Row)['team']).toEqual([
+      { email: 'ny@firma.se', role: 'ägare', name: 'Nils Nilsson' },
+      { email: 'a@firma.se', role: 'användare' },
+      { email: 'b@firma.se', role: 'ägare', name: 'Bea' },
+    ]);
+  });
+
+  it('accepts a name in the team step (and drafts without one), and refuses one over 100 characters', async () => {
+    await fns.adminSaveOnboardingStep({ data: { companyId: A, step: 'team', values: [{ email: 'agare@firma.se', role: 'ägare', name: 'Anna' }, { email: 'kollega@firma.se', role: 'användare' }] }, context: admin() } as never);
+    expect((fake.tables['company_onboarding']![0]!['draft'] as Row)['team']).toEqual([{ email: 'agare@firma.se', role: 'ägare', name: 'Anna' }, { email: 'kollega@firma.se', role: 'användare' }]);
+    await expect(fns.adminSaveOnboardingStep({ data: { companyId: A, step: 'team', values: [{ email: 'agare@firma.se', role: 'ägare', name: 'x'.repeat(101) }] }, context: admin() } as never)).rejects.toThrow();
+  });
+
+  it('hands each name to the inviter on approval; a person without one gets none', async () => {
+    fake.tables['company_onboarding']![0]!['draft'] = { team: [{ email: 'agare@firma.se', role: 'ägare', name: 'Anna Ägare' }, { email: 'kollega@firma.se', role: 'användare' }] };
+    await fns.approveOnboarding({ context: owner() } as never);
+    expect(fake.invite.mock.calls.map(c => [c[1], c[5]])).toEqual([['agare@firma.se', 'Anna Ägare'], ['kollega@firma.se', null]]);
+  });
+});

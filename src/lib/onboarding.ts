@@ -1,6 +1,7 @@
 // Two-sided company onboarding (server flag ONBOARDING_V2, off unless set to 1): browser-safe step schemas and
 // file rules shared by the admin and customer server functions and their UI.
 import { z } from 'zod';
+import { inviteeNameField } from './invitee-name';
 import { quietHours } from '../../supabase/functions/_shared/channel-autoreply-timing';
 import { WAIT_LIMITS, WHATSAPP_WAIT_LIMITS, type AutoReplyChannel, type ChannelAutoReplySetting } from './channel-autoreply';
 import { companyLogoError } from './company-logo';
@@ -72,7 +73,8 @@ export const STEP_SCHEMAS = {
     hourly_rate: amount(100000), material_markup: amount(1000), list_discount: amount(100),
     establishment: amount(10000000), contingency: amount(1000),
   }).strict(),
-  team: z.array(z.object({ email, role: z.enum(['ägare', 'användare']) }).strict()).max(50),
+  // name: typed for the invitation (flag INVITEE_NAMES); optional, so drafts saved before it still parse.
+  team: z.array(z.object({ email, role: z.enum(['ägare', 'användare']), name: inviteeNameField.optional() }).strict()).max(50),
 } satisfies Record<StepKey, z.ZodTypeAny>;
 
 export type StepValues<K extends StepKey> = z.infer<typeof STEP_SCHEMAS[K]>;

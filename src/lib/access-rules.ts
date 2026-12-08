@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { assertBoundedInput } from './input-limits';
+import { inviteeNameField } from './invitee-name';
 
 export const INVITATION_DAYS = 7;
 export const MIN_PASSWORD_LENGTH = 10;
@@ -11,7 +12,7 @@ export const managementSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('active'), companyId: z.string().uuid(), active: z.boolean() }),
   z.object({ kind: z.literal('disconnect-email'), companyId: z.string().uuid() }),
   z.object({ kind: z.literal('delete-company'), companyId: z.string().uuid(), confirmName: z.string().trim().min(1).max(200) }),
-  z.object({ kind: z.literal('invite'), companyId: z.string().uuid(), email: z.string().trim().max(254).email(), role: roleSchema }),
+  z.object({ kind: z.literal('invite'), companyId: z.string().uuid(), email: z.string().trim().max(254).email(), role: roleSchema, name: inviteeNameField.optional() }),
   z.object({ kind: z.literal('revoke'), companyId: z.string().uuid(), id: z.string().uuid() }),
   z.object({ kind: z.literal('resend'), companyId: z.string().uuid(), id: z.string().uuid() }),
   z.object({ kind: z.literal('member'), companyId: z.string().uuid(), userId: z.string().uuid(), role: roleSchema.nullable() }),

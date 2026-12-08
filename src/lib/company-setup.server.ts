@@ -36,11 +36,15 @@ export async function createCompanyRecord(
   return id;
 }
 
-/** The invitation sender (v1 Supabase invite or v2 Resend link), bound to the caller. */
+/** The invitation sender (v1 Supabase invite or v2 Resend link), bound to the caller. `inviteeName` is the name typed
+ * for the invited person (flag INVITEE_NAMES); a resend without one keeps the name of the invitation it replaces. */
 export function companyInviter(db: Db, ctx: InviterContext) {
-  return async function invite(cid: string, email: string, role: 'ägare' | 'användare', previousId?: string, newCompany = false) {
+  return async function invite(cid: string, email: string, role: 'ägare' | 'användare', previousId?: string, newCompany = false, inviteeName?: string | null) {
     const company = await db.from('companies').select('active,name').eq('id', cid).single();
     if (!company.data?.active) throw new Error('Företaget är avaktiverat.');
+    const names = await import('./invitee-name.server');
+    const { cleanInviteeName } = await import('./invitee-name');
+    const personName = cleanInviteeName(inviteeName) ?? (previousId ? await names.readInviteeName(db, previousId, cid) : null);
     // The inviter's name only personalises the mail; if it cannot be read the invitation is still sent.
     const ownName = async () => {
       const profile = await db.from('profiles').select('display_name').eq('id', ctx.actorId).maybeSingle();
@@ -58,12 +62,15 @@ export function companyInviter(db: Db, ctx: InviterContext) {
       const named = ctx.inviterName !== undefined || ctx.membershipCompanyId === cid;
       // v2: our own link by Resend; "Skicka igen" saves a new row and the old link works until the new mail is out.
       const outcome = await sendInvitation(db, { companyId: cid, actor: ctx.actorId, recipient, role, companyName: company.data.name, inviterName: named ? inviterName : null, newCompany, origin: ctx.redirectOrigin, expiresAt: expires_at });
+      // The row exists whether or not the mail surely went out, so the name is kept for the link either way.
+      await names.saveInviteeName(db, outcome.invitationId, cid, personName);
       await ctx.audit(cid, outcome.result === 'sent' ? (previousId ? 'Inbjudan skickad igen' : 'Inbjudan skickad') : 'Inbjudan kanske inte skickad', { invitation_id: outcome.invitationId, email: recipient, role });
       if (outcome.result === 'uncertain') throw new Error(INVITE_UNCERTAIN_MESSAGE);
       return;
     }
     const saved = await db.rpc('estim_save_invitation',{cid,actor:ctx.actorId,recipient,invited_role:role,hashed:token_hash,expiry:expires_at,...(previousId?{previous_id:previousId}:{})});
     if (saved.error || !saved.data) throw new Error(accessErrorMessage(saved.error, 'Kunde inte skapa inbjudan.'));
+    await names.saveInviteeName(db, saved.data, cid, personName);
     const redirectTo = `${ctx.redirectOrigin}/inbjudan?token=${token}`;
     const templateData = inviteTemplateData(inviterName, company.data.name);
     const sent = await db.auth.admin.inviteUserByEmail(recipient, { redirectTo, data: templateData });

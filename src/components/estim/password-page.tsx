@@ -5,6 +5,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { logoutEverywhere, acceptInvitation, loadAccess, inspectInvitation } from '@/lib/access.functions';
 import { MIN_PASSWORD_LENGTH, parseAccept, linkError } from '@/lib/access-rules';
 import { assertBoundedInput } from '@/lib/input-limits';
+import { accountNameError } from '@/lib/invitee-name';
 import { Button } from '@/components/ui/button';
 import { useWorkspace } from './workspace-provider';
 import { Logo } from './logo';
@@ -50,6 +51,9 @@ export function PasswordPage({ invitation = false }: { invitation?: boolean }) {
           if (alive) setWrongAccount({ current: checked.currentEmail, invited: checked.invitedEmail });
           return;
         }
+        // The name typed when the person was invited is filled in; they can still correct it.
+        const suggested = checked.inviteeName;
+        if (alive && suggested) setName(current => current || suggested);
       }
       if (alive) setReady(true);
     }
@@ -67,6 +71,8 @@ export function PasswordPage({ invitation = false }: { invitation?: boolean }) {
     event.preventDefault(); setBusy(true); setError('');
     try {
       assertBoundedInput({ name, password, repeat });
+      const missing = invitation ? accountNameError(name) : null;
+      if (missing) throw new Error(missing);
       if (password.length < MIN_PASSWORD_LENGTH || password.length > 200 || password !== repeat) throw new Error('Lösenorden måste vara lika och ha minst 10 tecken.');
       const token = new URLSearchParams(window.location.search).get('token');
       if (invitation && token) await accept({ data: parseAccept({ token, name, password }) });
