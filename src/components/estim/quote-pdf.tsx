@@ -86,7 +86,7 @@ export function QuotePdf({ thread, onClose }: { thread: Thread; onClose: () => v
           <dl className="pdf-meta">
             <dt>Offertdatum</dt><dd>{date(today)}</dd>
             <dt>Giltig till</dt><dd>{date(valid)}</dd>
-            <dt>Prisform</dt><dd>{estimate ? 'Uppskattning' : 'Fast pris'}</dd>
+            <dt>Prisform</dt><dd>{estimate ? 'Prisuppskattning' : 'Fast pris'}</dd>
           </dl>
           <h1 className="pdf-title">Offert</h1>
         </div>

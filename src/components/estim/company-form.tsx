@@ -16,6 +16,7 @@ import { getChannelAutoReply } from '@/lib/channel-autoreply.functions';
 import { ChannelAutoReplyRows } from './channel-autoreply-settings';
 import { settingFor, type AutoReplyChannel } from '@/lib/channel-autoreply';
 import { useChannelAutoReplySettings } from './use-channel-autoreply-settings';
+import { useQuoteProfileSettings } from './use-quote-profile-settings';
 import { parseMutation } from '@/lib/real.schemas';
 import { assertBoundedInput } from '@/lib/input-limits';
 import { CompanyLogo } from './company-logo';
@@ -31,6 +32,7 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
  const readChannelAuto=useServerFn(getChannelAutoReply);const channelAuto=useQuery({queryKey:['channel-autoreply',company?.id],queryFn:()=>readChannelAuto(),enabled:workspace.mode==='real'&&Boolean(company?.id),retry:false,staleTime:30_000});
  const isOwner=workspace.data?.role==='ägare';
  const channelDraft=useChannelAutoReplySettings(channelAuto.data,company?.id,isOwner,async()=>{await channelAuto.refetch();});
+ const quoteProfile=useQuoteProfileSettings(company?.id,workspace.mode==='real'&&!onboarding,isOwner);
  const moduleChannel=(c:AutoReplyChannel)=>channelAuto.data?.enabled===true&&channelAuto.data.channels.includes(c);
  // "AI får bifoga dokument ur biblioteket" per channel: WhatsApp is settings[3]; email is settings[7], which follows [3] until chosen.
  const docIndex=(c:AutoReplyChannel)=>c==='whatsapp'?3:7;
@@ -57,6 +59,7 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
    const changedMoments=moments.filter(m=>!m.id||snapshotRef.current.moments.get(m.id)!==momentKey(m));
    for(const moment of changedMoments)parseMutation({kind:'moment',moment});
    await channelDraft.save();
+   await quoteProfile.save();
    await Promise.all([
     workspace.mutate({kind:'profile',display_name:name}),
     workspace.mutate({kind:'company',company:values}),
@@ -93,7 +96,7 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
   {moments.length===0&&<p className="small muted">Inga arbetsmoment ännu.</p>}
   {hiddenCount>0&&<Button variant="prototype" className="btn btn-ghost btn-sm mt12" type="button" onClick={()=>setShowAll(true)}>Visa alla ({hiddenCount} till)</Button>}
   {showAll&&!query&&moments.length>MOMENT_PAGE&&<Button variant="prototype" className="btn btn-ghost btn-sm mt12" type="button" onClick={()=>setShowAll(false)}>Visa färre</Button>}</div>;
- const dirty=hasUnsavedChanges(snapshotRef.current,{name,values,moments},momentKey)||channelDraft.dirty;
+ const dirty=hasUnsavedChanges(snapshotRef.current,{name,values,moments},momentKey)||channelDraft.dirty||quoteProfile.dirty;
  const sectionOwned=!(activeSection !== undefined && !FORM_SECTIONS.includes(activeSection));
  const newLook=v2&&!onboarding;
  const bar=saveBarState({v2:newLook,dirty,busy,message});
@@ -104,7 +107,7 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
  {onboarding?<div className="grid2">{identityFields}{priceFields}</div>:<div className="settings-grid col settings-column">
  <div hidden={activeSection !== undefined && activeSection !== 'AI'} role="tabpanel" id="settings-panel-AI" aria-labelledby="settings-tab-AI"><div className="col settings-column settings-single-column"><div className="card"><h3>Det här får AI:n göra själv</h3><p className="small muted mt8">AI:n skriver varje svar: prisavgörande följdfrågor, svar på frågor om offerten, prisintervall när kalkyl finns och förslag på platsbesök vid större jobb. Inget skickas utan ditt godkännande, utom det du slår på för WhatsApp och Mejl nedan.</p></div><section className="card" aria-labelledby={`${formId}-ai-wa`}><h3 id={`${formId}-ai-wa`}>WhatsApp</h3><div className="mt8">{moduleChannel('whatsapp')?<ChannelAutoReplyRows setting={settingFor(channelDraft.settings,'whatsapp')} isOwner={isOwner} busy={busy} onChange={channelDraft.change} />:<CompanyAutoReply embedded />}{docToggle('whatsapp')}</div></section><section className="card" aria-labelledby={`${formId}-ai-mail`}><h3 id={`${formId}-ai-mail`}>Mejl</h3><div className="mt8">{moduleChannel('email')?<>{<ChannelAutoReplyRows setting={settingFor(channelDraft.settings,'email')} isOwner={isOwner} busy={busy} onChange={channelDraft.change} />}{docToggle('email')}</>:<p className="small muted">AI:n skriver utkast till mejl. Du godkänner varje svar innan det skickas.</p>}</div></section></div></div>
  <div hidden={activeSection !== undefined && activeSection !== 'Priser'} role="tabpanel" id="settings-panel-Priser" aria-labelledby="settings-tab-Priser" onInvalidCapture={()=>onSectionChange?.('Priser')}><div className="col settings-column settings-single-column"><div className="card"><h3>Priser AI:n räknar med</h3><div className="col settings-column mt12">{priceFields}</div></div>{v2?momentsList:momentsCard}</div></div>
- <div hidden={activeSection !== undefined && activeSection !== 'Företag'} role="tabpanel" id="settings-panel-Företag" aria-labelledby="settings-tab-Företag" onInvalidCapture={()=>onSectionChange?.('Företag')}><div className="card"><div className="col settings-column">{identityFields}{company?.id && <CompanyLogo companyId={company.id} enabled={activeSection === undefined || activeSection === 'Företag'}/>}</div></div></div>
+ <div hidden={activeSection !== undefined && activeSection !== 'Företag'} role="tabpanel" id="settings-panel-Företag" aria-labelledby="settings-tab-Företag" onInvalidCapture={()=>onSectionChange?.('Företag')}><div className="card"><div className="col settings-column">{identityFields}{company?.id && <CompanyLogo companyId={company.id} enabled={activeSection === undefined || activeSection === 'Företag'}/>}</div></div>{quoteProfile.enabled && <div className="card mt16"><h3>Offertuppgifter (valfritt)</h3><p className="small muted mt4">Visas på skickade offert-PDF:er och i offertmallen i mejl. Lämnas fält tomma visas bara företagsnamn och e-post.</p><div className="col settings-column mt12"><div className="grid2"><label className="field">Organisationsnummer<input className="input" maxLength={30} disabled={!isOwner} value={quoteProfile.draft.org_nr ?? ''} placeholder="556123-4567" onChange={e=>quoteProfile.setDraft({...quoteProfile.draft,org_nr:e.target.value})}/></label><label className="field">Telefon på offerter<input className="input" maxLength={40} disabled={!isOwner} value={quoteProfile.draft.phone ?? ''} placeholder="070-123 45 67" onChange={e=>quoteProfile.setDraft({...quoteProfile.draft,phone:e.target.value})}/></label></div><div className="grid2"><label className="field">Företagsadress<input className="input" maxLength={300} disabled={!isOwner} value={quoteProfile.draft.address ?? ''} placeholder="Storgatan 1, 111 22 Stockholm" onChange={e=>quoteProfile.setDraft({...quoteProfile.draft,address:e.target.value})}/></label><label className="field">Giltighetstid (dagar)<input className="input" type="number" min={1} max={365} disabled={!isOwner} value={quoteProfile.draft.validity_days} onChange={e=>quoteProfile.setDraft({...quoteProfile.draft,validity_days:Math.max(1,Math.min(365,Number(e.target.value)||30))})}/></label></div><label className="field">Villkorstext på offerter<textarea className="input" rows={3} maxLength={2000} disabled={!isOwner} value={quoteProfile.draft.terms_text ?? ''} placeholder="T.ex. F-skatt finns. Betalningsvillkor 30 dagar." onChange={e=>quoteProfile.setDraft({...quoteProfile.draft,terms_text:e.target.value})}/></label></div></div>}</div>
  </div>}
  {onboarding&&momentsCard}
  {saveTarget ? createPortal(saveBar, saveTarget) : saveBar}</form>;

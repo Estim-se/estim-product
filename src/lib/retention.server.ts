@@ -15,6 +15,8 @@ import { brandedEmailHtml } from '../../supabase/functions/_shared/notify-layout
 import { isResendEnabled, sendResendSystemEmail, type SystemEmailInput } from './resend.server';
 import { MAILBOX_DISCONNECTED, disconnectAfterDeactivation, mailboxConnected, tryDisconnectMailbox } from './deactivation-email.server';
 import { cleanDraftAttachments, manualAttachmentsEnabled } from './draft-attachments-cleanup.server';
+import { quoteDeliveryEnabled } from './quote-delivery-flag.server';
+import { cleanQuotePdfs } from './quote-delivery.server';
 import {
   AUTO_DISCONNECT_ATTEMPTS, DISCONNECT_FAILED_EVENT, DISCONNECT_REASON_TEXT, DISCONNECT_STOPPED_EVENT, accountWarningMail,
   companyDeletionText, companyWarningMail, daysSince, deletionDate, dueWarningDay, mailboxStatusText, plainText,
@@ -26,9 +28,9 @@ type Db = SupabaseClient<Database>;
 export type Raw = SupabaseClient;
 type Env = Record<string, string | undefined>;
 
-export const COMPANY_BUCKETS = ['price-files', 'company-documents', 'company-logos', 'tender-documents', 'mail-attachments', 'draft-attachments'] as const;
-/** Buckets that exist only once their feature's SQL has run (docs/inbox/manual-attachments.sql); a missing one holds no files. */
-const OPTIONAL_BUCKETS: ReadonlySet<string> = new Set(['draft-attachments']);
+export const COMPANY_BUCKETS = ['price-files', 'company-documents', 'company-logos', 'tender-documents', 'mail-attachments', 'draft-attachments', 'quote-pdfs'] as const;
+/** Buckets that exist only once their feature's SQL has run (manual-attachments.sql, quote-delivery.sql); a missing one holds no files. */
+const OPTIONAL_BUCKETS: ReadonlySet<string> = new Set(['draft-attachments', 'quote-pdfs']);
 
 async function bucketMissing(raw: Raw, bucket: string): Promise<boolean> {
   if (!OPTIONAL_BUCKETS.has(bucket)) return false;
@@ -309,6 +311,7 @@ export async function runRetention(db: Db, env: Env = process.env, deps: Retenti
     companies: await part('companies', companyRetentionEnabled(env), () => runCompanies(raw, env, deps)),
     mailboxes: await part('mailboxes', deactivationDisconnectsEmail(env), () => runMailboxRetries(db, env, deps)),
     draftAttachments: await part('draft_attachments', manualAttachmentsEnabled(env), () => cleanDraftAttachments(raw)),
+    ...(quoteDeliveryEnabled(env) ? { quotePdfs: await part('quote_pdfs', true, () => cleanQuotePdfs(raw)) } : {}),
   };
 }
 

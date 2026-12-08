@@ -9,6 +9,7 @@ import { formatFullSwedishDateTime } from "@/lib/format-time";
 import { SentDocument } from "./sent-document";
 import { MailAttachment } from "./mail-attachment";
 import { SentAttachments } from "./sent-attachments";
+import { SentQuotePdfButton } from "./sent-quote-pdf-button";
 import { remainingPlainAttachments } from "@/lib/mail-attachments";
 import { Button } from "@/components/ui/button";
 
@@ -114,18 +115,24 @@ export function Message({
           {real && m.id && m.from === "vv" && (m.ch === "email" || m.ch === "wa") && (
             <SentAttachments threadId={t.id} messageId={m.id} sentAt={m.sentAt} />
           )}
-          {m.quote && t.q && (
-            <div className="qcard">
-              <div className="row between">
-                <b>Offert #{t.q.nr}</b>
-                {!real && <span className="xs muted">länk · BankID</span>}
+          {m.quote && t.q && (() => {
+            const quoteCalc = calc(t.q);
+            const isEstimate = t.q.prisform !== "fast";
+            return (
+              <div className="qcard">
+                <div className="row between">
+                  <b>{isEstimate ? `Prisuppskattning #${t.q.nr}` : `Offert #${t.q.nr}`}</b>
+                  {!real && <span className="xs muted">länk · BankID</span>}
+                </div>
+                <div className="xs muted mt4">{t.job}</div>
+                <div className="mt8 quote-amount">
+                  {kr(quoteCalc.betala)}{" "}
+                  <span className="xs muted">{quoteCalc.av > 0 ? "efter ROT" : "inkl. moms"}</span>
+                </div>
+                {real && m.id && <SentQuotePdfButton messageId={m.id} />}
               </div>
-              <div className="xs muted mt4">{t.job}</div>
-              <div className="mt8 quote-amount">
-                {kr(calc(t.q).betala)} <span className="xs muted">efter ROT</span>
-              </div>
-            </div>
-          )}
+            );
+          })()}
         </div>
       </div>
     </div>
