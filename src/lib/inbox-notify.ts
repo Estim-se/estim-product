@@ -247,7 +247,8 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
     subject: subjectBase,
     card: {
       preheader: lines ? `Utkast klart: ${lines.total[1]} exkl. moms.` : 'Ett svarsutkast är klart att granska.',
-      pill: { text: 'Utkast påbörjat', tone: 'green' },
+      // The notice goes out after the AI: reply text and quote are both done by then.
+      pill: { text: lines ? 'Offertutkast klart' : 'Svarsutkast klart', tone: 'green' },
       heading: c.firstContact ? `Ny offertförfrågan från ${name}` : `Nytt meddelande från ${name}`,
       intro: [lines
         ? 'estim har läst förfrågan och tagit fram ett första utkast utifrån era priser. Granska, justera och skicka när det ser rätt ut.'
