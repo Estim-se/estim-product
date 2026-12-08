@@ -9,7 +9,7 @@ const fx = vi.hoisted(() => ({
   prepareUpload: vi.fn(), confirmUpload: vi.fn(), removeFile: vi.fn(),
   waRequest: vi.fn(), waCancel: vi.fn(),
   waStatus: { enabled: true, connected: true, request: null } as { enabled: true; connected: boolean; request: null | { id: string; status: string; phone: string; displayName: string; failureReason: null } } | { enabled: false },
-  adminGet: vi.fn(), adminList: vi.fn(), navigate: vi.fn(), role: 'ägare' as string,
+  adminGet: vi.fn(), adminList: vi.fn(), navigate: vi.fn(), role: 'ägare' as string, names: vi.fn(),
 }));
 vi.mock('@tanstack/react-start', () => {
   const chain = (): Record<string, unknown> => { const c: Record<string, unknown> = {}; for (const k of ['middleware', 'inputValidator', 'server', 'client']) c[k] = () => c; c['handler'] = () => vi.fn(); return c; };
@@ -32,6 +32,7 @@ vi.mock('@/lib/whatsapp-onboarding.functions', () => ({
   cancelWhatsAppRequest: fx.waCancel,
 }));
 vi.mock('@/lib/email-client', () => ({ getEmailConnection: async () => null }));
+vi.mock('@/lib/invitee-name.functions', () => ({ getInviteeNamesFlag: fx.names }));
 vi.mock('@/components/estim/email-channel-card', () => ({ EmailChannelCard: () => <div>E-postkort</div> }));
 vi.mock('@/lib/new-ui', () => ({ useNewUi: () => true }));
 vi.mock('@/lib/tenders.functions', () => ({ listTenders: async () => [] }));
@@ -93,6 +94,20 @@ describe('customer onboarding', () => {
     expect(view.getByText('450 kr')).toBeDefined();
     expect(view.getByText('1 st, till exempel byte av vägguttag')).toBeDefined();
     expect(view.getByText(/faktura-2026-03\.pdf/)).toBeDefined();
+  });
+
+  it('with INVITEE_NAMES on, the team step takes a name per person and explains a blank one', async () => {
+    owner(); fx.save.mockResolvedValue({ ok: true }); fx.names.mockResolvedValue({ enabled: true });
+    const view = wrap(<CustomerOnboardingPage />);
+    fireEvent.click(await view.findByRole('button', { name: 'Sätt igång' }));
+    fireEvent.click(await view.findByRole('button', { name: 'Stämmer, nästa' }));
+    expect(await view.findByText('Steg 3 av 8')).toBeDefined();
+    expect(await view.findByText('Lämnas namnet tomt fyller personen i det själv.')).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Lägg till person' }));
+    fireEvent.change(view.getByLabelText('Namn för ny person (valfritt)'), { target: { value: ' Johan Ek ' } });
+    fireEvent.change(view.getByLabelText('E-post för ny person'), { target: { value: 'johan@elfirmanorr.se' } });
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    await waitFor(() => expect(fx.save).toHaveBeenCalledWith({ data: { step: 'team', values: [{ email: 'anna@elfirmanorr.se', role: 'ägare' }, { email: 'johan@elfirmanorr.se', role: 'användare', name: 'Johan Ek' }] } }));
   });
 
   it('Gör klart senare dismisses and goes to Hem; the Hem card resumes', async () => {

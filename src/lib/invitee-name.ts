@@ -6,6 +6,8 @@ export const INVITEE_NAME_MAX = 100;
 /** Optional name in an invitation form; blank means no name. */
 export const inviteeNameField = z.string().trim().max(INVITEE_NAME_MAX);
 export const ACCOUNT_NAME_MISSING = 'Fyll i ditt namn.';
+/** Shown under every invitation name field: a blank name is fine, the person then types it when creating the account. */
+export const INVITEE_NAME_HINT = 'Lämnas namnet tomt fyller personen i det själv.';
 
 /** A typed name as it is stored: control characters become spaces, blanks collapse, at most 100 characters; '' is none. */
 export function cleanInviteeName(value: unknown): string | null {

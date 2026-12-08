@@ -23,6 +23,7 @@ import { useWorkspace } from '../workspace-provider';
 import { Btn, Card, Progress, Sheet, Tile } from './index';
 import { CUSTOMER_ONBOARDING_KEY, useCustomerOnboarding } from './use-customer-onboarding';
 import { useInviteeNames } from '../use-invitee-names';
+import { INVITEE_NAME_HINT } from '@/lib/invitee-name';
 
 type Role = 'ägare' | 'användare';
 type Moment = { name: string; unit: string; hours_per_unit: number; material_per_unit_ex_vat: number; [k: string]: unknown };
@@ -295,6 +296,7 @@ function TeamView({ onboarding, register, saveStep }: ViewProps) {
   </div>
   <div className="v2-co-actions"><Btn variant="tonal" onClick={() => { setTeam(t => [...t, { email: '', role: 'användare' }]); setEdit(team.length); }}>Lägg till person</Btn></div>
   <p className="v2-co-muted">Nya personer får ett inbjudningsmejl när du godkänner.</p>
+  {withNames && <p className="v2-co-muted">{INVITEE_NAME_HINT}</p>}
   </Card>;
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
 import { Link, useBlocker, useNavigate, useSearch } from '@tanstack/react-router';
@@ -20,6 +20,7 @@ import { OnboardingAdminWizard } from './onboarding-admin-wizard';
 import { AdminDashboard } from './admin-dashboard';
 import { Loading } from './v2/scope';
 import { useInviteeNames } from './use-invitee-names';
+import { INVITEE_NAME_HINT } from '@/lib/invitee-name';
 
 type ManagedCompany = Awaited<ReturnType<typeof loadManagement>>[number];
 type Member = ManagedCompany['members'][number];
@@ -91,13 +92,14 @@ function InvitationsPanel({ company, busy, act }: { company: ManagedCompany; bus
 // Owners and platform admins may both invite owners; the last-owner rule stays in the database.
 function InviteForm({ companyId, busy, onInvite }: { companyId: string; busy: boolean; onInvite: Act }) {
   const withName = useInviteeNames();
+  const hintId = useId();
   const [email, setEmail] = useState(''), [role, setRole] = useState<'ägare' | 'användare'>('användare'), [name, setName] = useState('');
   async function submit(event: FormEvent) {
     event.preventDefault();
     // The name (flag INVITEE_NAMES) is filled in for the person when they create the account; blank means none.
     if (await onInvite({ kind: 'invite', companyId, email, role, ...(withName && name.trim() ? { name } : {}) })) { setEmail(''); setName(''); }
   }
-  return <form className="team-invite" onSubmit={e => void submit(e)}><label className="field">Bjud in med e-post<input className="input" type="email" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" placeholder="namn@foretag.se" /></label><label className="field">Roll<select className="input" value={role} onChange={e => setRole(e.target.value as 'ägare' | 'användare')}><option value="användare">Användare</option><option value="ägare">Ägare</option></select></label>{withName && <label className="field team-invite-name">Namn (valfritt)<input className="input" maxLength={100} value={name} onChange={e => setName(e.target.value)} autoComplete="off" placeholder="För- och efternamn" /></label>}<Button variant="prototype" className="btn btn-primary" type="submit" disabled={busy}>Bjud in</Button></form>;
+  return <form className="team-invite" onSubmit={e => void submit(e)}><label className="field">Bjud in med e-post<input className="input" type="email" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)} autoComplete="email" placeholder="namn@foretag.se" /></label><label className="field">Roll<select className="input" value={role} onChange={e => setRole(e.target.value as 'ägare' | 'användare')}><option value="användare">Användare</option><option value="ägare">Ägare</option></select></label>{withName && <label className="field team-invite-name">Namn (valfritt)<input className="input" maxLength={100} value={name} onChange={e => setName(e.target.value)} autoComplete="off" placeholder="För- och efternamn" aria-describedby={hintId} /></label>}<Button variant="prototype" className="btn btn-primary" type="submit" disabled={busy}>Bjud in</Button>{withName && <p id={hintId} className="small muted team-invite-hint">{INVITEE_NAME_HINT}</p>}</form>;
 }
 
 /** The owner's own team, shown as the Team section of the company page. Loads only once the section is opened. */

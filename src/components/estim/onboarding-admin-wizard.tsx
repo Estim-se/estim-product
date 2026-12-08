@@ -21,6 +21,7 @@ import { ChannelAutoReplyRows } from './channel-autoreply-settings';
 import { STATUS_TEXT, useWhatsAppAdmin } from './whatsapp-admin';
 import type { WhatsAppRequestStatus } from '@/lib/whatsapp-onboarding';
 import { useInviteeNames } from './use-invitee-names';
+import { INVITEE_NAME_HINT } from '@/lib/invitee-name';
 
 type Role = 'ägare' | 'användare';
 type Person = { email: string; role: Role; name?: string };
@@ -273,7 +274,7 @@ function PeopleStep({ data, companyId, setCompanyId, register, applied }: StepPr
   return <>
     <Field label="Företagsnamn" {...(companyId ? { hint: 'Namnet ändras under företaget i administrationen.' } : {})}><input className="v2-input" required maxLength={120} value={name} disabled={Boolean(companyId)} onChange={e => setName(e.target.value)} /></Field>
     <Field label="Ägarens e-post"><input className="v2-input" type="email" maxLength={254} value={owner} disabled={applied} onChange={e => setOwner(e.target.value)} /></Field>
-    {withNames && <Field label="Ägarens namn (valfritt)"><input className="v2-input" maxLength={100} value={ownerName} disabled={applied} autoComplete="off" onChange={e => setOwnerName(e.target.value)} /></Field>}
+    {withNames && <Field label="Ägarens namn (valfritt)" hint={INVITEE_NAME_HINT}><input className="v2-input" maxLength={100} value={ownerName} disabled={applied} autoComplete="off" onChange={e => setOwnerName(e.target.value)} /></Field>}
     <div className="v2-ob-field"><span className="v2-ob-label">Fler i företaget</span>
       <div className="v2-tiles">{members.map((m, i) => <Tile key={i} className={withNames ? 'v2-ob-row has-name' : 'v2-ob-row'}>
         {withNames && <input className="v2-input" aria-label={`Namn för person ${i + 1} (valfritt)`} placeholder="Namn (valfritt)" maxLength={100} autoComplete="off" value={m.name ?? ''} disabled={applied} onChange={e => setMembers(ms => ms.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />}
@@ -281,6 +282,7 @@ function PeopleStep({ data, companyId, setCompanyId, register, applied }: StepPr
         <select className="v2-input v2-ob-role" aria-label={`Roll för person ${i + 1}`} value={m.role} disabled={applied} onChange={e => setMembers(ms => ms.map((x, j) => j === i ? { ...x, role: e.target.value as Role } : x))}><option value="användare">Användare</option><option value="ägare">Ägare</option></select>
         <Btn variant="tonal" icon="x" aria-label={`Ta bort person ${i + 1}`} disabled={applied} onClick={() => setMembers(ms => ms.filter((_, j) => j !== i))} />
       </Tile>)}</div>
+      {withNames && members.length > 0 && <span className="v2-ob-hint">{INVITEE_NAME_HINT}</span>}
       <div><Btn variant="tonal" disabled={applied} onClick={() => setMembers(ms => [...ms, { email: '', role: 'användare' }])}>Lägg till person</Btn></div>
     </div>
     <p className="v2-ob-hint">Inbjudningarna skickas först i sista steget.</p>

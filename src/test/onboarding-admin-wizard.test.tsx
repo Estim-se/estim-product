@@ -101,12 +101,14 @@ describe('admin onboarding wizard', () => {
     const view = wrap(<OnboardingAdminWizard onClose={vi.fn()} />);
     fireEvent.change(view.getByLabelText('Företagsnamn'), { target: { value: 'Elfirma Norr AB' } });
     fireEvent.change(view.getByLabelText('Ägarens e-post'), { target: { value: 'anna@elfirmanorr.se' } });
-    fireEvent.change(await view.findByLabelText('Ägarens namn (valfritt)'), { target: { value: ' Anna Norr ' } });
+    // The hint sits in the field's label, so its accessible name starts with the label text.
+    fireEvent.change(await view.findByLabelText(/^Ägarens namn \(valfritt\)/), { target: { value: ' Anna Norr ' } });
     fireEvent.click(view.getByRole('button', { name: 'Lägg till person' }));
     fireEvent.change(view.getByLabelText('E-post för person 1'), { target: { value: 'johan@elfirmanorr.se' } });
     fireEvent.change(view.getByLabelText('Namn för person 1 (valfritt)'), { target: { value: 'Johan' } });
     fireEvent.click(view.getByRole('button', { name: 'Lägg till person' }));
     fireEvent.change(view.getByLabelText('E-post för person 2'), { target: { value: 'eva@elfirmanorr.se' } });
+    expect(view.getAllByText('Lämnas namnet tomt fyller personen i det själv.')).toHaveLength(2);
     fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
     await waitFor(() => expect(fx.start).toHaveBeenCalledWith({ data: { companyName: 'Elfirma Norr AB', owner: { email: 'anna@elfirmanorr.se', name: 'Anna Norr' }, members: [{ email: 'johan@elfirmanorr.se', role: 'användare', name: 'Johan' }, { email: 'eva@elfirmanorr.se', role: 'användare' }] } }));
   });
@@ -116,8 +118,9 @@ describe('admin onboarding wizard', () => {
     const view = openWizard();
     await view.findByDisplayValue('anna@elfirmanorr.se');
     await waitFor(() => expect(fx.names).toHaveBeenCalled());
-    expect(view.queryByLabelText('Ägarens namn (valfritt)')).toBeNull();
+    expect(view.queryByLabelText(/^Ägarens namn/)).toBeNull();
     expect(view.queryByLabelText(/Namn för person/)).toBeNull();
+    expect(view.queryByText('Lämnas namnet tomt fyller personen i det själv.')).toBeNull();
   });
 
   it('marks the admin-only step and allows configuring full AI auto-reply settings', async () => {
