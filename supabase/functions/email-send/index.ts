@@ -26,9 +26,11 @@ import { parseChannelAutoReplyFlag } from "../_shared/channel-autoreply-flag.ts"
 import { renderQuoteCardEmailHtml } from "../_shared/quote-email-card.ts";
 import {
   isQuoteDeliveryEnabled,
+  isQuotePortalEnabled,
   loadSentQuoteForMessage,
   QUOTE_PDF_BUCKET,
   sentQuoteFilename,
+  verifyPortalUrlMatchesHash,
   type SentQuoteRecord,
 } from "../_shared/sent-quote-delivery.ts";
 
@@ -149,14 +151,106 @@ Deno.serve(async (req) => {
   if (expected.length < 32 || !safeEqual(supplied, expected))
     return json({ error: "Åtkomst nekad." }, 401);
 
-  const input = (await req.json().catch(() => null)) as { message_id?: unknown } | null;
-  const messageId = typeof input?.message_id === "string" ? input.message_id : "";
-  if (!UUID_RE.test(messageId))
-    return json({ ok: false, reason: "invalid_message" }, 400);
+  const input = (await req.json().catch(() => null)) as {
+    message_id?: unknown;
+    quote_portal_url?: unknown;
+    quote_confirmation_id?: unknown;
+  } | null;
 
   const db = createClient(env("SUPABASE_URL"), env("SUPABASE_SERVICE_ROLE_KEY"), {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+
+  // Confirmation email after customer approves a final quote on /offert/$token (M3, QUOTE_PORTAL=true).
+  // Sent from the company's connected mailbox in the same email thread with the accepted receipt PDF.
+  if (typeof input?.quote_confirmation_id === "string" && UUID_RE.test(input.quote_confirmation_id)) {
+    if (!isQuotePortalEnabled(Deno.env?.get?.("QUOTE_PORTAL"))) return json({ ok: true, skipped: true });
+    const sqRes = await db
+      .from("sent_quotes")
+      .select("id,company_id,thread_id,quote_nr,prisform,decision,decided_name,decided_at,pdf_path,accepted_pdf_path,confirmation_message_id")
+      .eq("id", input.quote_confirmation_id)
+      .maybeSingle();
+    if (sqRes.error || !sqRes.data) return json({ ok: false, reason: "not_sendable" }, 404);
+    const sq = sqRes.data as Record<string, unknown>;
+    if (sq["decision"] !== "accepted" || sq["prisform"] !== "fast" || sq["confirmation_message_id"] != null) {
+      return json({ ok: true, skipped: true });
+    }
+    const cid = String(sq["company_id"]);
+    const tid = String(sq["thread_id"]);
+    const quoteNr = String(sq["quote_nr"] ?? "");
+    const decidedName = typeof sq["decided_name"] === "string" ? sq["decided_name"] : "";
+    const [threadRes, connRes, parentRes, companyRes] = await Promise.all([
+      db.from("threads").select("customer_id,job").eq("id", tid).eq("company_id", cid).maybeSingle(),
+      db.from("email_connections").select("grant_id,status").eq("company_id", cid).maybeSingle(),
+      db.from("messages").select("provider_message_id,email_subject,text").eq("company_id", cid).eq("thread_id", tid).eq("from", "kund").eq("channel", "email").not("provider_message_id", "is", null).order("sent_at", { ascending: false }).limit(1).maybeSingle(),
+      db.from("companies").select("name,signature").eq("id", cid).maybeSingle(),
+    ]);
+    const grant = connRes.data?.status === "active" ? (connRes.data.grant_id as string) : null;
+    if (!grant || !threadRes.data) return json({ ok: true, skipped: true });
+    const custRes = await db.from("customers").select("name,email").eq("id", threadRes.data.customer_id).eq("company_id", cid).maybeSingle();
+    const custTo = custRes.data?.email?.trim().toLowerCase();
+    if (!custTo || !EMAIL_RE.test(custTo)) return json({ ok: true, skipped: true });
+
+    const pdfPath = (typeof sq["accepted_pdf_path"] === "string" && sq["accepted_pdf_path"]) || (typeof sq["pdf_path"] === "string" ? sq["pdf_path"] : "");
+    let confAtts: LibraryEmailAttachment[] | undefined;
+    if (pdfPath && safeOriginalPath(cid, pdfPath)) {
+      const signed = await db.storage.from(QUOTE_PDF_BUCKET).createSignedUrl(pdfPath, 60);
+      if (!signed.error && signed.data?.signedUrl) {
+        const fetched = await fetch(signed.data.signedUrl, { signal: AbortSignal.timeout(15_000) });
+        if (fetched.ok) {
+          const bytes = await readBounded(fetched, MAX_ATTACHMENT_BYTES);
+          if (bytes && bytes.byteLength > 0) {
+            confAtts = [{
+              filename: sentQuoteFilename(quoteNr, "fast").replace(/\.pdf$/i, "-godkand.pdf"),
+              contentType: "application/pdf",
+              bytes,
+            }];
+          }
+        }
+      }
+    }
+    const companyName = companyRes.data?.name ?? "Företaget";
+    const sig = companyRes.data?.signature?.trim() || companyName;
+    const confText = `Hej${decidedName ? ` ${decidedName.split(" ")[0]}` : ""}!\n\nTack för ditt godkännande av Offert #${quoteNr}. Vi har tagit emot din bekräftelse och återkommer inom kort för att boka tid.${confAtts?.length ? " Din godkända offert ligger bifogad som PDF." : ""}\n\nMed vänlig hälsning,\n${sig}`;
+    const baseSubj = String(parentRes.data?.email_subject ?? threadRes.data.job ?? `Offert #${quoteNr}`).trim() || `Offert #${quoteNr}`;
+    const confSubj = /^(re|sv):/i.test(baseSubj) ? baseSubj : `Re: ${baseSubj}`;
+    try {
+      const sent = await sendReplyWithRfcId({
+        grantId: grant,
+        to: { email: custTo, ...(custRes.data?.name ? { name: custRes.data.name } : {}) },
+        subject: confSubj,
+        html: renderHtml(confText),
+        fallbackHtml: typeof parentRes.data?.text === "string" ? renderHtmlWithQuote(confText, parentRes.data.text) : null,
+        replyToMessageId: parentRes.data?.provider_message_id ?? null,
+        ...(confAtts ? { attachments: confAtts } : {}),
+      });
+      const savedMsg = await db
+        .from("messages")
+        .insert({
+          company_id: cid,
+          thread_id: tid,
+          from: "vv",
+          channel: "email",
+          text: confText,
+          provider_message_id: sent.id,
+          rfc_message_id: sent.rfcMessageId,
+          delivery_status: "sent",
+        })
+        .select("id")
+        .maybeSingle();
+      if (savedMsg.data?.id) {
+        await db.from("sent_quotes").update({ confirmation_message_id: savedMsg.data.id }).eq("id", String(sq["id"])).eq("company_id", cid);
+      }
+      return json({ ok: true, provider_message_id: sent.id });
+    } catch (e) {
+      console.error("[email-send] quote confirmation failed:", e instanceof Error ? e.message : "unknown");
+      return json({ ok: false, reason: sendFailureReason(e) });
+    }
+  }
+
+  const messageId = typeof input?.message_id === "string" ? input.message_id : "";
+  if (!UUID_RE.test(messageId))
+    return json({ ok: false, reason: "invalid_message" }, 400);
 
   const autoReplyFlag = parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes("email");
   const msgQuery = db
@@ -319,12 +413,16 @@ Deno.serve(async (req) => {
   const subject = /^(re|sv):/i.test(base) ? base : `Re: ${base}`;
   try {
     const parentText = typeof parent.data?.text === "string" ? parent.data.text : null;
+    const verifiedPortalUrl =
+      sentQuote && isQuotePortalEnabled(Deno.env?.get?.("QUOTE_PORTAL"))
+        ? await verifyPortalUrlMatchesHash(input?.quote_portal_url, sentQuote.tokenHash)
+        : null;
     const html = sentQuote
-      ? renderQuoteCardEmailHtml({ replyText: text, snapshot: sentQuote.snapshot })
+      ? renderQuoteCardEmailHtml({ replyText: text, snapshot: sentQuote.snapshot, ...(verifiedPortalUrl ? { portalUrl: verifiedPortalUrl } : {}) })
       : renderHtml(text);
     const fallbackHtml = parentText
       ? sentQuote
-        ? renderQuoteCardEmailHtml({ replyText: text, snapshot: sentQuote.snapshot, quotedParentText: parentText })
+        ? renderQuoteCardEmailHtml({ replyText: text, snapshot: sentQuote.snapshot, ...(verifiedPortalUrl ? { portalUrl: verifiedPortalUrl } : {}), quotedParentText: parentText })
         : renderHtmlWithQuote(text, parentText)
       : null;
     const { id, rfcMessageId } = await sendReplyWithRfcId({

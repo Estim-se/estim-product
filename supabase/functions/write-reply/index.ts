@@ -24,7 +24,7 @@ import { loadConversation, formatConversation } from '../_shared/conversation.ts
 import { normaliseInterpretation } from '../_shared/interpretation-shape.ts';
 import { documentsEnabled, emailDocumentsEnabled, selectDocuments, requestedDocuments, documentPromiseWithoutAttachment, type LibraryDocument } from '../_shared/document-policy.ts';
 import { parseChannelAutoReplyFlag } from '../_shared/channel-autoreply-flag.ts';
-import { isQuoteDeliveryEnabled } from '../_shared/sent-quote-delivery.ts';
+import { isQuoteDeliveryEnabled, isQuotePortalEnabled } from '../_shared/sent-quote-delivery.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
 
 // Saved on the thread by interpret-request (save_interpretation); only the fields this reply reads.
@@ -138,7 +138,10 @@ Deno.serve(async (req) => {
       "Kunden svarar på det här meddelandet",
       ...(needsVisit ? ["Kunden föreslår tider för ett platsbesök"] : []),
       ...(isQuoteDeliveryEnabled(Deno.env?.get?.("QUOTE_DELIVERY")) && body.attachments?.some((a) => a.startsWith("Offert"))
-        ? [quote?.prisform === "fast" ? "Slutgiltig offert bifogas som PDF" : "Prisuppskattningen bifogas som PDF (ej slutgiltig)"]
+        ? [
+            quote?.prisform === "fast" ? "Slutgiltig offert bifogas som PDF" : "Prisuppskattningen bifogas som PDF (ej slutgiltig)",
+            ...(isQuotePortalEnabled(Deno.env?.get?.("QUOTE_PORTAL")) ? ["Kunden kan öppna och svara på offerten via länken i meddelandet"] : []),
+          ]
         : []),
       ...(body.attachments?.length ? ["Bifogade dokument: " + body.attachments.join(", ")] : []),
     ].map((x) => "- " + x).join("\n")}`,

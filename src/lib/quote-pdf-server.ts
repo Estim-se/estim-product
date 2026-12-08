@@ -39,6 +39,11 @@ export interface QuotePdfOptions {
   /** Optional raw PNG or JPEG bytes of the company logo from company-logos. */
   logoBytes?: Uint8Array | null;
   logoContentType?: string | null;
+  /** Present when rendering the accepted digital receipt PDF after customer approval in M3. */
+  approval?: {
+    name: string;
+    decidedAt: string;
+  } | null;
 }
 
 export async function generateQuotePdf(
@@ -148,10 +153,14 @@ export async function generateQuotePdf(
     drawText(ini, M + (30 - tw) / 2, y + 9, 11, true, WHITE);
   }
   drawText(snapshot.company.name, M + 40, y + 3, 13, true, INK);
-  const badgeText = estimate ? 'Prisuppskattning · Ej slutgiltig' : 'Slutgiltig offert · Fast pris';
+  const badgeText = options.approval
+    ? 'Godkänd offert · Digitalt kvitto'
+    : estimate
+      ? 'Prisuppskattning · Ej slutgiltig'
+      : 'Slutgiltig offert · Fast pris';
   const badgeW = bold.widthOfTextAtSize(clean(badgeText), 8.5) + 18;
-  drawRect(W - M - badgeW, y + 4, badgeW, 19, estimate ? AMBER_BG : GREEN_BG);
-  drawText(badgeText, W - M - badgeW + 9, y + 9, 8.5, true, estimate ? AMBER_FG : GREEN_FG);
+  drawRect(W - M - badgeW, y + 4, badgeW, 19, !options.approval && estimate ? AMBER_BG : GREEN_BG);
+  drawText(badgeText, W - M - badgeW + 9, y + 9, 8.5, true, !options.approval && estimate ? AMBER_FG : GREEN_FG);
   y += 42;
 
   drawText(docTitle, M, y, 22, true, INK);
@@ -293,8 +302,19 @@ export async function generateQuotePdf(
     y += 14;
   }
 
-  // Signature line for fast quotes
-  if (!estimate) {
+  // Digital approval stamp (accepted receipt) or paper signature block for pending fast quotes
+  if (options.approval) {
+    ensure(66);
+    drawRect(M, y, CW, 54, GREEN_BG);
+    drawText('GODKÄND DIGITALT', M + 14, y + 11, 8, true, GREEN_FG);
+    drawText(`Godkänd av: ${options.approval.name}`, M + 14, y + 25, 9.5, true, INK);
+    const when = new Date(options.approval.decidedAt);
+    const stamped = Number.isNaN(when.getTime())
+      ? options.approval.decidedAt
+      : when.toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' });
+    drawText(`Tidpunkt: ${stamped}`, M + 14, y + 39, 8.5, false, TEXT);
+    y += 66;
+  } else if (!estimate) {
     ensure(54);
     drawRule(y);
     y += 12;

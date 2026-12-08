@@ -9,6 +9,8 @@ import { samtalThreadConfirmed } from './samtal/send-guard.server';
 import { deliverDocumentReply } from '../../supabase/functions/_shared/document-delivery';
 import { quoteDeliveryEnabled } from './quote-delivery-flag.server';
 import { prepareSentQuoteDelivery } from './quote-delivery.server';
+import { quotePortalUrl } from './quote-portal';
+import { portalAppUrl, quotePortalEnabled } from './quote-portal-flag.server';
 
 export const saveWhatsAppChannel = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
   .inputValidator((v: unknown) => { assertBoundedInput(v); return z.object({ phone_number_id: z.string().trim().regex(/^\d{1,100}$/) }).parse(v); })
@@ -58,8 +60,17 @@ export const sendMessage = createServerFn({ method: 'POST' }).middleware([requir
       try { return await deliverDocumentReply(admin, prepared.data, input, { quoteDelivery: quoteDeliveryOn }); }
       catch { return { sent: false, error: 'WhatsApp-svaret eller dokumentet kunde inte skickas. Försök igen.', providerId: null }; }
     };
-    const delivered = message.data ? await deliver({ channel: message.data.channel ?? '', text: message.data.text,
+    const portalUrl =
+      quotePortalEnabled() && quotePrepared.ok && quotePrepared.token
+        ? quotePortalUrl(portalAppUrl(), quotePrepared.token)
+        : null;
+    const outgoingText =
+      message.data && message.data.channel === 'wa' && portalUrl
+        ? `${message.data.text}\n\n${quotePrepared.ok && quotePrepared.prisform === 'fast' ? 'Visa och godkänn offert' : 'Öppna prisuppskattning'}: ${portalUrl}`
+        : (message.data?.text ?? '');
+    const delivered = message.data ? await deliver({ channel: message.data.channel ?? '', text: outgoingText,
       lastCustomerWaAt: thread.data.last_customer_wa_at, messageId: prepared.data,
+      ...(portalUrl ? { quotePortalUrl: portalUrl } : {}),
       ...(process.env['SUPABASE_URL'] && process.env['INTERNAL_FUNCTION_KEY'] ? { emailTarget: `${process.env['SUPABASE_URL']}/functions/v1/email-send`, internalKey: process.env['INTERNAL_FUNCTION_KEY'] } : {}),
       ...(process.env['N8N_WA_SEND_URL'] ? { target: process.env['N8N_WA_SEND_URL'] } : {}),
       ...(process.env['N8N_SHARED_SECRET'] ? { secret: process.env['N8N_SHARED_SECRET'] } : {}),

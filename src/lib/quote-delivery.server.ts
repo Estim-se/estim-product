@@ -32,6 +32,7 @@ export interface PrepareSentQuoteResult {
   sentQuoteId?: string;
   pdfPath?: string;
   token?: string;
+  prisform?: 'fast' | 'ungefar';
 }
 
 export interface PrepareSentQuoteFailure {
@@ -201,7 +202,7 @@ export async function prepareSentQuoteDelivery(
     return fail('Offerten kunde inte registreras för utskick. Svaret skickades inte.');
   }
   const row = recorded.data as { id?: string } | null;
-  return { ok: true, ...(row?.id ? { sentQuoteId: row.id } : {}), pdfPath, token };
+  return { ok: true, ...(row?.id ? { sentQuoteId: row.id } : {}), pdfPath, token, prisform };
 }
 
 /** Daily retention cleanup for orphan quote PDFs in quote-pdfs (service_role). */

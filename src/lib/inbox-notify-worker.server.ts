@@ -136,7 +136,7 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
     db.from('threads').select('id,company_id,customer_id,job,place,pending_sender,interpretation').in('id', threadIds),
     db.from('drafts').select('thread_id,text').in('thread_id', threadIds),
     db.from('ai_jobs').select('incoming_message_id,state,updated_at').in('incoming_message_id', [...newest.values()].map(m => m.id)),
-    db.from('messages').select('thread_id,created_at').in('thread_id', threadIds).neq('from', 'kund').gte('created_at', oldestIso),
+    db.from('messages').select('thread_id,created_at').in('thread_id', threadIds).in('from', ['vv', 'ai']).gte('created_at', oldestIso),
     db.from('audit_log').select('company_id,event,created_at,after').in('company_id', companyIds)
       .in('event', [NOTICE_EVENT, UNVERIFIED_EVENT]).gte('created_at', new Date(ms(oldestIso) - 60_000).toISOString()),
   ]);
