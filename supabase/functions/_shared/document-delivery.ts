@@ -2,6 +2,7 @@ import type { SupabaseClient } from 'npm:@supabase/supabase-js@2.119.0';
 import { DOCUMENT_URL_SECONDS, documentFilename, documentsEnabled, documentPromiseWithoutAttachment } from './document-policy.ts';
 import { deliverWhatsApp, PHONE_NUMBER_ID, WA_SENDER_MISSING, type WhatsAppInput } from './whatsapp.ts';
 import { claimManualAttachment, libraryFileCurrent, loadManualAttachments, manualAttachmentBucket, manualAttachmentFilename, markManualAttachment } from './manual-attachments.ts';
+import { loadSentQuoteForMessage, QUOTE_PDF_BUCKET, sentQuoteFilename } from './sent-quote-delivery.ts';
 
 // Exactly one WhatsApp channel row per company (UNIQUE(company_id,type)); a failed lookup or invalid id blocks delivery.
 export async function resolveWhatsAppSender(db: SupabaseClient, companyId: string): Promise<string | null> {
@@ -14,7 +15,12 @@ export async function resolveWhatsAppSender(db: SupabaseClient, companyId: strin
 
 // Reservations are created atomically with the outgoing message. Never retry an
 // uncertain document delivery: the durable reservation prevents duplicates.
-export async function deliverDocumentReply(db: SupabaseClient, messageId: string, callerInput: WhatsAppInput) {
+export async function deliverDocumentReply(
+  db: SupabaseClient,
+  messageId: string,
+  callerInput: WhatsAppInput,
+  opts?: { quoteDelivery?: boolean },
+) {
   const company = await db.from('messages').select('company_id,thread_id,document_ids').eq('id', messageId).single();
   if (!company.data || company.error) throw new Error('Message missing');
   const cid = company.data.company_id;
@@ -32,10 +38,15 @@ export async function deliverDocumentReply(db: SupabaseClient, messageId: string
   // Attachments a person chose (docs/inbox/manual-attachments.sql); none before that SQL is applied.
   const manual = await loadManualAttachments(db, cid, messageId);
   if (!manual.ok) return fail('Bilagorna kunde inte läsas. Försök igen.');
+  // Approved quote PDF snapshot (docs/quotes/quote-delivery.sql, flag QUOTE_DELIVERY). Never loaded for auto-replies.
+  const quoteRow = opts?.quoteDelivery
+    ? await loadSentQuoteForMessage(db, cid, messageId)
+    : { ok: true as const, quote: null };
+  if (!quoteRow.ok) return fail('Offert-PDF:en kunde inte läsas. Försök igen.');
   if (!documentsEnabled(setting.data?.settings) && (rows.length || company.data.document_ids?.length)) {
     return fail('Dokumentutskick är avstängt. Skapa ett nytt AI-svar innan du skickar.');
   }
-  if (!rows.length && !manual.rows.length) {
+  if (!rows.length && !manual.rows.length && !quoteRow.quote) {
     if (company.data.document_ids?.length) return fail('Dokumentet är borttaget eller redan skickat. Skapa ett nytt AI-svar.');
     if (documentPromiseWithoutAttachment(input.text, 0)) return fail('Svaret lovar ett dokument utan bilaga. Skapa ett nytt AI-svar.');
     return deliverWhatsApp(input);
@@ -45,6 +56,20 @@ export async function deliverDocumentReply(db: SupabaseClient, messageId: string
   // Resolve all originals before sending anything; do not send stale/replaced files.
   type Outgoing = { name: string; url: string; filename: string; claim: () => Promise<boolean>; settle: (sent: boolean, providerId: string | null) => Promise<boolean> };
   const documents: Outgoing[] = [];
+  if (quoteRow.quote) {
+    const signed = await db.storage.from(QUOTE_PDF_BUCKET).createSignedUrl(quoteRow.quote.pdfPath, DOCUMENT_URL_SECONDS);
+    if (signed.error || !signed.data?.signedUrl) return fail('Offert-PDF:ens länk kunde inte skapas.');
+    const qName = quoteRow.quote.prisform === 'fast'
+      ? `Offert #${quoteRow.quote.quoteNr}`
+      : `Prisuppskattning #${quoteRow.quote.quoteNr}`;
+    documents.push({
+      name: qName,
+      url: signed.data.signedUrl,
+      filename: sentQuoteFilename(quoteRow.quote.quoteNr, quoteRow.quote.prisform),
+      claim: async () => true,
+      settle: async () => true,
+    });
+  }
   for (const row of rows) {
     if (row.state !== 'reserved') return fail('Dokumentutskicket har redan behandlats.');
     const original = await db.from('company_documents').select('*').eq('id', row.document_id).eq('company_id', cid).maybeSingle();

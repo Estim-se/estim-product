@@ -7,6 +7,8 @@ import { SAMTAL_TEST_SEND_BLOCKED, samtalTestSendBlocked } from './samtal/test-m
 import { assertRingQuoteApprovable } from './samtal/ring/quote-approval.server';
 import { samtalThreadConfirmed } from './samtal/send-guard.server';
 import { deliverDocumentReply } from '../../supabase/functions/_shared/document-delivery';
+import { quoteDeliveryEnabled } from './quote-delivery-flag.server';
+import { prepareSentQuoteDelivery } from './quote-delivery.server';
 
 export const saveWhatsAppChannel = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
   .inputValidator((v: unknown) => { assertBoundedInput(v); return z.object({ phone_number_id: z.string().trim().regex(/^\d{1,100}$/) }).parse(v); })
@@ -31,17 +33,29 @@ export const sendMessage = createServerFn({ method: 'POST' }).middleware([requir
     const prepared = await db.rpc('estim_prepare_send', { tid: data.id });
     if (prepared.error || !prepared.data) throw new Error('Svaret kunde inte sparas. Försök igen.');
     const [message, customer, fromSamtal] = await Promise.all([
-      db.from('messages').select('channel,text').eq('id', prepared.data).eq('company_id', thread.data.company_id).single(),
+      db.from('messages').select('channel,text,attachments').eq('id', prepared.data).eq('company_id', thread.data.company_id).single(),
       db.from('customers').select('phone').eq('id', thread.data.customer_id).single(),
       // Samtal test mode: a thread confirmed to come from Samtal is not delivered externally. A failed lookup never
       // stops an ordinary email or WhatsApp thread (see samtalThreadConfirmed).
       samtalThreadConfirmed(admin, thread.data.company_id, data.id, thread.data.channel),
     ]);
     const testBlocked = samtalTestSendBlocked(thread.data.company_id, fromSamtal);
+    const quoteDeliveryOn = quoteDeliveryEnabled();
+    const quotePrepared =
+      message.data && !testBlocked && quoteDeliveryOn
+        ? await prepareSentQuoteDelivery(admin, {
+            companyId: thread.data.company_id,
+            threadId: data.id,
+            messageId: prepared.data,
+            attachments: message.data.attachments,
+            channel: message.data.channel ?? '',
+          })
+        : { ok: true as const, skipped: true };
     const deliver = async (input: Parameters<typeof deliverChannel>[0]) => {
       if (testBlocked) return { sent: false, error: SAMTAL_TEST_SEND_BLOCKED, providerId: null };
+      if (!quotePrepared.ok) return { sent: false, error: quotePrepared.error, providerId: null };
       if (input.channel !== 'wa') return deliverChannel(input);
-      try { return await deliverDocumentReply(admin, prepared.data, input); }
+      try { return await deliverDocumentReply(admin, prepared.data, input, { quoteDelivery: quoteDeliveryOn }); }
       catch { return { sent: false, error: 'WhatsApp-svaret eller dokumentet kunde inte skickas. Försök igen.', providerId: null }; }
     };
     const delivered = message.data ? await deliver({ channel: message.data.channel ?? '', text: message.data.text,

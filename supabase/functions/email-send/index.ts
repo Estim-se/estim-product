@@ -23,6 +23,14 @@ import {
   MANUAL_ATTACHMENT_TYPES, type ManualAttachment,
 } from "../_shared/manual-attachments.ts";
 import { parseChannelAutoReplyFlag } from "../_shared/channel-autoreply-flag.ts";
+import { renderQuoteCardEmailHtml } from "../_shared/quote-email-card.ts";
+import {
+  isQuoteDeliveryEnabled,
+  loadSentQuoteForMessage,
+  QUOTE_PDF_BUCKET,
+  sentQuoteFilename,
+  type SentQuoteRecord,
+} from "../_shared/sent-quote-delivery.ts";
 
 const DOC_MIME: Record<string, string> = {
   pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg",
@@ -254,26 +262,49 @@ Deno.serve(async (req) => {
 
   let attachments: LibraryEmailAttachment[] | undefined;
   let manualRows: ManualAttachment[] = [];
+  let sentQuote: SentQuoteRecord | null = null;
   if (isAutoReply) {
     const loaded = await loadReservedEmailAttachments(db, companyId, messageId, text, documentIds);
     if (!loaded.ok) return json({ ok: false, reason: loaded.reason });
     if (loaded.attachments.length > 0) attachments = loaded.attachments;
   } else {
-    // An approved reply carries the library documents reserved from its draft and the files a person attached.
-    // Without either, nothing is loaded and the send is exactly as before.
+    // An approved reply carries the library documents reserved from its draft, any attached quote PDF (QUOTE_DELIVERY),
+    // and the files a person attached. Without any of them, nothing is loaded and the send is exactly as before.
     const manual = await loadManualAttachments(db, companyId, messageId);
     if (!manual.ok) return json({ ok: false, reason: "lookup_failed" }, 500);
     manualRows = manual.rows;
+    const quoteAttachments: LibraryEmailAttachment[] = [];
+    if (isQuoteDeliveryEnabled(Deno.env?.get?.("QUOTE_DELIVERY"))) {
+      const sq = await loadSentQuoteForMessage(db, companyId, messageId);
+      if (!sq.ok) return json({ ok: false, reason: "document_unavailable" });
+      if (sq.quote) {
+        const signed = await db.storage.from(QUOTE_PDF_BUCKET).createSignedUrl(sq.quote.pdfPath, 60);
+        if (signed.error || !signed.data?.signedUrl) return json({ ok: false, reason: "document_unavailable" });
+        const fetched = await fetch(signed.data.signedUrl, { signal: AbortSignal.timeout(15_000) });
+        if (!fetched.ok) return json({ ok: false, reason: "document_unavailable" });
+        const bytes = await readBounded(fetched, MAX_ATTACHMENT_BYTES);
+        if (!bytes || bytes.byteLength === 0) return json({ ok: false, reason: "document_unavailable" });
+        quoteAttachments.push({
+          filename: sentQuoteFilename(sq.quote.quoteNr, sq.quote.prisform),
+          contentType: "application/pdf",
+          bytes,
+        });
+        sentQuote = sq.quote;
+      }
+    }
     const libraryIds = Array.isArray(documentIds) ? documentIds.filter((x) => typeof x === "string" && x.length > 0) : [];
-    if (libraryIds.length > 0 || manualRows.length > 0) {
+    if (libraryIds.length > 0 || manualRows.length > 0 || quoteAttachments.length > 0) {
       const library = libraryIds.length > 0
         ? await loadReservedEmailAttachments(db, companyId, messageId, text, documentIds)
         : { ok: true as const, attachments: [] as LibraryEmailAttachment[] };
       if (!library.ok) return json({ ok: false, reason: library.reason });
-      const used = library.attachments.reduce((sum, a) => sum + a.bytes.byteLength, 0);
+      const used =
+        library.attachments.reduce((sum, a) => sum + a.bytes.byteLength, 0) +
+        quoteAttachments.reduce((sum, a) => sum + a.bytes.byteLength, 0);
+      if (used > MAX_ATTACHMENT_BYTES) return json({ ok: false, reason: "document_unavailable" });
       const extra = await loadManualEmailAttachments(db, companyId, manualRows, MAX_ATTACHMENT_BYTES - used);
       if (!extra.ok) return json({ ok: false, reason: extra.reason });
-      const all = [...library.attachments, ...extra.attachments];
+      const all = [...quoteAttachments, ...library.attachments, ...extra.attachments];
       if (all.length > 0) attachments = all;
       // Claim each reserved attachment once; another delivery that took one already must not send it again.
       for (const a of manualRows) {
@@ -287,14 +318,21 @@ Deno.serve(async (req) => {
     "Din förfrågan";
   const subject = /^(re|sv):/i.test(base) ? base : `Re: ${base}`;
   try {
-    const html = renderHtml(text);
     const parentText = typeof parent.data?.text === "string" ? parent.data.text : null;
+    const html = sentQuote
+      ? renderQuoteCardEmailHtml({ replyText: text, snapshot: sentQuote.snapshot })
+      : renderHtml(text);
+    const fallbackHtml = parentText
+      ? sentQuote
+        ? renderQuoteCardEmailHtml({ replyText: text, snapshot: sentQuote.snapshot, quotedParentText: parentText })
+        : renderHtmlWithQuote(text, parentText)
+      : null;
     const { id, rfcMessageId } = await sendReplyWithRfcId({
       grantId: mailbox,
       to: { email: to, ...(customer.data?.name ? { name: customer.data.name } : {}) },
       subject,
       html,
-      fallbackHtml: parentText ? renderHtmlWithQuote(text, parentText) : null,
+      fallbackHtml,
       replyToMessageId: parent.data?.provider_message_id ?? null,
       ...(attachments ? { attachments } : {}),
       ...(isAutoReply ? { requireProviderId: true } : {}),
