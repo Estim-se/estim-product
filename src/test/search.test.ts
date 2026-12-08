@@ -53,4 +53,17 @@ describe('searchWorkspace', () => {
     expect(result.conversations).toHaveLength(4);
     expect(result.quotes).toHaveLength(4);
   });
+  it('opens the latest conversation when matching contact details from an older thread, and keeps newest known contact values', () => {
+    expect(searchWorkspace(threads, '0701234567').customers).toEqual([
+      { key: 'id:c1', name: 'Mohamed Ali', contact: '+46 70-123 45 67', threadId: 't2', conversations: 2 },
+    ]);
+    const multi: Thread[] = [
+      thread({ id: 'old', name: 'Eva Holm', customerId: 'c2', email: 'old@example.se', phone: '+46 70-111 22 33', lastMessageAt: '2026-12-01T10:00:00Z' }),
+      thread({ id: 'mid', name: 'Eva Holm', customerId: 'c2', email: 'new@example.se', phone: '', lastMessageAt: '2026-12-03T10:00:00Z' }),
+      thread({ id: 'new', name: 'Eva Holm', customerId: 'c2', email: '—', phone: '   ', lastMessageAt: '2026-12-05T10:00:00Z' }),
+    ];
+    expect(searchWorkspace(multi, 'old@example.se').customers).toEqual([
+      { key: 'id:c2', name: 'Eva Holm', contact: 'new@example.se · +46 70-111 22 33', threadId: 'new', conversations: 3 },
+    ]);
+  });
 });

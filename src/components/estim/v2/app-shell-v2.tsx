@@ -56,8 +56,12 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
   const close = () => setMoreOpen(false);
   // The same choices are used in the desktop account menu and the mobile "Mer" sheet.
   const accountItems = (mobile: boolean) => {
-    const items: Array<{ key: string; label: string; to?: '/kanaler' | '/admin' | '/installningar' | '/samtal'; onSelect?: () => void }> = [];
-    if (mobile) items.push({ key: 'kanaler', label: 'Kanaler', to: '/kanaler' }, { key: 'settings', label: 'Inställningar', to: '/installningar' });
+    const items: Array<{ key: string; label: string; icon?: string; to?: '/kanaler' | '/admin' | '/installningar' | '/samtal'; onSelect?: () => void }> = [];
+    if (mobile) items.push(
+      { key: 'kanaler', label: 'Kanaler', to: '/kanaler' },
+      { key: 'settings', label: 'Inställningar', to: '/installningar' },
+      { key: 'search', label: 'Sök', icon: 'search', onSelect: () => setSearchOpen(true) },
+    );
     if (real) items.push({ key: 'demo', label: 'Visa demoföretag', onSelect: () => workspace.setMode('demo') });
     else items.push({ key: 'reset', label: 'Återställ', onSelect: onReset });
     if (platform) items.push({ key: 'admin', label: 'Administration', to: '/admin' });
@@ -115,10 +119,9 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
     </nav>
     <Sheet open={moreOpen} onOpenChange={setMoreOpen} title="Mer">
       <div className="v2-more">
-        <Btn variant="tonal" icon="search" onClick={() => { close(); setSearchOpen(true); }}>Sök</Btn>
-        {accountItems(true).flatMap((item, i) => [...(i === 2 ? [<SamtalNavLink key="samtal" />] : []), item.to
+        {accountItems(true).flatMap((item, i) => [...(i === 3 ? [<SamtalNavLink key="samtal" />] : []), item.to
           ? <Link key={item.key} to={item.to} className="v2-btn v2-btn-tonal" onClick={() => { item.onSelect?.(); close(); }}>{item.label}</Link>
-          : <Btn key={item.key} variant={item.key === 'out' ? 'primary' : 'tonal'} onClick={() => { item.onSelect?.(); close(); }}>{item.label}</Btn>])}
+          : <Btn key={item.key} variant={item.key === 'out' ? 'primary' : 'tonal'} {...(item.icon ? { icon: item.icon } : {})} onClick={() => { item.onSelect?.(); close(); }}>{item.label}</Btn>])}
       </div>
     </Sheet>
     <SearchDialog open={searchOpen} onOpenChange={setSearchOpen} />

@@ -123,4 +123,21 @@ describe('AppShellV2', () => {
     expect(fx.navigate).toHaveBeenCalledWith({ to: '/auth', replace: true });
     expect(view.queryByRole('menu')).toBeNull();
   });
+  it('places Sök third in the mobile Mer sheet with its icon, and opens search when clicked', async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    try {
+      const view = shell();
+      fireEvent.click(view.getByRole('button', { name: 'Mer' }));
+      const dialog = await view.findByRole('dialog');
+      const items = [...dialog.querySelectorAll('.v2-more > a, .v2-more > button')].map(el => el.textContent);
+      expect(items.slice(0, 3)).toEqual(['Kanaler', 'Inställningar', 'Sök']);
+      const searchBtn = [...dialog.querySelectorAll('.v2-more > button')].find(el => el.textContent === 'Sök');
+      expect(searchBtn?.querySelector('svg')).not.toBeNull();
+      fireEvent.click(searchBtn!);
+      expect(await view.findByPlaceholderText('Sök kund, konversation eller offert')).toBeDefined();
+      expect(view.queryByRole('heading', { name: 'Mer' })).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
 });

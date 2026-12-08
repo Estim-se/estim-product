@@ -15,7 +15,10 @@ export type SearchResult = { customers: CustomerHit[]; conversations: Conversati
 /** Lower case without accents, so "bjork" finds "Björk". */
 export const fold = (text: string) => text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const digits = (text: string) => text.replace(/\D/g, '');
-const known = (value: string | undefined) => (value && value !== '—' ? value : '');
+const known = (value: string | undefined) => {
+  const trimmed = value?.trim() ?? '';
+  return trimmed && trimmed !== '—' ? trimmed : '';
+};
 
 function matcher(query: string) {
   const words = fold(query).split(/\s+/).filter(Boolean);
@@ -55,13 +58,52 @@ export function searchWorkspace(threads: readonly Thread[], query: string, limit
   }
   const matches = matcher(query);
 
-  const customers = new Map<string, CustomerHit>();
-  const perCustomer = new Map<string, number>();
-  for (const t of ordered) perCustomer.set(customerKeyOf(t), (perCustomer.get(customerKeyOf(t)) ?? 0) + 1);
+  type CustomerGroup = {
+    key: string;
+    name: string;
+    email: string;
+    phone: string;
+    threadId: string;
+    conversations: number;
+    fields: string[];
+  };
+  const groups = new Map<string, CustomerGroup>();
   for (const t of ordered) {
     const key = customerKeyOf(t);
-    if (customers.has(key) || !matches(t.name, known(t.email), known(t.phone))) continue;
-    customers.set(key, { key, name: t.name, contact: [known(t.email), known(t.phone)].filter(Boolean).join(' · '), threadId: t.id, conversations: perCustomer.get(key) ?? 1 });
+    const email = known(t.email);
+    const phone = known(t.phone);
+    const group = groups.get(key);
+    if (!group) {
+      groups.set(key, {
+        key,
+        name: t.name,
+        email,
+        phone,
+        threadId: t.id,
+        conversations: 1,
+        fields: [t.name, email, phone].filter(Boolean),
+      });
+      continue;
+    }
+    group.conversations += 1;
+    if (!known(group.name) && known(t.name)) group.name = t.name;
+    if (!group.email && email) group.email = email;
+    if (!group.phone && phone) group.phone = phone;
+    if (t.name) group.fields.push(t.name);
+    if (email) group.fields.push(email);
+    if (phone) group.fields.push(phone);
+  }
+  const customers: CustomerHit[] = [];
+  for (const group of groups.values()) {
+    if (customers.length >= limit) break;
+    if (!matches(...group.fields)) continue;
+    customers.push({
+      key: group.key,
+      name: group.name,
+      contact: [group.email, group.phone].filter(Boolean).join(' · '),
+      threadId: group.threadId,
+      conversations: group.conversations,
+    });
   }
 
   const conversations: ConversationHit[] = [];
@@ -79,5 +121,5 @@ export function searchWorkspace(threads: readonly Thread[], query: string, limit
     quotes.push({ threadId: t.id, nr: t.q.nr, name: t.name, job: t.job });
   }
 
-  return { customers: [...customers.values()].slice(0, limit), conversations, quotes };
+  return { customers, conversations, quotes };
 }
