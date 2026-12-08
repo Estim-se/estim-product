@@ -146,7 +146,7 @@ describe('noticeMail', () => {
 
   it('shows the estim icon beside the wordmark, both from the app', () => {
     const { html } = render(karin());
-    expect(html).toMatch(/<img src="https:\/\/app\.estim\.se\/email\/icon\.png" alt="" width="32" height="32"[^>]*>[\s\S]*<img src="https:\/\/app\.estim\.se\/email\/logo\.png" alt="estim"/);
+    expect(html).toMatch(/<img src="https:\/\/app\.estim\.se\/email\/icon\.png" alt="" width="32" height="32"[^>]*>[\s\S]*<img src="https:\/\/app\.estim\.se\/email\/wordmark\.png" alt="estim"/);
   });
 
   it('builds the no-draft notice with the request and a button to the conversation', () => {
