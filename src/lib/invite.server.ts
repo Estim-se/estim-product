@@ -6,6 +6,7 @@ import { brandedEmailHtml } from '../../supabase/functions/_shared/notify-layout
 import { hashInvitation } from './access.server';
 import { accessErrorMessage } from './access-rules';
 import { isResendEnabled, sendResendSystemEmail } from './resend.server';
+import { inviteCardMail, inviteMailCardEnabled } from './invite-card-mail';
 import { classifySendError, inviteEmailContent, inviteIdempotencyKey, readLookup, INVITE_NOT_SENT_MESSAGE, INVITE_UNCERTAIN_MESSAGE, type InvitationLookup } from './invite-rules';
 
 type Db = SupabaseClient<Database>;
@@ -51,12 +52,23 @@ export async function sendInvitation(db: Db, input: SendInput, env: Env = proces
   const saved = await db.rpc('estim_save_invitation', { cid: input.companyId, actor: input.actor, recipient: input.recipient, invited_role: input.role, hashed: hash, expiry: input.expiresAt });
   if (saved.error || !saved.data) throw new Error(accessErrorMessage(saved.error, 'Kunde inte skapa inbjudan.'));
   const invitationId = saved.data;
-  const content = inviteEmailContent({ inviterName: input.inviterName, companyName: input.companyName, newCompany: input.newCompany === true, link: `${input.origin}/inbjudan?token=${token}` });
+  const link = `${input.origin}/inbjudan?token=${token}`;
+  // INVITE_MAIL_CARD: the card-layout mail; off keeps today's mail byte for byte.
+  const body = inviteMailCardEnabled(env)
+    ? inviteCardMail({ inviterName: input.inviterName, companyName: input.companyName, role: input.role, newCompany: input.newCompany === true, link, appUrl: input.origin })
+    : (() => {
+        const content = inviteEmailContent({ inviterName: input.inviterName, companyName: input.companyName, newCompany: input.newCompany === true, link });
+        return {
+          subject: content.subject,
+          text: content.text,
+          html: brandedEmailHtml({ preheader: content.preheader, iconEntity: '&#9993;&#65038;', heading: content.heading, paragraphs: content.paragraphs, button: content.button, footer: content.footer, appUrl: input.origin }),
+        };
+      })();
   const mail = {
     to: input.recipient,
-    subject: content.subject,
-    text: content.text,
-    html: brandedEmailHtml({ preheader: content.preheader, iconEntity: '&#9993;&#65038;', heading: content.heading, paragraphs: content.paragraphs, button: content.button, footer: content.footer, appUrl: input.origin }),
+    subject: body.subject,
+    text: body.text,
+    html: body.html,
     idempotencyKey: inviteIdempotencyKey(invitationId, hash),
   };
   let maybeSent = false;
