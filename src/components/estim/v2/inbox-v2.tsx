@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { List } from 'lucide-react';
-import { consumeOpenFromHem } from './open-from-hem';
+import { consumeOpenFromHem, onOpenFromHem } from './open-from-hem';
 import { inboxChannels } from './inbox-channels';
 import demo from '@/data/demo.json';
 import { channelIcon, filterThreads, waitingThreads, type Thread } from '@/data/inbox';
@@ -41,6 +41,8 @@ export function InboxV2() {
   const [viewingHubKey, setViewingHubKey] = useState<string | null>(null);
   const [callsOnly, setCallsOnly] = useState(false);
   const [callSel, setCallSel] = useState<string | null>(null);
+  // The search can ask for a conversation while the inbox is already on screen.
+  useEffect(() => onOpenFromHem(() => { setCallSel(null); setViewingHubKey(null); setMobileThread(true); }), []);
 
   // Same ordering as the existing inbox.
   const orderedThreads = useMemo(() => {

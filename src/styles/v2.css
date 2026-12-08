@@ -1686,3 +1686,28 @@ html:has(.ui-v2.v2-shell), html:has(.ui-v2.v2-shell) body { background: #fff; }
 .ui-v2 .v2-hem-jump a { background: var(--v2-tonal); box-shadow: none; }
 /* Headings on the restyled pages (Kanaler, Inställningar, sign-in) share the light page heading */
 .ui-v2 .v2-restyle > .topbar h1, .ui-v2.v2-standalone h1 { font-weight: 400; letter-spacing: -.02em; }
+/* Search (menu button and ⌘K): a quiet field in the menu and a centred list of hits */
+.ui-v2 .v2-side-search { width: 100%; margin-bottom: 8px; border: 1px solid var(--v2-line); font-family: var(--v2-font-body); text-align: left; cursor: pointer; }
+.ui-v2 .v2-side-search kbd { margin-left: auto; color: var(--v2-muted-2); font: 400 13px/1 var(--v2-font-body); }
+.ui-v2.v2-search { position: fixed; z-index: 61; top: 12vh; left: 50%; translate: -50% 0; width: min(640px, calc(100vw - 24px)); max-height: 76dvh; display: flex; flex-direction: column; overflow: hidden; background: var(--v2-card); color: var(--v2-ink); border-radius: 18px; box-shadow: 0 1px 2px rgba(24, 24, 27, .06), 0 24px 60px -16px rgba(24, 24, 27, .3); font-family: var(--v2-font-body); }
+.ui-v2.v2-search [cmdk-root] { display: flex; flex-direction: column; min-height: 0; }
+.ui-v2.v2-search .v2-search-field { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 0 16px; border-bottom: 1px solid var(--v2-line); }
+.ui-v2.v2-search .v2-search-field svg { width: 20px; height: 20px; color: var(--v2-muted-2); }
+.ui-v2.v2-search [cmdk-input] { height: 56px; border: 0; outline: 0; background: transparent; color: var(--v2-ink); font: 400 17px/1.3 var(--v2-font-body); }
+.ui-v2.v2-search [cmdk-input]::placeholder { color: var(--v2-muted-2); }
+.ui-v2.v2-search .v2-search-close { min-height: 28px; padding: 0 8px; border: 1px solid var(--v2-line); border-radius: 8px; background: transparent; color: var(--v2-muted-2); font: 400 13px/1 var(--v2-font-body); cursor: pointer; }
+.ui-v2.v2-search .v2-search-close:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
+.ui-v2.v2-search .v2-search-list { overflow: auto; padding: 8px; }
+.ui-v2.v2-search [cmdk-group-heading] { padding: 10px 10px 6px; color: var(--v2-muted-2); font-size: 13px; }
+.ui-v2.v2-search [cmdk-item] { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 52px; padding: 6px 10px; border-radius: 12px; cursor: pointer; }
+.ui-v2.v2-search [cmdk-item][data-selected="true"] { background: var(--v2-tile); }
+.ui-v2.v2-search [cmdk-item] svg { width: 18px; height: 18px; color: var(--v2-muted-2); }
+.ui-v2.v2-search .v2-search-main { display: grid; min-width: 0; gap: 1px; }
+.ui-v2.v2-search .v2-search-main b { font-size: 15px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-v2.v2-search .v2-search-main span { color: var(--v2-muted-2); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-v2.v2-search .v2-search-side { color: var(--v2-muted-2); font-size: 13px; white-space: nowrap; }
+.ui-v2.v2-search .v2-search-empty { margin: 0; padding: 28px 12px; color: var(--v2-muted); font-size: 15px; text-align: center; }
+@media (max-width: 599px) {
+  .ui-v2.v2-search { top: 12px; max-height: calc(100dvh - 24px); }
+  .ui-v2.v2-search [cmdk-input] { font-size: 16px; }
+}

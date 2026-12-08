@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useCallback, useState, type ReactNode } from 'react';
 import { Link, useLocation } from '@tanstack/react-router';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import demo from '@/data/demo.json';
@@ -9,6 +9,7 @@ import { WorkspaceAccess } from '../workspace-access';
 import { SamtalNavLink } from '../samtal-nav';
 import { Btn, initials } from './controls';
 import { Sheet } from './sheet';
+import { SearchDialog, useSearchShortcut } from './search';
 import { anbudVisible } from '@/lib/anbud-flag';
 import { calc, kr } from '@/lib/quote';
 import { filterQuotes, tabCounts } from '@/lib/quotes-overview';
@@ -26,6 +27,8 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
   const sentCount = quoteCounts.alla - quoteCounts.utkast;
   const path = useLocation().pathname;
   const [moreOpen, setMoreOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  useSearchShortcut(useCallback(() => setSearchOpen(open => !open), []));
   const real = workspace.mode === 'real';
   const ownCompany = workspace.data?.company?.name ?? 'ditt företag';
   const company = real ? workspace.data?.company?.name ?? 'Ditt företag' : demo.company.name;
@@ -68,6 +71,9 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
         <span className="v2-side-mark" aria-hidden="true">{badge}</span>
         <span className="min-w-0"><b className="truncate">{company}</b><span className="v2-side-brand-sub">Företagskonto · estim</span></span>
       </div>
+      <button type="button" className="v2-side-item v2-side-search" onClick={() => setSearchOpen(true)} aria-keyshortcuts="Meta+K Control+K">
+        <Icon name="search" /><span>Sök</span><kbd aria-hidden="true">⌘K</kbd>
+      </button>
       <nav className="v2-side-nav">{nav.map(item => navLink(item, false))}<SamtalNavLink /></nav>
       {quoteCounts.alla > 0 && <Link to="/offerter" className="v2-side-summary" aria-label={`${kr(draftTotal)} i offertutkast att granska, ${sentCount} av ${quoteCounts.alla} skickade`}>
         <b>{kr(draftTotal)}</b>
@@ -109,10 +115,12 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
     </nav>
     <Sheet open={moreOpen} onOpenChange={setMoreOpen} title="Mer">
       <div className="v2-more">
+        <Btn variant="tonal" icon="search" onClick={() => { close(); setSearchOpen(true); }}>Sök</Btn>
         {accountItems(true).flatMap((item, i) => [...(i === 2 ? [<SamtalNavLink key="samtal" />] : []), item.to
           ? <Link key={item.key} to={item.to} className="v2-btn v2-btn-tonal" onClick={() => { item.onSelect?.(); close(); }}>{item.label}</Link>
           : <Btn key={item.key} variant={item.key === 'out' ? 'primary' : 'tonal'} onClick={() => { item.onSelect?.(); close(); }}>{item.label}</Btn>])}
       </div>
     </Sheet>
+    <SearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
   </div>;
 }
