@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { ManagementPage } from '@/components/estim/management-page';
+import { ManagementPage, TeamSettings } from '@/components/estim/management-page';
 import { EMPTY_DASHBOARD_HEALTH, type AdminDashboardHealth } from '@/lib/admin-dashboard';
 
 const fixture = vi.hoisted(() => ({
@@ -45,18 +45,23 @@ function show() {
 afterEach(() => { cleanup(); vi.resetAllMocks(); fixture.wa.mockResolvedValue({ enabled: false }); fixture.health.mockResolvedValue(EMPTY_DASHBOARD_HEALTH); fixture.search = {}; });
 
 describe('administration: companies list and one company at a time', () => {
-  it('lists companies by name with their counts and filters to deactivated ones', async () => {
+  it('lists active companies first, groups deactivated companies under their own heading, and filters properly', async () => {
     fixture.load.mockResolvedValue(companies);
     const view = show();
     const links = await view.findAllByRole('link', { name: /medlem/ });
-    expect(links.map(link => link.querySelector('b')?.textContent)).toEqual(['Ampere AB', 'Volt El']);
-    expect(links.map(link => link.querySelector('small')?.textContent)).toEqual(['1 medlem, 1 förfrågan', '2 medlemmar, 12 förfrågningar']);
-    expect(links[0]?.textContent).toContain('Avaktiverat');
+    expect(links.map(link => link.querySelector('b')?.textContent)).toEqual(['Volt El', 'Ampere AB']);
+    expect(links.map(link => link.querySelector('small')?.textContent)).toEqual(['2 medlemmar, 12 förfrågningar', '1 medlem, 1 förfrågan']);
+    expect(links[1]?.textContent).toContain('Avaktiverat');
+    expect(view.getByRole('heading', { level: 2, name: /Avaktiverade företag/ })).toBeDefined();
     expect(view.getByText('Välj ett företag')).toBeDefined();
     fireEvent.click(view.getByRole('button', { name: /Aktiva/ }));
     expect(view.queryByText('Ampere AB')).toBeNull();
+    expect(view.queryByRole('heading', { level: 2, name: /Avaktiverade företag/ })).toBeNull();
     fireEvent.change(view.getByPlaceholderText('Sök företag eller person'), { target: { value: 'dan@' } });
     expect(view.getByText('Inga företag matchar sökningen.')).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: /Avaktiverade/ }));
+    expect(view.getByRole('heading', { level: 2, name: /Avaktiverade företag/ })).toBeDefined();
+    expect(view.getByText('Ampere AB')).toBeDefined();
   });
 
   it('opens the chosen company with members, invitations and events in tabs', async () => {
@@ -87,7 +92,25 @@ describe('administration: companies list and one company at a time', () => {
     fireEvent.click(inviteButton);
     await waitFor(() => expect(fixture.write).toHaveBeenCalledWith({ data: { kind: 'invite', companyId: '11111111-1111-4111-8111-111111111111', email: 'ny@volt.test', role: 'användare' } }));
     await waitFor(() => expect((input as HTMLInputElement).value).toBe(''));
-    expect(view.getByText('Inbjudan är skickad till ny@volt.test. Hittar personen den inte inom några minuter, be dem kolla skräpposten.')).toBeDefined();
+    const status = view.getByRole('status');
+    expect(status.textContent).toBe('Inbjudan är skickad till ny@volt.test. Hittar personen den inte inom några minuter, be dem kolla skräpposten.');
+    const form = input.closest('form');
+    expect(form?.nextElementSibling).toBe(status);
+  });
+
+  it('shows the already-member invite message right under "Bjud in med e-post" inside the Medlemmar card', async () => {
+    fixture.load.mockResolvedValue([companies[0]]);
+    fixture.write.mockRejectedValue(new Error('Adressen tillhör redan ett företag i estim.'));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(<QueryClientProvider client={client}><TeamSettings companyId={companies[0]!.id} enabled={true} /></QueryClientProvider>);
+    const input = await view.findByLabelText('Bjud in med e-post');
+    fireEvent.change(input, { target: { value: 'other@volt.test' } });
+    fireEvent.click(view.getByRole('button', { name: 'Bjud in' }));
+    const status = await view.findByRole('status');
+    expect(status.textContent).toBe('Adressen tillhör redan ett företag i estim.');
+    const form = input.closest('form');
+    expect(form?.nextElementSibling).toBe(status);
+    expect(form?.closest('section.card')?.contains(status)).toBe(true);
   });
 
   it('sizes the invite button to match the invite inputs in both v1 and v2 CSS', () => {
@@ -171,5 +194,27 @@ describe('administration: companies list and one company at a time', () => {
     const nyElSidebar = view.getAllByRole('link', { name: /Ny El AB/ }).find(a => a.classList.contains('admin-company-link'));
     expect(nyElSidebar?.textContent).toContain('Onboarding');
     expect(nyElSidebar?.textContent).toContain('1 ärende');
+  });
+
+  it('offers permanent deletion only for deactivated companies and requires exact company name confirmation', async () => {
+    fixture.search = { foretag: companies[1]!.id };
+    fixture.load.mockResolvedValue(companies);
+    fixture.write.mockResolvedValue({});
+    const view = show();
+    expect(await view.findByRole('heading', { level: 1, name: 'Ampere AB' })).toBeDefined();
+    fireEvent.pointerDown(view.getByRole('button', { name: 'Åtgärder' }));
+    const deleteItem = await view.findByRole('menuitem', { name: 'Radera företag permanent' });
+    fireEvent.click(deleteItem);
+    const confirmInput = await view.findByLabelText('Skriv Ampere AB för att bekräfta');
+    const confirmBtn = view.getByRole('button', { name: 'Radera permanent' }) as HTMLButtonElement;
+    expect(confirmBtn.disabled).toBe(true);
+    fireEvent.change(confirmInput, { target: { value: 'Ampere' } });
+    expect(confirmBtn.disabled).toBe(true);
+    fireEvent.change(confirmInput, { target: { value: 'Ampere AB' } });
+    expect(confirmBtn.disabled).toBe(false);
+    fireEvent.click(confirmBtn);
+    await waitFor(() => expect(fixture.write).toHaveBeenCalledWith({
+      data: { kind: 'delete-company', companyId: companies[1]!.id, confirmName: 'Ampere AB' },
+    }));
   });
 });

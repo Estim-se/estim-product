@@ -10,6 +10,7 @@ export const managementSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('company'), name: z.string().trim().min(1).max(200), email: z.string().trim().max(254).email() }),
   z.object({ kind: z.literal('active'), companyId: z.string().uuid(), active: z.boolean() }),
   z.object({ kind: z.literal('disconnect-email'), companyId: z.string().uuid() }),
+  z.object({ kind: z.literal('delete-company'), companyId: z.string().uuid(), confirmName: z.string().trim().min(1).max(200) }),
   z.object({ kind: z.literal('invite'), companyId: z.string().uuid(), email: z.string().trim().max(254).email(), role: roleSchema }),
   z.object({ kind: z.literal('revoke'), companyId: z.string().uuid(), id: z.string().uuid() }),
   z.object({ kind: z.literal('resend'), companyId: z.string().uuid(), id: z.string().uuid() }),
@@ -38,6 +39,7 @@ export function savedChangeMessage(input: ManagementInput, notice = ''): string 
   if (input.kind === 'invite') return `Inbjudan är skickad till ${input.email.trim().toLowerCase()}. ${INVITE_JUNK_HINT}${extra}`;
   if (input.kind === 'resend') return `Inbjudan är skickad igen. ${INVITE_JUNK_HINT}${extra}`;
   if (input.kind === 'company') return `Företaget är skapat och inbjudan är skickad till ${input.email.trim().toLowerCase()}. ${INVITE_JUNK_HINT}${extra}`;
+  if (input.kind === 'delete-company') return `Företaget är permanent raderat.${extra}`;
   return `Ändringen är sparad.${extra}`;
 }
 /** Swedish text for the exceptions raised by the access SQL functions. Unknown errors get the caller's fallback. */

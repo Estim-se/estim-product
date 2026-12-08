@@ -13,7 +13,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/integrations/supabase/types';
 import { brandedEmailHtml } from '../../supabase/functions/_shared/notify-layout';
 import { isResendEnabled, sendResendSystemEmail, type SystemEmailInput } from './resend.server';
-import { MAILBOX_DISCONNECTED, disconnectAfterDeactivation, mailboxConnected } from './deactivation-email.server';
+import { MAILBOX_DISCONNECTED, disconnectAfterDeactivation, mailboxConnected, tryDisconnectMailbox } from './deactivation-email.server';
 import { cleanDraftAttachments, manualAttachmentsEnabled } from './draft-attachments-cleanup.server';
 import {
   AUTO_DISCONNECT_ATTEMPTS, DISCONNECT_FAILED_EVENT, DISCONNECT_REASON_TEXT, DISCONNECT_STOPPED_EVENT, accountWarningMail,
@@ -165,6 +165,7 @@ async function finishDeletedCompany(raw: Raw, row: Pick<CompanyRow, 'company_id'
 
 /** Blockers that mean the company will not be deleted soon, so nobody is warned that it will be. */
 const STOPPING_BLOCKERS = new Set(['samtal', 'email', 'paused', 'active', 'gone']);
+const SYSTEM_ACTOR = '00000000-0000-0000-0000-000000000000';
 
 export async function runCompanies(raw: Raw, env: Env, deps: RetentionDeps) {
   const settings = await readSettings(raw);
@@ -177,10 +178,23 @@ export async function runCompanies(raw: Raw, env: Env, deps: RetentionDeps) {
     // A company whose rows are already deleted is always finished, even if the switch has been turned off since.
     if (row.deleted) { await finishDeletedCompany(raw, row, deps, result); continue; }
     if (!settings.companyDeletionEnabled) continue;
-    const blocker = await raw.rpc('estim_company_retention_blocker', { cid: row.company_id });
+    let blocker = await raw.rpc('estim_company_retention_blocker', { cid: row.company_id });
     if (blocker.error) { result.failed++; continue; }
-    if (STOPPING_BLOCKERS.has(String(blocker.data))) { result.blocked++; continue; }
     const day = daysSince(row.deactivated_since, now);
+    // On deletion day (e.g. 90 days), if only the mailbox still blocks deletion, disconnect it automatically first.
+    if (String(blocker.data) === 'email' && day >= row.delete_after_days) {
+      const disconnected = await tryDisconnectMailbox(row.company_id, SYSTEM_ACTOR, env, deps.fetcher);
+      if (!disconnected.ok) {
+        console.error('[retention] mailbox disconnect before deletion failed', disconnected.reason);
+        const logged = await raw.from('audit_log').insert({ company_id: row.company_id, user_id: null, event: DISCONNECT_FAILED_EVENT, after: { reason: disconnected.reason, automatic: true } });
+        if (logged.error) console.error('[retention] audit failed', logged.error.code ?? 'unknown');
+        result.blocked++;
+        continue;
+      }
+      blocker = await raw.rpc('estim_company_retention_blocker', { cid: row.company_id });
+      if (blocker.error) { result.failed++; continue; }
+    }
+    if (STOPPING_BLOCKERS.has(String(blocker.data))) { result.blocked++; continue; }
     if (blocker.data === 'ok' && day >= row.delete_after_days) {
       const deleted = await raw.rpc('estim_company_retention_delete', { cid: row.company_id });
       if (deleted.error || deleted.data !== 'deleted') { result.failed++; continue; }
@@ -296,6 +310,56 @@ export async function runRetention(db: Db, env: Env = process.env, deps: Retenti
     mailboxes: await part('mailboxes', deactivationDisconnectsEmail(env), () => runMailboxRetries(db, env, deps)),
     draftAttachments: await part('draft_attachments', manualAttachmentsEnabled(env), () => cleanDraftAttachments(raw)),
   };
+}
+
+/**
+ * Manual permanent deletion of an already deactivated company by a platform admin.
+ * Automatically disconnects any connected mailbox first (aborting without deleting anything if the provider does not
+ * confirm), then deletes DB rows atomically via estim_admin_delete_company, then removes Storage files and eligible
+ * former member accounts.
+ */
+export async function deleteDeactivatedCompany(
+  db: Db,
+  companyId: string,
+  actorId: string,
+  env: Env = process.env,
+  deps: RetentionDeps = defaultDeps(db),
+): Promise<{ notice?: string } | undefined> {
+  const raw = db as unknown as Raw;
+  if (await mailboxConnected(db, companyId)) {
+    const disconnected = await tryDisconnectMailbox(companyId, actorId, env, deps.fetcher);
+    if (!disconnected.ok) {
+      console.error('[delete-company] mailbox disconnect failed', disconnected.reason);
+      const logged = await db.from('audit_log').insert({ company_id: companyId, user_id: actorId, event: DISCONNECT_FAILED_EVENT, after: { reason: disconnected.reason, automatic: false } });
+      if (logged.error) console.error('[delete-company] audit failed', logged.error.code ?? 'unknown');
+      throw new Error(`Företaget kunde inte raderas eftersom e-posten inte gick att koppla från. Orsak: ${DISCONNECT_REASON_TEXT[disconnected.reason]}`);
+    }
+  }
+  const deleted = await raw.rpc('estim_admin_delete_company', { cid: companyId, actor: actorId });
+  if (deleted.error) {
+    if (deleted.error.code === 'PGRST202') throw new Error('Manuell radering är inte aktiverad i databasen ännu.');
+    if ((deleted.error.message ?? '').trim() === 'Not allowed') throw new Error('Du saknar behörighet.');
+    throw new Error('Företaget kunde inte raderas.');
+  }
+  const status = String(deleted.data ?? '');
+  if (status === 'active') throw new Error('Företaget måste avaktiveras innan det kan raderas.');
+  if (status === 'gone') throw new Error('Företaget finns inte längre.');
+  if (status === 'samtal') throw new Error('Företaget kan inte raderas eftersom det har Samtal-data.');
+  if (status === 'email') throw new Error('Företaget kan inte raderas förrän e-posten är frånkopplad.');
+  if (status === 'busy') throw new Error('Radering pågår redan för företaget. Försök igen om en stund.');
+  if (status !== 'deleted') throw new Error('Företaget kunde inte raderas.');
+
+  const after = await raw.from('company_retention').select('pending_user_ids').eq('company_id', companyId).maybeSingle();
+  const cleanup = { deleted: 1, accountsDeleted: 0, failed: 0 };
+  await finishDeletedCompany(raw, {
+    company_id: companyId,
+    files_removed: false,
+    pending_user_ids: (after.data as { pending_user_ids?: string[] } | null)?.pending_user_ids ?? [],
+  }, deps, cleanup);
+  if (cleanup.failed > 0) {
+    return { notice: 'Vissa filer eller konton kunde inte rensas direkt och slutförs automatiskt vid nästa körning.' };
+  }
+  return undefined;
 }
 
 // ---------- Admin panel ----------
