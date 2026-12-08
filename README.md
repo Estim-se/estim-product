@@ -63,6 +63,7 @@ Configure these in your hosting environment and Supabase Edge Function secrets (
 ### Feature flags (all off by default)
 - `VITE_NEW_UI` — `off` (fallback), `preview`, `on` or `default` for the new look. In `preview` each person opts in; `default` starts with the new look and allows switching to the old look (choice stored per browser); `on` forces the new look for everyone. This project uses `default` (build-time variable, rebuild after changing).
 - `INVITE_FLOW_V2` — `true` turns on the new invitation flow (needs the Resend settings above and `APP_URL`)
+- `INVITE_MAIL_CARD` — `true` sends invitation mails (flow v2) in the card layout with the estim icon and wordmark
 - `MEMBER_REMOVAL_V2` — `true` disconnects a removed person's own mailbox and sends them an information mail
 - `VITE_NO_COMPANY_PAGE` — `true` shows a signed-in person without a company how to get back in, instead of the empty app (build-time variable, rebuild after changing)
 - `DEACTIVATION_DISCONNECTS_EMAIL` — `true` disconnects a company's mailbox when a platform admin deactivates it, retries once a day for at most 7 days (reason in the audit log, then a warning in the admin panel and a mail to platform admins), with a "Koppla från e-post" button in the admin panel (needs `INTERNAL_FUNCTION_KEY` and `SUPABASE_URL` for the app server)

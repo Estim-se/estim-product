@@ -129,7 +129,7 @@ export function classifySendError(error: unknown): 'not_sent' | 'unknown' {
   return 'unknown';
 }
 
-function cleanName(value: string | null | undefined): string | null {
+export function cleanName(value: string | null | undefined): string | null {
   // Control characters (line breaks included) become spaces, so a name can never break the subject line.
   const spaced = Array.from(value ?? '', ch => (ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f ? ' ' : ch)).join('');
   const trimmed = spaced.replace(/\s+/g, ' ').trim();

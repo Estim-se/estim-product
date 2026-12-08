@@ -294,6 +294,26 @@ describe('sendInvitation', () => {
     expect(mail.text).toContain('Bygg AB har lagts upp i estim, och du är inbjuden som ägare.');
   });
 
+  it('sends the card-layout mail only with INVITE_MAIL_CARD=true, with the same link and key', async () => {
+    const { sendInvitation } = await import('@/lib/invite.server');
+    const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
+    const send = vi.fn().mockResolvedValue('id');
+    await sendInvitation(supabaseAdmin as never, input, { ...env, INVITE_MAIL_CARD: 'true' }, send);
+    const card = send.mock.calls[0]![0] as { subject: string; html: string; text: string; idempotencyKey: string };
+    expect(card.subject).toBe('Inbjudan till Bygg AB i estim');
+    expect(card.html).toContain('Du är inbjuden till Bygg AB');
+    expect(card.html).toContain('https://app.estim.se/email/wordmark.png');
+    expect(card.html).toMatch(/https:\/\/app\.estim\.se\/inbjudan\?token=[0-9a-f]{64}/);
+    expect(card.text).toContain('Inbjuden av: Anna');
+    expect(card.idempotencyKey).toMatch(/^invite:inv-new:[0-9a-f]{16}$/);
+
+    const old = vi.fn().mockResolvedValue('id');
+    await sendInvitation(supabaseAdmin as never, input, env, old);
+    const mail = old.mock.calls[0]![0] as { html: string };
+    expect(mail.html).toContain('Du har blivit inbjuden');
+    expect(mail.html).not.toContain('wordmark.png');
+  });
+
   it('revokes only the new row when the provider refuses, leaving older links open', async () => {
     const { sendInvitation } = await import('@/lib/invite.server');
     const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
