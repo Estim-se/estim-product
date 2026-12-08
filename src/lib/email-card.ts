@@ -103,7 +103,8 @@ function section(s: CardSection): string {
 
 export function cardMailHtml(m: CardMail): string {
   const url = escapeHtml(m.button.url);
-  const logo = escapeHtml(`${m.appUrl.replace(/\/+$/, '')}/email/logo.png`);
+  const origin = m.appUrl.replace(/\/+$/, '');
+  const icon = escapeHtml(`${origin}/email/icon.png`), logo = escapeHtml(`${origin}/email/logo.png`);
   const pill = m.pill ? (() => {
     const c = PILL[m.pill.tone];
     return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0 0;"><tr><td style="padding:6px 12px;background-color:${c.bg};border-radius:999px;${FONT}font-size:12px;color:${c.fg};"><span style="color:${c.dot};">&#9679;</span>&nbsp; ${escapeHtml(m.pill.text)}</td></tr></table>`;
@@ -128,7 +129,12 @@ export function cardMailHtml(m: CardMail): string {
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;background-color:#FFFFFF;border:1px solid ${LINE};border-radius:16px;">
           <tr>
             <td style="padding:36px 40px 36px 40px;">
-              <img src="${logo}" alt="estim" width="120" style="display:block;border:0;outline:none;height:auto;width:120px;${FONT}font-size:22px;font-weight:700;color:${INK};">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                <tr>
+                  <td valign="middle" style="padding-right:10px;"><img src="${icon}" alt="" width="32" height="32" style="display:block;border:0;outline:none;width:32px;height:32px;border-radius:8px;"></td>
+                  <td valign="middle"><img src="${logo}" alt="estim" width="83" height="19" style="display:block;border:0;outline:none;width:83px;height:19px;${FONT}font-size:20px;font-weight:700;color:${INK};"></td>
+                </tr>
+              </table>
               ${pill}
               <h1 style="margin:${m.pill ? '16px' : '32px'} 0 0 0;${FONT}font-size:30px;line-height:1.2;font-weight:400;color:${INK};">${escapeHtml(m.heading)}</h1>
               ${intro}

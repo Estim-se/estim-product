@@ -115,7 +115,7 @@ describe('noticeMail', () => {
   it('builds the draft template: request, customer rows, price lines with total, check note and button', () => {
     const { subject, html, text, card } = render(karin());
     expect(subject).toBe('Ny offertförfrågan: Riva vägg mellan kök och vardagsrum, Svartbäcksgatan 18');
-    expect(card.pill).toEqual({ text: 'Utkast påbörjat', tone: 'green' });
+    expect(card.pill).toEqual({ text: 'Offertutkast klart', tone: 'green' });
     expect(card.heading).toBe('Ny offertförfrågan från Karin Svensson');
     expect(text).toContain('"Hej! Vi vill riva väggen');
     expect(text).toContain('Karin Svensson · via webbformulär · idag 09:12');
@@ -141,6 +141,12 @@ describe('noticeMail', () => {
     const { text, card } = render(karin({ quote: null, check: null }));
     expect(text).toContain('Utkast:\n"Hej Karin! Tack för din förfrågan."');
     expect(card.button.label).toBe('Granska och skicka svaret');
+    expect(card.pill).toEqual({ text: 'Svarsutkast klart', tone: 'green' });
+  });
+
+  it('shows the estim icon beside the wordmark, both from the app', () => {
+    const { html } = render(karin());
+    expect(html).toMatch(/<img src="https:\/\/app\.estim\.se\/email\/icon\.png" alt="" width="32" height="32"[^>]*>[\s\S]*<img src="https:\/\/app\.estim\.se\/email\/logo\.png" alt="estim"/);
   });
 
   it('builds the no-draft notice with the request and a button to the conversation', () => {
