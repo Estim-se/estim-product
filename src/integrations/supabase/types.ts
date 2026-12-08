@@ -4342,6 +4342,10 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      estim_admin_delete_company: {
+        Args: { actor: string; cid: string }
+        Returns: string
+      }
       estim_apply_onboarding: {
         Args: { approver: string; company: string; mode: string; note: string }
         Returns: {
