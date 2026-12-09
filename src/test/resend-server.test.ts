@@ -11,11 +11,11 @@ describe("resend.server", () => {
   });
 
   it("parses plain and display-name sender addresses and rejects header injection", () => {
-    expect(parseResendFromAddress("notiser@mail.estim.se")).toBe("notiser@mail.estim.se");
-    expect(parseResendFromAddress("estim <Notiser@Mail.Estim.se>")).toBe("notiser@mail.estim.se");
-    expect(parseResendFromAddress("estim <notiser@mail.estim.se>\r\nBcc: x@y.se")).toBeNull();
+    expect(parseResendFromAddress("notiser@estim.se")).toBe("notiser@estim.se");
+    expect(parseResendFromAddress("estim <Notiser@Estim.se>")).toBe("notiser@estim.se");
+    expect(parseResendFromAddress("estim <notiser@estim.se>\r\nBcc: x@y.se")).toBeNull();
     expect(parseResendFromAddress("A <a@b.se>, B <c@d.se>")).toBeNull();
-    expect(parseResendFromAddress("notiser@mail.estim.se\x00")).toBeNull();
+    expect(parseResendFromAddress("notiser@estim.se\x00")).toBeNull();
     expect(parseResendFromAddress("inte-en-adress")).toBeNull();
     expect(parseResendFromAddress("")).toBeNull();
   });
@@ -25,7 +25,7 @@ describe("resend.server", () => {
     expect(
       isResendEnabled({
         RESEND_API_KEY: "re_test",
-        RESEND_FROM: "notiser@mail.estim.se",
+        RESEND_FROM: "notiser@estim.se",
       }),
     ).toBe(false);
     expect(
@@ -39,7 +39,7 @@ describe("resend.server", () => {
       isResendEnabled({
         RESEND_NOTIFY_ENABLED: "true",
         RESEND_API_KEY: "re_test",
-        RESEND_FROM: "estim <notiser@mail.estim.se>",
+        RESEND_FROM: "estim <notiser@estim.se>",
       }),
     ).toBe(true);
   });
@@ -67,7 +67,7 @@ describe("resend.server", () => {
       {
         RESEND_NOTIFY_ENABLED: "true",
         RESEND_API_KEY: "re_secret",
-        RESEND_FROM: "estim <notiser@mail.estim.se>",
+        RESEND_FROM: "estim <notiser@estim.se>",
       },
     );
 
@@ -83,7 +83,7 @@ describe("resend.server", () => {
       subject: string;
       headers: Record<string, string>;
     };
-    expect(payload.from).toBe("estim <notiser@mail.estim.se>");
+    expect(payload.from).toBe("estim <notiser@estim.se>");
     expect(payload.to).toEqual(["kund@firma.se"]);
     expect(payload.subject).toBe("Test rad");
     expect(payload.headers).toEqual({
@@ -97,7 +97,7 @@ describe("resend.server", () => {
     await expect(
       sendResendSystemEmail(
         { to: "a@b.se", subject: "Hej", html: "<p>Hej</p>" },
-        { RESEND_API_KEY: "re_secret", RESEND_FROM: "notiser@mail.estim.se" },
+        { RESEND_API_KEY: "re_secret", RESEND_FROM: "notiser@estim.se" },
       ),
     ).rejects.toThrow("resend_disabled");
   });
@@ -114,7 +114,7 @@ describe("resend.server", () => {
         {
           RESEND_NOTIFY_ENABLED: "true",
           RESEND_API_KEY: "re_secret",
-          RESEND_FROM: "notiser@mail.estim.se",
+          RESEND_FROM: "notiser@estim.se",
         },
       ),
     ).rejects.toThrow("resend_429");

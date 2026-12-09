@@ -70,19 +70,19 @@ const RESEND_ON = {
   APP_URL: "https://app.estim.se",
   RESEND_NOTIFY_ENABLED: "true",
   RESEND_API_KEY: "re_dummy_key",
-  RESEND_FROM: "estim <notiser@mail.estim.se>",
+  RESEND_FROM: "estim <notiser@estim.se>",
 };
 
 Deno.test("resend config: off by default and validates sender format strictly", async () => {
-  assertEquals(parseFromAddress("notiser@mail.estim.se"), "notiser@mail.estim.se");
-  assertEquals(parseFromAddress("estim <Notiser@Mail.Estim.se>"), "notiser@mail.estim.se");
+  assertEquals(parseFromAddress("notiser@estim.se"), "notiser@estim.se");
+  assertEquals(parseFromAddress("estim <Notiser@Estim.se>"), "notiser@estim.se");
   assertEquals(parseFromAddress("estim <a@b.se>\r\nBcc: x@y.se"), null);
   assertEquals(parseFromAddress("A <a@b.se>, B <c@d.se>"), null);
   assertEquals(parseFromAddress("estim <a@b.se>\x00"), null);
   assertEquals(parseFromAddress("bad"), null);
 
   await withEnvAndFetch(
-    { RESEND_API_KEY: "re_dummy", RESEND_FROM: "notiser@mail.estim.se" },
+    { RESEND_API_KEY: "re_dummy", RESEND_FROM: "notiser@estim.se" },
     () => new Response("ok"),
     async () => {
       assertEquals(resendEnabled(), false, "flag must default to off");
@@ -164,7 +164,7 @@ Deno.test("shouldSkip: blocks incoming estim system mails by header or RESEND_FR
   await withEnvAndFetch(RESEND_ON, () => new Response("ok"), async () => {
     assertEquals(
       shouldSkip(
-        baseMsg({ from: [{ email: "notiser@mail.estim.se", name: "estim" }] }),
+        baseMsg({ from: [{ email: "notiser@estim.se", name: "estim" }] }),
         "info@elfirma.se",
         null,
       ),
@@ -189,10 +189,10 @@ Deno.test("shouldSkip: blocks incoming estim system mails by header or RESEND_FR
     assertEquals(shouldSkip(baseMsg(), "info@elfirma.se", null), null);
   });
   // Flag off: inbound filtering is exactly as before Resend, even with RESEND_FROM set.
-  await withEnvAndFetch({ RESEND_FROM: "estim <notiser@mail.estim.se>" }, () => new Response("ok"), async () => {
+  await withEnvAndFetch({ RESEND_FROM: "estim <notiser@estim.se>" }, () => new Response("ok"), async () => {
     assertEquals(
       shouldSkip(
-        baseMsg({ from: [{ email: "notiser@mail.estim.se", name: "estim" }] }),
+        baseMsg({ from: [{ email: "notiser@estim.se", name: "estim" }] }),
         "info@elfirma.se",
         null,
       ),
@@ -277,7 +277,7 @@ Deno.test("notifyConnectionLost: off by default, notifies owners only, respects 
   // Flag off: zero sends and zero DB queries.
   let sends = 0;
   await withEnvAndFetch(
-    { APP_URL: "https://app.estim.se", RESEND_API_KEY: "re_x", RESEND_FROM: "notiser@mail.estim.se" },
+    { APP_URL: "https://app.estim.se", RESEND_API_KEY: "re_x", RESEND_FROM: "notiser@estim.se" },
     () => {
       sends++;
       return Response.json({ id: "re_1" });
