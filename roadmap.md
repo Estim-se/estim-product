@@ -1,5 +1,10 @@
 # Prototype rebuild
 
+## Notismejlets summor och Att kontrollera-ikon (2026-12-09)
+- [x] Notismejlet visar "Summa exkl. moms" och "Kunden betalar inkl. moms" (efter ROT när ROT gäller), räknat med calc i src/lib/quote.ts; förhandsraden följer samma belopp. Ingen PDF.
+- [x] "Att kontrollera" har en röd cirkel med vitt utropstecken som inline-HTML; textversionen är oförändrad.
+- [x] Tester: ROT, utan ROT, 0 kr arbete, tak per ägare, tillval och ikonen.
+
 ## Offertportalens öppningsregistrering
 - [x] Byt catch på Supabase-frågeobjektet till try/catch runt await, utan andra ändringar i lookupPortalQuote.
 - [x] Regression tillagd med then-only-klient för lyckad registrering, RPC-fel och avvisat anrop; samtliga ska returnera samma offertvy och konsumera registreringsanropet.

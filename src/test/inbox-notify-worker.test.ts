@@ -65,7 +65,7 @@ class FakeDb {
     this.tables['drafts']!.push({ thread_id: id, text: o.draft ?? 'Hej Karin! Här är vårt förslag.' });
     this.tables['quotes']!.push(
       { thread_id: id, company_id: company, version: 1, add_on: false, lines: [{ t: 'Gammal rad', q: 1, u: 'st', p: 1 }] },
-      { thread_id: id, company_id: company, version: 2, add_on: false, lines: [{ t: 'Rivning av vägg', q: 12, u: 'h', p: 650 }] },
+      { thread_id: id, company_id: company, version: 2, add_on: false, owners: 1, lines: [{ t: 'Rivning av vägg', typ: 'arbete', q: 12, u: 'h', p: 650, rot: true }] },
     );
     this.tables['messages']!.push({ id: `m-${id}`, company_id: company, thread_id: id, channel, from: 'kund', text: `Hej! Se https://evil.example/x om väggen.`, created_at: at, provider_message_id: o.providerId ?? null });
     if (o.job !== null) this.tables['ai_jobs']!.push({ incoming_message_id: `m-${id}`, state: o.job ?? 'done', updated_at: ago(o.jobAt ?? 3) });
