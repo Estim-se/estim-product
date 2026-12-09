@@ -964,6 +964,48 @@ export type Database = {
           },
         ]
       }
+      company_quote_settings: {
+        Row: {
+          address: string | null
+          company_id: string
+          created_at: string
+          org_nr: string | null
+          phone: string | null
+          terms_text: string | null
+          updated_at: string
+          validity_days: number
+        }
+        ComputedFields: never
+        Insert: {
+          address?: string | null
+          company_id: string
+          created_at?: string
+          org_nr?: string | null
+          phone?: string | null
+          terms_text?: string | null
+          updated_at?: string
+          validity_days?: number
+        }
+        Update: {
+          address?: string | null
+          company_id?: string
+          created_at?: string
+          org_nr?: string | null
+          phone?: string | null
+          terms_text?: string | null
+          updated_at?: string
+          validity_days?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_quote_settings_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: true
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       company_retention: {
         Row: {
           company_id: string
@@ -3626,6 +3668,137 @@ export type Database = {
         }
         Relationships: []
       }
+      sent_quotes: {
+        Row: {
+          accepted_pdf_path: string | null
+          company_id: string
+          confirmation_message_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_choice: Json | null
+          decided_ip_hash: string | null
+          decided_name: string | null
+          decided_reason: string | null
+          decision: string
+          expires_at: string
+          id: string
+          message_id: string
+          opened_at: string | null
+          pdf_path: string
+          pdf_sha256: string
+          prisform: string
+          quote_id: string | null
+          quote_nr: string
+          quote_version: number
+          snapshot: NonNullable<Json>
+          superseded_at: string | null
+          superseded_by: string | null
+          thread_id: string
+          token_hash: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          accepted_pdf_path?: string | null
+          company_id: string
+          confirmation_message_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_choice?: Json | null
+          decided_ip_hash?: string | null
+          decided_name?: string | null
+          decided_reason?: string | null
+          decision?: string
+          expires_at: string
+          id?: string
+          message_id: string
+          opened_at?: string | null
+          pdf_path: string
+          pdf_sha256: string
+          prisform: string
+          quote_id?: string | null
+          quote_nr: string
+          quote_version: number
+          snapshot: NonNullable<Json>
+          superseded_at?: string | null
+          superseded_by?: string | null
+          thread_id: string
+          token_hash: string
+          updated_at?: string
+        }
+        Update: {
+          accepted_pdf_path?: string | null
+          company_id?: string
+          confirmation_message_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_choice?: Json | null
+          decided_ip_hash?: string | null
+          decided_name?: string | null
+          decided_reason?: string | null
+          decision?: string
+          expires_at?: string
+          id?: string
+          message_id?: string
+          opened_at?: string | null
+          pdf_path?: string
+          pdf_sha256?: string
+          prisform?: string
+          quote_id?: string | null
+          quote_nr?: string
+          quote_version?: number
+          snapshot?: NonNullable<Json>
+          superseded_at?: string | null
+          superseded_by?: string | null
+          thread_id?: string
+          token_hash?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "sent_quotes_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sent_quotes_company_id_thread_id_fkey"
+            columns: ["company_id", "thread_id"]
+            isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["company_id", "id"]
+          },
+          {
+            foreignKeyName: "sent_quotes_confirmation_message_id_fkey"
+            columns: ["confirmation_message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sent_quotes_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: true
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sent_quotes_quote_id_fkey"
+            columns: ["quote_id"]
+            isOneToOne: false
+            referencedRelation: "quotes"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "sent_quotes_superseded_by_fkey"
+            columns: ["superseded_by"]
+            isOneToOne: false
+            referencedRelation: "sent_quotes"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tender_calculation_matches: {
         Row: {
           analysis_run: string
@@ -4749,6 +4922,31 @@ export type Database = {
       estim_prepare_auto_send: { Args: { jid: string }; Returns: string }
       estim_prepare_send: { Args: { tid: string }; Returns: string }
       estim_quote: { Args: { payload: Json; tid: string }; Returns: number }
+      estim_quote_pdf_cleanup: {
+        Args: { p_limit?: number; p_orphan_hours?: number }
+        Returns: {
+          path: string
+        }[]
+      }
+      estim_quote_portal_decide: {
+        Args: {
+          p_choice?: Json
+          p_decision: string
+          p_ip_hash?: string
+          p_name?: string
+          p_reason?: string
+          p_token_hash: string
+        }
+        Returns: Json
+      }
+      estim_quote_portal_lookup: {
+        Args: { p_token_hash: string }
+        Returns: Json
+      }
+      estim_quote_portal_mark_opened: {
+        Args: { p_token_hash: string }
+        Returns: boolean
+      }
       estim_recalculate_tender_job: {
         Args: { p_base_url: string; p_company_id: string; tid: string }
         Returns: string
@@ -4769,6 +4967,56 @@ export type Database = {
           p_status: string
         }
         Returns: boolean
+      }
+      estim_record_sent_quote: {
+        Args: {
+          p_company_id: string
+          p_expires_at: string
+          p_message_id: string
+          p_pdf_path: string
+          p_pdf_sha256: string
+          p_prisform: string
+          p_quote_id: string
+          p_quote_nr: string
+          p_quote_version: number
+          p_snapshot: Json
+          p_thread_id: string
+          p_token_hash: string
+        }
+        Returns: {
+          accepted_pdf_path: string | null
+          company_id: string
+          confirmation_message_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_choice: Json | null
+          decided_ip_hash: string | null
+          decided_name: string | null
+          decided_reason: string | null
+          decision: string
+          expires_at: string
+          id: string
+          message_id: string
+          opened_at: string | null
+          pdf_path: string
+          pdf_sha256: string
+          prisform: string
+          quote_id: string | null
+          quote_nr: string
+          quote_version: number
+          snapshot: NonNullable<Json>
+          superseded_at: string | null
+          superseded_by: string | null
+          thread_id: string
+          token_hash: string
+          updated_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "sent_quotes"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       estim_request: { Args: { payload: Json }; Returns: string }
       estim_request_whatsapp: {
