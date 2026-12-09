@@ -42,6 +42,27 @@ describe('quoteState', () => {
   });
 });
 
+describe('quoteState with the customer decision', () => {
+  it('changes nothing without a decision, or with pending or accepted', () => {
+    for (const d of [undefined, null, 'pending', 'accepted']) {
+      expect(quoteState({ status: 'svar', msgs: withQuote }, d)).toBe('sent');
+      expect(quoteState({ status: 'oppnad', msgs: withQuote }, d)).toBe('opened');
+      expect(quoteState({ status: 'svar', msgs: noQuote }, d)).toBe('draft');
+      expect(quoteState({ status: 'vunnen', msgs: withQuote }, d)).toBe('won');
+    }
+  });
+  it('shows Avböjd for declined and Går vidare for proceeded', () => {
+    expect(quoteState({ status: 'oppnad', msgs: withQuote }, 'declined')).toBe('declined');
+    expect(quoteState({ status: 'svar', msgs: withQuote }, 'proceeded')).toBe('proceeded');
+    expect(quoteUiStatus({ status: 'oppnad', msgs: withQuote }, 'declined')).toEqual({ label: 'Avböjd', tone: 'risk' });
+    expect(quoteUiStatus({ status: 'svar', msgs: withQuote }, 'proceeded')).toEqual({ label: 'Går vidare', tone: 'ok' });
+  });
+  it('keeps Vunnen from the thread status whatever the decision', () => {
+    expect(quoteUiStatus({ status: 'vunnen', msgs: withQuote }, 'declined').label).toBe('Vunnen');
+    expect(quoteUiStatus({ status: 'vunnen', msgs: withQuote }, 'accepted').label).toBe('Vunnen');
+  });
+});
+
 describe('quoteUiStatus', () => {
   it('uses the derived state for words', () => {
     expect(quoteUiStatus({ status: 'vunnen', msgs: noQuote }).label).toBe('Vunnen');

@@ -1,3 +1,4 @@
+import type { SentQuote } from '@/lib/sent-quote';
 import demo from "./demo.json";
 import type { MailAttachmentItem } from "@/lib/mail-attachments";
 
@@ -73,6 +74,8 @@ export interface Thread {
   emailSent?: boolean;
   pendingSender?: PendingSender | null;
   suggestedMergeThreadId?: string | null;
+  /** Latest quote version sent to the customer, with their decision (real mode, flag QUOTE_PORTAL). */
+  sentQuote?: SentQuote;
 }
 export type InboxFilter = "alla" | "mig" | "ai" | "vunna";
 

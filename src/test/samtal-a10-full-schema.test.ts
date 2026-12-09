@@ -4,6 +4,12 @@ import {readFileSync,readdirSync} from 'node:fs';
 import path from 'node:path';
 import {disposableSamtalPostgres,scalar} from './helpers/samtal-postgres-local';
 const read=(name:string)=>readFileSync(path.resolve(process.cwd(),name),'utf8');
+const withoutPlatformExtensions=(sql:string)=>sql.replace(/^CREATE EXTENSION IF NOT EXISTS (pg_cron|pg_net)[^;]*;/gm,'');
+// SQL that production got from docs/ outside supabase/migrations, applied before the first migration that builds on it,
+// so the local schema follows production. The price guard migration changes functions the auto-reply module created.
+const APPLIED_OUTSIDE_MIGRATIONS: Record<string,string[]>={
+ '20261209150535_18d88da5-dfdf-4e2e-bc7c-8537f564a7f6.sql':['docs/channels/channel-autoreply-runtime.sql','docs/channels/channel-autoreply-timing.sql'],
+};
 describe('A10 complete local schema compatibility',()=>{
  it('applies committed migrations once and preserves the shared quote function through Samtal integration',async()=>{
   const pg=await disposableSamtalPostgres('priority-1-coordinated-v2.sql');
@@ -14,7 +20,8 @@ describe('A10 complete local schema compatibility',()=>{
    let before: string | undefined;
    for(const file of readdirSync(path.resolve(process.cwd(),'supabase/migrations')).filter(f=>f.endsWith('.sql')).sort()){
     if(file==='20261127103059_cfa259f8-3c44-4878-8f3a-195a23ae1e78.sql')before=await scalar<string>(pg.admin,"SELECT md5(pg_get_functiondef('public.estim_quote(uuid,jsonb)'::regprocedure)) AS v");
-    await pg.admin.exec(read(`supabase/migrations/${file}`).replace(/^CREATE EXTENSION IF NOT EXISTS (pg_cron|pg_net)[^;]*;/gm,''));
+    for(const doc of APPLIED_OUTSIDE_MIGRATIONS[file]??[])await pg.admin.exec(withoutPlatformExtensions(read(doc)));
+    await pg.admin.exec(withoutPlatformExtensions(read(`supabase/migrations/${file}`)));
    }
    await pg.admin.exec('SET session_replication_role=origin;');
    expect(before).toBeDefined();
