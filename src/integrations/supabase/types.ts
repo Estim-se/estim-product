@@ -495,6 +495,39 @@ export type Database = {
         }
         Relationships: []
       }
+      company_autoreply_price: {
+        Row: {
+          channel: string
+          company_id: string
+          light_prices: boolean
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          channel: string
+          company_id: string
+          light_prices?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          channel?: string
+          company_id?: string
+          light_prices?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_autoreply_price_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       company_branding: {
         Row: {
           company_id: string
@@ -4656,6 +4689,15 @@ export type Database = {
         }
         Returns: Json
       }
+      estim_autoreply_block_reason: {
+        Args: {
+          p_draft_attachments: Json
+          p_draft_text: string
+          p_interpretation: Json
+          p_light_prices?: boolean
+        }
+        Returns: string
+      }
       estim_begin_tender_analysis: { Args: { tid: string }; Returns: string }
       estim_cancel_whatsapp_request: {
         Args: { request_id: string }
@@ -5074,6 +5116,22 @@ export type Database = {
         SetofOptions: {
           from: "*"
           to: "company_channel_autoreply"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      estim_save_channel_autoreply_price: {
+        Args: { p_channel: string; p_light_prices: boolean }
+        Returns: {
+          channel: string
+          company_id: string
+          light_prices: boolean
+          updated_at: string
+          updated_by: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "company_autoreply_price"
           isOneToOne: true
           isSetofReturn: false
         }
