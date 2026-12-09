@@ -303,3 +303,8 @@
 - [x] Samma granskningslänk under Förfrågan/Meddelande och längst ned för offertutkast; alla ingående offertrader visas, totalsumma och tillvalsregler oförändrade.
 - [x] Mejllayout kontrollerad med 13 syntetiska rader på dator och mobil: två identiska granskningslänkar, alla rader och ingen horisontell överströmning; automatisk kompilering OK. Inga utskick eller liveändringar.
 - [ ] Isolerade notistester blockerade: godkänd teststartare vägrar root-användare i sandlådan; ingen isolering kringgången.
+
+## Offertmejl: öppna under översikten (2026-12-09)
+- [x] Samma portalknapp direkt under översikten och längst ned; endast mejlets presentation ändrad.
+- [x] Lokalt mejlexempel med 25 poster kontrollerat på dator och mobil; båda länkarna har samma mål. Lint och automatisk kompilering OK.
+- [ ] Isolerade tester blockerade: godkänd teststartare vägrar root-användare i sandlådan. Ingen driftsättning eller mejlsändning gjord.

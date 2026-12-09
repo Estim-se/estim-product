@@ -257,6 +257,7 @@ export function renderQuoteCardEmailHtml(input: QuoteCardEmailInput): string {
               ${renderReplyParagraphs(input.replyText)}
               ${sectionLabel("Översikt")}
               ${infoHtml}
+              ${portalCtaHtml}
               ${sectionLabel("Specifikation (exkl. moms per rad)")}
               ${linesCardHtml}
               ${termsHtml}
