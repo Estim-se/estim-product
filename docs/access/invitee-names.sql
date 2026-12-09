@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS public.company_invitee_names (
 
 CREATE INDEX IF NOT EXISTS company_invitee_names_company_idx ON public.company_invitee_names(company_id);
 
-ALTER TABLE public.company_invitee_names ENABLE ROW LEVEL SECURITY;
+-- Grants first, then RLS (no policies: only service_role reaches the table).
 REVOKE ALL ON public.company_invitee_names FROM anon, authenticated;
 GRANT SELECT, INSERT, DELETE ON public.company_invitee_names TO service_role;
+ALTER TABLE public.company_invitee_names ENABLE ROW LEVEL SECURITY;
