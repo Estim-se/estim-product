@@ -122,6 +122,16 @@ describe('sent quote box in Inbox', () => {
     expect(screen.queryByText('Jordfelsbrytare · 2 st')).toBeNull();
   });
 
+  it('lists the add-on when the customer was sent it, so the lines add up to the total', async () => {
+    const row = sentRow();
+    const withAddOn = sentRow({ snapshot: { ...(row.snapshot as object), add_on: true, totals: { exkl: 10800, moms: 2700, inkl: 13500, arb: 900, mat: 9900, av: 0, betala: 13500 } } });
+    readMock.mockResolvedValue({ enabled: true, sent: toSentQuoteView(withAddOn) });
+    renderBox();
+    fireEvent.click(await screen.findByRole('button', { name: 'Visa skickade rader' }));
+    expect(screen.getByText('Tillval laddbox · 1 st')).toBeTruthy();
+    expect(screen.getByText('Kunden betalar').nextElementSibling?.textContent?.replace(/\s/g, ' ')).toBe(shown(13500));
+  });
+
   it('shows Öppna PDF only when the message has a stored PDF', async () => {
     readMock.mockResolvedValue({ enabled: true, sent: toSentQuoteView(sentRow()) });
     renderBox();
@@ -229,7 +239,7 @@ describe('getSentQuoteForMessage read', () => {
     expect(answer).toEqual({
       enabled: true,
       sent: {
-        nr: '1042', version: 1, prisform: 'fast', job: 'Byte av elcentral', betala: 2250, av: 0, hasPdf: true,
+        nr: '1042', version: 1, prisform: 'fast', job: 'Byte av elcentral', betala: 2250, av: 0, hasPdf: true, addOn: false,
         lines: [
           { t: 'Byte av elcentral', q: 1, u: 'h', p: 900 },
           { t: 'Jordfelsbrytare', q: 2, u: 'st', p: 450 },

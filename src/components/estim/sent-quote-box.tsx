@@ -96,7 +96,7 @@ function SentBox({ view, messageId, fallbackJob }: { view: SentQuoteView; messag
         // Same view as Versionshistorik in the quote panel, with the total the customer was sent.
         <div className="card mt8 mini-q sent-quote-lines">
           {view.lines
-            .filter((l) => !l.opt)
+            .filter((l) => !l.opt || view.addOn)
             .map((l, i) => (
               <div key={i} className="r">
                 <span>

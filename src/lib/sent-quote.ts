@@ -63,6 +63,8 @@ export type SentQuoteView = {
   prisform: SentQuoteSnapshot['prisform'];
   job: string;
   lines: SentQuoteViewLine[];
+  /** The customer was sent the add-on (snapshot add_on): its lines are part of the total and are listed. */
+  addOn: boolean;
   betala: number;
   av: number;
   hasPdf: boolean;
@@ -101,6 +103,7 @@ export function toSentQuoteView(row: unknown): SentQuoteView | null {
     prisform: row['prisform'] === 'fast' ? 'fast' : 'ungefar',
     job: typeof snapshot['job'] === 'string' ? snapshot['job'] : '',
     lines,
+    addOn: snapshot['add_on'] === true,
     betala,
     av,
     hasPdf: stored(row['pdf_path']) || stored(row['accepted_pdf_path']),
