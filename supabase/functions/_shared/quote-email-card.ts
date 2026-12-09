@@ -165,7 +165,6 @@ export function renderQuoteCardEmailHtml(input: QuoteCardEmailInput): string {
     ["Material & övrigt (exkl. moms)", svKr(s.totals.mat), false],
     ["Summa exkl. moms", svKr(s.totals.exkl), false],
     ["Moms 25 %", svKr(s.totals.moms), false],
-    ["Totalt inkl. moms", svKr(s.totals.inkl), false],
     ...(s.totals.av > 0 ? [[`ROT-avdrag 30 % (${s.owners === 2 ? "2 ägare" : "1 ägare"})`, `−${svKr(s.totals.av)}`, true] as [string, string, boolean]] : []),
   ];
   const summaryHtml = summaryRows

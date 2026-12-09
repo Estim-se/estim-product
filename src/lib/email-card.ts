@@ -21,7 +21,7 @@ export interface CardMail {
   intro: string[];
   sections: CardSection[];
   button: { label: string; url: string };
-  /** Small line under the button, e.g. "Inget skickas till kunden utan ditt ja". */
+  /** Small line under the button, e.g. "Inget skickas till kunden utan ditt godkännande.". */
   buttonNote?: string;
   /** Show the "copy the link" fallback under a divider. */
   fallbackLink?: boolean;

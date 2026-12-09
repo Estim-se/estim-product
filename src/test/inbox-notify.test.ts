@@ -140,7 +140,7 @@ describe('noticeMail', () => {
     expect(text).not.toContain('Målning');
     expect(text).toContain('Att kontrollera: Är väggen bärande?');
     expect(card.button).toEqual({ label: 'Granska och skicka offerten', url: 'https://app.estim.se/inkorg?konversation=t1' });
-    expect(card.buttonNote).toBe('Inget skickas till kunden utan ditt ja');
+    expect(card.buttonNote).toBe('Inget skickas till kunden utan ditt godkännande.');
     expect(card.footer[0]).toBe('Du får det här mejlet eftersom du är ägare i Hjo Installation i estim.');
     expect(html).toContain('href="https://app.estim.se/inkorg?konversation=t1"');
   });

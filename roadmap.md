@@ -1,5 +1,11 @@
 # Prototype rebuild
 
+## Offertkortets summering och godkännandetext
+- [x] Ta bort den extra summan inklusive moms och behåll den stora slutsumman i offertmejlet utan att ändra beräkningen.
+- [x] Ändra notistexten till ”Inget skickas till kunden utan ditt godkännande.”
+- [x] Lokala HTML-exempel kontrollerade på dator och mobil: endast den stora slutsumman återstår och godkännandetexten stämmer; automatisk kompilering OK.
+- [ ] Befintliga isolerade offert-/notistester blockerade av sandlådans loopback-behörighet; verklig mejlleverans inte kontrollerad. Ingen publicering eller driftsättning.
+
 ## Företagets ärenden och kanaler
 - [x] Visa företagets e-postadress, leverantör och anslutningsstatus under Kanaler via befintlig, behörighetsstyrd företagsläsning utan att ändra e-postflöden; fliken visas även utan WhatsApp.
 - [x] E-postvisningen kontrollerad med lokala dator-/mobilexempel: adresser, leverantörer och aktiv/utgången status syns utan frånkopplingsknappar; automatisk kompilering OK.

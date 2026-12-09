@@ -173,7 +173,7 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
         ],
         sections: [],
         button: button('Öppna och kontrollera'),
-        buttonNote: 'Inget skickas till kunden utan ditt ja',
+        buttonNote: 'Inget skickas till kunden utan ditt godkännande.',
         footer,
       },
     };
@@ -191,7 +191,7 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
         ],
         sections: [],
         button: button('Öppna och godkänn'),
-        buttonNote: 'Inget skickas till kunden utan ditt ja',
+        buttonNote: 'Inget skickas till kunden utan ditt godkännande.',
         footer,
       },
     };
@@ -214,7 +214,7 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
     if (c.kind === 'draft' && lines) sections.push({
       kind: 'button',
       ...button('Granska och skicka offerten'),
-      note: 'Inget skickas till kunden utan ditt ja',
+      note: 'Inget skickas till kunden utan ditt godkännande.',
     });
   }
   const rows: [string, string][] = [];
@@ -258,7 +258,7 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
         : 'estim har läst meddelandet och skrivit ett svarsutkast. Granska, justera och skicka när det ser rätt ut.'],
       sections,
       button: button(lines ? 'Granska och skicka offerten' : 'Granska och skicka svaret'),
-      buttonNote: 'Inget skickas till kunden utan ditt ja',
+      buttonNote: 'Inget skickas till kunden utan ditt godkännande.',
       footer,
     },
   };
