@@ -9,6 +9,7 @@ export type CardSection =
   | { kind: 'warning'; text: string }
   | { kind: 'rows'; label?: string; rows: [string, string][] }
   | { kind: 'lines'; label?: string; lines: [string, string][]; total?: [string, string] }
+  | { kind: 'button'; label: string; url: string; note?: string }
   | { kind: 'note'; title: string; text: string };
 
 export interface CardMail {
@@ -65,7 +66,19 @@ export function linkedHtml(text: string): string {
   return html + escapeHtml(text.slice(last));
 }
 
+function buttonHtml(button: CardMail['button'], note?: string): string {
+  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0 0;">
+                <tr>
+                  <td align="center" bgcolor="${INK}" style="border-radius:999px;">
+                    <a href="${escapeHtml(button.url)}" style="display:block;padding:16px 24px;${FONT}font-size:15px;color:#FFFFFF;text-decoration:none;border-radius:999px;">${escapeHtml(button.label)}&nbsp;&nbsp;&rsaquo;</a>
+                  </td>
+                </tr>
+              </table>
+              ${note ? `<p style="margin:12px 0 0 0;${FONT}font-size:13px;color:${MUTED};text-align:center;">${escapeHtml(note)}</p>` : ''}`;
+}
+
 function section(s: CardSection): string {
+  if (s.kind === 'button') return buttonHtml(s, s.note);
   if (s.kind === 'warning') {
     return `
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:24px;background-color:${PILL.amber.bg};border-radius:12px;">
@@ -139,14 +152,7 @@ export function cardMailHtml(m: CardMail): string {
               <h1 style="margin:${m.pill ? '16px' : '32px'} 0 0 0;${FONT}font-size:30px;line-height:1.2;font-weight:400;color:${INK};">${escapeHtml(m.heading)}</h1>
               ${intro}
               ${m.sections.map(section).join('')}
-              <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0 0;">
-                <tr>
-                  <td align="center" bgcolor="${INK}" style="border-radius:999px;">
-                    <a href="${url}" style="display:block;padding:16px 24px;${FONT}font-size:15px;color:#FFFFFF;text-decoration:none;border-radius:999px;">${escapeHtml(m.button.label)}&nbsp;&nbsp;&rsaquo;</a>
-                  </td>
-                </tr>
-              </table>
-              ${m.buttonNote ? `<p style="margin:12px 0 0 0;${FONT}font-size:13px;color:${MUTED};text-align:center;">${escapeHtml(m.buttonNote)}</p>` : ''}
+              ${buttonHtml(m.button, m.buttonNote)}
               ${fallback}
             </td>
           </tr>
@@ -167,6 +173,10 @@ export function cardMailText(m: CardMail): string {
     else if (s.kind === 'quote') parts.push(`${s.label ? `${s.label}:\n` : ''}"${s.text}"${s.meta ? `\n${s.meta}` : ''}`);
     else if (s.kind === 'rows') parts.push([s.label, ...s.rows.map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('\n'));
     else if (s.kind === 'lines') parts.push([s.label, ...s.lines.map(([k, v]) => `${k}: ${v}`), s.total ? `${s.total[0]}: ${s.total[1]}` : ''].filter(Boolean).join('\n'));
+    else if (s.kind === 'button') {
+      parts.push(`${s.label}: ${s.url}`);
+      if (s.note) parts.push(s.note);
+    }
     else parts.push(`${s.title}: ${s.text}`);
   }
   parts.push(`${m.button.label}: ${m.button.url}`);

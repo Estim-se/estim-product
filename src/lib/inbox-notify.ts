@@ -83,7 +83,6 @@ export interface NoticeContent {
 
 const VIA: Record<string, string> = { email: 'e-post', wa: 'WhatsApp', form: 'webbformulär' };
 const MAX_QUOTE_CHARS = 400;
-const MAX_LINES = 8;
 
 /** Plain one-line text: control characters and line breaks become spaces. */
 function oneLine(value: string | null | undefined, max = 120): string {
@@ -145,11 +144,10 @@ function quoteLines(quote: NoticeContent['quote']): { lines: [string, string][];
   const used = quote.lines.filter(l => l && typeof l.p === 'number' && typeof l.q === 'number' && (!l.opt || quote.addOn));
   if (!used.length) return null;
   const qty = (n: number) => n.toLocaleString('sv-SE').replace(/\s/g, ' ');
-  const rows: [string, string][] = used.slice(0, MAX_LINES).map(l => [
+  const rows: [string, string][] = used.map(l => [
     l.q === 1 ? clean(l.t, 80) : `${clean(l.t, 70)}, ${qty(l.q)} ${clean(l.u, 10)}`.trim(),
     kr(l.q * l.p),
   ]);
-  if (used.length > MAX_LINES) rows.push([`+ ${used.length - MAX_LINES} rader till`, '']);
   return { lines: rows, total: ['Summa exkl. moms', kr(used.reduce((s, l) => s + l.q * l.p, 0))] };
 }
 
@@ -212,6 +210,11 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
       text,
       links: true,
       meta: [clean(c.customerName, 80) || null, VIA[c.channel] ? `via ${VIA[c.channel]}` : null, whenText(c.message.at, input.now)].filter(Boolean).join(' · '),
+    });
+    if (c.kind === 'draft' && lines) sections.push({
+      kind: 'button',
+      ...button('Granska och skicka offerten'),
+      note: 'Inget skickas till kunden utan ditt ja',
     });
   }
   const rows: [string, string][] = [];

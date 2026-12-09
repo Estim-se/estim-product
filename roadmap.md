@@ -278,3 +278,8 @@
 - [x] Automatic build/typecheck OK; actual Composer verified locally with synthetic messages and fake AI: hidden after our reply, manual input/send enabled, restored after customer message, generated text displayed without page errors or live writes.
 - [ ] Focused isolated helper, store, Composer and handler regressions blocked: unprivileged launcher cannot enable namespace loopback (Operation not permitted); no bypass. Signed-in real-customer flow unverified.
 - [ ] Deploy write-reply only after explicit approval; no publication.
+
+## Offertnotis: granskning och alla rader (2026-12-09)
+- [x] Samma granskningslänk under Förfrågan/Meddelande och längst ned för offertutkast; alla ingående offertrader visas, totalsumma och tillvalsregler oförändrade.
+- [x] Mejllayout kontrollerad med 13 syntetiska rader på dator och mobil: två identiska granskningslänkar, alla rader och ingen horisontell överströmning; automatisk kompilering OK. Inga utskick eller liveändringar.
+- [ ] Isolerade notistester blockerade: godkänd teststartare vägrar root-användare i sandlådan; ingen isolering kringgången.

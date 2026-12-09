@@ -112,6 +112,21 @@ describe('whenText and kr', () => {
 });
 
 describe('noticeMail', () => {
+  it('includes all 13 quote items in order, preserving optional-item filtering and the full total', () => {
+    const lines = Array.from({ length: 13 }, (_, i) => ({ t: `Post ${i + 1}`, q: 1, u: 'st', p: 100 }));
+    const quote = { addOn: false, lines: [...lines, { t: 'Tillval', q: 1, u: 'st', p: 500, opt: true }] };
+    const { card } = render(karin({ quote }));
+    const section = card.sections.find(s => s.kind === 'lines');
+    expect(section?.kind).toBe('lines');
+    if (section?.kind !== 'lines') throw new Error('Missing quote items');
+    expect(section.lines).toEqual(lines.map(l => [l.t, '100 kr']));
+    expect(section.total).toEqual(['Summa exkl. moms', '1 300 kr']);
+    const withOptions = render(karin({ quote: { ...quote, addOn: true } })).card.sections.find(s => s.kind === 'lines');
+    if (withOptions?.kind !== 'lines') throw new Error('Missing quote items');
+    expect(withOptions.lines).toHaveLength(14);
+    expect(withOptions.total).toEqual(['Summa exkl. moms', '1 800 kr']);
+  });
+
   it('builds the draft template: request, customer rows, price lines with total, check note and button', () => {
     const { subject, html, text, card } = render(karin());
     expect(subject).toBe('Ny offertförfrågan: Riva vägg mellan kök och vardagsrum, Svartbäcksgatan 18');
