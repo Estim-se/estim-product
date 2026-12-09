@@ -1,0 +1,63 @@
+// Server side of light prices (flag AUTOREPLY_LIGHT_PRICES, off by default). Reads run under the caller's RLS; saving
+// goes through estim_save_channel_autoreply_price, which only an owner may call. Onboarding writes with service_role
+// after estim_apply_onboarding, like the staged auto-reply settings.
+import type { SupabaseClient } from '@supabase/supabase-js';
+import type { AutoReplyChannel } from './channel-autoreply';
+import { lightPriceFlagOn, lightPricesFromDraft, lightPricesFromRows, missingPriceGuardSql, type LightPrices } from './autoreply-price';
+
+type Client = SupabaseClient;
+type SavedRow = { company_id?: unknown; channel?: unknown; light_prices?: unknown };
+
+export function autoReplyPriceFlagOn(env: Record<string, string | undefined> = process.env): boolean {
+  return lightPriceFlagOn(env['AUTOREPLY_LIGHT_PRICES']);
+}
+
+/** The company's light prices, or null while the price guard SQL is not applied. */
+export async function readLightPrices(db: Client, companyId: string): Promise<LightPrices | null> {
+  const res = await db.from('company_autoreply_price').select('channel,light_prices').eq('company_id', companyId);
+  if (res.error) {
+    if (missingPriceGuardSql(res.error.code)) return null;
+    console.error('autoreply-price', { stage: 'read', code: res.error.code });
+    throw new Error('Kunde inte läsa AI-inställningarna.');
+  }
+  return lightPricesFromRows(res.data as SavedRow[]);
+}
+
+/** Saves one channel through the owner-only function; the returned row must say exactly what was asked. */
+export async function persistLightPrices(db: Client, channel: AutoReplyChannel, lightPrices: boolean): Promise<boolean> {
+  const res = await db.rpc('estim_save_channel_autoreply_price', { p_channel: channel, p_light_prices: lightPrices });
+  const row = res.data as SavedRow | null;
+  if (res.error || !row || row.channel !== channel || row.light_prices !== lightPrices) {
+    const code = res.error?.code;
+    console.error('autoreply-price', { stage: 'save', code: code ?? 'no-matching-returned-row' });
+    if (code && missingPriceGuardSql(code)) throw new Error('Inställningen kräver en databasuppdatering. Kontakta supporten.');
+    throw new Error(code === '42501' ? 'Bara ägaren kan ändra AI-inställningarna.' : 'Inställningen kunde inte sparas. Försök igen.');
+  }
+  return row.light_prices === true;
+}
+
+/** Whether the table exists, read with the service role; no company data is returned. */
+export async function lightPriceTableReady(admin: Client): Promise<boolean> {
+  const res = await admin.from('company_autoreply_price').select('company_id', { head: true, count: 'exact' }).limit(1);
+  if (!res.error) return true;
+  if (!missingPriceGuardSql(res.error.code)) console.error('autoreply-price', { stage: 'ready', code: res.error.code });
+  return false;
+}
+
+/** After estim_apply_onboarding: writes the staged draft.ai.light_prices. Nothing staged means nothing is read or written. */
+export async function applyStagedLightPrices(admin: Client, companyId: string, approver: string, draft: Record<string, unknown>) {
+  const ai = draft['ai'];
+  const staged = ai && typeof ai === 'object' ? (ai as Record<string, unknown>)['light_prices'] : undefined;
+  if (!staged || typeof staged !== 'object') return;
+  const values = lightPricesFromDraft(staged);
+  const rows = (Object.keys(values) as AutoReplyChannel[])
+    .filter(channel => channel in (staged as Record<string, unknown>))
+    .map(channel => ({ company_id: companyId, channel, light_prices: values[channel], updated_by: approver, updated_at: new Date().toISOString() }));
+  if (!rows.length) return;
+  const res = await admin.from('company_autoreply_price').upsert(rows, { onConflict: 'company_id,channel' });
+  if (!res.error) return;
+  console.error('autoreply-price', { stage: 'onboarding', code: res.error.code });
+  // Without the SQL there is nothing to save to, and every price stays for a person: the safe default.
+  if (missingPriceGuardSql(res.error.code)) return;
+  throw new Error('AI-inställningarna kunde inte tillämpas.');
+}

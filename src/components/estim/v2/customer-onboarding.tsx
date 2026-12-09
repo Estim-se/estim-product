@@ -16,6 +16,9 @@ import { CUSTOMER_STEPS, customerOnboardingOpen, nextStepIndex, type CustomerSte
 import { electricianMoments } from '@/data/electrician-moments';
 import { DOC_TYPES } from '@/lib/documents';
 import { ChannelAutoReplyRows } from '../channel-autoreply-settings';
+import { LightPriceRow } from '../autoreply-price-row';
+import { useLightPriceOffer } from '../use-autoreply-price-settings';
+import { lightPricesFromDraft } from '@/lib/autoreply-price';
 import { STATUS_TEXT } from '../whatsapp-admin';
 import { WhatsAppOnboardingCard } from '../whatsapp-onboarding-card';
 import { EmailChannelCard } from '../email-channel-card';
@@ -391,10 +394,14 @@ function AiView({ onboarding, register, saveStep, channels }: ViewProps) {
   const [send, setSend] = useState(Boolean(aiDraft['send_documents']));
   const [whatsapp, setWhatsapp] = useState(() => autoReplyFromDraft('whatsapp', aiDraft['whatsapp']));
   const [email, setEmail] = useState(() => autoReplyFromDraft('email', aiDraft['email']));
+  // Light prices (flag AUTOREPLY_LIGHT_PRICES): staged with the step and written when the owner approves.
+  const offerPrices = useLightPriceOffer();
+  const [prices, setPrices] = useState(() => lightPricesFromDraft(aiDraft['light_prices']));
   register(() => saveStep('ai', {
     send_documents: send,
     ...(showWhatsApp ? { whatsapp: autoReplyToDraft(whatsapp) } : {}),
     email: autoReplyToDraft(email),
+    ...(offerPrices ? { light_prices: showWhatsApp ? prices : { email: prices.email } } : {}),
   }));
   return <>
     <Card><div className="v2-tiles">
@@ -403,10 +410,12 @@ function AiView({ onboarding, register, saveStep, channels }: ViewProps) {
     {showWhatsApp && <Card><section className="v2-ob-autoreply" aria-label="AI svarar själv på WhatsApp">
       <h2 className="v2-co-h2">WhatsApp</h2>
       <ChannelAutoReplyRows setting={whatsapp} isOwner onChange={setWhatsapp} />
+      {offerPrices && whatsapp.mode !== 'off' && <LightPriceRow channel="whatsapp" checked={prices.whatsapp} disabled={false} onToggle={() => setPrices(p => ({ ...p, whatsapp: !p.whatsapp }))} />}
     </section></Card>}
     <Card><section className="v2-ob-autoreply" aria-label="AI svarar själv på mejl">
       <h2 className="v2-co-h2">Mejl</h2>
       <ChannelAutoReplyRows setting={email} isOwner onChange={setEmail} />
+      {offerPrices && email.mode !== 'off' && <LightPriceRow channel="email" checked={prices.email} disabled={false} onToggle={() => setPrices(p => ({ ...p, email: !p.email }))} />}
     </section></Card>
     <p className="v2-co-muted">Inställningarna aktiveras först när du godkänner. Du kan ändra dem när som helst under Inställningar → AI-inställningar.</p>
   </>;
