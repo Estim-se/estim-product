@@ -41,6 +41,8 @@ export function InboxV2() {
   const [mobileThread, setMobileThread] = useState(() => consumeOpenFromHem() && Boolean(current));
   const [viewingHubKey, setViewingHubKey] = useState<string | null>(null);
   const [callsOnly, setCallsOnly] = useState(false);
+  // Vunna is a view of this inbox only; the shared filter value stays as the existing look knows it.
+  const [wonOnly, setWonOnly] = useState(false);
   const [callSel, setCallSel] = useState<string | null>(null);
   // The search can ask for a conversation while the inbox is already on screen.
   useEffect(() => onOpenFromHem(() => { setCallSel(null); setViewingHubKey(null); setMobileThread(true); }), []);
@@ -57,16 +59,17 @@ export function InboxV2() {
 
   const groups = useMemo(() => {
     const all = [...callItems, ...orderedThreads];
-    const list = callsOnly ? all.filter(t => t.id.startsWith(SAMTAL_ITEM)) : filterThreads(all, filter);
+    // Won jobs live under Vunna and are left out of the active lists.
+    const list = callsOnly ? all.filter(t => t.id.startsWith(SAMTAL_ITEM)) : wonOnly ? filterThreads(all, 'vunna') : filterThreads(all, filter).filter(t => t.status !== 'vunnen');
     const byCustomer = new Map<string, Thread[]>();
     for (const t of all) { const k = customerKeyOf(t); byCustomer.set(k, [...(byCustomer.get(k) ?? []), t]); }
     const seen = new Map<string, { key: string; primary: Thread; all: Thread[] }>();
     for (const t of list) { const k = customerKeyOf(t); if (!seen.has(k)) seen.set(k, { key: k, primary: t, all: byCustomer.get(k) ?? [t] }); }
     return [...seen.values()];
-  }, [callItems, orderedThreads, filter, callsOnly]);
+  }, [callItems, orderedThreads, filter, callsOnly, wonOnly]);
 
   // Customers in "Alla", shown as a quiet number beside the filter.
-  const allCount = useMemo(() => new Set([...callItems, ...orderedThreads].map(customerKeyOf)).size, [callItems, orderedThreads]);
+  const allCount = useMemo(() => new Set([...callItems, ...orderedThreads].filter(t => t.status !== 'vunnen').map(customerKeyOf)).size, [callItems, orderedThreads]);
 
   const currentKey = current ? customerKeyOf(current) : '';
   const customerThreads = useMemo(() => currentKey ? orderedThreads.filter(t => customerKeyOf(t) === currentKey) : [], [orderedThreads, currentKey]);
@@ -95,9 +98,10 @@ export function InboxV2() {
             <Btn variant="primary" icon="plus" onClick={() => { if (real) setNewRequest({}); else actions.simNew(); }}>{real ? 'Ny förfrågan' : 'Simulera ny förfrågan'}</Btn>
           </div>
           <div className="v2-ib-filters" aria-label="Filtrera inkorgen">
-            {filterBtn(!callsOnly && filter === 'mig', <><span className="v2-count" aria-hidden="true">{waiting}</span><span className="sr-only">{waiting} </span>Väntar på dig</>, () => { setCallsOnly(false); actions.update(s => { s.filter = 'mig'; }); })}
-            {filterBtn(!callsOnly && filter === 'alla', <>Alla<span className="v2-ib-filter-num" aria-hidden="true">{allCount}</span></>, () => { setCallsOnly(false); actions.update(s => { s.filter = 'alla'; }); })}
-            {callItems.length > 0 && filterBtn(callsOnly, 'Samtal', () => setCallsOnly(true))}
+            {filterBtn(!callsOnly && !wonOnly && filter === 'mig', <><span className="v2-count" aria-hidden="true">{waiting}</span><span className="sr-only">{waiting} </span>Väntar på dig</>, () => { setCallsOnly(false); setWonOnly(false); actions.update(s => { s.filter = 'mig'; }); })}
+            {filterBtn(!callsOnly && !wonOnly && filter === 'alla', <>Alla<span className="v2-ib-filter-num" aria-hidden="true">{allCount}</span></>, () => { setCallsOnly(false); setWonOnly(false); actions.update(s => { s.filter = 'alla'; }); })}
+            {filterBtn(wonOnly, 'Vunna', () => { setCallsOnly(false); setWonOnly(true); })}
+            {callItems.length > 0 && filterBtn(callsOnly, 'Samtal', () => { setWonOnly(false); setCallsOnly(true); })}
           </div>
         </div>
         <div className="v2-ib-cards v2-scroll" role="region" aria-label="Förfrågningar" tabIndex={0}>
@@ -224,7 +228,8 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   const olderSentinel = useLoadOlderOnScroll({ enabled: (hidden > 0 || Boolean(start)) && !loadingOlder, more: showOlder, list, deps: `${hidden}:${shown.length}` });
   const draft = state.drafts[t.id];
   // A hand-written message after a sent reply also opens the composer; the AI only drafts for incoming messages.
-  const pending = Boolean(draft && (['svar', 'oppnad'].includes(t.status) || draft.manual || draft.edited));
+  // A won job always shows its status card, also when a draft was edited or written by hand.
+  const pending = !isWon && Boolean(draft && (['svar', 'oppnad'].includes(t.status) || draft.manual || draft.edited));
   const [newText, setNewText] = useState('');
   const [farUp, setFarUp] = useState(false);
 

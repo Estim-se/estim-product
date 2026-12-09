@@ -51,7 +51,8 @@ afterEach(() => cleanup());
 
 const snap = () => fx.store.getSnapshot();
 const cardNames = () => screen.getAllByTestId('inbox-card').map(c => c.getAttribute('aria-label'));
-const firstNames = (filter: 'mig' | 'alla') => [...new Set(filterThreads(snap().threads, filter).map(t => t.name))];
+// Won jobs are listed under Vunna only.
+const firstNames = (filter: 'mig' | 'alla' | 'vunna') => [...new Set(filterThreads(snap().threads, filter).filter(t => filter === 'vunna' || t.status !== 'vunnen').map(t => t.name))];
 // Radix opens its menu on pointerdown with PointerEvent fields jsdom lacks; Enter is its supported keyboard path.
 function openMenu(trigger: HTMLElement) {
   fireEvent.keyDown(trigger, { key: 'Enter' });
@@ -322,5 +323,74 @@ describe('Inkorg v2', () => {
     expect(screen.getByRole('region', { name: 'Förfrågningar' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Väntande' })).toBeTruthy();
     expect(waitingThreads(snap().threads).length).toBeGreaterThan(0);
+  });
+});
+
+describe('Inkorg v2: Vunna', () => {
+  const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
+  // A customer with one conversation, so the card stands for exactly that job.
+  const single = (won: boolean) => {
+    const t = snap().threads.find(x => (x.status === 'vunnen') === won && snap().threads.filter(y => y.name === x.name).length === 1);
+    if (!t) throw new Error('fixture needs a customer with one conversation');
+    return t;
+  };
+  async function confirmWon(item: string, confirm: string) {
+    openMenu(screen.getByRole('button', { name: 'Mer' }));
+    fireEvent.click(await screen.findByRole('menuitem', { name: item }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: confirm }));
+  }
+
+  it('has a Vunna tab that lists the won jobs, and the active lists leave them out', () => {
+    const won = firstNames('vunna');
+    expect(won.length).toBeGreaterThan(0);
+    render(<InboxV2 />);
+    const tab = screen.getByRole('button', { name: 'Vunna' });
+    expect(tab.getAttribute('aria-pressed')).toBe('false');
+    for (const name of [single(true).name]) expect(cardNames()).not.toContain(name);
+    fireEvent.click(tab);
+    expect(tab.getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByRole('button', { name: /^Alla/ }).getAttribute('aria-pressed')).toBe('false');
+    expect(new Set(cardNames())).toEqual(new Set(won));
+    // The shared filter value is untouched, so the existing look keeps its own two filters.
+    expect(snap().filter).toBe('alla');
+    press(/Väntar på dig/);
+    expect(cardNames()).not.toContain(single(true).name);
+    expect(tab.getAttribute('aria-pressed')).toBe('false');
+  });
+
+  it('Markera vunnen moves the job from the active list to Vunna, and Återställ moves it back', async () => {
+    const t = single(false);
+    openThread(t.id);
+    render(<InboxV2 />);
+    expect(cardNames()).toContain(t.name);
+    await confirmWon('Markera vunnen', 'Markera vunnen');
+    expect(snap().threads.find(x => x.id === t.id)!.status).toBe('vunnen');
+    expect(cardNames()).not.toContain(t.name);
+    press('Vunna');
+    expect(cardNames()).toContain(t.name);
+    await confirmWon('Återställ vunnet jobb', 'Återställ');
+    expect(snap().threads.find(x => x.id === t.id)!.status).not.toBe('vunnen');
+    expect(cardNames()).not.toContain(t.name);
+    press(/^Alla/);
+    expect(cardNames()).toContain(t.name);
+  });
+
+  it.each([['edited', { edited: true }], ['manual', { edited: false, manual: true }]] as const)('a won job shows its status card with an %s draft', (_n, flags) => {
+    const t = single(true);
+    act(() => { fx.store.actions.update(s => { s.drafts[t.id] = { text: 'Hej!', v: 'std', ch: 'email', att: [], ...flags }; }); });
+    openThread(t.id);
+    render(<InboxV2 />);
+    expect(screen.getByTestId('status-card')).toBeTruthy();
+    expect(document.querySelector('.v2-ib-reply-dark')).toBeNull();
+    expect(screen.queryByRole('button', { name: /Godkänn/ })).toBeNull();
+  });
+
+  it('a job that is not won still opens the composer for an edited draft', () => {
+    const t = snap().threads.find(x => x.status === 'skickad')!;
+    act(() => { fx.store.actions.update(s => { s.drafts[t.id] = { text: 'Hej!', v: 'std', ch: 'email', att: [], edited: true }; }); });
+    openThread(t.id);
+    render(<InboxV2 />);
+    expect(document.querySelector('.v2-ib-reply-dark')).not.toBeNull();
+    expect(screen.queryByTestId('status-card')).toBeNull();
   });
 });

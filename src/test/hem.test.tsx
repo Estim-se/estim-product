@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Thread } from '@/data/inbox';
 import type { Draft } from '@/lib/estim-store';
 import { canSendDraft } from '@/lib/can-send-draft';
-import { daysSinceQuoteSent, isRowTap, sentAgoText } from '@/lib/hem';
+import { daysSinceQuoteSent, isRowTap, sentAgoText, unreadThreads } from '@/lib/hem';
 
 const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), editDraft: vi.fn(), delAtt: vi.fn(), openDrawer: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> }, ws: { drafts: [] as unknown[], documentLibrary: [] as unknown[] } }));
 vi.mock('@tanstack/react-router', () => ({
@@ -270,5 +270,19 @@ describe('Hem: library documents on an email draft', () => {
     show(thread(), draft());
     fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
     expect(screen.getByText('Ansvarsförsäkring')).toBeDefined();
+  });
+});
+
+describe('Hem: Nya förfrågningar', () => {
+  it('lists unread requests but not unread jobs marked as won', () => {
+    const fresh = thread({ id: 'new', name: 'Nils Ny', status: 'ai', read: false });
+    const won = thread({ id: 'won', name: 'Vera Vunnen', status: 'vunnen', read: false });
+    const seen = thread({ id: 'seen', name: 'Lena Läst', status: 'ai', read: true });
+    expect(unreadThreads([fresh, won, seen]).map(t => t.id)).toEqual(['new']);
+    fx.state = { threads: [fresh, won, seen], drafts: {} };
+    render(<HemPage />);
+    expect(screen.getByText('Ny förfrågan')).toBeTruthy();
+    expect(screen.getByText('Nils Ny')).toBeTruthy();
+    expect(screen.queryByText('Vera Vunnen')).toBeNull();
   });
 });
