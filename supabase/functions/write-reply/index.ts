@@ -25,7 +25,7 @@ import { normaliseInterpretation } from '../_shared/interpretation-shape.ts';
 import { documentsEnabled, emailDocumentsEnabled, selectDocuments, requestedDocuments, documentPromiseWithoutAttachment, type LibraryDocument } from '../_shared/document-policy.ts';
 import { parseChannelAutoReplyFlag } from '../_shared/channel-autoreply-flag.ts';
 import { isQuoteDeliveryEnabled, isQuotePortalEnabled } from '../_shared/sent-quote-delivery.ts';
-import { isQuoteAutoAttachEnabled, quoteAttachmentLabel, shouldAttachQuote, withQuoteAttachment } from '../_shared/quote-auto-attach.ts';
+import { isQuoteAutoAttachEnabled, quoteAttachmentLabel, shouldAttachQuote, withQuoteAttachment, rereadQuoteAttachments } from '../_shared/quote-auto-attach.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
 
 // Saved on the thread by interpret-request (save_interpretation); only the fields this reply reads.
@@ -226,12 +226,15 @@ Deno.serve(async (req) => {
       return json({ error: AI_DRAFT_REFUSAL, code: "customer_reply_required" }, 409);
     }
     // QUOTE_AUTO_ATTACH: add the quote to what the draft holds now (a person may have attached something while the
-    // model was working). A failed read stops the save rather than dropping their attachments.
+    // model was working). A failed read leaves the attachments column untouched but still saves the AI reply.
     let attachments: string[] | null = null;
     if (autoAttach && quote) {
-      const current = await db.from("drafts").select("attachments").eq("thread_id", threadId).maybeSingle();
-      if (current.error) throw new Error("draft attachments read failed: " + current.error.message);
-      attachments = withQuoteAttachment(current.data?.attachments, quote);
+      attachments = await rereadQuoteAttachments(
+        () => db.from("drafts").select("attachments").eq("thread_id", threadId).maybeSingle(),
+        quote,
+        (stage) => console.warn({ stage }),
+      );
+      if (attachments === null) delete result.quote_attached;
     }
     const saved = await db.from("drafts").update({ text: result.text, variant: body.variant, channel,
       edited: false, warnings: result.warnings, needs_review: result.needs_review,

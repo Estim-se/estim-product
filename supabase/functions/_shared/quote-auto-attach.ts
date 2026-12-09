@@ -25,3 +25,19 @@ export function withQuoteAttachment(existing: unknown, quote: Quote): string[] {
   const label = quoteAttachmentLabel(quote.nr);
   return kept.includes(label) ? kept : [...kept, label];
 }
+
+/** Null means omit the attachments column on save, preserving the person's current attachments. */
+export async function rereadQuoteAttachments(
+  read: () => PromiseLike<{ data: { attachments: unknown } | null; error: unknown }>,
+  quote: Quote,
+  logStage: (stage: string) => void,
+): Promise<string[] | null> {
+  try {
+    const current = await read();
+    if (!current.error) return withQuoteAttachment(current.data?.attachments, quote);
+  } catch {
+    // Transport failures follow the same fallback as database errors; never log their contents.
+  }
+  logStage("draft_attachments_reread_failed");
+  return null;
+}

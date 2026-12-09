@@ -3,7 +3,7 @@
 function assertEquals(a: unknown, b: unknown, msg = "") { const x = JSON.stringify(a), y = JSON.stringify(b); if (x !== y) throw new Error(`${msg} expected ${y} but got ${x}`); }
 import { calc, type Quote } from "./calc.ts";
 import { estimateRange, priceNeeded } from "./reply-policy.ts";
-import { isQuoteAutoAttachEnabled, quoteAttachmentLabel, shouldAttachQuote, withQuoteAttachment } from "./quote-auto-attach.ts";
+import { isQuoteAutoAttachEnabled, quoteAttachmentLabel, shouldAttachQuote, withQuoteAttachment, rereadQuoteAttachments } from "./quote-auto-attach.ts";
 
 const quote: Quote = {
   nr: "1007", prisform: "uppskattning",
@@ -78,4 +78,34 @@ Deno.test("flag off changes nothing", () => {
     assertEquals(saved(flag, first, quote, []), null);
     assertEquals(saved(flag, first, quote, ["Villkor.pdf"]), null);
   }
+});
+
+Deno.test("a failed attachment re-read saves the AI reply without changing personal attachments or logging personal data", async () => {
+  for (const transportFailure of [false, true]) {
+    const stages: string[] = [];
+    const existing = { text: "Previous draft", attachments: ["Villkor.pdf", "Offert #1006"] };
+    const attachments = await rereadQuoteAttachments(async () => {
+      const error = new Error("Synthetic private customer information");
+      if (transportFailure) throw error;
+      return { data: null, error };
+    }, quote, (stage) => stages.push(stage));
+    const update = { text: "The newly generated AI reply", ...(attachments ? { attachments } : {}) };
+    // The update omits the column entirely: even attachments added during generation stay in the database.
+    const persisted = { ...existing, ...update };
+    assertEquals(attachments, null);
+    assertEquals(Object.hasOwn(update, "attachments"), false);
+    assertEquals(persisted.text, "The newly generated AI reply");
+    assertEquals(persisted.attachments, ["Villkor.pdf", "Offert #1006"]);
+    assertEquals(stages, ["draft_attachments_reread_failed"]);
+  }
+});
+
+Deno.test("a successful re-read still appends the quote to the current attachments", async () => {
+  const stages: string[] = [];
+  const attachments = await rereadQuoteAttachments(
+    async () => ({ data: { attachments: ["Villkor.pdf"] }, error: null }),
+    quote, (stage) => stages.push(stage),
+  );
+  assertEquals(attachments, ["Villkor.pdf", "Offert #1007"]);
+  assertEquals(stages, []);
 });
