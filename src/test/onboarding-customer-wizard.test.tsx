@@ -10,7 +10,9 @@ const fx = vi.hoisted(() => ({
   waRequest: vi.fn(), waCancel: vi.fn(),
   waStatus: { enabled: true, connected: true, request: null } as { enabled: true; connected: boolean; request: null | { id: string; status: string; phone: string; displayName: string; failureReason: null } } | { enabled: false },
   adminGet: vi.fn(), adminList: vi.fn(), navigate: vi.fn(), role: 'ägare' as string, names: vi.fn(),
+  priceOffer: false,
 }));
+vi.mock('@/lib/autoreply-price.functions', () => ({ getAutoReplyPriceAvailable: async () => ({ enabled: fx.priceOffer }), getAutoReplyPrice: vi.fn(), saveAutoReplyPrice: vi.fn() }));
 vi.mock('@tanstack/react-start', () => {
   const chain = (): Record<string, unknown> => { const c: Record<string, unknown> = {}; for (const k of ['middleware', 'inputValidator', 'server', 'client']) c[k] = () => c; c['handler'] = () => vi.fn(); return c; };
   return { useServerFn: (fn: unknown) => fn, createServerFn: chain, createMiddleware: chain };
@@ -59,7 +61,7 @@ const wrap = (ui: ReactNode) => render(<QueryClientProvider client={new QueryCli
 function owner(data: Record<string, unknown> = base) {
   fx.role = 'ägare'; fx.flag.mockResolvedValue({ enabled: true }); fx.get.mockResolvedValue(data);
 }
-afterEach(() => { cleanup(); vi.resetAllMocks(); fx.waStatus = { enabled: true, connected: true, request: null }; });
+afterEach(() => { cleanup(); vi.resetAllMocks(); fx.waStatus = { enabled: true, connected: true, request: null }; fx.priceOffer = false; });
 
 describe('customer onboarding', () => {
   it('is shown only to owners; members never request it', async () => {
@@ -208,6 +210,29 @@ describe('customer onboarding', () => {
         },
       },
     }));
+  });
+
+  it('offers light prices under a channel that replies automatically and stages them with the step (AUTOREPLY_LIGHT_PRICES)', async () => {
+    fx.priceOffer = true;
+    owner({
+      ...base,
+      steps: { company: confirmed, team: confirmed, prices: confirmed },
+      draft: { ...base.draft, ai: { send_documents: true, whatsapp: { mode: 'always' }, email: { mode: 'off' }, light_prices: { whatsapp: true } } },
+    });
+    fx.save.mockResolvedValue({ ok: true });
+    const view = wrap(<CustomerOnboardingPage />);
+    expect(await view.findByRole('heading', { level: 1, name: 'Dokument' })).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    expect(await view.findByRole('heading', { level: 1, name: 'Kanaler' })).toBeDefined();
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    expect(await view.findByRole('heading', { level: 1, name: 'Vad estim får göra' })).toBeDefined();
+    const waPrice = await view.findByRole('switch', { name: 'AI får skicka enkla priser själv (WhatsApp)' });
+    expect(waPrice.getAttribute('aria-checked')).toBe('true');
+    expect(view.queryByRole('switch', { name: 'AI får skicka enkla priser själv (Mejl)' })).toBeNull();
+    fireEvent.click(view.getByRole('switch', { name: 'AI svarar själv på mejl' }));
+    fireEvent.click(await view.findByRole('switch', { name: 'AI får skicka enkla priser själv (Mejl)' }));
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    await waitFor(() => expect(fx.save).toHaveBeenCalledWith({ data: { step: 'ai', values: expect.objectContaining({ light_prices: { whatsapp: true, email: true } }) } }));
   });
 
   it('shows Inte ifyllt for empty prices, allows adding standard moments, and wraps EmailChannelCard in v2-restyle', async () => {

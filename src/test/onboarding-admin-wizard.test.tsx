@@ -9,7 +9,9 @@ const fx = vi.hoisted(() => ({
   prepare: vi.fn(), confirm: vi.fn(), removeFile: vi.fn(), whatsapp: vi.fn(), flag: vi.fn(), list: vi.fn(), load: vi.fn(), names: vi.fn(),
   search: {} as { foretag?: string; visa?: 'nytt' | 'radering' },
   anbud: true,
+  priceOffer: false,
 }));
+vi.mock('@/lib/autoreply-price.functions', () => ({ getAutoReplyPriceAvailable: async () => ({ enabled: fx.priceOffer }), getAutoReplyPrice: vi.fn(), saveAutoReplyPrice: vi.fn() }));
 vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock('@/lib/onboarding.functions', () => ({
   adminGetOnboarding: fx.get, adminStartOnboarding: fx.start, adminSaveOnboardingStep: fx.saveStep, adminMarkOnboardingStep: fx.markStep, adminSaveOnboardingAdmin: fx.saveAdmin,
@@ -52,7 +54,7 @@ const loaded = {
   invitations: { sent: [], failed: [] },
 };
 const wrap = (ui: ReactNode) => render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{ui}</QueryClientProvider>);
-afterEach(() => { cleanup(); vi.resetAllMocks(); fx.search = {}; fx.anbud = true; });
+afterEach(() => { cleanup(); vi.resetAllMocks(); fx.search = {}; fx.anbud = true; fx.priceOffer = false; });
 
 function openWizard() {
   fx.get.mockResolvedValue(loaded); fx.cleanup.mockResolvedValue({ ok: true });
@@ -160,6 +162,20 @@ describe('admin onboarding wizard', () => {
         },
       },
     }));
+  });
+
+  it('stages light prices with the ai step only while the setting is offered (AUTOREPLY_LIGHT_PRICES)', async () => {
+    fx.priceOffer = true;
+    fx.saveStep.mockResolvedValue({ ok: true });
+    const view = openWizard();
+    await goTo(view, 'Vad estim får göra');
+    expect(view.queryByRole('switch', { name: 'AI får skicka enkla priser själv (WhatsApp)' })).toBeNull();
+    fireEvent.click(view.getByRole('switch', { name: 'AI svarar själv på WhatsApp-meddelanden' }));
+    const price = await view.findByRole('switch', { name: 'AI får skicka enkla priser själv (WhatsApp)' });
+    expect(price.getAttribute('aria-checked')).toBe('false');
+    fireEvent.click(price);
+    fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
+    await waitFor(() => expect(fx.saveStep).toHaveBeenCalledWith({ data: { companyId: CID, step: 'ai', values: expect.objectContaining({ light_prices: { whatsapp: true, email: false } }) } }));
   });
 
   it('Priser starts with empty arbetsmoment and offers a button to add standard moments', async () => {

@@ -14,6 +14,7 @@ import {
 import { maskPhone } from './whatsapp-onboarding';
 import { cleanInviteeName, firstOwnerName, OWNER_NAME_MISSING } from './invitee-name';
 import { inviteeNamesEnabled } from './invitee-name.server';
+import { applyStagedLightPrices } from './autoreply-price.server';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = SupabaseClient<any>;
@@ -386,6 +387,7 @@ export async function adminApplyOnPhone(admin: Db, actor: string, companyId: str
   if (applied.error) throw new Error('Onboardingen kunde inte tillämpas.');
   const after = await readRow(admin, companyId);
   await applyStagedAutoReply(admin, companyId, actor, after.draft);
+  await applyStagedLightPrices(admin, companyId, actor, after.draft);
   return sendPendingInvitations(admin, companyId, after, invite);
 }
 
@@ -478,6 +480,7 @@ export async function approveOnboarding(admin: Db, userId: string, companyId: st
   if (applied.error) throw new Error('Onboardingen kunde inte tillämpas.');
   const after = await readRow(admin, companyId);
   await applyStagedAutoReply(admin, companyId, userId, after.draft);
+  await applyStagedLightPrices(admin, companyId, userId, after.draft);
   return sendTeamInvitations(admin, companyId, after, invite);
 }
 
