@@ -386,8 +386,9 @@ describe('Inkorg v2: Vunna', () => {
   });
 
   it('a job that is not won still opens the composer for an edited draft', () => {
-    const t = snap().threads.find(x => x.status === 'skickad')!;
-    act(() => { fx.store.actions.update(s => { s.drafts[t.id] = { text: 'Hej!', v: 'std', ch: 'email', att: [], edited: true }; }); });
+    // A sent reply without new customer text: only the edited draft opens the composer.
+    const t = snap().threads.find(x => x.status !== 'vunnen')!;
+    act(() => { fx.store.actions.update(s => { s.threads.find(x => x.id === t.id)!.status = 'skickad'; s.drafts[t.id] = { text: 'Hej!', v: 'std', ch: 'email', att: [], edited: true }; }); });
     openThread(t.id);
     render(<InboxV2 />);
     expect(document.querySelector('.v2-ib-reply-dark')).not.toBeNull();

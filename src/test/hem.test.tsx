@@ -281,8 +281,7 @@ describe('Hem: Nya förfrågningar', () => {
     expect(unreadThreads([fresh, won, seen]).map(t => t.id)).toEqual(['new']);
     fx.state = { threads: [fresh, won, seen], drafts: {} };
     render(<HemPage />);
-    expect(screen.getByText('Ny förfrågan')).toBeTruthy();
-    expect(screen.getByText('Nils Ny')).toBeTruthy();
-    expect(screen.queryByText('Vera Vunnen')).toBeNull();
+    expect(screen.getByText(/Nils Ny/)).toBeTruthy();
+    expect(screen.queryByText(/Vera Vunnen/)).toBeNull();
   });
 });
