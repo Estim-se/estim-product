@@ -3,6 +3,9 @@ export function unreadTitleEnabled(flag: string | undefined, mode: 'demo' | 'rea
   return flag === 'true' && mode === 'real';
 }
 
+/** How often a hidden tab's title switches between the unread count and the page title. */
+export const UNREAD_TITLE_INTERVAL_MS = 10_000;
+
 export function unreadTitleText(unreadCount: number) {
   return unreadCount === 1 ? '1 nytt meddelande' : `${unreadCount} nya meddelanden`;
 }

@@ -9,7 +9,7 @@ import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
 import { WorkspaceAccess } from './workspace-access';
 import { SamtalNavLink } from './samtal-nav';
-import { createUnreadTitleCycler, unreadTitleEnabled } from '@/lib/unread-title';
+import { createUnreadTitleCycler, unreadTitleEnabled, UNREAD_TITLE_INTERVAL_MS } from '@/lib/unread-title';
 import { needsAccountCheck } from '@/lib/no-company';
 import { AccountStatusGate } from './no-company-page';
 import { newUiMode, saveNewUiChoice, useNewUi } from '@/lib/new-ui';
@@ -57,7 +57,7 @@ export function AppShell({ children, waiting, onReset }: {
       if (cycler) return;
       const active = createUnreadTitleCycler(document.title);
       cycler = active;
-      timer = setInterval(() => { document.title = active.tick(unreadRef.current); }, 1000);
+      timer = setInterval(() => { document.title = active.tick(unreadRef.current); }, UNREAD_TITLE_INTERVAL_MS);
     };
     const onVisibilityChange = () => { if (document.hidden) start(); else stop(); };
     document.addEventListener('visibilitychange', onVisibilityChange);

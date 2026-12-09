@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createUnreadTitleCycler, unreadTitleEnabled, unreadTitleText } from '@/lib/unread-title';
+import { createUnreadTitleCycler, UNREAD_TITLE_INTERVAL_MS, unreadTitleEnabled, unreadTitleText } from '@/lib/unread-title';
 
 describe('unread tab title', () => {
   it('is off by default and never runs on demo data', () => {
@@ -16,6 +16,10 @@ describe('unread tab title', () => {
     expect(cycler.tick(3)).toBe('3 nya meddelanden');
     expect(cycler.tick(0)).toBe('estim · Inkorg');
     expect(cycler.tick(2)).toBe('2 nya meddelanden');
+  });
+
+  it('switches the title every 10 seconds', () => {
+    expect(UNREAD_TITLE_INTERVAL_MS).toBe(10_000);
   });
 
   it('restores the page title on reset', () => {
