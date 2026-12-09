@@ -15,6 +15,7 @@ import { AppShell } from '../app-shell';
 import { Icon } from '../icon';
 import { useHistoryArrived, useLoadOlderOnScroll, useOlderMessagesStart, useShowAfter, useThreadHistory } from '../thread-history-hook';
 import { useEstim } from '../store-provider';
+import { scrollPane, scrollPort, scrolledDown, useOnScroll, useStayAtPaneEnd } from '../scroll-pane';
 import { useWorkspace } from '../workspace-provider';
 import { Message } from '../message';
 import { Composer } from '../composer';
@@ -85,18 +86,21 @@ export function InboxV2() {
     <button type="button" className={`v2-ib-filter${on ? ' on' : ''}`} aria-pressed={on} onClick={onClick}>{label}</button>;
 
   return <AppShell waiting={waiting} onReset={actions.reset}>
-    <div className={`v2-ib${mobileThread ? ' v2-ib-open' : ''}`}>
+    <div className={`v2-ib v2-fill${mobileThread ? ' v2-ib-open' : ''}`}>
       <section className="v2-ib-list" aria-label="Inkorg">
-        <div className="v2-ib-head">
-          <h1>Inkorg</h1>
-          <Btn variant="primary" icon="plus" onClick={() => { if (real) setNewRequest({}); else actions.simNew(); }}>{real ? 'Ny förfrågan' : 'Simulera ny förfrågan'}</Btn>
+        {/* From 1280px the heading and the filters stay while the requests scroll below them (v2.css). */}
+        <div className="v2-ib-list-head">
+          <div className="v2-ib-head">
+            <h1>Inkorg</h1>
+            <Btn variant="primary" icon="plus" onClick={() => { if (real) setNewRequest({}); else actions.simNew(); }}>{real ? 'Ny förfrågan' : 'Simulera ny förfrågan'}</Btn>
+          </div>
+          <div className="v2-ib-filters" aria-label="Filtrera inkorgen">
+            {filterBtn(!callsOnly && filter === 'mig', <><span className="v2-count" aria-hidden="true">{waiting}</span><span className="sr-only">{waiting} </span>Väntar på dig</>, () => { setCallsOnly(false); actions.update(s => { s.filter = 'mig'; }); })}
+            {filterBtn(!callsOnly && filter === 'alla', <>Alla<span className="v2-ib-filter-num" aria-hidden="true">{allCount}</span></>, () => { setCallsOnly(false); actions.update(s => { s.filter = 'alla'; }); })}
+            {callItems.length > 0 && filterBtn(callsOnly, 'Samtal', () => setCallsOnly(true))}
+          </div>
         </div>
-        <div className="v2-ib-filters" aria-label="Filtrera inkorgen">
-          {filterBtn(!callsOnly && filter === 'mig', <><span className="v2-count" aria-hidden="true">{waiting}</span><span className="sr-only">{waiting} </span>Väntar på dig</>, () => { setCallsOnly(false); actions.update(s => { s.filter = 'mig'; }); })}
-          {filterBtn(!callsOnly && filter === 'alla', <>Alla<span className="v2-ib-filter-num" aria-hidden="true">{allCount}</span></>, () => { setCallsOnly(false); actions.update(s => { s.filter = 'alla'; }); })}
-          {callItems.length > 0 && filterBtn(callsOnly, 'Samtal', () => setCallsOnly(true))}
-        </div>
-        <div className="v2-ib-cards" role="region" aria-label="Förfrågningar" tabIndex={0}>
+        <div className="v2-ib-cards v2-scroll" role="region" aria-label="Förfrågningar" tabIndex={0}>
           {groups.map(g => {
             const t = g.primary, st = threadUiStatus(t.status), on = g.all.some(x => x.id === (callSel ?? selected));
             return <button type="button" key={g.key} data-testid="inbox-card" className={`v2-ib-card${on ? ' on' : ''}`} aria-pressed={on} aria-label={t.name}
@@ -119,8 +123,8 @@ export function InboxV2() {
       </section>
 
       <section className="v2-ib-thread" aria-label="Öppen konversation">
-        {callSel ? <div className="v2-card"><MobileBack onBack={() => { setMobileThread(false); setCallSel(null); }} /><SamtalCallPane id={callSel} onDone={id => { setCallSel(null); if (id) actions.select(id); }} /></div>
-          : current && showingHub ? <div className="v2-card v2-ib-hubcard">
+        {callSel ? <div className="v2-card v2-scroll"><MobileBack onBack={() => { setMobileThread(false); setCallSel(null); }} /><SamtalCallPane id={callSel} onDone={id => { setCallSel(null); if (id) actions.select(id); }} /></div>
+          : current && showingHub ? <div className="v2-card v2-ib-hubcard v2-scroll">
             <MobileBack onBack={() => { setMobileThread(false); setViewingHubKey(null); }} />
             <CustomerHub customerName={current.name} customerInitials={current.ini} customerPlace={current.place} threads={customerThreads} selectedThreadId={current.id} real={real}
               onSelectThread={id => { actions.select(id); setViewingHubKey(null); }}
@@ -150,6 +154,35 @@ function useInboxMobile() {
 
 function MobileBack({ onBack }: { onBack: () => void }) {
   return <button type="button" className="v2-ib-back" onClick={onBack}><Icon name="back" />Inkorg</button>;
+}
+
+/** Where the name goes in the folded header on phones; null is a row of its own. */
+type NameRow = 'inkorg' | 'arrow' | null;
+
+/**
+ * Phones: on the row of the actions, after "Inkorg", while the name fits there (v2.css, .v2-ib-band-one-row); after
+ * the arrow alone while dropping the word is what makes it fit (.v2-ib-band-arrow). That row is the back button, the
+ * name, the handle, the room left in between and the actions: four gaps. Without a layout (tests) every measure is
+ * zero, and then the name keeps a row of its own.
+ */
+function nameRow(band: HTMLElement | null): NameRow {
+  const back = band?.querySelector<HTMLElement>('.v2-ib-back');
+  const word = band?.querySelector<HTMLElement>('.v2-ib-back-word');
+  const name = band?.querySelector<HTMLElement>('.v2-ib-name');
+  const handle = band?.querySelector<HTMLElement>('.v2-ib-band-handle');
+  const actions = band?.querySelector<HTMLElement>('.v2-ib-band-actions');
+  if (!band || !back || !word || !name || !actions) return null;
+  const style = getComputedStyle(band), button = getComputedStyle(back);
+  const room = band.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  // The arrow, which is always shown; the grid stretches the button over the room of its column, so not its box.
+  const arrow = (back.querySelector('svg')?.getBoundingClientRect().width ?? 0) + parseFloat(button.paddingLeft) + parseFloat(button.paddingRight);
+  if (!(arrow > 0 && room > 0)) return null;
+  // The name as wide as its text is: its row stretches it over its room, and can cut it short.
+  const parts = [...name.children].filter((part): part is HTMLElement => part instanceof HTMLElement && part.offsetWidth > 0);
+  const whole = parts.reduce((sum, part) => sum + part.scrollWidth, 0) + (parts.length - 1) * (parseFloat(getComputedStyle(name).columnGap) || 0);
+  const rest = whole + (handle?.offsetWidth ?? 0) + actions.offsetWidth + 4 * (parseFloat(style.columnGap) || 0);
+  if (arrow + (parseFloat(button.columnGap) || 0) + word.scrollWidth + rest <= room) return 'inkorg';
+  return arrow + rest <= room ? 'arrow' : null;
 }
 
 export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => void }) {
@@ -197,30 +230,30 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
 
   // The reply panel sits in the flow right under the newest message; opening lands at its bottom edge.
   const panel = useRef<HTMLDivElement>(null);
-  const toBottom = () => panel.current?.scrollIntoView({ block: 'end' });
-  useLayoutEffect(() => { toBottom(); const f = requestAnimationFrame(toBottom); return () => cancelAnimationFrame(f); }, []);
+  const toBottom = useCallback(() => panel.current?.scrollIntoView({ block: 'end' }), []);
+  useLayoutEffect(() => { toBottom(); const f = requestAnimationFrame(toBottom); return () => cancelAnimationFrame(f); }, [toBottom]);
   // A draft that arrives while you are at the bottom keeps you there.
   const [draftCompact, setDraftCompact] = useState(false);
   const atBottom = useRef(true);
-  useEffect(() => { if (pending && atBottom.current) requestAnimationFrame(toBottom); }, [pending]);
+  // In a pane (1280px and up) the end stays in view while the content above it gets its final size.
+  useStayAtPaneEnd(panel, atBottom, toBottom);
+  useEffect(() => { if (pending && atBottom.current) requestAnimationFrame(toBottom); }, [pending, toBottom]);
   // LAZY_INBOX: the newest messages can arrive after opening; land at the bottom again then, unless the person has
   // left it meanwhile.
   useHistoryArrived(historyLoaded, () => { if (atBottom.current) toBottom(); });
   // The draft folds into a bottom bar only after scrolling well away from it, and unfolds once it is back in view.
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const check = () => {
-      const el = panel.current;
-      if (!el) return;
-      const below = el.getBoundingClientRect().top - window.innerHeight;
-      atBottom.current = el.getBoundingClientRect().bottom <= window.innerHeight + 24;
-      setDraftCompact(c => nextDraftCompact(c, below, window.innerHeight));
-      setFarUp(below > window.innerHeight * 1.5);
-    };
-    document.addEventListener('scroll', check, { capture: true, passive: true });
-    window.addEventListener('resize', check);
-    return () => { document.removeEventListener('scroll', check, { capture: true }); window.removeEventListener('resize', check); };
+  // Measured against what shows the panel: the page, or the conversation's own box from 1280px (v2.css).
+  const measure = useCallback(() => {
+    const el = panel.current;
+    if (!el) return;
+    const port = scrollPort(el), height = port.bottom - port.top;
+    const rect = el.getBoundingClientRect();
+    const below = rect.top - port.bottom;
+    atBottom.current = rect.bottom <= port.bottom + 24;
+    setDraftCompact(c => nextDraftCompact(c, below, height));
+    setFarUp(below > height * 1.5);
   }, []);
+  useOnScroll(measure);
 
   // Opening the quote from inside the sheet closes the sheet first.
   useEffect(() => { if (sheet && state.drawer) setSheet(false); }, [sheet, state.drawer]);
@@ -236,31 +269,36 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   const band = useRef<HTMLElement>(null);
   const fullBand = useRef(0);
   const [bandGap, setBandGap] = useState(0);
-  // Keep the full header's height in the flow when it shrinks, so the messages never jump.
+  // Phones: in the folded header the name shares the row of "Inkorg" and the actions while it fits between them, with
+  // the handle after it, so the header is one row. If only the arrow of "Inkorg" makes it fit, the word is left out;
+  // without room at all (a long name, the phone button) the name keeps its own row.
+  const [beside, setBeside] = useState<NameRow>(null);
+  const rowOfName = useCallback(() => nameRow(band.current), []);
+  useLayoutEffect(() => { setBeside(rowOfName()); }, [rowOfName, compact, bandOpen]);
+  // Measured before the browser paints, and again on a scroll or a resize (a web font can still change the name's width).
+  useOnScroll(useCallback(() => setBeside(rowOfName()), [rowOfName]));
+  const folded = compact && !bandOpen;
+  // Keep the full header's height in the flow when it shrinks, so the messages never jump. In a pane the header is
+  // outside what scrolls and nothing below it moves, so there is nothing to keep.
   useLayoutEffect(() => {
     const el = band.current;
     if (!el) return;
-    if (!compact || bandOpen) { fullBand.current = el.offsetHeight; setBandGap(0); return; }
+    if (!folded) { fullBand.current = el.offsetHeight; setBandGap(0); return; }
+    if (scrollPane(list.current)) { setBandGap(0); return; }
     setBandGap(Math.max(0, fullBand.current - el.offsetHeight));
-  }, [compact, bandOpen]);
-  useEffect(() => {
-    if (typeof document === 'undefined') return;
-    const onScroll = (e: Event) => {
-      const el = e.target;
-      const top = el instanceof HTMLElement ? el.scrollTop : window.scrollY;
-      // Hysteresis: the header shrinking moves the page, so one threshold would flicker.
-      // Shrink only once the whole full header has scrolled past; grow back near the top.
-      const full = fullBand.current || 160;
-      setCompact(c => c ? top > 24 : top > full + 24);
-    };
-    document.addEventListener('scroll', onScroll, { capture: true, passive: true });
-    return () => document.removeEventListener('scroll', onScroll, { capture: true });
-  }, []);
+  }, [folded, beside]);
+  // The scroll position of what shows the conversation, never of the element that happened to scroll (a list, a text field).
+  useOnScroll(useCallback(() => {
+    // Hysteresis: the header shrinking moves the page, so one threshold would flicker.
+    // Shrink only once the whole full header has scrolled past; grow back near the top.
+    const top = scrolledDown(panel.current);
+    setCompact(c => (c ? top > 24 : top > (fullBand.current || 160) + 24));
+  }, []));
   useEffect(() => { setCompact(false); setBandOpen(false); }, [t.id]);
 
   return <article className="v2-ib-detail">
-    <header ref={band} className={`v2-ib-band${compact && !bandOpen ? ' v2-ib-band-compact' : ''}`}>
-      <button type="button" className="v2-ib-back" onClick={onBack}><Icon name="back" />Inkorg</button>
+    <header ref={band} className={`v2-ib-band${folded ? ' v2-ib-band-compact' : ''}${folded && beside ? ' v2-ib-band-one-row' : ''}${folded && beside === 'arrow' ? ' v2-ib-band-arrow' : ''}`}>
+      <button type="button" className="v2-ib-back" onClick={onBack}><Icon name="back" /><span className="v2-ib-back-word">Inkorg</span></button>
       <div className="v2-ib-band-title min-w-0">
         <h2 className="v2-ib-name"><Avatar name={t.name || '?'} /><span className="min-w-0 truncate">{t.name}</span></h2>
         <div className="v2-ib-band-more">
@@ -294,7 +332,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
     </header>
     {bandGap > 0 && <div aria-hidden="true" style={{ height: bandGap }} />}
 
-    <div className="v2-ib-stack">
+    <div className="v2-ib-stack v2-scroll">
       <section className="v2-card v2-ib-sum" aria-labelledby={`kj-${t.id}`}>
         <div className="v2-ib-sum-head">
           <h3 id={`kj-${t.id}`} className="v2-ib-sum-title">{t.job || 'Kund och jobb'}</h3>

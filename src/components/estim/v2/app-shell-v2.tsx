@@ -66,7 +66,7 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
     return items;
   };
   return <div className="ui-v2 v2-shell">
-    <aside className="v2-side" aria-label="Huvudnavigation">
+    <aside className="v2-side v2-scroll" aria-label="Huvudnavigation">
       <div className="v2-side-brand">
         <span className="v2-side-mark" aria-hidden="true">{badge}</span>
         <span className="min-w-0"><b className="truncate">{company}</b><span className="v2-side-brand-sub">Företagskonto · estim</span></span>
