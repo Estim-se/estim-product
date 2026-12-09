@@ -204,7 +204,7 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
       db.from('companies').select('name').eq('id', companyId).maybeSingle(),
       db.from('company_members').select('user_id,role').eq('company_id', companyId),
       customerIds.length ? db.from('customers').select('id,name,address,place').eq('company_id', companyId).in('id', customerIds) : Promise.resolve({ data: [], error: null }),
-      contentIds.length ? db.from('quotes').select('thread_id,lines,add_on,version').eq('company_id', companyId).in('thread_id', contentIds) : Promise.resolve({ data: [], error: null }),
+      contentIds.length ? db.from('quotes').select('thread_id,lines,add_on,owners,version').eq('company_id', companyId).in('thread_id', contentIds) : Promise.resolve({ data: [], error: null }),
       contentIds.length ? db.from('messages').select('thread_id,created_at').eq('company_id', companyId).in('thread_id', contentIds).eq('from', 'kund').lt('created_at', latestFirstIso) : Promise.resolve({ data: [], error: null }),
     ]);
     if (members.error) { console.error('[inbox-notify]', { code: 'members-read-failed' }); continue; }
@@ -218,10 +218,10 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
       return [{ to, role: m.role }];
     });
     const customerOf = new Map(((customers.data ?? []) as { id: string; name: string | null; address: string | null; place: string | null }[]).map(c => [c.id, c]));
-    const latestQuote = new Map<string, { lines: QuoteLine[]; addOn: boolean; version: number }>();
-    for (const q of (quotes.data ?? []) as { thread_id: string; lines: unknown; add_on: boolean; version: number }[]) {
+    const latestQuote = new Map<string, { lines: QuoteLine[]; addOn: boolean; owners: number | null; version: number }>();
+    for (const q of (quotes.data ?? []) as { thread_id: string; lines: unknown; add_on: boolean; owners?: number | null; version: number }[]) {
       const prev = latestQuote.get(q.thread_id);
-      if (!prev || q.version > prev.version) latestQuote.set(q.thread_id, { lines: Array.isArray(q.lines) ? q.lines as QuoteLine[] : [], addOn: q.add_on, version: q.version });
+      if (!prev || q.version > prev.version) latestQuote.set(q.thread_id, { lines: Array.isArray(q.lines) ? q.lines as QuoteLine[] : [], addOn: q.add_on, owners: typeof q.owners === 'number' ? q.owners : null, version: q.version });
     }
     const earlierList = (earlier.data ?? []) as { thread_id: string; created_at: string }[];
     const companyName = (company.data as { name?: string } | null)?.name;
@@ -245,7 +245,7 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
         address: customer?.address || d.thread.place || customer?.place || null,
         job: d.thread.job,
         message: newestMsg.text ? { text: newestMsg.text, at: ms(newestMsg.created_at) } : null,
-        quote: quote ? { lines: quote.lines, addOn: quote.addOn } : null,
+        quote: quote ? { lines: quote.lines, addOn: quote.addOn, owners: quote.owners } : null,
         draftText: draftText.get(d.thread.id) ?? '',
         check: checkOf(d.thread.interpretation),
       };

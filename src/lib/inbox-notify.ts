@@ -3,6 +3,7 @@
 // that opens it). Draft and no-draft notices show the request as the company sees it in estim; links in customer text
 // are removed. Notices about an unverified sender or a sender to approve carry no customer content at all.
 import type { CardMail, CardSection } from './email-card';
+import { calc, type Quote } from './quote';
 
 /** Channels whose customer messages show in Inkorgen and get notices. SMS is hidden; Samtal has its own flow. */
 export const NOTIFY_CHANNELS = ['email', 'wa', 'form'] as const;
@@ -63,7 +64,7 @@ export function reviewOf(pendingSender: unknown, unverifiedAudit: boolean): Thre
 // ---------------------------------------------------------------------------------------------------------------
 // Mail content
 
-export interface QuoteLine { t: string; q: number; u: string; p: number; opt?: boolean }
+export interface QuoteLine { t: string; q: number; u: string; p: number; opt?: boolean; typ?: string; rot?: boolean }
 
 export interface NoticeContent {
   kind: NoticeKind;
@@ -75,7 +76,8 @@ export interface NoticeContent {
   job: string | null;
   /** The newest customer message and when it arrived (ms). */
   message: { text: string; at: number } | null;
-  quote: { lines: QuoteLine[]; addOn: boolean } | null;
+  /** The latest quote as stored; owners decides the ROT ceiling (one owner when missing). */
+  quote: { lines: QuoteLine[]; addOn: boolean; owners?: number | null } | null;
   draftText: string;
   /** Something the AI was unsure about, shown as "Att kontrollera". */
   check: string | null;
@@ -139,7 +141,19 @@ export function whenText(at: number, now: number): string {
   return `${date} ${time}`;
 }
 
-function quoteLines(quote: NoticeContent['quote']): { lines: [string, string][]; total: [string, string] } | null {
+interface QuoteSummary {
+  lines: [string, string][];
+  total: [string, string];
+  /** What the customer pays incl. VAT, after ROT when ROT applies. */
+  pay: [string, string];
+  preheader: string;
+}
+
+/**
+ * The quote's rows and totals. The amounts come from calc in quote.ts, the same helper the quote panel in Inkorgen
+ * uses, so the mail and the panel show the same numbers.
+ */
+function quoteLines(quote: NoticeContent['quote']): QuoteSummary | null {
   if (!quote) return null;
   const used = quote.lines.filter(l => l && typeof l.p === 'number' && typeof l.q === 'number' && (!l.opt || quote.addOn));
   if (!used.length) return null;
@@ -148,7 +162,15 @@ function quoteLines(quote: NoticeContent['quote']): { lines: [string, string][];
     l.q === 1 ? clean(l.t, 80) : `${clean(l.t, 70)}, ${qty(l.q)} ${clean(l.u, 10)}`.trim(),
     kr(l.q * l.p),
   ]);
-  return { lines: rows, total: ['Summa exkl. moms', kr(used.reduce((s, l) => s + l.q * l.p, 0))] };
+  const calcLines: Quote['lines'] = used.map(l => ({ t: l.t, typ: l.typ ?? '', q: l.q, u: l.u, p: l.p, rot: l.rot === true, ...(l.opt ? { opt: true } : {}) }));
+  const sums = calc({ nr: '', owners: quote.owners ?? 1, addOn: quote.addOn, prisform: '', lines: calcLines });
+  const payLabel = `Kunden betalar inkl. moms${sums.av > 0 ? ' efter ROT' : ''}`;
+  return {
+    lines: rows,
+    total: ['Summa exkl. moms', kr(sums.exkl)],
+    pay: [payLabel, kr(sums.betala)],
+    preheader: `Utkast klart: ${kr(sums.exkl)} exkl. moms. Kunden betalar ${kr(sums.betala)} inkl. moms${sums.av > 0 ? ' efter ROT' : ''}.`,
+  };
 }
 
 export interface NoticeMail { subject: string; card: Omit<CardMail, 'appUrl'> }
@@ -242,14 +264,14 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
     };
   }
 
-  if (lines) sections.push({ kind: 'lines', label: 'Utkast', lines: lines.lines, total: lines.total });
+  if (lines) sections.push({ kind: 'lines', label: 'Utkast', lines: lines.lines, total: lines.total, pay: lines.pay });
   else if (c.draftText.trim()) sections.push({ kind: 'quote', label: 'Utkast', text: oneLine(c.draftText, MAX_QUOTE_CHARS) });
   const check = clean(c.check, 200);
   if (check) sections.push({ kind: 'note', title: 'Att kontrollera', text: check });
   return {
     subject: subjectBase,
     card: {
-      preheader: lines ? `Utkast klart: ${lines.total[1]} exkl. moms.` : 'Ett svarsutkast är klart att granska.',
+      preheader: lines ? lines.preheader : 'Ett svarsutkast är klart att granska.',
       // The notice goes out after the AI: reply text and quote are both done by then.
       pill: { text: lines ? 'Offertutkast klart' : 'Svarsutkast klart', tone: 'green' },
       heading: c.firstContact ? `Ny offertförfrågan från ${name}` : `Nytt meddelande från ${name}`,

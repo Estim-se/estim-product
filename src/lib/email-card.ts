@@ -8,7 +8,8 @@ export type CardSection =
   | { kind: 'quote'; label?: string; text: string; meta?: string; links?: boolean }
   | { kind: 'warning'; text: string }
   | { kind: 'rows'; label?: string; rows: [string, string][] }
-  | { kind: 'lines'; label?: string; lines: [string, string][]; total?: [string, string] }
+  /** pay: a second total row under total (what the customer pays), in the same style. */
+  | { kind: 'lines'; label?: string; lines: [string, string][]; total?: [string, string]; pay?: [string, string] }
   | { kind: 'button'; label: string; url: string; note?: string }
   | { kind: 'note'; title: string; text: string };
 
@@ -37,6 +38,9 @@ const PILL = {
   amber: { bg: '#F7EEDC', fg: '#7A5A1E', dot: '#C08A2B' },
   red: { bg: '#F8ECE8', fg: '#8A3A2E', dot: '#C0594A' },
 } as const;
+
+/** Red circle with a white exclamation mark before a note's title: inline styles only, no image; the title stays text. */
+export const NOTE_ICON = `<span aria-hidden="true" style="display:inline-block;width:18px;height:18px;margin-right:8px;border-radius:50%;background-color:${PILL.red.dot};${FONT}font-size:12px;line-height:18px;font-weight:700;color:#FFFFFF;text-align:center;vertical-align:middle;">!</span>`;
 
 const bold = (text: string) => escapeHtml(text).replace(/\*\*(.+?)\*\*/g, `<b style="color:${INK};">$1</b>`);
 const label = (text: string) =>
@@ -96,11 +100,12 @@ function section(s: CardSection): string {
   }
   if (s.kind === 'rows') return `${s.label ? label(s.label) : '<div style="height:12px;line-height:12px;">&nbsp;</div>'}${rowsTable(s.rows, PANEL, false)}`;
   if (s.kind === 'lines') {
-    const total = s.total ? `
+    const totalRow = (row: [string, string]) => `
                 <tr>
-                  <td style="padding:14px 20px;border-top:1px solid ${LINE};background-color:${PANEL};${FONT}font-size:14px;font-weight:700;color:${INK};">${escapeHtml(s.total[0])}</td>
-                  <td align="right" style="padding:14px 20px;border-top:1px solid ${LINE};background-color:${PANEL};${FONT}font-size:14px;font-weight:700;color:${INK};">${escapeHtml(s.total[1])}</td>
-                </tr>` : '';
+                  <td style="padding:14px 20px;border-top:1px solid ${LINE};background-color:${PANEL};${FONT}font-size:14px;font-weight:700;color:${INK};">${escapeHtml(row[0])}</td>
+                  <td align="right" style="padding:14px 20px;white-space:nowrap;border-top:1px solid ${LINE};background-color:${PANEL};${FONT}font-size:14px;font-weight:700;color:${INK};">${escapeHtml(row[1])}</td>
+                </tr>`;
+    const total = `${s.total ? totalRow(s.total) : ''}${s.pay ? totalRow(s.pay) : ''}`;
     const lines = s.lines.map(([k, v], i) => `
                 <tr>
                   <td style="padding:14px 20px;${i ? `border-top:1px solid ${LINE};` : ''}${FONT}font-size:14px;color:${INK};">${escapeHtml(k)}</td>
@@ -110,7 +115,7 @@ function section(s: CardSection): string {
   }
   return `
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:16px;background-color:${PILL.red.bg};border-radius:12px;">
-                <tr><td style="padding:16px 20px;${FONT}font-size:14px;line-height:1.6;color:${INK};"><b>${escapeHtml(s.title)}:</b> ${escapeHtml(s.text)}</td></tr>
+                <tr><td style="padding:16px 20px;${FONT}font-size:14px;line-height:1.6;color:${INK};">${NOTE_ICON}<b>${escapeHtml(s.title)}:</b> ${escapeHtml(s.text)}</td></tr>
               </table>`;
 }
 
@@ -172,7 +177,7 @@ export function cardMailText(m: CardMail): string {
     if (s.kind === 'warning') parts.push(`OBS: ${s.text}`);
     else if (s.kind === 'quote') parts.push(`${s.label ? `${s.label}:\n` : ''}"${s.text}"${s.meta ? `\n${s.meta}` : ''}`);
     else if (s.kind === 'rows') parts.push([s.label, ...s.rows.map(([k, v]) => `${k}: ${v}`)].filter(Boolean).join('\n'));
-    else if (s.kind === 'lines') parts.push([s.label, ...s.lines.map(([k, v]) => `${k}: ${v}`), s.total ? `${s.total[0]}: ${s.total[1]}` : ''].filter(Boolean).join('\n'));
+    else if (s.kind === 'lines') parts.push([s.label, ...s.lines.map(([k, v]) => `${k}: ${v}`), s.total ? `${s.total[0]}: ${s.total[1]}` : '', s.pay ? `${s.pay[0]}: ${s.pay[1]}` : ''].filter(Boolean).join('\n'));
     else if (s.kind === 'button') {
       parts.push(`${s.label}: ${s.url}`);
       if (s.note) parts.push(s.note);

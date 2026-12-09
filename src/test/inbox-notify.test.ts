@@ -4,7 +4,8 @@ import {
   type NoticeContent, type ThreadFacts,
 } from '@/lib/inbox-notify';
 import { inboxNotifyEnabled } from '@/lib/inbox-notify-flag.server';
-import { cardMailHtml, cardMailText } from '@/lib/email-card';
+import { NOTE_ICON, cardMailHtml, cardMailText } from '@/lib/email-card';
+import { calc, type Quote } from '@/lib/quote';
 
 const NOW = Date.parse('2026-12-08T08:14:00Z'); // 09:14 in Stockholm
 const facts = (over: Partial<ThreadFacts> = {}): ThreadFacts => ({
@@ -121,10 +122,92 @@ describe('noticeMail', () => {
     if (section?.kind !== 'lines') throw new Error('Missing quote items');
     expect(section.lines).toEqual(lines.map(l => [l.t, '100 kr']));
     expect(section.total).toEqual(['Summa exkl. moms', '1 300 kr']);
+    expect(section.pay).toEqual(['Kunden betalar inkl. moms', '1 625 kr']);
     const withOptions = render(karin({ quote: { ...quote, addOn: true } })).card.sections.find(s => s.kind === 'lines');
     if (withOptions?.kind !== 'lines') throw new Error('Missing quote items');
     expect(withOptions.lines).toHaveLength(14);
     expect(withOptions.total).toEqual(['Summa exkl. moms', '1 800 kr']);
+    expect(withOptions.pay).toEqual(['Kunden betalar inkl. moms', '2 250 kr']);
+  });
+
+  describe('totals: the same numbers as the quote panel', () => {
+    const work = (q: number, p: number) => ({ t: 'Rivning av vägg', typ: 'arbete', q, u: 'h', p, rot: true });
+    const material = { t: 'Bortforsling och deponi', typ: 'material', q: 1, u: 'st', p: 2900, rot: false };
+    /** What the quote panel shows for the same stored quote. */
+    const panel = (quote: NonNullable<NoticeContent['quote']>) =>
+      calc({ nr: '1', owners: quote.owners ?? 1, addOn: quote.addOn, prisform: 'fast', lines: quote.lines as Quote['lines'] });
+    const totals = (quote: NonNullable<NoticeContent['quote']>) => {
+      const r = render(karin({ quote }));
+      const section = r.card.sections.find(s => s.kind === 'lines');
+      if (section?.kind !== 'lines') throw new Error('Missing quote items');
+      return { ...r, section };
+    };
+
+    it('with ROT: keeps the sum excl. VAT and adds what the customer pays after ROT', () => {
+      const quote = { addOn: false, owners: 1, lines: [work(12, 650), material] };
+      const { section, text, html, card } = totals(quote);
+      // 7 800 work + 2 900 material = 10 700; incl. VAT 13 375; ROT 30 % of 9 750 = 2 925.
+      expect(section.total).toEqual(['Summa exkl. moms', '10 700 kr']);
+      expect(section.pay).toEqual(['Kunden betalar inkl. moms efter ROT', '10 450 kr']);
+      expect(section.pay?.[1]).toBe(kr(panel(quote).betala));
+      expect(panel(quote).av).toBe(2925);
+      expect(text).toContain('Summa exkl. moms: 10 700 kr\nKunden betalar inkl. moms efter ROT: 10 450 kr');
+      expect(html).toMatch(/Summa exkl\. moms<\/td>[\s\S]*?10 700 kr<\/td>[\s\S]*?Kunden betalar inkl\. moms efter ROT<\/td>[\s\S]*?10 450 kr<\/td>/);
+      expect(card.preheader).toBe('Utkast klart: 10 700 kr exkl. moms. Kunden betalar 10 450 kr inkl. moms efter ROT.');
+    });
+
+    it('without ROT: the customer pays the sum incl. VAT', () => {
+      const quote = { addOn: false, owners: 1, lines: [{ ...work(12, 650), rot: false }, material] };
+      const { section, text, card } = totals(quote);
+      expect(section.total).toEqual(['Summa exkl. moms', '10 700 kr']);
+      expect(section.pay).toEqual(['Kunden betalar inkl. moms', '13 375 kr']);
+      expect(section.pay?.[1]).toBe(kr(panel(quote).betala));
+      expect(text).not.toContain('efter ROT');
+      expect(card.preheader).toBe('Utkast klart: 10 700 kr exkl. moms. Kunden betalar 13 375 kr inkl. moms.');
+    });
+
+    it('with 0 kr work: no ROT is deducted or mentioned', () => {
+      const quote = { addOn: false, owners: 1, lines: [work(4, 0), material] };
+      const { section, text, card } = totals(quote);
+      expect(panel(quote).av).toBe(0);
+      expect(section.total).toEqual(['Summa exkl. moms', '2 900 kr']);
+      expect(section.pay).toEqual(['Kunden betalar inkl. moms', '3 625 kr']);
+      expect(text).toContain('Rivning av vägg, 4 h: 0 kr');
+      expect(text).not.toContain('efter ROT');
+      expect(card.preheader).toBe('Utkast klart: 2 900 kr exkl. moms. Kunden betalar 3 625 kr inkl. moms.');
+    });
+
+    it('caps ROT per owner like the panel, and counts a chosen option', () => {
+      const big = [work(200, 1000)]; // 250 000 incl. VAT; 30 % = 75 000, ceiling 50 000 per owner
+      expect(totals({ addOn: false, owners: 1, lines: big }).section.pay).toEqual(['Kunden betalar inkl. moms efter ROT', '200 000 kr']);
+      expect(totals({ addOn: false, lines: big }).section.pay?.[1]).toBe('200 000 kr');
+      expect(totals({ addOn: false, owners: 2, lines: big }).section.pay).toEqual(['Kunden betalar inkl. moms efter ROT', '175 000 kr']);
+      const option = { t: 'Tillval: målning', typ: 'arbete', q: 2, u: 'h', p: 500, rot: true, opt: true };
+      for (const addOn of [false, true]) {
+        const quote = { addOn, owners: 1, lines: [work(12, 650), material, option] };
+        const { section } = totals(quote);
+        expect(section.total?.[1]).toBe(kr(panel(quote).exkl));
+        expect(section.pay?.[1]).toBe(kr(panel(quote).betala));
+      }
+      expect(totals({ addOn: true, owners: 1, lines: [work(12, 650), material, option] }).section.pay?.[1]).toBe('11 325 kr');
+    });
+
+    it('carries no PDF or other attachment', () => {
+      const mail = noticeMail(karin(), ctx);
+      expect(Object.keys(mail).sort()).toEqual(['card', 'subject']);
+      expect(render(karin()).html).not.toMatch(/\.pdf/i);
+    });
+  });
+
+  it('marks "Att kontrollera" with a red circle and a white exclamation mark, as inline HTML only', () => {
+    const { html, text } = render(karin());
+    expect(html).toContain(`${NOTE_ICON}<b>Att kontrollera:</b> Är väggen bärande?`);
+    expect(NOTE_ICON).toMatch(/^<span aria-hidden="true" style="[^"]*border-radius:50%;background-color:#C0594A;[^"]*color:#FFFFFF;[^"]*">!<\/span>$/);
+    expect(NOTE_ICON).not.toMatch(/<svg|<img|url\(/i);
+    expect(html.split(NOTE_ICON)).toHaveLength(2);
+    // Plain text is unchanged: the title and the text, no icon character.
+    expect(text).toContain('\n\nAtt kontrollera: Är väggen bärande?\n\n');
+    expect(render(karin({ check: null })).html).not.toContain(NOTE_ICON);
   });
 
   it('builds the draft template: request, customer rows, price lines with total, check note and button', () => {
@@ -136,7 +219,8 @@ describe('noticeMail', () => {
     expect(text).toContain('Karin Svensson · via webbformulär · idag 09:12');
     expect(text).toContain('Kund: Karin Svensson\nAdress: Svartbäcksgatan 18\nUppdrag: Riva vägg mellan kök och vardagsrum');
     expect(text).toContain('Rivning av vägg, 12 h: 7 800 kr');
-    expect(text).toContain('Summa exkl. moms: 18 900 kr');
+    expect(text).toContain('Summa exkl. moms: 18 900 kr\nKunden betalar inkl. moms: 23 625 kr');
+    expect(card.preheader).toBe('Utkast klart: 18 900 kr exkl. moms. Kunden betalar 23 625 kr inkl. moms.');
     expect(text).not.toContain('Målning');
     expect(text).toContain('Att kontrollera: Är väggen bärande?');
     expect(card.button).toEqual({ label: 'Granska och skicka offerten', url: 'https://app.estim.se/inkorg?konversation=t1' });
