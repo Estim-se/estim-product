@@ -3,7 +3,7 @@
 import { calc, type Quote } from './quote';
 import type { QuoteSnapshotLine, SentQuoteSnapshot } from './quote-delivery-flag';
 
-export type PortalStatus = 'invalid' | 'open' | 'superseded' | 'expired' | 'accepted' | 'proceeded' | 'declined';
+export type PortalStatus = 'invalid' | 'open' | 'superseded' | 'expired' | 'accepted' | 'proceeded' | 'declined' | 'withdrawn';
 export type PortalDecision = 'accepted' | 'proceeded' | 'declined';
 
 export interface PortalChoice {
@@ -116,7 +116,8 @@ export function sanitizePortalLookup(raw: unknown): { status: 'invalid' } | { st
     status !== 'expired' &&
     status !== 'accepted' &&
     status !== 'proceeded' &&
-    status !== 'declined'
+    status !== 'declined' &&
+    status !== 'withdrawn'
   ) {
     return { status: 'invalid' };
   }

@@ -10,7 +10,7 @@ export const QUOTE_TABS: { id: QuoteTab; label: string }[] = [
   { id: 'vunna', label: 'Vunna' },
   { id: 'alla', label: 'Alla' },
 ];
-/** With QUOTE_PORTAL: the declined quotes get their own tab, before Alla. */
+/** With QUOTE_PORTAL: the declined and the withdrawn quotes get their own tab, before Alla. */
 export const QUOTE_TABS_WITH_CLOSED: { id: QuoteTab; label: string }[] = [
   ...QUOTE_TABS.slice(0, 3), { id: 'avslutade', label: 'Avslutade' }, ...QUOTE_TABS.slice(3),
 ];
@@ -22,9 +22,10 @@ export type QuoteThread = Thread & { q: NonNullable<Thread['q']> };
 export const hasQuote = (t: Thread): t is QuoteThread => Boolean(t.q);
 
 export function quoteTab(t: Thread): Exclude<QuoteTab, 'alla'> {
-  // The decision on the latest sent version: a new version sent after a decline is pending, so it is Skickade again.
+  // The decision on the latest sent version: a new version sent after a decline or a withdrawal is pending, so it is
+  // Skickade again.
   const s = quoteState(t, t.sentQuote?.decision);
-  return s === 'draft' ? 'utkast' : s === 'won' ? 'vunna' : s === 'declined' ? 'avslutade' : 'skickade';
+  return s === 'draft' ? 'utkast' : s === 'won' ? 'vunna' : s === 'declined' || s === 'withdrawn' ? 'avslutade' : 'skickade';
 }
 
 export function filterQuotes(threads: Thread[], tab: QuoteTab): QuoteThread[] {
@@ -43,14 +44,14 @@ const sameMonth = (iso: string, now: Date) => {
   return !Number.isNaN(d.getTime()) && d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth();
 };
 
-/** Sent quotes still waiting for an answer (not won, not declined), declined ones, and quotes won in the current month (only those with a known win date). */
+/** Sent quotes still waiting for an answer (not won, declined or withdrawn), declined ones (withdrawn ones are not counted as declined), and quotes won in the current month (only those with a known win date). */
 export function quoteSummary(threads: Thread[], meta: ReadonlyMap<string, QuoteMeta>, now = new Date()) {
   let openTotal = 0, openCount = 0, wonTotal = 0, wonCount = 0, draftCount = 0, declinedCount = 0;
   for (const t of threads.filter(hasQuote)) {
     const tab = quoteTab(t);
     if (tab === 'utkast') draftCount++;
     else if (tab === 'skickade') { openTotal += calc(t.q).betala; openCount++; }
-    else if (tab === 'avslutade') declinedCount++;
+    else if (tab === 'avslutade') { if (t.sentQuote?.decision === 'declined') declinedCount++; }
     else {
       const wonAt = meta.get(t.id)?.wonAt;
       if (wonAt && sameMonth(wonAt, now)) { wonTotal += calc(t.q).betala; wonCount++; }
@@ -73,6 +74,12 @@ export function sentLabel(t: Thread, meta: QuoteMeta | undefined, now: Date = ne
 export function declinedLabel(decidedAt: string | null | undefined, now: Date = new Date()) {
   const when = formatSwedishTimestamp(decidedAt, now, { lowercase: true });
   return `avböjd${when ? ` ${when}` : ''}`;
+}
+
+/** "återkallad 3 dec 11:20"; without a stored time only the word. */
+export function withdrawnLabel(decidedAt: string | null | undefined, now: Date = new Date()) {
+  const when = formatSwedishTimestamp(decidedAt, now, { lowercase: true });
+  return `återkallad${when ? ` ${when}` : ''}`;
 }
 
 type DataShape = {

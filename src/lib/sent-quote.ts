@@ -4,7 +4,7 @@
 import type { QuoteSnapshotLine, SentQuoteSnapshot } from './quote-delivery-flag';
 
 export const SENT_QUOTE_COLUMNS =
-  'thread_id,quote_nr,quote_version,decision,opened_at,decided_at,decided_reason,created_at' as const;
+  'thread_id,quote_nr,quote_version,decision,opened_at,decided_at,decided_reason,created_at,message_id,expires_at' as const;
 
 export type SentQuoteRow = {
   thread_id: string;
@@ -15,6 +15,9 @@ export type SentQuoteRow = {
   decided_at: string | null;
   decided_reason: string | null;
   created_at: string;
+  /** The message that carried this version, and when it stops being valid ("Dra in offert"). */
+  message_id?: string | null;
+  expires_at?: string | null;
 };
 
 /** What a conversation carries about its latest sent quote version. */
@@ -25,6 +28,8 @@ export type SentQuote = {
   openedAt: string | null;
   decidedAt: string | null;
   reason: string | null;
+  messageId?: string;
+  expiresAt?: string;
 };
 
 /** One row per conversation: the one with the latest created_at (the first one seen wins a tie). */
@@ -45,6 +50,8 @@ export function toSentQuote(row: SentQuoteRow): SentQuote {
     openedAt: row.opened_at,
     decidedAt: row.decided_at,
     reason: row.decided_reason?.trim() || null,
+    ...(row.message_id ? { messageId: row.message_id } : {}),
+    ...(row.expires_at ? { expiresAt: row.expires_at } : {}),
   };
 }
 

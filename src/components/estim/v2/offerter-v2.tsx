@@ -5,11 +5,13 @@ import { channelIcon } from '@/data/inbox';
 import { formatFullSwedishDateTime } from '@/lib/format-time';
 import { calc, kr } from '@/lib/quote';
 import { quoteUiStatus } from '@/lib/ui-status';
-import { QUOTE_TABS, QUOTE_TABS_WITH_CLOSED, declinedLabel, filterQuotes, quoteMetaFromData, quoteSummary, quoteTab, sentLabel, tabCounts, type QuoteTab } from '@/lib/quotes-overview';
+import { canWithdrawSentQuote } from '@/lib/quote-withdraw';
+import { QUOTE_TABS, QUOTE_TABS_WITH_CLOSED, declinedLabel, filterQuotes, quoteMetaFromData, quoteSummary, quoteTab, sentLabel, tabCounts, withdrawnLabel, type QuoteTab } from '@/lib/quotes-overview';
 import { Icon } from '../icon';
 import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
 import { NewRequest } from '../new-request';
+import { WithdrawQuoteButton } from '../withdraw-quote';
 import { Btn, Card, EmptyState, Page, Pill, StatStrip } from './index';
 
 const channelName = (ch: string) => (demo.channels as Record<string, string[]>)[ch]?.[0] ?? ch;
@@ -61,18 +63,22 @@ export function OfferterV2() {
           const status = quoteUiStatus(t, t.sentQuote?.decision);
           const group = quoteTab(t);
           const sent = group !== 'utkast';
-          const declined = group === 'avslutade';
-          const reason = declined ? t.sentQuote?.reason : null;
+          const closed = group === 'avslutade';
+          const withdrawn = closed && t.sentQuote?.decision === 'withdrawn';
+          const reason = closed && !withdrawn ? t.sentQuote?.reason : null;
+          // "Dra in offert" (QUOTE_PORTAL): the latest sent version, while it still waits for the customer's answer.
+          const sentMessageId = portal && group === 'skickade' ? t.sentQuote?.messageId : undefined;
           return <article key={t.id} role="row" className="v2-quote-row" data-testid="quote-card" onClick={() => actions.openDrawer(t.id)}>
             <span role="cell" className="v2-quote-nr">#{t.q.nr}</span>
             <span role="cell" className="v2-quote-what"><h3 className="v2-quote-job">{t.job}</h3><span className="v2-quote-who">{t.place || '–'}</span></span>
             <span role="cell" className="v2-quote-customer">{t.name}</span>
             <span role="cell" className="v2-quote-ch"><Icon name={channelIcon(t.ch)} />{channelName(t.ch)}</span>
             <span role="cell" className="v2-quote-status"><Pill tone={status.tone}>{status.label}</Pill></span>
-            <span role="cell" className="v2-quote-when">{declined ? <>{declinedLabel(t.sentQuote?.decidedAt)}{reason && <span className="v2-quote-reason" title={reason}>{reason}</span>}</> : sent ? sentLabel(t, meta.get(t.id)) : t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</span>
+            <span role="cell" className="v2-quote-when">{closed ? <>{withdrawn ? withdrawnLabel(t.sentQuote?.decidedAt) : declinedLabel(t.sentQuote?.decidedAt)}{reason && <span className="v2-quote-reason" title={reason}>{reason}</span>}</> : sent ? sentLabel(t, meta.get(t.id)) : t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</span>
             <span role="cell" className="v2-quote-total v2-quote-num">{kr(calc(t.q).betala)}</span>
             <span role="cell" className="v2-quote-actions" onClick={e => e.stopPropagation()}>
-              {(group === 'skickade' || declined) && <Btn variant="tonal" onClick={() => toInbox(t.id)}>Följ upp</Btn>}
+              {sentMessageId && <WithdrawQuoteButton v2 messageId={sentMessageId} show={canWithdrawSentQuote(t.sentQuote)} label={`${t.q.prisform !== 'fast' ? 'prisuppskattning' : 'offert'} #${t.sentQuote?.nr ?? t.q.nr}`} />}
+              {(group === 'skickade' || closed) && <Btn variant="tonal" onClick={() => toInbox(t.id)}>Följ upp</Btn>}
               <Btn variant="link" icon="inbox" aria-label="Inkorgen" title="Visa i Inkorgen" onClick={() => toInbox(t.id)} />
               <Btn variant="link" icon="chev" aria-label="Öppna" title="Öppna offerten" onClick={() => actions.openDrawer(t.id)} />
             </span>

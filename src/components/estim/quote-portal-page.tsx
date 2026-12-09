@@ -38,6 +38,7 @@ const REASON_MESSAGES: Record<string, string> = {
   name_required: 'Ange ditt namn för att skicka svaret.',
   estimate_not_bindable: 'En prisuppskattning kan bara godkännas för nästa steg.',
   disabled: 'Offertsidan är inte aktiverad.',
+  withdrawn: 'Offerten har dragits in.',
 };
 
 export function QuotePortalPage({ token }: { token: string }) {
@@ -126,6 +127,7 @@ export function QuotePortalPage({ token }: { token: string }) {
     if (view.status === 'accepted') return { text: 'Godkänd offert', cls: 'bg-[#E8F1EA] text-[#3C6E4A]' };
     if (view.status === 'proceeded') return { text: 'Godkänd för nästa steg', cls: 'bg-[#E8F1EA] text-[#3C6E4A]' };
     if (view.status === 'declined') return { text: 'Avböjd', cls: 'bg-[#F8ECE8] text-[#8A3A2E]' };
+    if (view.status === 'withdrawn') return { text: 'Indragen', cls: 'bg-[#F3F2EF] text-[#7B7486]' };
     if (view.status === 'superseded') return { text: 'Ersatt av nyare version', cls: 'bg-[#F3F2EF] text-[#7B7486]' };
     if (view.status === 'expired') return { text: 'Utgången', cls: 'bg-[#F7EEDC] text-[#7A5A1E]' };
     return estimate
@@ -211,6 +213,11 @@ export function QuotePortalPage({ token }: { token: string }) {
           {view.status === 'proceeded' && (
             <div className="mt-5 rounded-xl bg-[#E8F1EA] p-4 text-sm text-[#3C6E4A]" role="status">
               <b>Tack {view.decided_name}!</b> {view.company.name} har fått besked att du vill gå vidare med prisuppskattningen och återkommer för nästa steg eller platsbesök.
+            </div>
+          )}
+          {view.status === 'withdrawn' && (
+            <div className="mt-5 rounded-xl bg-[#F3F2EF] p-4 text-sm text-[#4A4458]" role="status">
+              Offerten har dragits in. Hör av dig till {view.company.name} om du har frågor.
             </div>
           )}
           {view.status === 'declined' && (

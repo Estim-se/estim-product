@@ -9,7 +9,10 @@ import { calc, kr } from '@/lib/quote';
 import type { SentQuoteView } from '@/lib/sent-quote';
 import { getSentQuoteForMessage } from '@/lib/sent-quote-view.functions';
 import { Icon } from './icon';
+import { canWithdrawSentQuote } from '@/lib/quote-withdraw';
 import { SentQuotePdfButton } from './sent-quote-pdf-button';
+import { WithdrawQuoteButton } from './withdraw-quote';
+import { WorkspaceContext } from './workspace-context';
 
 type Props = { messageId: string | undefined; thread: Thread; real: boolean };
 
@@ -23,6 +26,24 @@ export function SentQuoteBox(props: Props) {
     <SnapshotBox {...props} messageId={props.messageId} />
   ) : (
     <LatestQuoteBox {...props} />
+  );
+}
+
+/**
+ * "Öppna PDF" and, next to it, "Dra in offert" (server flag QUOTE_PORTAL): only on the card of the latest sent
+ * version while it still waits for the customer's answer.
+ */
+function SentQuoteActions({ messageId, thread, pdf }: { messageId: string; thread: Thread; pdf: boolean }) {
+  const workspace = useContext(WorkspaceContext);
+  const sent = thread.sentQuote;
+  const portal = workspace?.mode === 'real' && Boolean(workspace.data?.quotePortal);
+  const show = portal && canWithdrawSentQuote(sent) && sent.messageId === messageId;
+  const label = sent ? `${thread.q?.prisform !== 'fast' ? 'prisuppskattning' : 'offert'} #${sent.nr}` : 'offerten';
+  return (
+    <div className="sent-quote-actions">
+      {pdf && <SentQuotePdfButton messageId={messageId} />}
+      {portal && <WithdrawQuoteButton messageId={messageId} label={label} show={show} />}
+    </div>
   );
 }
 
@@ -42,7 +63,7 @@ function LatestQuoteBox({ messageId, thread: t, real }: Props) {
         {kr(quoteCalc.betala)}{' '}
         <span className="xs muted">{quoteCalc.av > 0 ? 'efter ROT' : 'inkl. moms'}</span>
       </div>
-      {real && messageId && <SentQuotePdfButton messageId={messageId} />}
+      {real && messageId && <SentQuoteActions messageId={messageId} thread={t} pdf />}
     </div>
   );
 }
@@ -65,10 +86,11 @@ function SnapshotBox(props: Props & { messageId: string }) {
     staleTime: 5 * 60_000,
   });
   const view = !sent.isError && sent.data?.enabled ? sent.data.sent : null;
-  return view ? <SentBox view={view} messageId={messageId} fallbackJob={props.thread.job} /> : <LatestQuoteBox {...props} />;
+  return view ? <SentBox view={view} messageId={messageId} thread={props.thread} /> : <LatestQuoteBox {...props} />;
 }
 
-function SentBox({ view, messageId, fallbackJob }: { view: SentQuoteView; messageId: string; fallbackJob: string }) {
+function SentBox({ view, messageId, thread }: { view: SentQuoteView; messageId: string; thread: Thread }) {
+  const fallbackJob = thread.job;
   const [open, setOpen] = useState(false);
   return (
     <div className="qcard">
@@ -111,7 +133,7 @@ function SentBox({ view, messageId, fallbackJob }: { view: SentQuoteView; messag
           </div>
         </div>
       )}
-      {view.hasPdf && <SentQuotePdfButton messageId={messageId} />}
+      <SentQuoteActions messageId={messageId} thread={thread} pdf={view.hasPdf} />
     </div>
   );
 }
