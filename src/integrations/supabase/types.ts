@@ -1225,6 +1225,72 @@ export type Database = {
           },
         ]
       }
+      inbox_notices: {
+        Row: {
+          company_id: string
+          created_at: string
+          id: string
+          kind: string
+          message_id: string
+          thread_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          id?: string
+          kind: string
+          message_id: string
+          thread_id: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          id?: string
+          kind?: string
+          message_id?: string
+          thread_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "inbox_notices_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inbox_notices_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: true
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "inbox_notices_thread_id_fkey"
+            columns: ["thread_id"]
+            isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      inbox_notify_heartbeat: {
+        Row: {
+          id: boolean
+          last_run_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          id?: boolean
+          last_run_at: string
+        }
+        Update: {
+          id?: boolean
+          last_run_at?: string
+        }
+        Relationships: []
+      }
       login_attempts: {
         Row: {
           created_at: string
