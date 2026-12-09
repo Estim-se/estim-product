@@ -3,8 +3,10 @@
 -- Runs after docs/channels/channel-autoreply-runtime.sql and docs/channels/channel-autoreply-timing.sql.
 --
 -- Before applying, confirm that these three functions are the ones the database has now. If a checksum differs, stop:
--- something changed the function outside the repository, and applying would overwrite it.
---   SELECT p.proname, md5(p.prosrc) FROM pg_proc p WHERE p.oid IN (
+-- something changed the function outside the repository, and applying would overwrite it. Line endings are left out
+-- of the checksum: the functions in production were applied with CRLF line endings, so md5(p.prosrc) there differs
+-- from the repository while the text is the same (checked against production on 9 Dec 2026).
+--   SELECT p.proname, md5(replace(p.prosrc, chr(13), '')) FROM pg_proc p WHERE p.oid IN (
 --     'public.estim_prepare_auto_send(uuid)'::regprocedure,
 --     'public._estim_channel_autoreply_build_snapshot(uuid,uuid,uuid,uuid)'::regprocedure,
 --     'public.estim_channel_autoreply_prepare_send(uuid,uuid,uuid)'::regprocedure);

@@ -1,5 +1,6 @@
 -- Undo for docs/channels/autoreply-price-guard.sql.
--- Restores the three functions exactly as they were applied:
+-- Restores the three functions exactly as they were applied (the same text; line endings may differ from production,
+-- which has CRLF, so compare with md5(replace(p.prosrc, chr(13), ''))):
 --   _estim_channel_autoreply_build_snapshot from docs/channels/channel-autoreply-timing.sql,
 --   estim_channel_autoreply_prepare_send from docs/channels/channel-autoreply-runtime.sql,
 --   estim_prepare_auto_send from supabase/migrations/20261119142130_6f677440-007e-44cf-8eea-859088329997.sql,
