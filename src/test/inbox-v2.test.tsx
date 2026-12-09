@@ -228,6 +228,31 @@ describe('Inkorg v2', () => {
     expect(css).toMatch(/\.ui-v2 \.v2-ib-link svg\s*\{[^}]*\bwidth:\s*\d+(?:\.\d+)?px/);
   });
 
+  it('marks the page that fills the window and the boxes that scroll on their own', () => {
+    openThread(snap().threads[0]!.id);
+    const { container } = render(<InboxV2 />);
+    expect(container.querySelector('.v2-ib')).toHaveClass('v2-fill');
+    // The requests and the conversation scroll; the heading and the filters stay above the requests.
+    for (const box of ['.v2-ib-cards', '.v2-ib-stack']) expect(container.querySelector(box)).toHaveClass('v2-scroll');
+    const head = container.querySelector('.v2-ib-list-head') as HTMLElement;
+    expect(head.querySelector('.v2-ib-head')).not.toBeNull();
+    expect(head.querySelector('.v2-ib-filters')).not.toBeNull();
+  });
+
+  it('reserves the scrollbar space of those boxes and of the page, in v2.css', () => {
+    // Read from disk like above.
+    const css = readFileSync(resolve(__dirname, '../styles/v2.css'), 'utf8');
+    expect(css).toMatch(/\.ui-v2 \.v2-scroll \{[^}]*scrollbar-gutter: stable/);
+    expect(css).toMatch(/\.ui-v2 \.v2-scroll \{[^}]*scrollbar-width: thin/);
+    for (const box of ['v2-ib-cards', 'v2-ib-stack']) {
+      expect(css).toMatch(new RegExp(`\\.ui-v2 \\.v2-ib\\.v2-fill \\.${box} \\{[^}]*overflow-y: auto`));
+    }
+    // The page gets the window's height. The document keeps its reserved scrollbar space and only loses the scrollbar's look.
+    expect(css).toMatch(/\.ui-v2\.v2-shell:has\(\.v2-fill\) \{[^}]*height: 100dvh/);
+    expect(css).toMatch(/html:has\(\.ui-v2\.v2-shell\):has\(\.v2-fill\) \{[^}]*scrollbar-color: transparent transparent[^}]*\}/);
+    expect(css).not.toMatch(/html:has\(\.ui-v2\.v2-shell\):has\(\.v2-fill\) \{[^}]*overflow/);
+  });
+
   it('opening the quote while the sheet is open closes the sheet', async () => {
     const t = snap().threads.find(x => x.q)!;
     openThread(t.id);
