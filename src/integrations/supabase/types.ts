@@ -750,6 +750,43 @@ export type Database = {
           },
         ]
       }
+      company_invitee_names: {
+        Row: {
+          company_id: string
+          created_at: string
+          invitation_id: string
+          name: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          invitation_id: string
+          name: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          invitation_id?: string
+          name?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_invitee_names_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "company_invitee_names_invitation_id_fkey"
+            columns: ["invitation_id"]
+            isOneToOne: true
+            referencedRelation: "company_invitations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       company_members: {
         Row: {
           company_id: string
