@@ -25,6 +25,7 @@ import { normaliseInterpretation } from '../_shared/interpretation-shape.ts';
 import { documentsEnabled, emailDocumentsEnabled, selectDocuments, requestedDocuments, documentPromiseWithoutAttachment, type LibraryDocument } from '../_shared/document-policy.ts';
 import { parseChannelAutoReplyFlag } from '../_shared/channel-autoreply-flag.ts';
 import { isQuoteDeliveryEnabled, isQuotePortalEnabled } from '../_shared/sent-quote-delivery.ts';
+import { isQuoteAutoAttachEnabled, quoteAttachmentLabel, shouldAttachQuote, withQuoteAttachment } from '../_shared/quote-auto-attach.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
 
 // Saved on the thread by interpret-request (save_interpretation); only the fields this reply reads.
@@ -110,6 +111,12 @@ Deno.serve(async (req) => {
   const priceRelevant = channel !== 'wa' || jobChanged || (requested.length === 0 || /pris|kostar|kostnad|ROT|offert/i.test(focus.latest)) && whatsappPriceRelevant(focus.latest);
   const needsVisit = priceRelevant && visitNeeded(body.interpretation);
   const needsPrice = priceRelevant && priceNeeded(body.messages, quote);
+  // QUOTE_AUTO_ATTACH (off by default): a reply that must carry a price gets the quote attached when the draft is saved,
+  // as Bifoga does, so the model is told about it here. With the flag off promptAttachments is body.attachments itself.
+  const autoAttach = shouldAttachQuote(isQuoteAutoAttachEnabled(Deno.env?.get?.("QUOTE_AUTO_ATTACH")), needsPrice, quote);
+  const promptAttachments = autoAttach && quote ? withQuoteAttachment(body.attachments, quote) : body.attachments;
+  // Only when the PDF really goes out with the reply may the text mention it without tripping the document-promise guard.
+  const quotePdfFollows = autoAttach && isQuoteDeliveryEnabled(Deno.env?.get?.("QUOTE_DELIVERY"));
   const system = writeReplySystem({
     companyName: body.company.name,
     signature: body.company.signature ?? body.company.name,
@@ -131,19 +138,19 @@ Deno.serve(async (req) => {
     i?.risks?.length ? `RISKER:\n${i.risks.map((r: { text: string }) => "- " + r.text).join("\n")}` : "",
     i?.assumptions?.length ? `${channel === 'wa' ? 'AI-TOLKNINGENS ANTAGANDEN (ej verifierade, aldrig belägg för fakta)' : 'ANTAGANDEN'}:\n${i.assumptions.map((a: string) => "- " + a).join("\n")}` : "",
     i?.recommended_action ? `REKOMMENDATION: ${({ offert: "offert", fragor: "följdfrågor", platsbesok: "platsbesök" } as Record<string, string>)[i.recommended_action] ?? i.recommended_action}` : "",
-    body.attachments?.length ? `BIFOGAT: ${body.attachments.join(", ")}` : "",
+    promptAttachments?.length ? `BIFOGAT: ${promptAttachments.join(", ")}` : "",
     `PLATSBESÖK: ${needsVisit ? 'ja, större eller oklart jobb' : 'nej, föreslå inte platsbesök'}`,
     // Only features that exist today; when QUOTE_DELIVERY is on and a quote is attached, the AI may mention the attached PDF.
     `TILLGÄNGLIGT (enda nästa steg du får nämna):\n${[
       "Kunden svarar på det här meddelandet",
       ...(needsVisit ? ["Kunden föreslår tider för ett platsbesök"] : []),
-      ...(isQuoteDeliveryEnabled(Deno.env?.get?.("QUOTE_DELIVERY")) && body.attachments?.some((a) => a.startsWith("Offert"))
+      ...(isQuoteDeliveryEnabled(Deno.env?.get?.("QUOTE_DELIVERY")) && promptAttachments?.some((a) => a.startsWith("Offert"))
         ? [
             quote?.prisform === "fast" ? "Slutgiltig offert bifogas som PDF" : "Prisuppskattningen bifogas som PDF (ej slutgiltig)",
             ...(isQuotePortalEnabled(Deno.env?.get?.("QUOTE_PORTAL")) ? ["Kunden kan öppna och svara på offerten via länken i meddelandet"] : []),
           ]
         : []),
-      ...(body.attachments?.length ? ["Bifogade dokument: " + body.attachments.join(", ")] : []),
+      ...(promptAttachments?.length ? ["Bifogade dokument: " + promptAttachments.join(", ")] : []),
     ].map((x) => "- " + x).join("\n")}`,
     body.suggested_times?.length ? `LEDIGA TIDER FÖR PLATSBESÖK: ${body.suggested_times.join(" eller ")}` : "",
     `HELA KONVERSATIONEN I TIDSORDNING (kund och faktiskt skickade svar, manuella och automatiska):\n${thread}`,
@@ -174,7 +181,7 @@ Deno.serve(async (req) => {
       if (docChannel) {
         const selected = selectDocuments(last.data.document_ids, library, used, enabled, requested);
         if (!Array.isArray(last.data.document_ids) || selected.length !== new Set(last.data.document_ids).size) problems.push('Dokumentvalet är inte tillåtet');
-        if (documentPromiseWithoutAttachment(last.data.text, selected.length)) problems.push('Dokumentregel: lova inga dokument som inte väljs för utskick');
+        if (documentPromiseWithoutAttachment(last.data.text, selected.length + (quotePdfFollows ? 1 : 0))) problems.push('Dokumentregel: lova inga dokument som inte väljs för utskick');
         if (enabled && requested.some(id => available.some(d => d.id === id) && !selected.some(d => d.id === id))) problems.push('Dokumentregel: välj dokumentet kunden uttryckligen ber att få igen');
         if (/(?:leta|sök|hitta|scrolla|bläddra)[^.!?\n]{0,70}(?:chatten|tråden|tidigare meddelande)/i.test(last.data.text)) problems.push('Dokumentregel: hänvisa inte kunden till att leta i chatten');
       }
@@ -212,14 +219,24 @@ Deno.serve(async (req) => {
       needs_review: channel === 'wa' ? whatsappNeedsReview(problems) : problems.some((p) => p.startsWith("Belopp") || p.startsWith("'Fast pris'") || p.includes('okument') || p.startsWith('Materialregel:') || p.startsWith('Samtalsregel:')),
       ...(docChannel ? { document_ids: selectDocuments(last.data.document_ids, library, used, enabled, requested).map(d => d.id) } : {}),
       attempts,
+      ...(autoAttach && quote ? { quote_attached: quoteAttachmentLabel(quote.nr) } : {}),
     };
     // A manual/automatic reply may have arrived while the model was working. Keep the existing draft intact.
     if (!canUseAiDraft(await loadConversation(db, threadId, companyId))) {
       return json({ error: AI_DRAFT_REFUSAL, code: "customer_reply_required" }, 409);
     }
+    // QUOTE_AUTO_ATTACH: add the quote to what the draft holds now (a person may have attached something while the
+    // model was working). A failed read stops the save rather than dropping their attachments.
+    let attachments: string[] | null = null;
+    if (autoAttach && quote) {
+      const current = await db.from("drafts").select("attachments").eq("thread_id", threadId).maybeSingle();
+      if (current.error) throw new Error("draft attachments read failed: " + current.error.message);
+      attachments = withQuoteAttachment(current.data?.attachments, quote);
+    }
     const saved = await db.from("drafts").update({ text: result.text, variant: body.variant, channel,
       edited: false, warnings: result.warnings, needs_review: result.needs_review,
-      ...(docChannel ? { document_ids: result.document_ids } : {}) }).eq("thread_id", threadId);
+      ...(docChannel ? { document_ids: result.document_ids } : {}),
+      ...(attachments ? { attachments } : {}) }).eq("thread_id", threadId);
     if (saved.error) throw new Error("draft save failed: " + saved.error.message);
     await db.from("threads").update({ status: "svar" }).eq("id", threadId);
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
