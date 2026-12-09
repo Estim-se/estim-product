@@ -1,6 +1,8 @@
 # Prototype rebuild
 
 ## Företagets ärenden och kanaler
+- [x] Visa företagets e-postadress, leverantör och anslutningsstatus under Kanaler via befintlig, behörighetsstyrd företagsläsning utan att ändra e-postflöden; fliken visas även utan WhatsApp.
+- [x] E-postvisningen kontrollerad med lokala dator-/mobilexempel: adresser, leverantörer och aktiv/utgången status syns utan frånkopplingsknappar; automatisk kompilering OK.
 - [x] Inkomna ärenden öppnas först under företaget och visar dess WhatsApp-ärenden; Kanaler ersätter WhatsApp-fliken och behåller kopplingsåtgärderna.
 - [x] Ta bort flikradens onödiga vertikala rullning och behåll horisontell rullning på smala skärmar.
 - [x] Flikrad kontrollerad med lokala layoutexempel på dator och mobil: ingen vertikal rullning, horisontell rullning kvar på mobil; automatisk kompilering OK.

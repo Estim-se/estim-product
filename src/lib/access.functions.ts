@@ -25,11 +25,13 @@ export const loadManagement = createServerFn({ method: 'POST' }).middleware([req
   const companies = await query;
   if (companies.error) throw new Error('Kunde inte läsa företagen.');
   const result = await Promise.all((companies.data ?? []).map(async company => {
-    const [members, invitations, requests, audit] = await Promise.all([
+    const [members, invitations, requests, audit, email] = await Promise.all([
       db.from('company_members').select('user_id,role').eq('company_id', company.id),
       db.from('company_invitations').select('id,email,role,expires_at,accepted_at,revoked_at').eq('company_id', company.id).order('created_at', { ascending: false }),
       db.from('threads').select('id', { count: 'exact', head: true }).eq('company_id', company.id),
       db.from('audit_log').select('id,event,actor_name,created_at').eq('company_id', company.id).order('created_at', { ascending: false }).limit(20),
+      // Admin-only presentation data: no provider calls, grant ids or changes to the mailbox.
+      !data.companyId ? db.from('email_connections').select('email,provider,status').eq('company_id', company.id) : Promise.resolve({ data: null, error: null }),
     ]);
     if ([members, invitations, requests, audit].some(r => r.error)) throw new Error('Kunde inte läsa företaget.');
     const memberRows = members.data ?? [];
@@ -51,7 +53,7 @@ export const loadManagement = createServerFn({ method: 'POST' }).middleware([req
       const { adminCompanyStatus } = await import('./retention.server');
       retention = await adminCompanyStatus(db, company.id);
     }
-    return { ...company, members: people, invitations: invitations.data ?? [], requests: requests.count ?? 0, activity: audit.data?.[0]?.created_at ?? company.updated_at, audit: audit.data ?? [], ...retention };
+    return { ...company, members: people, invitations: invitations.data ?? [], requests: requests.count ?? 0, activity: audit.data?.[0]?.created_at ?? company.updated_at, audit: audit.data ?? [], emailConnections: email.error ? null : email.data, ...retention };
   }));
   return result;
 });

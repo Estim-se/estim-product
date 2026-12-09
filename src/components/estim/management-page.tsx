@@ -13,6 +13,7 @@ import { Icon } from './icon';
 import { Logo } from './logo';
 import { RetentionSettingsCard } from './retention-settings';
 import { CompanyWhatsApp, WhatsAppRequestsPanel, useWhatsAppAdmin } from './whatsapp-admin';
+import { CompanyEmail } from './company-email';
 import { adminListOnboardings, getOnboardingFlag } from '@/lib/onboarding.functions';
 import { loadAdminDashboard } from '@/lib/admin-dashboard.functions';
 import { buildAdminDashboard, EMPTY_DASHBOARD_HEALTH } from '@/lib/admin-dashboard';
@@ -303,8 +304,7 @@ function CompanyDetail({ company, busy, message, inviteMessage, act, remove, wa 
     else setDeleteOpen(false);
   }
   const caseCount = wa.data?.requests.filter(r => r.companyId === company.id).length ?? 0;
-  const tabs: [Tab, string, number | null][] = [['arenden', 'Inkomna ärenden', caseCount], ['medlemmar', 'Medlemmar', company.members.length], ['inbjudningar', 'Inbjudningar', open], ['handelser', 'Händelser', null]];
-  if (wa.data) tabs.splice(3, 0, ['kopplingar', 'Kanaler', null]);
+  const tabs: [Tab, string, number | null][] = [['arenden', 'Inkomna ärenden', caseCount], ['medlemmar', 'Medlemmar', company.members.length], ['inbjudningar', 'Inbjudningar', open], ['kopplingar', 'Kanaler', null], ['handelser', 'Händelser', null]];
   return <article className="admin-company">
     <div className="admin-company-head">
       <div className="min-w-0">
@@ -347,7 +347,7 @@ function CompanyDetail({ company, busy, message, inviteMessage, act, remove, wa 
       {tab === 'arenden' && (wa.data ? <WhatsAppRequestsPanel admin={wa} companyId={company.id} /> : <p className="small muted">Inga inkomna ärenden just nu.</p>)}
       {tab === 'medlemmar' && <MembersPanel company={company} busy={busy} inviteMessage={inviteMessage} act={act} remove={remove} />}
       {tab === 'inbjudningar' && <InvitationsPanel company={company} busy={busy} act={act} />}
-      {tab === 'kopplingar' && <CompanyWhatsApp companyId={company.id} admin={wa} />}
+      {tab === 'kopplingar' && <><CompanyEmail connections={company.emailConnections ?? null} /><CompanyWhatsApp companyId={company.id} admin={wa} /></>}
       {tab === 'handelser' && (company.audit.length ? <ol className="admin-events">{company.audit.map(event => <li key={event.id}><time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' })}</time><span>{event.event}{event.actor_name ? <span className="muted"> av {event.actor_name}</span> : null}</span></li>)}</ol> : <p className="muted small">Inga händelser ännu.</p>)}
     </div>
   </article>;

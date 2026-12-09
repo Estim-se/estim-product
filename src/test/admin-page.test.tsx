@@ -145,6 +145,27 @@ describe('administration: companies list and one company at a time', () => {
     expect(form?.closest('section.card')?.contains(status)).toBe(true);
   });
 
+  it('shows only the selected company mailbox without requiring WhatsApp or changing any connection', async () => {
+    fixture.search = { foretag: '11111111-1111-4111-8111-111111111111' };
+    fixture.load.mockResolvedValue(companies.map(company => ({ ...company, emailConnections: [{
+      email: company.name === 'Volt El' ? 'info@volt.test' : 'info@ampere.test', provider: 'google', status: 'active',
+    }] })));
+    const view = show();
+    fireEvent.click(await view.findByRole('tab', { name: /Kanaler/ }));
+    expect(view.getByText('info@volt.test')).toBeDefined();
+    expect(view.queryByText('info@ampere.test')).toBeNull();
+    expect(fixture.write).not.toHaveBeenCalled();
+    expect(fixture.waWrite).not.toHaveBeenCalled();
+  });
+
+  it.each([null, []])('distinguishes an unreadable mailbox (%s) from a successful empty read', async emailConnections => {
+    fixture.search = { foretag: '11111111-1111-4111-8111-111111111111' };
+    fixture.load.mockResolvedValue(companies.map(company => ({ ...company, emailConnections })));
+    const view = show();
+    fireEvent.click(await view.findByRole('tab', { name: /Kanaler/ }));
+    expect(view.queryByRole('alert') !== null).toBe(emailConnections === null);
+  });
+
   it('with INVITEE_NAMES on, sends the typed name and explains that a blank name is typed by the person', async () => {
     fixture.search = { foretag: '11111111-1111-4111-8111-111111111111' };
     fixture.load.mockResolvedValue(companies);
