@@ -1,0 +1,117 @@
+// The box under a sent quote message in Inbox. With the server flag SENT_QUOTE_VIEW (off by default) it shows the
+// price and lines that message actually carried (its sent_quotes snapshot); otherwise, and whenever that cannot be
+// read, it shows today's box, calculated from the conversation's latest quote version.
+import { useContext, useState } from 'react';
+import { QueryClientContext, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useServerFn } from '@tanstack/react-start';
+import type { Thread } from '@/data/inbox';
+import { calc, kr } from '@/lib/quote';
+import type { SentQuoteView } from '@/lib/sent-quote';
+import { getSentQuoteForMessage } from '@/lib/sent-quote-view.functions';
+import { Icon } from './icon';
+import { SentQuotePdfButton } from './sent-quote-pdf-button';
+
+type Props = { messageId: string | undefined; thread: Thread; real: boolean };
+
+/** Once the server has answered "flag off", no further message asks during this visit. */
+const FLAG_OFF_KEY = ['sent-quote-view', 'flag-off'] as const;
+
+export function SentQuoteBox(props: Props) {
+  const hasClient = Boolean(useContext(QueryClientContext));
+  if (!props.thread.q) return null;
+  return props.real && props.messageId && hasClient ? (
+    <SnapshotBox {...props} messageId={props.messageId} />
+  ) : (
+    <LatestQuoteBox {...props} />
+  );
+}
+
+/** Today's box: the conversation's latest quote version. */
+function LatestQuoteBox({ messageId, thread: t, real }: Props) {
+  if (!t.q) return null;
+  const quoteCalc = calc(t.q);
+  const isEstimate = t.q.prisform !== 'fast';
+  return (
+    <div className="qcard">
+      <div className="row between">
+        <b>{isEstimate ? `Prisuppskattning #${t.q.nr}` : `Offert #${t.q.nr}`}</b>
+        {!real && <span className="xs muted">länk · BankID</span>}
+      </div>
+      <div className="xs muted mt4">{t.job}</div>
+      <div className="mt8 quote-amount">
+        {kr(quoteCalc.betala)}{' '}
+        <span className="xs muted">{quoteCalc.av > 0 ? 'efter ROT' : 'inkl. moms'}</span>
+      </div>
+      {real && messageId && <SentQuotePdfButton messageId={messageId} />}
+    </div>
+  );
+}
+
+function SnapshotBox(props: Props & { messageId: string }) {
+  const { messageId } = props;
+  const client = useQueryClient();
+  const read = useServerFn(getSentQuoteForMessage);
+  const flagOff =
+    useQuery({ queryKey: FLAG_OFF_KEY, queryFn: () => false, enabled: false, staleTime: Infinity }).data === true;
+  const sent = useQuery({
+    queryKey: ['sent-quote-view', messageId],
+    queryFn: async () => {
+      const answer = await read({ data: { messageId } });
+      if (!answer.enabled) client.setQueryData(FLAG_OFF_KEY, true);
+      return answer;
+    },
+    enabled: !flagOff,
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+  const view = !sent.isError && sent.data?.enabled ? sent.data.sent : null;
+  return view ? <SentBox view={view} messageId={messageId} fallbackJob={props.thread.job} /> : <LatestQuoteBox {...props} />;
+}
+
+function SentBox({ view, messageId, fallbackJob }: { view: SentQuoteView; messageId: string; fallbackJob: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="qcard">
+      <div className="row between">
+        <b>{view.prisform !== 'fast' ? `Prisuppskattning #${view.nr}` : `Offert #${view.nr}`}</b>
+      </div>
+      <div className="xs muted mt4">{view.job || fallbackJob}</div>
+      <div className="row between mt8">
+        <div className="quote-amount">
+          {kr(view.betala)} <span className="xs muted">{view.av > 0 ? 'efter ROT' : 'inkl. moms'}</span>
+        </div>
+        <button
+          type="button"
+          className="sent-quote-toggle"
+          aria-expanded={open}
+          aria-label={open ? 'Dölj skickade rader' : 'Visa skickade rader'}
+          onClick={() => setOpen((x) => !x)}
+        >
+          <span className={`sent-quote-chev${open ? ' open' : ''}`} aria-hidden="true">
+            <Icon name="chev" />
+          </span>
+        </button>
+      </div>
+      {open && (
+        // Same view as Versionshistorik in the quote panel, with the total the customer was sent.
+        <div className="card mt8 mini-q sent-quote-lines">
+          {view.lines
+            .filter((l) => !l.opt)
+            .map((l, i) => (
+              <div key={i} className="r">
+                <span>
+                  {l.t} · {l.q} {l.u}
+                </span>
+                <span>{kr(l.q * l.p)}</span>
+              </div>
+            ))}
+          <div className="r">
+            <span>Kunden betalar</span>
+            <span>{kr(view.betala)}</span>
+          </div>
+        </div>
+      )}
+      {view.hasPdf && <SentQuotePdfButton messageId={messageId} />}
+    </div>
+  );
+}

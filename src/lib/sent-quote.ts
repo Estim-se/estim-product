@@ -1,6 +1,8 @@
 // The latest quote version actually sent to the customer, per conversation (table sent_quotes; flag QUOTE_PORTAL).
 // Pure and browser-safe: loadWorkspace reads the rows under the signed-in user's RLS and keeps one per conversation.
 
+import type { QuoteSnapshotLine, SentQuoteSnapshot } from './quote-delivery-flag';
+
 export const SENT_QUOTE_COLUMNS =
   'thread_id,quote_nr,quote_version,decision,opened_at,decided_at,decided_reason,created_at' as const;
 
@@ -44,4 +46,69 @@ export function toSentQuote(row: SentQuoteRow): SentQuote {
     decidedAt: row.decided_at,
     reason: row.decided_reason?.trim() || null,
   };
+}
+
+// ---- What one sent message carried (flag SENT_QUOTE_VIEW, off by default) ----
+
+/** The columns getSentQuoteForMessage reads from a message's sent_quotes row. */
+export const SENT_QUOTE_VIEW_COLUMNS = 'quote_nr,quote_version,prisform,snapshot,pdf_path,accepted_pdf_path' as const;
+
+/** One sent line, as stored in the snapshot. */
+export type SentQuoteViewLine = Pick<QuoteSnapshotLine, 't' | 'q' | 'u' | 'p'> & { opt?: boolean };
+
+/** What the Inbox box under a sent quote message shows: the price and lines the customer actually got. */
+export type SentQuoteView = {
+  nr: string;
+  version: number;
+  prisform: SentQuoteSnapshot['prisform'];
+  job: string;
+  lines: SentQuoteViewLine[];
+  betala: number;
+  av: number;
+  hasPdf: boolean;
+};
+
+/** enabled:false = flag off; sent:null = no usable row for the message. Both mean "show today's box". */
+export type SentQuoteForMessage = { enabled: false } | { enabled: true; sent: SentQuoteView | null };
+
+const finite = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const record = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * A sent_quotes row as the box's view, or null when the stored snapshot cannot be trusted (missing totals or a
+ * malformed line): the box then shows as without a row instead of a half-read price.
+ */
+export function toSentQuoteView(row: unknown): SentQuoteView | null {
+  if (!record(row)) return null;
+  const snapshot = row['snapshot'];
+  if (!record(snapshot) || !record(snapshot['totals']) || !Array.isArray(snapshot['lines'])) return null;
+  const betala = snapshot['totals']['betala'];
+  const av = snapshot['totals']['av'];
+  const nr = row['quote_nr'];
+  const version = row['quote_version'];
+  if (!finite(betala) || !finite(av) || typeof nr !== 'string' || !nr.trim() || !finite(version)) return null;
+  const lines: SentQuoteViewLine[] = [];
+  for (const line of snapshot['lines']) {
+    if (!record(line)) return null;
+    const { t, q, u, p, opt } = line;
+    if (typeof t !== 'string' || typeof u !== 'string' || !finite(q) || !finite(p)) return null;
+    lines.push(opt === true ? { t, q, u, p, opt: true } : { t, q, u, p });
+  }
+  const stored = (v: unknown) => typeof v === 'string' && v.trim().length > 0;
+  return {
+    nr,
+    version,
+    prisform: row['prisform'] === 'fast' ? 'fast' : 'ungefar',
+    job: typeof snapshot['job'] === 'string' ? snapshot['job'] : '',
+    lines,
+    betala,
+    av,
+    hasPdf: stored(row['pdf_path']) || stored(row['accepted_pdf_path']),
+  };
+}
+
+/** Server flag SENT_QUOTE_VIEW: only `true` or `1` turns it on. */
+export function isSentQuoteViewFlagOn(value: string | undefined | null): boolean {
+  const normalized = (value ?? '').trim().toLowerCase();
+  return normalized === 'true' || normalized === '1';
 }

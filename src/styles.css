@@ -366,6 +366,12 @@ select.input{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xml
 .qcard{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:14px 16px;margin-top:10px;max-width:420px}
 .msg .qcard{background:var(--thread-tone-20);border-color:var(--thread-tone-21);color:var(--thread-tone-2)}
 .msg .qcard .muted{color:var(--thread-tone-8)}
+.sent-quote-toggle{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;flex:none;border:0;border-radius:8px;background:none;color:inherit;cursor:pointer}
+.sent-quote-toggle:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.sent-quote-chev{display:inline-flex;transition:transform .15s ease}
+.sent-quote-chev.open{transform:rotate(90deg)}
+.qcard .sent-quote-lines{background:transparent;border-color:inherit;box-shadow:none;color:inherit;padding:10px 12px}
+.qcard .sent-quote-lines .r{gap:12px}
 .ai-tag{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;color:var(--greenInk);background:var(--thread-tone-22);border-radius:999px;padding:2px 8px}
 .ai-tag svg{width:12px;height:12px}
 .asks{display:flex;flex-direction:column;gap:6px;margin-top:10px}
