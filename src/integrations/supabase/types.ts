@@ -5214,6 +5214,10 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      estim_withdraw_sent_quote: {
+        Args: { p_sent_quote_id: string }
+        Returns: Json
+      }
       estim_workspace_audit: {
         Args: Record<PropertyKey, never>
         Returns: {
