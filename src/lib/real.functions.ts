@@ -5,6 +5,9 @@ import { saveCompanyAutoReply } from "./company-auto-reply";
 import { anbudEnabled } from "./anbud-flag.server";
 import { WORKSPACE_AUDIT_COLUMNS, WORKSPACE_THREAD_COLUMNS, slimAudit } from "./workspace-columns";
 import { lazyInboxEnabled, readLazyInboxRows } from "./lazy-inbox.server";
+import { quotePortalEnabled } from "./quote-portal-flag.server";
+import { latestSentQuotes } from "./sent-quote";
+import { readSentQuoteRows, type SentQuoteRead } from "./sent-quote.server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -44,6 +47,8 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         channels: [],
         anbudEnabled: anbudEnabled(),
         lazy: false,
+        quotePortal: false,
+        sentQuotes: [],
       };
     const cid = membership.data.company_id;
     // LAZY_INBOX (off by default): only the rows the lists and cards show (docs/inbox/lazy-inbox.sql); an opened
@@ -55,6 +60,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
           (error: unknown) => ({ rows: null, error }),
         )
       : null;
+    const portal = quotePortalEnabled();
     // Wave 2: load all company-scoped tables in a single parallel RTT (RLS enforces my_company()).
     const [
       company,
@@ -68,6 +74,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       channels,
       documents,
       library,
+      sentQuotes,
     ] = await Promise.all([
       db.from("companies").select("*").eq("id", cid).single(),
       db
@@ -94,6 +101,9 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         .eq("company_id", cid)
         .eq("state", "sent"),
       db.from("company_documents").select("id,name").eq("company_id", cid),
+      // QUOTE_PORTAL (off by default): the sent quote versions with the customer's decision, the same paged read with
+      // and without LAZY_INBOX (1,000 rows per page, newest first). Flag off means no read.
+      portal ? readSentQuoteRows(db, cid) : Promise.resolve<SentQuoteRead>({ data: [], error: null }),
     ]);
     if (
       [company, threads, customers, messages, quotes, drafts, moments, audit].some(
@@ -105,6 +115,9 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     if (channels.error) throw new Error("Kunde inte läsa kanalerna.");
     if (documents.error) throw new Error("Dokumenthistoriken kunde inte läsas.");
     if (library.error) throw new Error("Dokumentbiblioteket kunde inte läsas.");
+    // A missing table (SQL not applied) means no sent quotes; any other failure fails the read like the rest.
+    if (sentQuotes.error && !["42P01", "PGRST205"].includes(sentQuotes.error.code ?? ""))
+      throw new Error("Kunde inte läsa företagets uppgifter.");
     const settled = lazyRows ? await lazyRows : null;
     if (settled?.error) throw settled.error;
     const lazy = settled?.rows ?? null;
@@ -130,6 +143,10 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       // True when messages, quotes and audit hold only what the lists show; the browser then reads a conversation's
       // history when it is opened (src/lib/thread-history.ts).
       lazy: Boolean(lazy),
+      // Server flag QUOTE_PORTAL: Offerter shows the customer's decision only when this is true.
+      quotePortal: portal,
+      // Per conversation the latest sent quote version (latest created_at); empty with the flag off.
+      sentQuotes: latestSentQuotes(sentQuotes.data ?? []),
     };
   });
 

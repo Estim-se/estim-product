@@ -3,6 +3,7 @@ import { canUseAiDraft } from "./can-use-ai-draft";
 import { MERGE_KEPT_EDITED_TOAST, MERGE_REDRAFT_TOAST, mergeRedraft } from "./merge-redraft";
 import { initial, type EstimState, type Draft, type DesktopPath } from "./estim-store";
 import type { WorkspaceData } from "./real.functions";
+import { toSentQuote } from "./sent-quote";
 import type { RealMutation } from "./real.schemas";
 import type { PendingSender, Thread } from "@/data/inbox";
 import type { Quote } from "./quote";
@@ -80,6 +81,7 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
   for (const q of data.quotes) {
     if (!quoteByThread.has(q.thread_id)) quoteByThread.set(q.thread_id, q);
   }
+  const sentQuoteByThread = new Map((data.sentQuotes ?? []).map((s) => [s.thread_id, toSentQuote(s)]));
   const deliveriesByMsg = new Map<string, { id: string; name: string }[]>();
   for (const d of data.documentDeliveries ?? []) {
     if (!d.message_id) continue;
@@ -127,6 +129,7 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
     const c = customersById.get(t.customer_id);
     const q = quoteByThread.get(t.id);
     const outgoing = outgoingByThread.get(t.id);
+    const sentQuote = sentQuoteByThread.get(t.id);
     const msgs = (visibleMsgsByThread.get(t.id) ?? []).map((m) => {
       const att = strings(m.attachments);
       return {
@@ -210,6 +213,7 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
         : null,
       pendingSender: parsePendingSender(t.pending_sender),
       suggestedMergeThreadId: t.suggested_merge_thread_id ?? null,
+      ...(sentQuote ? { sentQuote } : {}),
     };
   });
   // SMS is not connected: hide SMS conversations (incl. call threads drafted as SMS) everywhere.

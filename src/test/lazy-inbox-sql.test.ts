@@ -9,7 +9,8 @@ import { workspaceState } from '@/lib/real-store';
 import { initial } from '@/lib/estim-store';
 import { canUseAiDraft } from '@/lib/can-use-ai-draft';
 import { realSentStatus } from '@/lib/real-presentation';
-import { quoteMetaFromData } from '@/lib/quotes-overview';
+import { quoteMetaFromData, quoteTab } from '@/lib/quotes-overview';
+import { SENT_QUOTE_COLUMNS, latestSentQuotes, type SentQuoteRow } from '@/lib/sent-quote';
 import { slimAudit } from '@/lib/workspace-columns';
 import type { WorkspaceData } from '@/lib/real.functions';
 
@@ -27,6 +28,9 @@ CREATE TABLE public.messages(id uuid PRIMARY KEY, company_id uuid NOT NULL, thre
 CREATE TABLE public.company_document_deliveries(id uuid PRIMARY KEY, company_id uuid, thread_id uuid, message_id uuid, name text, state text);
 CREATE TABLE public.quotes(id uuid PRIMARY KEY, company_id uuid, thread_id uuid, nr text, version int, owners int DEFAULT 1, add_on boolean DEFAULT false, prisform text DEFAULT 'fast', lines jsonb DEFAULT '[]', status text DEFAULT 'utkast', created_at timestamptz NOT NULL, updated_at timestamptz DEFAULT now());
 CREATE TABLE public.audit_log(id uuid PRIMARY KEY, company_id uuid, user_id uuid, event text, actor_name text DEFAULT '', approved_name text DEFAULT '', "before" jsonb, "after" jsonb, created_at timestamptz NOT NULL, updated_at timestamptz DEFAULT now());
+CREATE TABLE public.sent_quotes(id uuid PRIMARY KEY, company_id uuid NOT NULL, thread_id uuid NOT NULL, quote_nr text NOT NULL, quote_version int NOT NULL, decision text NOT NULL DEFAULT 'pending', opened_at timestamptz, decided_at timestamptz, decided_reason text, created_at timestamptz NOT NULL);
+ALTER TABLE public.sent_quotes ENABLE ROW LEVEL SECURITY;
+CREATE POLICY sent_quotes_company_read ON public.sent_quotes FOR SELECT TO authenticated USING (company_id = public.my_company());
 ALTER TABLE public.messages ENABLE ROW LEVEL SECURITY; ALTER TABLE public.quotes ENABLE ROW LEVEL SECURITY; ALTER TABLE public.audit_log ENABLE ROW LEVEL SECURITY; ALTER TABLE public.company_document_deliveries ENABLE ROW LEVEL SECURITY;
 CREATE POLICY c ON public.messages FOR SELECT TO authenticated USING (company_id = public.my_company());
 CREATE POLICY c ON public.quotes FOR SELECT TO authenticated USING (company_id = public.my_company());
@@ -61,7 +65,7 @@ beforeAll(async () => {
   await db.exec(sql); await db.exec(sql);
   await db.exec(`INSERT INTO companies(id) VALUES ('${C}'),('${OC}'); INSERT INTO company_members VALUES ('${U}','${C}','owner'),('${OU}','${OC}','owner');`);
   const base = Date.parse('2026-11-01T08:00:00Z');
-  let msgN = 0, qN = 0, aN = 0, dN = 0;
+  let msgN = 0, qN = 0, aN = 0, dN = 0, sN = 0;
   for (let t = 0; t < THREADS; t++) {
     const tid = uuid('a1', t), cid = uuid('c1', t), ch = pick(['email', 'wa']);
     await db.exec(`INSERT INTO customers VALUES ('${cid}','${C}','Kund ${t}','070${t}','k${t}@x.se','Ort','Gata')`);
@@ -82,6 +86,13 @@ beforeAll(async () => {
     }
     for (let v = 1; v <= Math.floor(rand() * 4); v++)
       await db.exec(`INSERT INTO quotes(id,company_id,thread_id,nr,version,created_at) VALUES ('${uuid('e1', qN++)}','${C}','${tid}','${100 + t}',${v},'${new Date(base + v * 1000).toISOString()}')`);
+    // Sent quote versions with the customer's decision; the latest created_at is the one the lists show.
+    for (let v = 1; v <= t % 4; v++) {
+      const decision = pick(['pending', 'declined', 'proceeded', 'accepted']);
+      const decidedAt = decision === 'pending' ? 'NULL' : `'${new Date(base + v * 7_200_000).toISOString()}'`;
+      await db.exec(`INSERT INTO sent_quotes(id,company_id,thread_id,quote_nr,quote_version,decision,opened_at,decided_at,decided_reason,created_at)
+        VALUES ('${uuid('5a', sN++)}','${C}','${tid}','${100 + t}',${v},'${decision}',NULL,${decidedAt},${decision === 'declined' ? "'För dyrt'" : 'NULL'},'${new Date(base + v * 3_600_000).toISOString()}')`);
+    }
     for (let e = 0; e < Math.floor(rand() * 5); e++)
       await db.exec(`INSERT INTO audit_log(id,company_id,event,"after",created_at) VALUES ('${uuid('f1', aN++)}','${C}','${pick(['Svar skickat', 'Jobb markerat som vunnet', 'Offert ändrad'])}','{"thread_id":"${tid}"}','${new Date(base + t * 1000 + e * 60_000).toISOString()}')`);
   }
@@ -89,19 +100,22 @@ beforeAll(async () => {
   await db.exec(`INSERT INTO threads(id,company_id,channel) VALUES ('${uuid('a9', 1)}','${OC}','email');
     INSERT INTO messages(id,company_id,thread_id,"from",channel,text,sent_at,created_at) VALUES ('${uuid('b9', 1)}','${OC}','${uuid('a9', 1)}','kund','email','annan','2026-12-01','2026-12-01');
     INSERT INTO quotes(id,company_id,thread_id,nr,version,created_at) VALUES ('${uuid('e9', 1)}','${OC}','${uuid('a9', 1)}','1',1,'2026-12-01');
-    INSERT INTO audit_log(id,company_id,event,"after",created_at) VALUES ('${uuid('f9', 1)}','${OC}','x','{"thread_id":"${uuid('a9', 1)}"}','2026-12-01');`);
+    INSERT INTO audit_log(id,company_id,event,"after",created_at) VALUES ('${uuid('f9', 1)}','${OC}','x','{"thread_id":"${uuid('a9', 1)}"}','2026-12-01');
+    INSERT INTO sent_quotes(id,company_id,thread_id,quote_nr,quote_version,decision,decided_at,created_at) VALUES ('${uuid('59', 1)}','${OC}','${uuid('a9', 1)}','1',1,'declined','2026-12-02','2026-12-01');`);
 
   const q = (s: string) => db.query<Record<string, unknown>>(s).then(r => iso(r.rows));
   const threads = await q(`SELECT * FROM threads WHERE company_id='${C}' ORDER BY last_message_at DESC`);
   const customers = await q(`SELECT * FROM customers WHERE company_id='${C}'`);
   const documentDeliveries = await q(`SELECT id,name,message_id,thread_id FROM company_document_deliveries WHERE company_id='${C}' AND state='sent'`);
+  // The same read in both modes (loadWorkspace), under the signed-in user's own RLS.
+  const sentQuotes = () => as<Record<string, unknown>>(U, `SELECT ${SENT_QUOTE_COLUMNS} FROM sent_quotes ORDER BY created_at DESC, id DESC`).then(rows => latestSentQuotes(iso(rows) as SentQuoteRow[]));
   const common = { platform: false, role: 'ägare', company: { id: C, settings: [], whatsapp_auto_reply: false }, profile: null, threads, customers, drafts: [], moments: [], channels: [], documentLibrary: [], documentDeliveries, whatsAppSendingConnected: false };
-  full = { ...common,
+  full = { ...common, sentQuotes: await sentQuotes(),
     messages: await q(`SELECT * FROM messages WHERE company_id='${C}' ORDER BY sent_at, created_at, id`),
     quotes: await q(`SELECT * FROM quotes WHERE company_id='${C}' ORDER BY version DESC`),
     audit: slimAudit(iso(await as(U, `SELECT id, created_at, event, actor_name, approved_name, "after"->>'thread_id' AS thread_id FROM audit_log ORDER BY created_at DESC`)) as never),
   } as unknown as WorkspaceData;
-  lazy = { ...common,
+  lazy = { ...common, sentQuotes: await sentQuotes(),
     messages: iso(await as(U, 'SELECT * FROM estim_workspace_messages()')),
     quotes: iso(await as(U, 'SELECT * FROM estim_workspace_quotes()')),
     audit: slimAudit(iso(await as(U, 'SELECT * FROM estim_workspace_audit()')) as never),
@@ -130,10 +144,23 @@ describe('lazy inbox SQL', () => {
         deliveryError: t.deliveryError ?? null, waSent: t.waSent, emailSent: t.emailSent,
         chs: [...t.chs].sort(), aiMayDraft: canUseAiDraft(t.msgs), quoteSent: t.msgs.some(m => m.quote),
         sentStatus: realSentStatus(t), quote: t.q, latestEvent: t.events.at(-1)?.[2] ?? null,
+        sentQuote: t.sentQuote ?? null, quoteTab: quoteTab(t),
       });
       expect({ id: tb.id, ...view(tb) }).toEqual({ id: ta.id, ...view(ta) });
       expect(metaB.get(ta.id) ?? null).toEqual(metaA.get(ta.id) ?? null);
     }
+  });
+
+  it('carries the latest sent quote version and its decision per conversation, only the own company', async () => {
+    const latest = await db.query<{ thread_id: string; v: number; decision: string }>(`SELECT DISTINCT ON (thread_id) thread_id, quote_version AS v, decision FROM sent_quotes WHERE company_id='${C}' ORDER BY thread_id, created_at DESC`);
+    expect(latest.rows.length).toBeGreaterThan(0);
+    for (const data of [full, lazy]) {
+      const threads = workspaceState(data, initial()).threads;
+      expect(new Map(threads.filter(t => t.sentQuote).map(t => [t.id, [t.sentQuote!.version, t.sentQuote!.decision]])))
+        .toEqual(new Map(latest.rows.map(r => [r.thread_id, [r.v, r.decision]])));
+    }
+    const theirs = await as<{ thread_id: string }>(OU, `SELECT ${SENT_QUOTE_COLUMNS} FROM sent_quotes`);
+    expect(theirs.map(r => r.thread_id)).toEqual([uuid('a9', 1)]);
   });
 
   it('returns the latest quote version per conversation only', async () => {

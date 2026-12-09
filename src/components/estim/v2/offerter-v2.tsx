@@ -5,7 +5,7 @@ import { channelIcon } from '@/data/inbox';
 import { formatFullSwedishDateTime } from '@/lib/format-time';
 import { calc, kr } from '@/lib/quote';
 import { quoteUiStatus } from '@/lib/ui-status';
-import { QUOTE_TABS, filterQuotes, quoteMetaFromData, quoteSummary, quoteTab, sentLabel, tabCounts, type QuoteTab } from '@/lib/quotes-overview';
+import { QUOTE_TABS, QUOTE_TABS_WITH_CLOSED, declinedLabel, filterQuotes, quoteMetaFromData, quoteSummary, quoteTab, sentLabel, tabCounts, type QuoteTab } from '@/lib/quotes-overview';
 import { Icon } from '../icon';
 import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
@@ -21,6 +21,9 @@ export function OfferterV2() {
   const workspace = useWorkspace();
   const real = workspace.mode === 'real';
   const navigate = useNavigate();
+  // Server flag QUOTE_PORTAL: without it there is no Avslutade tab and no declined figure.
+  const portal = real && Boolean(workspace.data?.quotePortal);
+  const tabs = portal ? QUOTE_TABS_WITH_CLOSED : QUOTE_TABS;
   const [tab, setTab] = useState<QuoteTab>('utkast');
   const [newRequest, setNewRequest] = useState(false);
   const meta = useMemo(() => (real ? quoteMetaFromData(workspace.data) : new Map()), [real, workspace.data]);
@@ -38,10 +41,11 @@ export function OfferterV2() {
       { label: 'Utkast att granska', value: kr(draftTotal), sub: offers(counts.utkast) },
       { label: 'Skickade, väntar på svar', value: kr(summary.openTotal), sub: offers(summary.openCount) },
       { label: `Vunnet i ${summary.month}`, value: kr(summary.wonTotal), sub: offers(summary.wonCount) },
+      ...(portal ? [{ label: 'Avböjda', value: String(summary.declinedCount), sub: summary.declinedCount === 1 ? 'offert' : 'offerter' }] : []),
     ]} />
     <div className="v2-quote-toolbar">
       <div className="v2-tabs" role="tablist" aria-label="Visa offerter">
-        {QUOTE_TABS.map(t => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className="v2-tab" onClick={() => setTab(t.id)}>
+        {tabs.map(t => <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} className="v2-tab" onClick={() => setTab(t.id)}>
           {t.label}<span> {counts[t.id]}</span>
         </button>)}
       </div>
@@ -54,18 +58,21 @@ export function OfferterV2() {
           <span role="columnheader"><span className="sr-only">Åtgärder</span></span>
         </div>
         {list.map(t => {
-          const status = quoteUiStatus(t);
-          const sent = quoteTab(t) !== 'utkast';
+          const status = quoteUiStatus(t, t.sentQuote?.decision);
+          const group = quoteTab(t);
+          const sent = group !== 'utkast';
+          const declined = group === 'avslutade';
+          const reason = declined ? t.sentQuote?.reason : null;
           return <article key={t.id} role="row" className="v2-quote-row" data-testid="quote-card" onClick={() => actions.openDrawer(t.id)}>
             <span role="cell" className="v2-quote-nr">#{t.q.nr}</span>
             <span role="cell" className="v2-quote-what"><h3 className="v2-quote-job">{t.job}</h3><span className="v2-quote-who">{t.place || '–'}</span></span>
             <span role="cell" className="v2-quote-customer">{t.name}</span>
             <span role="cell" className="v2-quote-ch"><Icon name={channelIcon(t.ch)} />{channelName(t.ch)}</span>
             <span role="cell" className="v2-quote-status"><Pill tone={status.tone}>{status.label}</Pill></span>
-            <span role="cell" className="v2-quote-when">{sent ? sentLabel(t, meta.get(t.id)) : t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</span>
+            <span role="cell" className="v2-quote-when">{declined ? <>{declinedLabel(t.sentQuote?.decidedAt)}{reason && <span className="v2-quote-reason" title={reason}>{reason}</span>}</> : sent ? sentLabel(t, meta.get(t.id)) : t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</span>
             <span role="cell" className="v2-quote-total v2-quote-num">{kr(calc(t.q).betala)}</span>
             <span role="cell" className="v2-quote-actions" onClick={e => e.stopPropagation()}>
-              {quoteTab(t) === 'skickade' && <Btn variant="tonal" onClick={() => toInbox(t.id)}>Följ upp</Btn>}
+              {(group === 'skickade' || declined) && <Btn variant="tonal" onClick={() => toInbox(t.id)}>Följ upp</Btn>}
               <Btn variant="link" icon="inbox" aria-label="Inkorgen" title="Visa i Inkorgen" onClick={() => toInbox(t.id)} />
               <Btn variant="link" icon="chev" aria-label="Öppna" title="Öppna offerten" onClick={() => actions.openDrawer(t.id)} />
             </span>
