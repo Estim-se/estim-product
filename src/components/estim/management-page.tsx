@@ -12,7 +12,7 @@ import { useWorkspace } from './workspace-provider';
 import { Icon } from './icon';
 import { Logo } from './logo';
 import { RetentionSettingsCard } from './retention-settings';
-import { CompanyWhatsApp, useWhatsAppAdmin } from './whatsapp-admin';
+import { CompanyWhatsApp, WhatsAppRequestsPanel, useWhatsAppAdmin } from './whatsapp-admin';
 import { adminListOnboardings, getOnboardingFlag } from '@/lib/onboarding.functions';
 import { loadAdminDashboard } from '@/lib/admin-dashboard.functions';
 import { buildAdminDashboard, EMPTY_DASHBOARD_HEALTH } from '@/lib/admin-dashboard';
@@ -280,10 +280,10 @@ function CreateCompany({ busy, message, act }: { busy: boolean; message: string;
   </form>;
 }
 
-type Tab = 'medlemmar' | 'inbjudningar' | 'whatsapp' | 'handelser';
+type Tab = 'arenden' | 'medlemmar' | 'inbjudningar' | 'kopplingar' | 'handelser';
 
 function CompanyDetail({ company, busy, message, inviteMessage, act, remove, wa }: { company: ManagedCompany; busy: boolean; message: string; inviteMessage: string; act: Act; remove: (companyId: string, member: Member) => Promise<void>; wa: ReturnType<typeof useWhatsAppAdmin> }) {
-  const [tab, setTab] = useState<Tab>('medlemmar');
+  const [tab, setTab] = useState<Tab>('arenden');
   const [deleteOpen, setDeleteOpen] = useState(false), [confirmName, setConfirmName] = useState('');
   const open = company.invitations.filter(i => invitationStatus(i) === 'Skickad').length;
   const mailboxConnected = 'mailboxConnected' in company && company.mailboxConnected;
@@ -302,8 +302,9 @@ function CompanyDetail({ company, busy, message, inviteMessage, act, remove, wa 
     if (ok) { setDeleteOpen(false); setConfirmName(''); }
     else setDeleteOpen(false);
   }
-  const tabs: [Tab, string, number | null][] = [['medlemmar', 'Medlemmar', company.members.length], ['inbjudningar', 'Inbjudningar', open], ['handelser', 'Händelser', null]];
-  if (wa.data) tabs.splice(2, 0, ['whatsapp', 'WhatsApp', wa.data.requests.filter(r => r.companyId === company.id).length]);
+  const caseCount = wa.data?.requests.filter(r => r.companyId === company.id).length ?? 0;
+  const tabs: [Tab, string, number | null][] = [['arenden', 'Inkomna ärenden', caseCount], ['medlemmar', 'Medlemmar', company.members.length], ['inbjudningar', 'Inbjudningar', open], ['handelser', 'Händelser', null]];
+  if (wa.data) tabs.splice(3, 0, ['kopplingar', 'Kanaler', null]);
   return <article className="admin-company">
     <div className="admin-company-head">
       <div className="min-w-0">
@@ -343,9 +344,10 @@ function CompanyDetail({ company, busy, message, inviteMessage, act, remove, wa 
     {message && <p role="status" className="team-message mt12">{message}</p>}
     <div className="admin-tabs" role="tablist" aria-label={`Om ${company.name}`}>{tabs.map(([key, label, n]) => <Button key={key} type="button" variant="prototype" role="tab" id={`admin-tab-${key}`} aria-controls={`admin-panel-${key}`} aria-selected={tab === key} className={`admin-tab${tab === key ? ' on' : ''}`} onClick={() => setTab(key)}>{label}{n !== null && <span className="admin-tab-n">{n}</span>}</Button>)}</div>
     <div role="tabpanel" id={`admin-panel-${tab}`} aria-labelledby={`admin-tab-${tab}`} className="admin-panel">
+      {tab === 'arenden' && (wa.data ? <WhatsAppRequestsPanel admin={wa} companyId={company.id} /> : <p className="small muted">Inga inkomna ärenden just nu.</p>)}
       {tab === 'medlemmar' && <MembersPanel company={company} busy={busy} inviteMessage={inviteMessage} act={act} remove={remove} />}
       {tab === 'inbjudningar' && <InvitationsPanel company={company} busy={busy} act={act} />}
-      {tab === 'whatsapp' && <CompanyWhatsApp companyId={company.id} admin={wa} />}
+      {tab === 'kopplingar' && <CompanyWhatsApp companyId={company.id} admin={wa} />}
       {tab === 'handelser' && (company.audit.length ? <ol className="admin-events">{company.audit.map(event => <li key={event.id}><time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' })}</time><span>{event.event}{event.actor_name ? <span className="muted"> av {event.actor_name}</span> : null}</span></li>)}</ol> : <p className="muted small">Inga händelser ännu.</p>)}
     </div>
   </article>;

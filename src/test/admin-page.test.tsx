@@ -70,6 +70,8 @@ describe('administration: companies list and one company at a time', () => {
     fixture.load.mockResolvedValue(companies);
     const view = show();
     expect(await view.findByRole('heading', { name: 'Volt El' })).toBeDefined();
+    expect(view.getByRole('tab', { name: /Inkomna ärenden/ }).getAttribute('aria-selected')).toBe('true');
+    fireEvent.click(view.getByRole('tab', { name: /Medlemmar/ }));
     expect(view.getByRole('tab', { name: /Medlemmar/ }).getAttribute('aria-selected')).toBe('true');
     expect(view.getByText('Ada Ström')).toBeDefined();
     expect(view.getByLabelText('Roll för bo@volt.test')).toBeDefined();
@@ -85,6 +87,7 @@ describe('administration: companies list and one company at a time', () => {
     fixture.load.mockResolvedValue(companies);
     fixture.write.mockResolvedValue({});
     const view = show();
+    fireEvent.click(await view.findByRole('tab', { name: /Medlemmar/ }));
     const input = await view.findByLabelText('Bjud in med e-post');
     fireEvent.change(input, { target: { value: 'ny@volt.test' } });
     const inviteButton = view.getByRole('button', { name: 'Bjud in' });
@@ -99,7 +102,7 @@ describe('administration: companies list and one company at a time', () => {
     expect(form?.nextElementSibling).toBe(status);
   });
 
-  it('opens only the selected company WhatsApp request in its own tab and preserves its actions', async () => {
+  it('opens the selected company requests first and preserves their actions in requests and connections', async () => {
     const companyId = '11111111-1111-4111-8111-111111111111';
     fixture.search = { foretag: companyId };
     fixture.load.mockResolvedValue(companies);
@@ -113,13 +116,15 @@ describe('administration: companies list and one company at a time', () => {
       companies: [{ companyId, phoneNumberId: null, requestStatus: 'requested' }],
     });
     const view = show();
-    const tab = await view.findByRole('tab', { name: /WhatsApp/ });
-    expect(view.queryByRole('button', { name: 'Markera pågår' })).toBeNull();
-    fireEvent.click(tab);
-    expect(view.getByText('+46700000001 · Volt')).toBeDefined();
+    await view.findByText('+46700000001 · Volt');
     expect(view.queryByText('+46700000002 · Ampere')).toBeNull();
     fireEvent.click(view.getByRole('button', { name: 'Markera pågår' }));
     await waitFor(() => expect(fixture.waWrite).toHaveBeenCalledWith({ data: { kind: 'in_progress', id: 'req-volt' } }));
+    fireEvent.click(view.getByRole('tab', { name: /Kanaler/ }));
+    expect(view.getByText('+46700000001 · Volt')).toBeDefined();
+    expect(view.queryByText('+46700000002 · Ampere')).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: 'Markera pågår' }));
+    await waitFor(() => expect(fixture.waWrite).toHaveBeenCalledTimes(2));
     fireEvent.click(view.getByRole('tab', { name: /Inbjudningar/ }));
     expect(view.queryByRole('button', { name: 'Markera pågår' })).toBeNull();
     expect(view.getByText('cia@volt.test')).toBeDefined();
@@ -146,6 +151,7 @@ describe('administration: companies list and one company at a time', () => {
     fixture.write.mockResolvedValue({});
     fixture.names.mockResolvedValue({ enabled: true });
     const view = show();
+    fireEvent.click(await view.findByRole('tab', { name: /Medlemmar/ }));
     const name = await view.findByLabelText('Namn (valfritt)');
     const hint = view.getByText('Lämnas namnet tomt fyller personen i det själv.');
     expect(name.getAttribute('aria-describedby')).toBe(hint.id);
@@ -161,6 +167,7 @@ describe('administration: companies list and one company at a time', () => {
     fixture.load.mockResolvedValue(companies);
     fixture.names.mockResolvedValue({ enabled: false });
     const view = show();
+    fireEvent.click(await view.findByRole('tab', { name: /Medlemmar/ }));
     await view.findByLabelText('Bjud in med e-post');
     await waitFor(() => expect(fixture.names).toHaveBeenCalled());
     expect(view.queryByLabelText('Namn (valfritt)')).toBeNull();

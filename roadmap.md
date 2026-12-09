@@ -1,5 +1,11 @@
 # Prototype rebuild
 
+## Företagets ärenden och kanaler
+- [x] Inkomna ärenden öppnas först under företaget och visar dess WhatsApp-ärenden; Kanaler ersätter WhatsApp-fliken och behåller kopplingsåtgärderna.
+- [x] Ta bort flikradens onödiga vertikala rullning och behåll horisontell rullning på smala skärmar.
+- [x] Flikrad kontrollerad med lokala layoutexempel på dator och mobil: ingen vertikal rullning, horisontell rullning kvar på mobil; automatisk kompilering OK.
+- [ ] Isolerade administrationstester blockerade av sandlådans loopback-behörighet även som vanlig användare; inloggad företagsvy kan inte kontrolleras eftersom projektets Supabase-inloggning inte är tillgänglig här. Ingen publicering.
+
 ## Avveckla gamla utseendet (2026-12-09)
 - [x] Ta bort återgångslänken från nya utseendets kontomeny och mobilens Mer, utan att ändra kopplingar eller sparade val.
 - [ ] Isolerade menutester och inloggad dator-/mobilkontroll: blockerade av sandlådans loopback-behörighet respektive otillgänglig Supabase-inloggning; automatisk kompilering OK.

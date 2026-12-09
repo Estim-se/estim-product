@@ -89,15 +89,16 @@ export function WhatsAppRequestCard({ request, busy, act }: { request: NonNullab
 }
 
 /** Open incoming cases ('Inkomna ärenden') on the platform admin dashboard; renders nothing while the flag is off. */
-export function WhatsAppRequestsPanel({ admin }: { admin: ReturnType<typeof useWhatsAppAdmin> }) {
+export function WhatsAppRequestsPanel({ admin, companyId }: { admin: ReturnType<typeof useWhatsAppAdmin>; companyId?: string }) {
   if (!admin.data) return null;
+  const requests = companyId ? admin.data.requests.filter(r => r.companyId === companyId) : admin.data.requests;
   return <section className="admin-wa" aria-label="Inkomna ärenden">
     <div className="admin-wa-head">
       <h2>Inkomna ärenden</h2>
-      {admin.data.requests.length > 0 && <span className="admin-tab-n">{admin.data.requests.length}</span>}
+      {requests.length > 0 && <span className="admin-tab-n">{requests.length}</span>}
     </div>
     {admin.message && <p role="status" className="team-message mt8">{admin.message}</p>}
-    {admin.data.requests.length ? <ul className="admin-case-list">{admin.data.requests.map(r => <WhatsAppRequestCard key={r.id} request={r} busy={admin.busy} act={admin.act} />)}</ul> : <p className="small muted mt8">Inga inkomna ärenden just nu.</p>}
+    {requests.length ? <ul className="admin-case-list">{requests.map(r => <WhatsAppRequestCard key={r.id} request={r} busy={admin.busy} act={admin.act} />)}</ul> : <p className="small muted mt8">Inga inkomna ärenden just nu.</p>}
   </section>;
 }
 

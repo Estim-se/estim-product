@@ -1265,10 +1265,10 @@ a.admin-kpi:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .admin-company-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px}
 .admin-company-head h1,.admin-create h1,.admin-retention h1{font-size:24px;letter-spacing:-.02em;overflow-wrap:anywhere}
 .admin-meta{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:8px;font-size:13px;color:var(--muted)}
-.admin-tabs{display:flex;gap:22px;margin-top:24px;border-bottom:1px solid var(--line);overflow-x:auto}
+.admin-tabs{display:flex;gap:22px;margin-top:24px;border-bottom:1px solid var(--line);overflow-x:auto;overflow-y:hidden}
 .admin-tabs .prototype-control.admin-tab{position:relative;gap:6px;padding:10px 0;border-radius:0;font-size:13.5px;font-weight:500;color:var(--muted);white-space:nowrap}
 .admin-tabs .prototype-control.admin-tab.on{color:var(--ink)}
-.admin-tab.on::after{content:"";position:absolute;left:0;right:0;bottom:-1px;height:2px;background:var(--ink)}
+.admin-tab.on::after{content:"";position:absolute;left:0;right:0;bottom:0;height:2px;background:var(--ink)}
 .admin-tab:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .admin-tab-n{min-width:20px;height:18px;padding:0 6px;border-radius:9px;display:inline-grid;place-items:center;background:var(--line);color:var(--ink2);font-size:11.5px;font-variant-numeric:tabular-nums}
 .admin-panel{padding-top:8px}
