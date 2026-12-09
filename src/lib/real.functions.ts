@@ -6,7 +6,8 @@ import { anbudEnabled } from "./anbud-flag.server";
 import { WORKSPACE_AUDIT_COLUMNS, WORKSPACE_THREAD_COLUMNS, slimAudit } from "./workspace-columns";
 import { lazyInboxEnabled, readLazyInboxRows } from "./lazy-inbox.server";
 import { quotePortalEnabled } from "./quote-portal-flag.server";
-import { SENT_QUOTE_COLUMNS, latestSentQuotes } from "./sent-quote";
+import { latestSentQuotes } from "./sent-quote";
+import { readSentQuoteRows, type SentQuoteRead } from "./sent-quote.server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -100,16 +101,9 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         .eq("company_id", cid)
         .eq("state", "sent"),
       db.from("company_documents").select("id,name").eq("company_id", cid),
-      // QUOTE_PORTAL (off by default): the sent quote versions with the customer's decision, the same read with and
-      // without LAZY_INBOX. Flag off means no read.
-      portal
-        ? db
-            .from("sent_quotes")
-            .select(SENT_QUOTE_COLUMNS)
-            .eq("company_id", cid)
-            .order("created_at", { ascending: false })
-            .order("id", { ascending: false })
-        : Promise.resolve({ data: [], error: null }),
+      // QUOTE_PORTAL (off by default): the sent quote versions with the customer's decision, the same paged read with
+      // and without LAZY_INBOX (1,000 rows per page, newest first). Flag off means no read.
+      portal ? readSentQuoteRows(db, cid) : Promise.resolve<SentQuoteRead>({ data: [], error: null }),
     ]);
     if (
       [company, threads, customers, messages, quotes, drafts, moments, audit].some(
@@ -122,7 +116,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     if (documents.error) throw new Error("Dokumenthistoriken kunde inte läsas.");
     if (library.error) throw new Error("Dokumentbiblioteket kunde inte läsas.");
     // A missing table (SQL not applied) means no sent quotes; any other failure fails the read like the rest.
-    if (sentQuotes.error && !["42P01", "PGRST205"].includes(sentQuotes.error.code))
+    if (sentQuotes.error && !["42P01", "PGRST205"].includes(sentQuotes.error.code ?? ""))
       throw new Error("Kunde inte läsa företagets uppgifter.");
     const settled = lazyRows ? await lazyRows : null;
     if (settled?.error) throw settled.error;
