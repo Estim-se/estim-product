@@ -86,12 +86,12 @@ const err = async (query: string, params: unknown[] = []) => {
     return (e as Error).message;
   }
 };
-/** The checksums of the three function bodies the database has right now. */
+/** The checksums of the three function bodies the database has now, without CR, as the file header checks. */
 const bodyChecksums = async () =>
   new Map(
     (
       await db.query<{ proname: string; body: string }>(
-        `SELECT p.proname, md5(p.prosrc) body FROM pg_proc p WHERE p.oid IN (
+        `SELECT p.proname, md5(replace(p.prosrc, chr(13), '')) body FROM pg_proc p WHERE p.oid IN (
      'public.estim_prepare_auto_send(uuid)'::regprocedure,
      'public._estim_channel_autoreply_build_snapshot(uuid,uuid,uuid,uuid)'::regprocedure,
      'public.estim_channel_autoreply_prepare_send(uuid,uuid,uuid)'::regprocedure)`,
@@ -217,6 +217,18 @@ describe("auto-reply price guard SQL", () => {
   it("is built from the functions the database has", async () => {
     expect(expected.size).toBe(3);
     expect(Object.fromEntries(await bodyChecksums())).toEqual(Object.fromEntries(expected));
+  });
+
+  it("ignores line endings, as production has the same functions with CRLF", async () => {
+    const before = Object.fromEntries(await bodyChecksums());
+    await db.exec(
+      functionBlock(RUNTIME, "estim_channel_autoreply_prepare_send").replace(/\r?\n/g, "\r\n"),
+    );
+    const raw = await db.query<{ crlf: boolean }>(
+      `SELECT position(chr(13) in prosrc) > 0 crlf FROM pg_proc WHERE oid = 'public.estim_channel_autoreply_prepare_send(uuid,uuid,uuid)'::regprocedure`,
+    );
+    expect(raw.rows[0]?.crlf).toBe(true);
+    expect(Object.fromEntries(await bodyChecksums())).toEqual(before);
   });
 
   describe("once applied", () => {
