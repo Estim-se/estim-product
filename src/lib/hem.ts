@@ -12,8 +12,9 @@ export function pendingDraftThreads(threads: Thread[], drafts: Record<string, Dr
   return [...urgent, ...list.filter(t => left(t) === null)];
 }
 
+/** Unread requests; a job marked as won is finished and is not a new request. */
 export function unreadThreads(threads: Thread[]) {
-  return threads.filter(t => !t.read);
+  return threads.filter(t => !t.read && t.status !== 'vunnen');
 }
 
 /** Quotes that have been sent to the customer and are not yet won. */
