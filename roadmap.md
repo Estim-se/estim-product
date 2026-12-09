@@ -1,5 +1,10 @@
 # Prototype rebuild
 
+## Avveckla gamla utseendet (2026-12-09)
+- [x] Ta bort återgångslänken från nya utseendets kontomeny och mobilens Mer, utan att ändra kopplingar eller sparade val.
+- [ ] Isolerade menutester och inloggad dator-/mobilkontroll: blockerade av sandlådans loopback-behörighet respektive otillgänglig Supabase-inloggning; automatisk kompilering OK.
+- [x] Kartlagt säker avveckling i docs/ui-retirement.md: gamla sidgrenar kan rensas stegvis, delade svar-/offert-/kalkylfunktioner och basstilar måste bevaras; full rensning ännu inte genomförd.
+
 ## Luft och gemensam utkastredigering (2026-12-04)
 - [x] Luft under chattutkast vid öppning och återgång till senaste meddelandet.
 - [x] Hem Granska återanvänder Inkorgens Composer vid redigering, utan dubbel sändningsknapp i granskningspanelen.

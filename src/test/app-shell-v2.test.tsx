@@ -35,24 +35,26 @@ const shell = () => render(<AppShell waiting={3} onReset={fx.reset}>Innehåll</A
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllEnvs(); window.localStorage.clear(); Object.assign(fx, { mode: 'real', signedIn: true, platform: false, newUi: true }); });
 
 describe('AppShellV2', () => {
-  it('saves the old-layout choice from the default-mode desktop menu', () => {
+  it('keeps desktop demo navigation independent of the stored layout choice', () => {
     vi.stubEnv('VITE_NEW_UI', 'default');
+    window.localStorage.setItem(NEW_UI_STORAGE_KEY, '1');
     const view = shell();
-    fireEvent.click(view.getByRole('menuitem', { name: 'Använd gamla utseendet' }));
-    expect(window.localStorage.getItem(NEW_UI_STORAGE_KEY)).toBe('0');
-    expect(fx.setMode).not.toHaveBeenCalled();
+    fireEvent.click(view.getByRole('menuitem', { name: 'Visa demoföretag' }));
+    expect(window.localStorage.getItem(NEW_UI_STORAGE_KEY)).toBe('1');
+    expect(fx.setMode).toHaveBeenCalledWith('demo');
   });
-  it('saves the old-layout choice from the default-mode mobile menu', async () => {
+  it('keeps mobile demo navigation independent of the stored layout choice', async () => {
     vi.stubEnv('VITE_NEW_UI', 'default');
+    window.localStorage.setItem(NEW_UI_STORAGE_KEY, '1');
     const view = shell();
     fireEvent.click(view.getByRole('button', { name: 'Mer' }));
     const dialog = await view.findByRole('dialog');
-    const button = [...dialog.querySelectorAll('button')].find(item => item.textContent === 'Använd gamla utseendet');
+    const button = [...dialog.querySelectorAll('button')].find(item => item.textContent === 'Visa demoföretag');
     expect(button).toBeDefined();
-    if (!button) throw new Error('Missing layout switch');
+    if (!button) throw new Error('Missing demo action');
     fireEvent.click(button);
-    expect(window.localStorage.getItem(NEW_UI_STORAGE_KEY)).toBe('0');
-    expect(fx.setMode).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(NEW_UI_STORAGE_KEY)).toBe('1');
+    expect(fx.setMode).toHaveBeenCalledWith('demo');
   });
   it('saves the v2 choice from the old default-mode shell', () => {
     vi.stubEnv('VITE_NEW_UI', 'default');

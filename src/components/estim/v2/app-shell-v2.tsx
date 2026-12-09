@@ -2,7 +2,6 @@ import { useCallback, useState, type ReactNode } from 'react';
 import { Link, useLocation } from '@tanstack/react-router';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator } from '@/components/ui/dropdown-menu';
 import demo from '@/data/demo.json';
-import { newUiMode, saveNewUiChoice } from '@/lib/new-ui';
 import { Icon } from '../icon';
 import { useWorkspace } from '../workspace-provider';
 import { WorkspaceAccess } from '../workspace-access';
@@ -36,8 +35,6 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
   const platform = real && !!workspace.data?.platform;
   const person = (real ? workspace.data?.profile?.display_name?.trim() : '') || company;
   const role = real ? workspace.data?.role : undefined;
-  const lookMode = newUiMode(import.meta.env['VITE_NEW_UI']);
-  const preview = lookMode === 'preview' || lookMode === 'default';
   const nav: NavItem[] = [
     { to: '/', label: 'Hem', icon: 'home', exact: true },
     { to: '/inkorg', label: 'Inkorg', icon: 'inbox', count: waiting },
@@ -65,7 +62,6 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
     if (real) items.push({ key: 'demo', label: 'Visa demoföretag', onSelect: () => workspace.setMode('demo') });
     else items.push({ key: 'reset', label: 'Återställ', onSelect: onReset });
     if (platform) items.push({ key: 'admin', label: 'Administration', to: '/admin' });
-    if (preview) items.push({ key: 'look', label: 'Använd gamla utseendet', onSelect: () => saveNewUiChoice(false) });
     items.push({ key: 'out', label: 'Logga ut', onSelect: () => void workspace.signOut() });
     return items;
   };
