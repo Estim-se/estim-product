@@ -105,9 +105,11 @@ export function WhatsAppRequestsPanel({ admin }: { admin: ReturnType<typeof useW
 export function CompanyWhatsApp({ companyId, admin }: { companyId: string; admin: ReturnType<typeof useWhatsAppAdmin> }) {
   const row = admin.data?.companies.find(c => c.companyId === companyId);
   if (!admin.data || !row) return null;
-  return <section className="card mt12" aria-label="WhatsApp">
+  const requests = admin.data.requests.filter(r => r.companyId === companyId);
+  return <section className="mt12" aria-label="WhatsApp">
     <h3>WhatsApp</h3>
     <p className="small">{row.phoneNumberId ? <>Ansluten · phone_number_id {row.phoneNumberId}</> : row.requestStatus ? STATUS_TEXT[row.requestStatus] : 'Inte ansluten'}</p>
-    <ConnectForm companyId={companyId} busy={admin.busy} act={admin.act} />
+    {admin.message && <p role="status" className="team-message mt8">{admin.message}</p>}
+    {requests.length ? <ul className="admin-case-list">{requests.map(request => <WhatsAppRequestCard key={request.id} request={request} busy={admin.busy} act={admin.act} />)}</ul> : <ConnectForm companyId={companyId} busy={admin.busy} act={admin.act} />}
   </section>;
 }

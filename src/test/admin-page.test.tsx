@@ -8,7 +8,7 @@ import { ManagementPage, TeamSettings } from '@/components/estim/management-page
 import { EMPTY_DASHBOARD_HEALTH, type AdminDashboardHealth } from '@/lib/admin-dashboard';
 
 const fixture = vi.hoisted(() => ({
-  load: vi.fn(), write: vi.fn(), preview: vi.fn(), names: vi.fn(),
+  load: vi.fn(), write: vi.fn(), preview: vi.fn(), names: vi.fn(), waWrite: vi.fn(),
   wa: vi.fn(async () => ({ enabled: false }) as Record<string, unknown>),
   health: vi.fn(async (): Promise<AdminDashboardHealth> => ({
     expiredEmails: [], failedWhatsApp: [], onboardings: [],
@@ -19,7 +19,7 @@ const fixture = vi.hoisted(() => ({
 vi.mock(import('@tanstack/react-start'), async (importOriginal) => ({ ...(await importOriginal()), useServerFn: ((fn: unknown) => fn) as never }));
 vi.mock('@/lib/access.functions', () => ({ loadManagement: fixture.load, manageAccess: fixture.write, previewMemberRemoval: fixture.preview }));
 // WhatsApp onboarding is a server flag, off by default: the admin panel reads { enabled: false } and stays hidden.
-vi.mock('@/lib/whatsapp-admin.functions', () => ({ loadWhatsAppAdmin: fixture.wa, manageWhatsAppRequest: vi.fn() }));
+vi.mock('@/lib/whatsapp-admin.functions', () => ({ loadWhatsAppAdmin: fixture.wa, manageWhatsAppRequest: fixture.waWrite }));
 vi.mock('@/lib/admin-dashboard.functions', () => ({ loadAdminDashboard: fixture.health }));
 vi.mock('@/lib/invitee-name.functions', () => ({ getInviteeNamesFlag: fixture.names }));
 vi.mock('@tanstack/react-router', () => ({
@@ -97,6 +97,32 @@ describe('administration: companies list and one company at a time', () => {
     expect(status.textContent).toBe('Inbjudan är skickad till ny@volt.test. Hittar personen den inte inom några minuter, be dem kolla skräpposten.');
     const form = input.closest('form');
     expect(form?.nextElementSibling).toBe(status);
+  });
+
+  it('opens only the selected company WhatsApp request in its own tab and preserves its actions', async () => {
+    const companyId = '11111111-1111-4111-8111-111111111111';
+    fixture.search = { foretag: companyId };
+    fixture.load.mockResolvedValue(companies);
+    fixture.waWrite.mockResolvedValue({});
+    fixture.wa.mockResolvedValue({
+      enabled: true,
+      requests: [
+        { id: 'req-volt', companyId, companyName: 'Volt El', phone: '+46700000001', displayName: 'Volt', createdAt: '2026-12-07T08:16:00Z', status: 'requested' },
+        { id: 'req-ampere', companyId: '22222222-2222-4222-8222-222222222222', companyName: 'Ampere AB', phone: '+46700000002', displayName: 'Ampere', createdAt: '2026-12-07T08:16:00Z', status: 'requested' },
+      ],
+      companies: [{ companyId, phoneNumberId: null, requestStatus: 'requested' }],
+    });
+    const view = show();
+    const tab = await view.findByRole('tab', { name: /WhatsApp/ });
+    expect(view.queryByRole('button', { name: 'Markera pågår' })).toBeNull();
+    fireEvent.click(tab);
+    expect(view.getByText('+46700000001 · Volt')).toBeDefined();
+    expect(view.queryByText('+46700000002 · Ampere')).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: 'Markera pågår' }));
+    await waitFor(() => expect(fixture.waWrite).toHaveBeenCalledWith({ data: { kind: 'in_progress', id: 'req-volt' } }));
+    fireEvent.click(view.getByRole('tab', { name: /Inbjudningar/ }));
+    expect(view.queryByRole('button', { name: 'Markera pågår' })).toBeNull();
+    expect(view.getByText('cia@volt.test')).toBeDefined();
   });
 
   it('shows the already-member invite message right under "Bjud in med e-post" inside the Medlemmar card', async () => {

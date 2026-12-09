@@ -261,7 +261,7 @@ export function ManagementPage() {
         {hasDetail && <Link to="/admin" search={{}} className="admin-back"><Icon name="back" />Dashboard</Link>}
         {search.visa === 'nytt' ? <CreateCompany busy={busy} message={message} act={act} />
           : search.visa === 'radering' ? <RetentionSettingsCard fallback={<div className="admin-empty"><h2>Radering av konton och företag</h2><p>Inställningarna för radering är inte påslagna i den här miljön, eller kunde inte läsas.</p></div>} />
-          : selected ? <>{onboarding.active && onboarding.open.has(selected.id) && <Button asChild variant="prototype" className="btn btn-primary btn-sm mt12"><Link to="/admin" search={{ visa: 'nytt', foretag: selected.id }}>Fortsätt onboarding</Link></Button>}<CompanyDetail key={selected.id} company={selected} busy={busy} message={bannerMessage} inviteMessage={inviteMessage} act={act} remove={remove} /><CompanyWhatsApp companyId={selected.id} admin={wa} /></>
+          : selected ? <>{onboarding.active && onboarding.open.has(selected.id) && <Button asChild variant="prototype" className="btn btn-primary btn-sm mt12"><Link to="/admin" search={{ visa: 'nytt', foretag: selected.id }}>Fortsätt onboarding</Link></Button>}<CompanyDetail key={selected.id} company={selected} busy={busy} message={bannerMessage} inviteMessage={inviteMessage} act={act} remove={remove} wa={wa} /></>
           : <AdminDashboard totals={totals} wa={wa} dashboard={dashboard} onboardingActive={onboarding.active} busy={busy} message={bannerMessage} act={act} />}
       </section>
     </div>
@@ -280,9 +280,9 @@ function CreateCompany({ busy, message, act }: { busy: boolean; message: string;
   </form>;
 }
 
-type Tab = 'medlemmar' | 'inbjudningar' | 'handelser';
+type Tab = 'medlemmar' | 'inbjudningar' | 'whatsapp' | 'handelser';
 
-function CompanyDetail({ company, busy, message, inviteMessage, act, remove }: { company: ManagedCompany; busy: boolean; message: string; inviteMessage: string; act: Act; remove: (companyId: string, member: Member) => Promise<void> }) {
+function CompanyDetail({ company, busy, message, inviteMessage, act, remove, wa }: { company: ManagedCompany; busy: boolean; message: string; inviteMessage: string; act: Act; remove: (companyId: string, member: Member) => Promise<void>; wa: ReturnType<typeof useWhatsAppAdmin> }) {
   const [tab, setTab] = useState<Tab>('medlemmar');
   const [deleteOpen, setDeleteOpen] = useState(false), [confirmName, setConfirmName] = useState('');
   const open = company.invitations.filter(i => invitationStatus(i) === 'Skickad').length;
@@ -303,6 +303,7 @@ function CompanyDetail({ company, busy, message, inviteMessage, act, remove }: {
     else setDeleteOpen(false);
   }
   const tabs: [Tab, string, number | null][] = [['medlemmar', 'Medlemmar', company.members.length], ['inbjudningar', 'Inbjudningar', open], ['handelser', 'Händelser', null]];
+  if (wa.data) tabs.splice(2, 0, ['whatsapp', 'WhatsApp', wa.data.requests.filter(r => r.companyId === company.id).length]);
   return <article className="admin-company">
     <div className="admin-company-head">
       <div className="min-w-0">
@@ -344,6 +345,7 @@ function CompanyDetail({ company, busy, message, inviteMessage, act, remove }: {
     <div role="tabpanel" id={`admin-panel-${tab}`} aria-labelledby={`admin-tab-${tab}`} className="admin-panel">
       {tab === 'medlemmar' && <MembersPanel company={company} busy={busy} inviteMessage={inviteMessage} act={act} remove={remove} />}
       {tab === 'inbjudningar' && <InvitationsPanel company={company} busy={busy} act={act} />}
+      {tab === 'whatsapp' && <CompanyWhatsApp companyId={company.id} admin={wa} />}
       {tab === 'handelser' && (company.audit.length ? <ol className="admin-events">{company.audit.map(event => <li key={event.id}><time dateTime={event.created_at}>{new Date(event.created_at).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' })}</time><span>{event.event}{event.actor_name ? <span className="muted"> av {event.actor_name}</span> : null}</span></li>)}</ol> : <p className="muted small">Inga händelser ännu.</p>)}
     </div>
   </article>;
