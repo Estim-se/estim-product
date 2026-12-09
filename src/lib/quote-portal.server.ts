@@ -71,7 +71,11 @@ export async function lookupPortalQuote(
   const parsed = sanitizePortalLookup(res.data);
   if (parsed.status === 'invalid') return parsed;
   if (opts.markOpened && parsed.view.status === 'open') {
-    await dyn.rpc('estim_quote_portal_mark_opened', { p_token_hash: hash }).catch(() => {});
+    try {
+      await dyn.rpc('estim_quote_portal_mark_opened', { p_token_hash: hash });
+    } catch {
+      // Opening the quote must not depend on recording that it was opened.
+    }
   }
   return parsed;
 }

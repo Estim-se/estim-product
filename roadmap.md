@@ -1,5 +1,11 @@
 # Prototype rebuild
 
+## Offertportalens öppningsregistrering
+- [x] Byt catch på Supabase-frågeobjektet till try/catch runt await, utan andra ändringar i lookupPortalQuote.
+- [x] Regression tillagd med then-only-klient för lyckad registrering, RPC-fel och avvisat anrop; samtliga ska returnera samma offertvy och konsumera registreringsanropet.
+- [x] Lint på båda ändrade filerna och automatisk kompilering OK; separat manuell typkontroll inte körd enligt miljöns instruktioner.
+- [ ] Före/efter-test och hela bun run test blockerade innan Vitest startar av sandlådans loopback-behörighet. Verklig öppen offert i produktion inte kontrollerad; ingen publicering.
+
 ## Offertkortets summering och godkännandetext
 - [x] Ta bort den extra summan inklusive moms och behåll den stora slutsumman i offertmejlet utan att ändra beräkningen.
 - [x] Ändra notistexten till ”Inget skickas till kunden utan ditt godkännande.”

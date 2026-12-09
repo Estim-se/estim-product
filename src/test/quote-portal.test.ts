@@ -114,6 +114,31 @@ describe('public quote portal /offert/$token (M3)', () => {
     expect(withAddOn.inkl).toBeGreaterThan(twoOwners.inkl);
   });
 
+  it.each(['success', 'rpc-error', 'rejection'] as const)('returns an open quote when a then-only mark-opened RPC ends in %s', async outcome => {
+    const lookup = {
+      status: 'open', id: 'sq-1', quote_nr: SNAP.quote_nr, quote_version: SNAP.quote_version,
+      prisform: SNAP.prisform, snapshot: SNAP, expires_at: SNAP.expires_at, decision: 'pending', history: [],
+    };
+    type RpcResult = { data: unknown; error: { code: string } | null };
+    const consumed = vi.fn();
+    const rpc = vi.fn((fn: string, _args: Record<string, unknown>) => ({
+      // PostgREST builders are thenables, not Promises: there is deliberately no catch method.
+      then: (fulfilled: (result: RpcResult) => unknown, rejected: (error: unknown) => unknown) => {
+        consumed(fn);
+        const result: Promise<RpcResult> = fn === 'estim_quote_portal_lookup'
+          ? Promise.resolve({ data: lookup, error: null })
+          : outcome === 'rejection' ? Promise.reject(new Error('mark-opened failed'))
+          : Promise.resolve({ data: outcome === 'success', error: outcome === 'rpc-error' ? { code: 'XX000' } : null });
+        return result.then(fulfilled, rejected);
+      },
+    }));
+    const expected = sanitizePortalLookup(lookup);
+    expect(expected.status).toBe('ok');
+    await expect(lookupPortalQuote({ rpc } as never, TOKEN, { markOpened: true })).resolves.toEqual(expected);
+    expect(rpc).toHaveBeenCalledWith('estim_quote_portal_mark_opened', { p_token_hash: TOKEN_HASH });
+    expect(consumed.mock.calls.map(([fn]) => fn)).toEqual(['estim_quote_portal_lookup', 'estim_quote_portal_mark_opened']);
+  });
+
   it('renders digital receipt PDF for accepted quotes and CTA button in quote card email', async () => {
     const receipt = await generateQuotePdf(SNAP, { approval: { name: 'Anna Lind', decidedAt: '2026-12-08T15:00:00Z' } });
     expect(new TextDecoder().decode(receipt.bytes.slice(0, 5))).toBe('%PDF-');
