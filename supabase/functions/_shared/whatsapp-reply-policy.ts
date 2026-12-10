@@ -36,7 +36,9 @@ export function requestSentences(text: string): string[] {
 //   request for a model, picture or link: a later customer message with a link or a model-like code.
 //   any question: a later customer message that shares at least two of its content words. One shared word is not enough.
 const NUMBER_WORD = /^(?:två|tre|fyra|fem|sex|sju|åtta|nio|tio|elva|tolv|tretton|fjorton|femton|sexton|sjutton|arton|nitton|tjugo|trettio|fyrtio|femtio|hundra)$/;
-const UNIT = /^(?:st|styck|stycken|stk|meter|m|m2|kvm|kvadrat|kvadratmeter|cm|mm|centimeter|millimeter|rum|våningar?|lgh|lägenheter)$/;
+// Measurement units only: words such as "rum" or "år" are things in their own right ("Vi har 3 rum", "12 år gammalt"),
+// not the unit of the question.
+const UNIT = /^(?:st|styck|stycken|stk|meter|m|m2|kvm|kvadrat|kvadratmeter|cm|mm|centimeter|millimeter)$/;
 const APPROX = /^(?:ca|cirka|ungefär|typ|runt|kring|omkring|exakt|bara|nog|tror|jag|det|är|blir|har|vi)$/;
 const QUANTITY = /(?:hur (?:många|mycket|stor|stort|stora|lång|långt|långa|bred|brett|hög|högt|djup)|antal|mått|storlek|kvadrat)/i;
 const YES_NO = /^(?:gäller|är|har|ska|vill|finns|kan|behöver|blir|går|passar|stämmer|menar|önskar|bor|äger|hyr)(?![\p{L}])/iu;
@@ -45,31 +47,40 @@ const ARTIFACT = /(?:skick|bifog|foto|fota|bild|länk|modell|märke|artikelnumme
 const tokens = (text: string) => text.toLocaleLowerCase('sv').match(/[\p{L}\d][\p{L}\d:./-]*/gu) ?? [];
 const isNumber = (t: string) => (/^\d{1,4}(?:[.,]\d+)?$/.test(t) && !/^\d{1,2}[:.]\d{2}$/.test(t)) || NUMBER_WORD.test(t);
 
-function quantityAnswer(reply: string, subject: Set<string>, isFirstReply: boolean): boolean {
+// A quantity is a number followed by a unit or by the question's own subject ("4 uttag", "fyra stycken", "12 meter"):
+// a number after the subject ("Köket är 12 år gammalt") or next to something else is not an answer.
+function quantityAnswer(reply: string, subject: Set<string>, shortcut: boolean): boolean {
   const t = tokens(reply).map(x => x.replace(/[.,!?]+$/, ''));
   if (t.some(x => /^\+?\d{6,}$/.test(x.replace(/[\s-]/g, '')))) return false; // a phone number is never a quantity
   const nums = t.map((x, i) => isNumber(x) ? i : -1).filter(i => i >= 0);
-  const near = nums.some(i => t.slice(Math.max(0, i - 2), i + 3).some(x => UNIT.test(x) || [...subject].some(s => stemMatch(s, stem(x)))));
-  if (near) return true;
-  return isFirstReply && nums.length === 1 && t.length <= 5 && t.every((x, i) => i === nums[0] || UNIT.test(x) || APPROX.test(x));
+  const counted = nums.some(i => t.slice(i + 1, i + 3).some(x => UNIT.test(x) || [...subject].some(s => stemMatch(s, stem(x)))));
+  if (counted) return true;
+  return shortcut && nums.length === 1 && t.length <= 5 && t.every((x, i) => i === nums[0] || UNIT.test(x) || APPROX.test(x));
 }
 
-function answered(request: string, index: number, messages: ReplyMessage[]): boolean {
-  const later = messages.slice(index + 1).filter(m => m.from === 'kund').map(m => m.text);
-  const first = later[0];
+// Only the customer's reply turn counts as an answer: the customer messages after the question and before the firm's
+// next message. A bare "ja"/"nej" or a bare number is used only when the firm asked a single question in that message,
+// so it cannot answer several questions at once.
+function answered(request: string, index: number, messages: ReplyMessage[], single: boolean): boolean {
+  const reply: string[] = [];
+  for (const m of messages.slice(index + 1)) { if (m.from !== 'kund') break; reply.push(m.text); }
+  const first = reply[0];
   if (first === undefined) return false;
   const subject = stems(request);
   const plain = request.trim().replace(GREETING, '');
-  if (QUANTITY.test(plain) && later.some((text, i) => quantityAnswer(text, subject, i === 0))) return true;
-  if (YES_NO.test(plain) && YES_NO_ANSWER.test(first.trim())) return true;
-  if (ARTIFACT.test(plain) && later.some(text => /https?:\/\/\S+/.test(text) || /(?<![\p{L}\d])(?=[\p{L}\d-]*\p{L})(?=[\p{L}\d-]*\d)[\p{L}\d-]{5,}(?![\p{L}\d])/u.test(text))) return true;
-  return later.some(text => overlap(subject, stems(text)) >= 2);
+  if (QUANTITY.test(plain) && reply.some((text, i) => quantityAnswer(text, subject, single && i === 0))) return true;
+  if (single && YES_NO.test(plain) && YES_NO_ANSWER.test(first.trim())) return true;
+  if (ARTIFACT.test(plain) && reply.some(text => /https?:\/\/\S+/.test(text) || /(?<![\p{L}\d])(?=[\p{L}\d-]*\p{L})(?=[\p{L}\d-]*\d)[\p{L}\d-]{5,}(?![\p{L}\d])/u.test(text))) return true;
+  return reply.some(text => overlap(subject, stems(text)) >= 2);
 }
 
 export type FirmRequest = { text: string; answered: boolean; reminder: boolean };
 export function firmRequests(messages: ReplyMessage[]): FirmRequest[] {
-  return messages.flatMap((m, i) => m.from === 'kund' ? [] :
-    requestSentences(m.text).map(text => ({ text, answered: answered(text, i, messages), reminder: REMINDER.test(text) })));
+  return messages.flatMap((m, i) => {
+    if (m.from === 'kund') return [];
+    const asked = requestSentences(m.text);
+    return asked.map(text => ({ text, answered: answered(text, i, messages, asked.length === 1), reminder: REMINDER.test(text) }));
+  });
 }
 
 export function whatsappReplyFocus(messages: ReplyMessage[]) {
@@ -114,6 +125,11 @@ function sameQuestion(a: string, b: string): boolean {
   if (overlap(x, y) === x.size && overlap(y, x) === y.size) return true;
   const common = overlap(x, y);
   return common >= 2 && common / Math.max(x.size, y.size) >= 0.75;
+}
+// Every content word of the earlier question appears in the new sentence.
+function covers(sentence: string, earlier: string): boolean {
+  const old = stems(earlier);
+  return old.size > 0 && overlap(old, stems(sentence)) === old.size;
 }
 
 // A reminder says it is one, and is allowed only when the customer's latest message needs the answer to go on
@@ -214,12 +230,18 @@ export function whatsappContentProblems(text: string, messages: ReplyMessage[], 
   const latest = messages.filter(message => message.from === 'kund').at(-1)?.text ?? '';
   let reminders = 0;
   for (const question of requestSentences(text)) {
-    const same = previous.filter(p => sameQuestion(question, p.text));
-    if (!same.length) continue;
+    const isReminder = REMINDER.test(question);
+    // A reminder is matched by containment as well: it may add words ("Hann du kolla hur många uttag det blir?") but
+    // must still be about exactly one earlier question, so a reworded second reminder or a reminder that bundles two
+    // questions is caught.
+    const same = previous.filter(p => sameQuestion(question, p.text) || (isReminder && covers(question, p.text)));
     if (same.some(p => p.answered)) { problems.push('Samtalsregel: kunden har redan svarat på frågan; fråga inte igen'); continue; }
-    const reminderAllowed = REMINDER.test(question) && NEEDS_ANSWER_TO_PROCEED.test(latest) && !same.some(p => p.reminder) && reminders === 0;
+    if (!isReminder && !same.length) continue;
+    const questions = new Set(same.filter(p => !p.reminder).map(p => p.text));
+    const reminderAllowed = isReminder && questions.size === 1 && NEEDS_ANSWER_TO_PROCEED.test(latest) && !same.some(p => p.reminder) && reminders === 0;
     if (reminderAllowed) { reminders++; continue; }
-    problems.push(REMINDER.test(question)
+    if (isReminder && !same.length && previous.length === 0) continue; // nothing was asked before: not a reminder of anything
+    problems.push(isReminder
       ? 'Samtalsregel: påminn om högst en obesvarad fråga, en gång, och bara när svaret behövs för att gå vidare'
       : 'Samtalsregel: upprepa inte en fråga som firman redan ställt; låt den ligga');
   }

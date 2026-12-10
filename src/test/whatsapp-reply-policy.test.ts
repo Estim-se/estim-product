@@ -350,3 +350,39 @@ describe('W5: fewer false positives, same safety', () => {
     expect(email).not.toContain('påminna om EN obesvarad fråga');
   });
 });
+
+describe('W5 review: no false answers, no reminder bypass', () => {
+  it('unrelated customer messages are not answers: a number after the subject, a non-unit, or a later turn', () => {
+    expect(firmRequests(chat(['vv', 'Hur många uttag i köket?'], ['kund', 'Köket är 12 år gammalt.']))[0]).toMatchObject({ answered: false });
+    expect(firmRequests(chat(['vv', 'Hur många uttag gäller det?'], ['kund', 'Vi har 3 rum.']))[0]).toMatchObject({ answered: false });
+    // Only the customer's reply turn counts, not a message after the firm has spoken again.
+    expect(firmRequests(chat(['vv', 'Vilken färg ska uttagen i köket ha?'], ['kund', 'Vet inte än.'], ['vv', 'Okej, jag återkommer.'], ['kund', 'Uttagen i köket fungerar inte.']))[0]).toMatchObject({ answered: false });
+  });
+  it('a bare number or ja/nej does not answer several questions asked at once', () => {
+    expect(firmRequests(chat(['vv', 'Hur många uttag gäller det? Hur lång kabel behövs?'], ['kund', '4'])).map(r => r.answered)).toEqual([false, false]);
+    expect(firmRequests(chat(['vv', 'Gäller det köket? Gäller det hallen?'], ['kund', 'Ja.'])).map(r => r.answered)).toEqual([false, false]);
+  });
+  const reminded = chat(['vv', 'Hur många uttag gäller det?'], ['kund', 'Vad kostar det?'], ['ai', 'Som jag frågade tidigare: hur många uttag gäller det?'], ['kund', 'Vad blir priset?']);
+  it('a second reminder in different words is still a second reminder', () => {
+    expect(repeats('Hann du kolla hur många uttag det blir?', reminded)).toEqual([REMIND]);
+  });
+  it('a reminder must be about exactly one earlier question: bundled or vague reminders are flagged', () => {
+    const two = chat(['vv', 'Hur många uttag gäller det? Vilken färg ska de ha?'], ['kund', 'Vad kostar det?']);
+    expect(repeats('Som jag frågade tidigare: hur många uttag och vilken färg ska de ha?', two)).toEqual([REMIND]);
+    expect(repeats('Hann du kolla det jag frågade om?', chat(['vv', 'Hur många uttag gäller det?'], ['kund', 'Vad kostar det?']))).toEqual([REMIND]);
+  });
+  it('a reminder of an answered question, in any wording, is flagged as answered', () => {
+    expect(repeats('Hann du kolla hur många uttag det blir?', chat(['vv', 'Hur många uttag gäller det?'], ['kund', 'Fyra stycken.'], ['kund', 'Vad kostar det?']))).toEqual([ANSWERED]);
+  });
+  it('an allowed reminder never hides the other rules: the draft still needs review for them', () => {
+    const problems = whatsappContentProblems('Som jag frågade tidigare: hur många uttag gäller det? I priset ingår arbete, material och framkörning.', chat(['vv', 'Hur många uttag gäller det?'], ['kund', 'Vad kostar det?']), null);
+    expect(problems.filter(p => p.startsWith('Samtalsregel'))).toEqual([]);
+    expect(problems.some(p => p.startsWith('Materialregel'))).toBe(true);
+    expect(whatsappNeedsReview(problems)).toBe(true);
+  });
+  it('the WhatsApp prompt names the reminder as the only exception to not reopening old topics', async () => {
+    const writeReplySystem = await loadPrompt();
+    expect(writeReplySystem({ companyName: 'Testfirma', signature: 'Erik', channel: 'wa', variant: 'std', fixedPrice: false, firstReply: false }))
+      .toContain('enda undantaget är den enda tillåtna påminnelsen om en obesvarad fråga');
+  });
+});
