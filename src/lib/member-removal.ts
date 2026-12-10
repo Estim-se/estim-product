@@ -41,7 +41,8 @@ export const disconnectFailedNotice = (address: string) => `E-posten ${address} 
  * it, and **x** marks bold (stripped for the text version). A company name containing ** loses only the bold.
  */
 export function removalMailContent(input: { companyName: string | null; address: string; disconnected: boolean }) {
-  const company = (input.companyName?.trim() || 'företaget').replaceAll('*', '');
+  const named = input.companyName?.trim().replaceAll('*', '') || null;
+  const company = named ?? 'företaget';
   const intro = `Du har tagits bort från **${company}** i estim.`;
   const paragraphs = input.disconnected
     ? [intro, `E-posten ${input.address} som du kopplade är nu bortkopplad, och estim tar inte längre emot mejl från den.`]
@@ -50,7 +51,13 @@ export function removalMailContent(input: { companyName: string | null; address:
     subject: input.disconnected ? 'Din e-post är bortkopplad från estim' : 'Om e-posten du kopplade till estim',
     heading: input.disconnected ? 'Din e-post är bortkopplad' : 'Om e-posten du kopplade',
     preheader: `Du har tagits bort från ${company} i estim.`,
+    pill: input.disconnected ? { text: 'Bortkopplad', tone: 'green' as const } : { text: 'Information', tone: 'amber' as const },
     paragraphs,
+    rows: [
+      ...(named ? [['Företag', named] as [string, string]] : []),
+      ['Brevlåda', input.address],
+      ['Status', input.disconnected ? 'Bortkopplad' : 'Kvar hos företaget'],
+    ] as [string, string][],
     footer: 'Har du frågor? Kontakta estim på support@estim.se.',
   };
 }

@@ -106,6 +106,8 @@ export function accountWarningMail(deleteOn: Date) {
     subject: `Ditt estim-konto raderas den ${date}`,
     heading: 'Ditt konto raderas snart',
     preheader: `Ditt estim-konto raderas den ${date} om du inte blir inbjuden till ett företag.`,
+    pill: { text: 'Raderas snart', tone: 'amber' as const },
+    rows: [['Raderas', date]] as [string, string][],
     paragraphs: [
       `Ditt estim-konto är inte längre kopplat till något företag. Därför raderas det automatiskt den **${date}**.`,
       'Blir du inbjuden till ett företag innan dess finns kontot kvar som vanligt.',
@@ -118,11 +120,14 @@ export function accountWarningMail(deleteOn: Date) {
 /** The warning to every member of a deactivated company. Plain text; **x** is bold. */
 export function companyWarningMail(companyName: string | null, deleteOn: Date) {
   const date = formatSwedishDate(deleteOn);
-  const company = (companyName?.trim() || 'Företaget').replaceAll('*', '');
+  const named = companyName?.trim().replaceAll('*', '') || null;
+  const company = named ?? 'Företaget';
   return {
     subject: `${company} raderas från estim den ${date}`,
     heading: 'Företagets konto raderas snart',
     preheader: `${company} är avstängt i estim och raderas den ${date}.`,
+    pill: { text: 'Raderas snart', tone: 'amber' as const },
+    rows: [...(named ? [['Företag', named] as [string, string]] : []), ['Raderas', date]] as [string, string][],
     paragraphs: [
       `**${company}** är avstängt i estim och raderas den **${date}**, tillsammans med företagets meddelanden, offerter, kunder och filer.`,
       'Ditt konto raderas samtidigt, om du inte har blivit inbjuden till ett annat företag.',

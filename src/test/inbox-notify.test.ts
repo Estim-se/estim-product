@@ -239,7 +239,7 @@ describe('noticeMail', () => {
   it('shows the draft text when there is no quote', () => {
     const { text, card } = render(karin({ quote: null, check: null }));
     expect(text).toContain('Utkast:\n"Hej Karin! Tack för din förfrågan."');
-    expect(card.button.label).toBe('Granska och skicka svaret');
+    expect(card.button?.label).toBe('Granska och skicka svaret');
     expect(card.pill).toEqual({ text: 'Svarsutkast klart', tone: 'green' });
   });
 
@@ -254,7 +254,7 @@ describe('noticeMail', () => {
     expect(card.pill?.text).toBe('Inget utkast');
     expect(text).toContain('estim kunde inte ta fram ett svarsutkast automatiskt');
     expect(text).toContain('"Hej! Vi vill riva väggen');
-    expect(card.button.label).toBe('Öppna konversationen');
+    expect(card.button?.label).toBe('Öppna konversationen');
   });
 
   it('keeps links in the message under a warning, showing their full address, and escapes HTML', () => {

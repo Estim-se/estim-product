@@ -1,5 +1,11 @@
 # Prototype rebuild
 
+## Systemmejl i nya kortmallen (2026-12-10)
+- [x] Kortmallen delas mellan app och Edge; knappen är valfri så informationsmejl saknar knapp och länk.
+- [x] Företag avaktiverat, borttagen medlem, raderingsvarningar (konto, företag) och adminmejlet om stoppad frånkoppling använder kortmallen.
+- [x] Reservmejlet för nytt svarsutkast/formulär (Resend-läget i notifyDraftReady) använder kortmallen; äldre brevlådeläget är oförändrat.
+- [ ] Driftsättning av Edge-funktionerna som använder notify.ts inväntar att utkastet accepterats.
+
 ## Avisering vid företagsavaktivering (2026-12-10)
 - [x] Separat modul bakom COMPANY_DEACTIVATION_NOTIFY=true (av som standard), via befintlig administratörsåtgärd och Resend; mejl till företagets medlemmar endast vid aktiv → avaktiverad.
 - [x] Befintlig e-postfrånkoppling och raderingsvarningar lämnas oförändrade; misslyckat mejl återaktiverar inte företaget och visas som en notis.

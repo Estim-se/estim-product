@@ -11,7 +11,7 @@
 // counts only, never addresses or names.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/integrations/supabase/types';
-import { brandedEmailHtml } from '../../supabase/functions/_shared/notify-layout';
+import { noticeCardHtml, type NoticeContent } from './notice-card-mail';
 import { isResendEnabled, sendResendSystemEmail, type SystemEmailInput } from './resend.server';
 import { MAILBOX_DISCONNECTED, disconnectAfterDeactivation, mailboxConnected, tryDisconnectMailbox } from './deactivation-email.server';
 import { cleanDraftAttachments, manualAttachmentsEnabled } from './draft-attachments-cleanup.server';
@@ -71,11 +71,11 @@ function appUrl(env: Env): string {
   return /^https:\/\/[^\s/]+$/i.test(configured) ? configured : 'https://app.estim.se';
 }
 
-type MailContent = { subject: string; heading: string; preheader: string; paragraphs: string[]; footer: string };
+type MailContent = NoticeContent & { subject: string };
 function mail(to: string, content: MailContent, env: Env, idempotencyKey: string): SystemEmailInput {
   return {
     to, subject: content.subject, text: plainText(content.paragraphs), idempotencyKey,
-    html: brandedEmailHtml({ preheader: content.preheader, iconEntity: '&#9888;&#65039;', heading: content.heading, paragraphs: content.paragraphs, footer: content.footer, appUrl: appUrl(env) }),
+    html: noticeCardHtml(content, appUrl(env)),
   };
 }
 
@@ -247,6 +247,7 @@ async function notifyPlatformAdmins(db: Db, env: Env, deps: RetentionDeps, compa
   const content: MailContent = {
     subject: `E-posten för ${company} kunde inte kopplas från`,
     heading: 'E-posten kunde inte kopplas från',
+    pill: { text: 'Åtgärd krävs', tone: 'red' },
     preheader: `estim har försökt koppla från e-posten för ${company} i ${AUTO_DISCONNECT_ATTEMPTS} dagar.`,
     paragraphs: [
       `estim har försökt koppla från e-posten för **${company}**, som är avaktiverat, i ${AUTO_DISCONNECT_ATTEMPTS} dagar utan att lyckas. De automatiska försöken har stoppats.`,

@@ -3,7 +3,7 @@
 // person, exactly as the "Koppla från" button does; no email code is changed. Never logs addresses.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/integrations/supabase/types';
-import { brandedEmailHtml } from '../../supabase/functions/_shared/notify-layout';
+import { noticeCardHtml } from './notice-card-mail';
 import { isResendEnabled, sendResendSystemEmail } from './resend.server';
 import { disconnectFailedNotice, mailboxOnRemoval, removalMailContent, removalMailText, type RemovalPreview } from './member-removal';
 
@@ -62,9 +62,9 @@ export async function disconnectAsOwner(bearer: string, env: Env = process.env, 
   }
 }
 
-/** The information mail in estim's layout (logo, white card, footer), with no button and no link. */
+/** The information mail in estim's card layout (logo, status pill, row panel, footer), with no button and no link. */
 export function removalMailHtml(content: ReturnType<typeof removalMailContent>, appUrl: string): string {
-  return brandedEmailHtml({ preheader: content.preheader, iconEntity: '&#9993;&#65038;', heading: content.heading, paragraphs: content.paragraphs, footer: content.footer, appUrl });
+  return noticeCardHtml(content, appUrl);
 }
 
 export interface AfterRemovalInput {

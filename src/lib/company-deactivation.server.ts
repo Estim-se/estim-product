@@ -2,7 +2,7 @@
 // Separate from mailbox disconnection and retention warnings; no provider/channel changes or scheduled work.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/integrations/supabase/types';
-import { brandedEmailHtml } from '../../supabase/functions/_shared/notify-layout';
+import { noticeCardHtml } from './notice-card-mail';
 import { isResendEnabled, parseResendFromAddress, sendResendSystemEmail } from './resend.server';
 
 type Db = SupabaseClient<Database>;
@@ -30,17 +30,18 @@ export async function deactivateCompanyAndNotify(
   await audit();
   if (!isResendEnabled(env)) return { notice: NOTICE };
 
-  const company = (changed.data.name?.trim() || 'Ditt företag').replaceAll('*', '');
+  const named = changed.data.name?.trim().replaceAll('*', '') || null;
+  const company = named ?? 'Ditt företag';
   const paragraphs = [
     `**${company}** har avaktiverats i estim. Du kan därför inte längre använda företagets arbetsyta.`,
     'Avaktiveringen innebär inte att företagets uppgifter har raderats.',
     'Har du frågor eller vill ni fortsätta använda estim? Kontakta support@estim.se.',
   ];
   const subject = `${company} har avaktiverats i estim`;
-  const html = brandedEmailHtml({
-    preheader: subject, iconEntity: '&#9993;&#65038;', heading: 'Ditt företag har avaktiverats',
-    paragraphs, footer: 'Har du frågor? Kontakta estim på support@estim.se.', appUrl,
-  });
+  const html = noticeCardHtml({
+    preheader: subject, pill: { text: 'Avaktiverat', tone: 'amber' }, heading: 'Ditt företag har avaktiverats',
+    paragraphs, ...(named ? { rows: [['Företag', named], ['Status', 'Avaktiverat']] as [string, string][] } : {}), footer: 'Har du frågor? Kontakta estim på support@estim.se.',
+  }, appUrl);
   const text = paragraphs.map(p => p.replaceAll('**', '')).join('\n\n');
   const seen = new Set<string>();
   let failed = false;

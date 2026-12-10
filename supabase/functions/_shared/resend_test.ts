@@ -258,7 +258,10 @@ Deno.test("notifyDraftReady (Resend): notifies sole proprietor even without emai
     ["https://app.estim.se"],
     "button and fallback link go only to the app origin",
   );
-  assert(html.includes('src="https://app.estim.se/email/logo.png"'), "branded layout shows the logo");
+  assert(html.includes('src="https://app.estim.se/email/wordmark.png"'), "card layout shows the logo");
+  assert(!html.includes("/email/logo.png"), "does not use the old centered logo layout");
+  assert(html.includes("Avsändare att godkänna</td>"), "status pill");
+  assert(html.includes("Inget har skickats till kunden."), "button note");
 });
 
 Deno.test("notifyConnectionLost: off by default, notifies owners only, respects cooldown", async () => {

@@ -39,15 +39,22 @@ describe('information mail', () => {
   it('has no link and escapes every value', () => {
     const content = removalMailContent({ companyName: '<Bygg>', address: 'info@firma.se', disconnected: false });
     const html = removalMailHtml(content, 'https://app.estim.se');
-    expect(html).toContain('<b>&lt;Bygg&gt;</b>');
+    expect(html).toMatch(/<b style="[^"]*">&lt;Bygg&gt;<\/b>/);
     expect(html).not.toMatch(/<a\s|href=/i);
     expect(html).not.toContain('Fungerar inte knappen');
     expect(content.paragraphs.join(' ')).toContain('Google- eller Microsoft-konto');
   });
-  it('uses estim\'s mail layout with logo, heading and support footer', () => {
+  it('uses estim\'s card layout with logo, status pill, row panel, heading and support footer', () => {
     const content = removalMailContent({ companyName: 'Bygg AB', address: 'anna@firma.se', disconnected: true });
     const html = removalMailHtml(content, 'https://app.estim.se/');
-    expect(html).toContain('src="https://app.estim.se/email/logo.png"');
+    expect(html).toContain('src="https://app.estim.se/email/icon.png"');
+    expect(html).toContain('src="https://app.estim.se/email/wordmark.png"');
+    expect(html).toContain('Bortkopplad</td>');
+    expect(html).toContain('>Brevlåda</td>');
+    expect(html).toContain('>anna@firma.se</td>');
+    expect(html).toContain('>Bygg AB</td>');
+    expect(html).toContain('estim · estim.se');
+    expect(html).not.toMatch(/<a\s|href=/i);
     expect(html).toContain('>Din e-post är bortkopplad</h1>');
     expect(html).toContain('Har du frågor? Kontakta estim på support@estim.se.');
     expect(html).toContain('Du har tagits bort från Bygg AB i estim.');

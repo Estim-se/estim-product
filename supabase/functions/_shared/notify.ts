@@ -20,7 +20,6 @@ import { errCode, optNumber } from "./nylas.ts";
 import { sendReply } from "./mail-provider.ts";
 import { escapeHtml } from "./mail-format.ts";
 import { cardMailHtml, cardMailText } from "./email-card.ts";
-import { brandedEmailHtml } from "./notify-layout.ts";
 import { parseFromAddress, resendEnabled, resendFromAddress, sendResendEmail } from "./resend.ts";
 
 export type DraftNotifyKind = "draft" | "form_quarantine";
@@ -47,7 +46,7 @@ async function resolveMemberEmails(
   return emails;
 }
 
-// Resend mode uses the branded layout of the auth emails; the legacy path (sent from the company's own mailbox
+// Resend mode uses estim's card layout (email-card.ts); the legacy path (sent from the company's own mailbox
 // with RESEND_NOTIFY_ENABLED off) keeps its original HTML byte for byte.
 function draftCopy(kind: DraftNotifyKind, firm: string, appUrl: string, branded = false): {
   subject: string;
@@ -65,15 +64,18 @@ function draftCopy(kind: DraftNotifyKind, firm: string, appUrl: string, branded 
     const label = form ? "Öppna och kontrollera" : "Öppna och godkänn";
     return {
       subject: heading,
-      html: brandedEmailHtml({
+      html: cardMailHtml({
         preheader: form
           ? "Ett formulärmejl väntar på att avsändaren ska godkännas."
           : "Ett nytt svarsutkast är klart att granska i estim.",
-        iconEntity: "&#9993;&#65038;",
+        pill: form ? { text: "Avsändare att godkänna", tone: "amber" } : { text: "Utkast klart", tone: "green" },
         heading,
-        paragraphs: [`${what} **${firm}**.`, "Inget har skickats till kunden."],
+        intro: [`${what} **${firm.replaceAll("*", "")}**.`],
+        sections: [],
         button: { label, url: appUrl },
-        footer: `Du får det här mejlet eftersom du är användare i ${firm} i estim.`,
+        buttonNote: "Inget har skickats till kunden.",
+        fallbackLink: true,
+        footer: [`Du får det här mejlet eftersom du är användare i ${firm} i estim.`, "estim · estim.se"],
         appUrl,
       }),
       text: `${what} ${firm}.\n\n${label}: ${appUrl}\n\nInget har skickats till kunden.`,

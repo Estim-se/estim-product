@@ -1,5 +1,5 @@
 // estim's card mail layout (left-aligned logo, status pill, heading, quote, info rows, price lines, check note, dark
-// button), used by the inbox notices, invitations, quote notices and reconnect alerts. Pure: every dynamic value is
+// button), used by the inbox notices, invitations, quote notices, reconnect alerts and information mails. Pure: every dynamic value is
 // escaped here, so callers pass plain text. Tables and inline styles only, so it renders in Gmail, Outlook and Apple Mail.
 import { escapeHtml } from './mail-format.ts';
 
@@ -21,7 +21,8 @@ export interface CardMail {
   /** Plain-text paragraphs; **double asterisks** mark bold parts. */
   intro: string[];
   sections: CardSection[];
-  button: { label: string; url: string };
+  /** Left out for a mail that only informs: then the mail carries no button and no link. */
+  button?: { label: string; url: string };
   /** Small line under the button, e.g. "Inget skickas till kunden utan ditt godkännande.". */
   buttonNote?: string;
   /** Show the "copy the link" fallback under a divider. */
@@ -70,7 +71,7 @@ export function linkedHtml(text: string): string {
   return html + escapeHtml(text.slice(last));
 }
 
-function buttonHtml(button: CardMail['button'], note?: string): string {
+function buttonHtml(button: { label: string; url: string }, note?: string): string {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0 0;">
                 <tr>
                   <td align="center" bgcolor="${INK}" style="border-radius:999px;">
@@ -120,7 +121,7 @@ function section(s: CardSection): string {
 }
 
 export function cardMailHtml(m: CardMail): string {
-  const url = escapeHtml(m.button.url);
+  const url = m.button ? escapeHtml(m.button.url) : '';
   const origin = m.appUrl.replace(/\/+$/, '');
   const icon = escapeHtml(`${origin}/email/icon.png`), logo = escapeHtml(`${origin}/email/wordmark.png`);
   const pill = m.pill ? (() => {
@@ -128,7 +129,7 @@ export function cardMailHtml(m: CardMail): string {
     return `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:28px 0 0 0;"><tr><td style="padding:6px 12px;background-color:${c.bg};border-radius:999px;${FONT}font-size:12px;color:${c.fg};"><span style="color:${c.dot};">&#9679;</span>&nbsp; ${escapeHtml(m.pill.text)}</td></tr></table>`;
   })() : '';
   const intro = m.intro.map(p => `<p style="margin:14px 0 0 0;${FONT}font-size:15px;line-height:1.6;color:${TEXT};">${bold(p)}</p>`).join('');
-  const fallback = m.fallbackLink
+  const fallback = m.fallbackLink && m.button
     ? `<p style="margin:28px 0 0 0;padding-top:20px;border-top:1px solid ${LINE};${FONT}font-size:12px;line-height:1.6;color:${MUTED};">Fungerar inte knappen? Kopiera länken till webbläsaren:<br><a href="${url}" style="color:${INK};text-decoration:none;word-break:break-all;">${url}</a></p>`
     : '';
   return `<!DOCTYPE html>
@@ -157,7 +158,7 @@ export function cardMailHtml(m: CardMail): string {
               <h1 style="margin:${m.pill ? '16px' : '32px'} 0 0 0;${FONT}font-size:30px;line-height:1.2;font-weight:400;color:${INK};">${escapeHtml(m.heading)}</h1>
               ${intro}
               ${m.sections.map(section).join('')}
-              ${buttonHtml(m.button, m.buttonNote)}
+              ${m.button ? buttonHtml(m.button, m.buttonNote) : ''}
               ${fallback}
             </td>
           </tr>
@@ -184,7 +185,7 @@ export function cardMailText(m: CardMail): string {
     }
     else parts.push(`${s.title}: ${s.text}`);
   }
-  parts.push(`${m.button.label}: ${m.button.url}`);
-  if (m.buttonNote) parts.push(m.buttonNote);
+  if (m.button) parts.push(`${m.button.label}: ${m.button.url}`);
+  if (m.button && m.buttonNote) parts.push(m.buttonNote);
   return [...parts, ...m.footer].join('\n\n');
 }
