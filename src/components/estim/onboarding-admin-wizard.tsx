@@ -26,6 +26,7 @@ import type { WhatsAppRequestStatus } from '@/lib/whatsapp-onboarding';
 import { useInviteeNames } from './use-invitee-names';
 import { INVITEE_NAME_HINT, OWNER_NAME_HINT, OWNER_NAME_MISSING } from '@/lib/invitee-name';
 import { OnboardingQuoteFields } from './onboarding-quote-fields';
+import { Skeleton } from './v2/scope';
 import { useOnboardingQuoteEnabled } from './use-onboarding-quote-enabled';
 import { onboardingQuoteProfile, onboardingQuoteProfileSchema } from '@/lib/onboarding-quote-profile';
 
@@ -176,7 +177,7 @@ export function OnboardingAdminWizard({ companyId: initialId, onClose, onDirtyCh
         {applied && step.id !== 'internal' && step.id !== 'channels' && <p className="v2-ob-warn" role="note">Onboardingen är tillämpad. Bara uppgifterna under Endast för estim kan ändras.</p>}
         {error && <p className="v2-ob-error" role="alert">{error}</p>}
         <div>
-          {loading ? <p role="status">Läser onboardingen…</p> : <div className="v2-ob-content" key={`${index}-${stepKey}`}
+          {loading ? <Skeleton label="Läser onboardingen…" shape="form" /> : <div className="v2-ob-content" key={`${index}-${stepKey}`}
             onChange={e => { const t = e.target as HTMLInputElement; if (t.type !== 'file') setDirty(true); }}>
             <StepBody id={step.id} {...stepProps} />
           </div>}

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createFileRoute, Link, useNavigate } from '@tanstack/react-router';
 import { PrototypePageShell } from '@/components/estim/prototype-page-shell';
 import { TopHeader } from '@/components/estim/top-header';
+import { Loading, StatePage } from '@/components/estim/v2/scope';
 import { finishEmailConnect, readConnectReturn } from '@/lib/email-client';
 import { takeConnectOrigin } from '@/lib/email-connect-origin';
 
@@ -19,9 +20,11 @@ export const Route = createFileRoute('/epost-klar')({
   component: () => <PrototypePageShell><EmailDone /></PrototypePageShell>,
 });
 
+const CONNECTING = 'Kopplar din brevlåda…';
+
 function EmailDone() {
   const navigate = useNavigate();
-  const [message, setMessage] = useState('Kopplar din brevlåda…');
+  const [message, setMessage] = useState(CONNECTING);
   const started = useRef(false);
   // True when the login was started in the onboarding: the person goes back there instead of to Kanaler.
   const [fromOnboarding, setFromOnboarding] = useState(false);
@@ -68,5 +71,5 @@ function EmailDone() {
     return () => { alive = false; };
   }, [navigate]);
 
-  return <><TopHeader title="E-post" subtitle="Ansluter din brevlåda." /><p className="mt24">{message}</p>{fromOnboarding && <p className="mt12"><Link to="/kom-igang" search={{ steg: 'channels' }} className="btn btn-ghost">Tillbaka till uppstarten</Link></p>}</>;
+  return <StatePage><TopHeader title="E-post" subtitle="Ansluter din brevlåda." />{message === CONNECTING ? <div className="mt24"><Loading label={message} className="" rows={2} showLabel /></div> : <p className="mt24">{message}</p>}{fromOnboarding && <p className="mt12"><Link to="/kom-igang" search={{ steg: 'channels' }} className="btn btn-ghost">Tillbaka till uppstarten</Link></p>}</StatePage>;
 }

@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/button';
 import { disconnectEmail, getEmailConnection, startEmailConnect, type EmailConnection } from '@/lib/email-client';
 import { rememberConnectOrigin, type ConnectOrigin } from '@/lib/email-connect-origin';
 import { Icon } from './icon';
+import { Loading } from './v2/scope';
 
 // Real-mode card on the Kanaler page: connect, see status, disconnect the company mailbox.
 /**
@@ -51,7 +52,7 @@ export function EmailChannelCard({ isOwner, waitingEmail = 0, returnTo }: { isOw
     {expired && <span className="chip chip-pink">Har gått ut</span>}
     {connection !== undefined && !active && !expired && <span className="chip chip-line">Inte ansluten</span>}</div>
     <p>estim läser bara mejl som skickats till den här adressen och svarar i samma mejltråd. Inget skickas utan att ni godkänner det.</p>
-    {connection === undefined && <p className="mt8">Läser status…</p>}
+    {connection === undefined && <div className="mt8"><Loading label="Läser status…" className="" rows={1} /></div>}
     {active && <div className="row wrap email-conn-row"><span className="chi sm"><Icon name="mail" /></span><span className="min-w-0 break-all email-conn-address">{connection.email}</span><span className="chip chip-line email-conn-provider">{providerName}</span>{isOwner && !confirming && <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setConfirming(true)}>Koppla från</Button>}</div>}
     {expired && <p>Anslutningen har gått ut. Anslut igen.</p>}
     {isOwner && connection !== undefined && (active

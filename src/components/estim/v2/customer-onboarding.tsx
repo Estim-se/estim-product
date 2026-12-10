@@ -28,6 +28,7 @@ import { CUSTOMER_ONBOARDING_KEY, useCustomerOnboarding } from './use-customer-o
 import { useInviteeNames } from '../use-invitee-names';
 import { INVITEE_NAME_HINT } from '@/lib/invitee-name';
 import { OnboardingQuoteFields } from '../onboarding-quote-fields';
+import { Skeleton } from './scope';
 import { useOnboardingQuoteEnabled } from '../use-onboarding-quote-enabled';
 import { onboardingQuoteProfile, onboardingQuoteProfileSchema } from '@/lib/onboarding-quote-profile';
 
@@ -60,7 +61,7 @@ export function CustomerOnboardingPage({ startStep }: { startStep?: CustomerStep
   const navigate = useNavigate();
   const toHem = useCallback(() => void navigate({ to: '/' }), [navigate]);
   if (!enabled || workspace.data?.role !== 'ägare') return <div className="v2-page"><Card><p>Det finns ingen uppstart att göra.</p><Link to="/" className="v2-hem-link">Till Hem</Link></Card></div>;
-  if (loading) return <div className="v2-page"><p role="status">Läser…</p></div>;
+  if (loading) return <div className="v2-page"><Skeleton label="Läser…" shape="page" /></div>;
   if (!onboarding) return <div className="v2-page"><Card><p>Det finns ingen uppstart att göra.</p><Link to="/" className="v2-hem-link">Till Hem</Link></Card></div>;
   if (onboarding.status === 'applied' && onboarding.finishMode === 'customer_approves' && onboarding.invitations?.failed.length) return <InvitationsResult initial={onboarding.invitations} onDone={toHem} />;
   if (onboarding.status === 'applied') return <AppliedSummary onboarding={onboarding} onDone={toHem} />;

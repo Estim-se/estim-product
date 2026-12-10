@@ -4,6 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ExternalLink, RefreshCw, ScanText, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useCardCols } from './v2/card-cols';
+import { Loading } from './v2/scope';
 import { getTenderWatch, markTenderWatchSeen, refreshTenderWatch, saveTenderWatchRegions, updateTenderWatchHit, type TenderWatchHitRow } from '@/lib/tender-watch.functions';
 import { daysLeft, deadlinePassed, formatWatchValue, SWEDISH_REGIONS, visibleWatchHits, WATCH_KIND_LABEL, type WatchKind } from '@/lib/tender-watch';
 
@@ -55,7 +56,7 @@ export function TenderWatch({ company, onStart, v2 = false }: { company: string 
     catch (e) { setMessage(e instanceof Error ? e.message : 'Regionerna kunde inte sparas.'); }
     finally { setBusy(false); }
   }
-  if (watch.isPending) return <p className="muted mt24">Hämtar hittade anbud…</p>;
+  if (watch.isPending) return <div className="mt24"><Loading label="Hämtar hittade anbud…" /></div>;
   if (watch.isError) return <div role="alert" className="row mt24"><span>Hittade anbud kunde inte hämtas.</span><Button variant="prototype" className="btn btn-ghost btn-sm" onClick={() => void watch.refetch()}>Försök igen</Button></div>;
   if (watch.data?.enabled && !watch.data.ready) return <p role="status" className="muted mt24">{watch.data.message}</p>;
   if (!data) return null;

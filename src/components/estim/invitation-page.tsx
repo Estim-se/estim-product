@@ -110,7 +110,7 @@ export function InvitationPage() {
   const submitButton = (idle: string, working: string) => <Button variant="prototype" className="btn btn-primary" disabled={busy} type="submit">{busy ? working : idle}</Button>;
 
   function body(): ReactNode {
-    if (phase.kind === 'loading') return <Loading label="Läser inbjudan…" className="" />;
+    if (phase.kind === 'loading') return <Loading label="Läser inbjudan…" className="" shape="form" />;
     if (phase.kind === 'failed') return <p role="alert">{phase.text}</p>;
     if (phase.kind === 'notice') return <p role="status">{phase.text}</p>;
     if (phase.kind !== 'view') return null;

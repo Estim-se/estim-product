@@ -694,11 +694,22 @@
 }
 
 /* Skeletons replace bare loading text */
-.ui-v2 .v2-skeleton { display: grid; gap: 12px; padding: 4px 0; }
-.ui-v2 .v2-skeleton-row { display: block; height: 56px; border-radius: 15px; background: linear-gradient(90deg, var(--v2-tile) 0%, var(--v2-tonal) 50%, var(--v2-tile) 100%); background-size: 200% 100%; animation: v2-shimmer 1.4s ease-in-out infinite; }
+.ui-v2 .v2-skeleton { display: grid; gap: 12px; padding: 4px 0; width: 100%; }
+.ui-v2 .v2-skeleton-bar { display: block; background: linear-gradient(90deg, #ECECF1 0%, #F8F8FA 50%, #ECECF1 100%); background-size: 200% 100%; animation: v2-shimmer 1.4s ease-in-out infinite; }
+.ui-v2 .v2-skeleton-row { height: 56px; border-radius: 15px; }
 .ui-v2 .v2-skeleton-row:nth-child(3n) { width: 72%; }
+.ui-v2 .v2-skeleton-title { height: 34px; width: min(320px, 60%); border-radius: 10px; margin-bottom: 12px; }
+.ui-v2 .v2-skeleton-form { gap: 18px; }
+.ui-v2 .v2-skeleton-field { display: grid; gap: 8px; }
+.ui-v2 .v2-skeleton-label { height: 14px; width: 38%; border-radius: 7px; }
+.ui-v2 .v2-skeleton-input { height: 48px; border-radius: 12px; }
+.ui-v2 .v2-skeleton-button { height: 48px; width: 62%; border-radius: 999px; }
+.ui-v2 .v2-skeleton-text { color: var(--v2-muted); font-size: 15px; }
 @keyframes v2-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
-@media (prefers-reduced-motion: reduce) { .ui-v2 .v2-skeleton-row { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ui-v2 .v2-skeleton-bar { animation: none; } }
+/* States shown in place of a page (loading, error, no access) keep the page margins */
+.ui-v2 .v2-state > h1, .ui-v2 .v2-state > div > h1 { font-size: 28px; line-height: 1.15; margin: 0; color: var(--v2-ink); }
+.ui-v2 .v2-state .mt24:first-child { margin-top: 0; }
 
 /* Existing pages restyled with the new look (Företaget, Kanaler, Samtal, Administration, sign-in). Logic unchanged. */
 .ui-v2 .v2-restyle { color: var(--v2-ink); }

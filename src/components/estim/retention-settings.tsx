@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useServerFn } from '@tanstack/react-start';
 import { Button } from '@/components/ui/button';
+import { Loading } from './v2/scope';
 import { loadRetention, saveRetention, type RetentionPanel } from '@/lib/retention.functions';
 import { GDPR_WARNING, formSettings, notice, settingsForm, type RetentionForm as Form } from '@/lib/retention-rules';
 
@@ -18,7 +19,7 @@ export function RetentionSettingsCard({ fallback = null }: { fallback?: ReactNod
   }
   useEffect(() => { void refresh(); /* once per mount */ // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  if (!panel) return <p className="small muted" role="status">Läser inställningarna…</p>;
+  if (!panel) return <Loading label="Läser inställningarna…" className="small muted" shape="form" rows={2} />;
   if (!panel.enabled) return <>{fallback}</>;
   if (!form) return null;
   const current = panel;
