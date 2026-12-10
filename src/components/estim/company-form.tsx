@@ -1,6 +1,7 @@
 import { createPortal } from 'react-dom';
 import { useQuery } from '@tanstack/react-query';
 import { getEmailConnection } from '@/lib/email-client';
+import { connectedMailboxAddress } from '@/lib/connected-mailbox';
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/button';
 import { Btn } from './v2/controls';
@@ -83,7 +84,7 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
   {infoField('company-name','Företagsnamn','Företagets namn. Visas på offerter, i anbudsexporter, i inbjudningar och i estim.',<input id={`${formId}-company-name`} aria-label="Företagsnamn" className="input" required value={values.name} onChange={e=>setValues({...values,name:e.target.value})}/>)}
   {infoField('display-name','Visningsnamn','Ditt eget namn i estim. Visas i teamet, i menyn och när du bjuder in kollegor.',<input id={`${formId}-display-name`} aria-label="Visningsnamn" className="input" required maxLength={100} value={name} onChange={e=>setName(e.target.value)}/>)}
   {infoField('signature','Signatur','Avslutar AI:ns första svar till kunden i mejl och WhatsApp. Lämnas fältet tomt används företagsnamnet.',<textarea id={`${formId}-signature`} aria-label="Signatur" className="input" value={values.signature} onChange={e=>setValues({...values,signature:e.target.value})}/>)}
-  {infoField('reply-to','E-post på offerter','Visas på offerter. Lämnas fältet tomt används den kopplade brevlådan. Mejl skickas alltid från brevlådan under Kanaler.',<input id={`${formId}-reply-to`} aria-label="E-post på offerter" className="input" type="email" placeholder={mailbox.data?.email??''} value={values.reply_to_email} onChange={e=>setValues({...values,reply_to_email:e.target.value})}/>)}
+  {infoField('reply-to','E-post på offerter','Visas på offerter. Lämnas fältet tomt används den kopplade brevlådan. Mejl skickas alltid från brevlådan under Kanaler.',<input id={`${formId}-reply-to`} aria-label="E-post på offerter" className="input" type="email" placeholder={connectedMailboxAddress(mailbox.data)} value={values.reply_to_email} onChange={e=>setValues({...values,reply_to_email:e.target.value})}/>)}
  </>;
  const priceFields=<><label className="field">Timpris exkl. moms<input aria-label="Timpris exkl. moms" className="input" type="number" min="0" step="0.01" required value={values.hourly_rate_ex_vat} onChange={e=>setValues({...values,hourly_rate_ex_vat:Number(e.target.value)})}/></label><label className="field">Framkörning<input aria-label="Framkörning" className="input" type="number" min="0" step="0.01" required value={values.travel_fee} onChange={e=>setValues({...values,travel_fee:Number(e.target.value)})}/></label></>;
 // Keep editable fields mounted across tabs so unsaved values survive navigation.

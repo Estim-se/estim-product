@@ -15,10 +15,11 @@ const same = (a: string | null | undefined, b: string | null | undefined) => Boo
 
 /**
  * The mailbox follows the person only when it is their own login address; a mailbox someone else connected, or the
- * company's shared address, stays.
+ * company's shared address, stays. A mailbox that is already disconnected (status revoked) is no longer the company's
+ * mailbox: its row is kept for a later reconnect, but a removal neither mentions nor touches it.
  */
-export function mailboxOnRemoval(connection: { email: string; connected_by: string | null } | null, person: { id: string; email: string | null }) {
-  if (!connection || connection.connected_by !== person.id) return null;
+export function mailboxOnRemoval(connection: { email: string; connected_by: string | null; status?: string | null } | null, person: { id: string; email: string | null }) {
+  if (!connection || connection.status === 'revoked' || connection.connected_by !== person.id) return null;
   return { address: connection.email.trim().toLowerCase(), ownAddress: same(connection.email, person.email) };
 }
 

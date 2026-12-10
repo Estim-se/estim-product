@@ -26,7 +26,7 @@ export async function readRemovalFacts(db: Db, companyId: string, userId: string
   const [user, company, connection, numbers, accounts] = await Promise.all([
     db.auth.admin.getUserById(userId),
     db.from('companies').select('name').eq('id', companyId).maybeSingle(),
-    db.from('email_connections').select('email,connected_by').eq('company_id', companyId).maybeSingle(),
+    db.from('email_connections').select('email,connected_by,status').eq('company_id', companyId).maybeSingle(),
     db.from('samtal_numbers').select('user_id', { count: 'exact', head: true }).eq('company_id', companyId).eq('user_id', userId),
     db.from('samtal_provider_accounts').select('user_id', { count: 'exact', head: true }).eq('company_id', companyId).eq('user_id', userId),
   ]);
@@ -35,7 +35,7 @@ export async function readRemovalFacts(db: Db, companyId: string, userId: string
   return {
     person,
     companyName: company.data?.name ?? null,
-    mailbox: mailboxOnRemoval(connection.data ? { email: connection.data.email, connected_by: connection.data.connected_by } : null, person),
+    mailbox: mailboxOnRemoval(connection.data ? { email: connection.data.email, connected_by: connection.data.connected_by, status: connection.data.status } : null, person),
     samtal: { numbers: numbers.count ?? 0, providerAccounts: accounts.count ?? 0 },
   };
 }

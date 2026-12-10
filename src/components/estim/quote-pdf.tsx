@@ -7,6 +7,7 @@ import { calc, kr } from '@/lib/quote';
 import { useWorkspace } from './workspace-provider';
 import { useQuery } from '@tanstack/react-query';
 import { getEmailConnection } from '@/lib/email-client';
+import { connectedMailboxAddress } from '@/lib/connected-mailbox';
 
 // Printable quote document modelled on the customer's template. Company details come
 // from the signed-in company (demo company in demo mode); customer details from the thread.
@@ -60,7 +61,7 @@ export function QuotePdf({ thread, onClose }: { thread: Thread; onClose: () => v
   if (!q || !portalTarget) return null;
   const c = calc(q);
   const company = ws.mode === 'real' && ws.data?.company
-    ? { name: ws.data.company.name, email: ws.data.company.reply_to_email || mailbox.data?.email || '' }
+    ? { name: ws.data.company.name, email: ws.data.company.reply_to_email || connectedMailboxAddress(mailbox.data) }
     : { name: demo.company.name, email: '' };
   const today = new Date();
   const valid = new Date(today.getTime() + 30 * 864e5);

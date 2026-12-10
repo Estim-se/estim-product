@@ -14,6 +14,13 @@ describe('mailboxOnRemoval', () => {
     expect(mailboxOnRemoval({ email: 'anna@firma.se', connected_by: null }, { id: ANNA, email: 'anna@firma.se' })).toBeNull();
     expect(mailboxOnRemoval(null, { id: ANNA, email: 'anna@firma.se' })).toBeNull();
   });
+
+  it('ignores a mailbox that is already disconnected, and still counts one that has expired', () => {
+    expect(mailboxOnRemoval({ email: 'info@firma.se', connected_by: ANNA, status: 'revoked' }, { id: ANNA, email: 'anna@firma.se' })).toBeNull();
+    expect(mailboxOnRemoval({ email: 'anna@firma.se', connected_by: ANNA, status: 'revoked' }, { id: ANNA, email: 'anna@firma.se' })).toBeNull();
+    expect(mailboxOnRemoval({ email: 'info@firma.se', connected_by: ANNA, status: 'expired' }, { id: ANNA, email: 'anna@firma.se' })).toEqual({ address: 'info@firma.se', ownAddress: false });
+    expect(mailboxOnRemoval({ email: 'info@firma.se', connected_by: ANNA, status: 'active' }, { id: ANNA, email: 'anna@firma.se' })).toEqual({ address: 'info@firma.se', ownAddress: false });
+  });
 });
 
 describe('removalConfirmText', () => {
