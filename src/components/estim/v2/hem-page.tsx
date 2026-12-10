@@ -19,7 +19,7 @@ import { Avatar, Btn, EmptyState, Pill } from './controls';
 import { anbudVisible } from '@/lib/anbud-flag';
 import { Section, StatStrip } from './layout';
 import { NewRequest } from '../new-request';
-import { filterQuotes, quoteMetaFromData, quoteSummary } from '@/lib/quotes-overview';
+import { quoteMetaFromData, quoteSummary } from '@/lib/quotes-overview';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { useConfirmSend } from '../use-confirm-send';
 import { Composer } from '../composer';
@@ -43,7 +43,7 @@ export function HemPage() {
   const navigate = useNavigate();
   const pending = pendingDraftThreads(state.threads, state.drafts);
   const unread = unreadThreads(state.threads);
-  const quotes = quoteDraftThreads(state.threads, state.drafts);
+  const quotes = quoteDraftThreads(state.threads);
   const company = workspace.data?.company?.id;
   // Server flag ANBUD_ENABLED (off by default): off means no tender read and no Anbud section, link or count.
   const anbud = anbudVisible(workspace);
@@ -72,7 +72,7 @@ export function HemPage() {
   const meta = useMemo(() => (real && workspace.data?.messages && workspace.data.audit ? quoteMetaFromData(workspace.data) : new Map()), [real, workspace.data]);
   const summary = quoteSummary(state.threads, meta);
   // Same figures as Offerter and the menu: every quote that is still a draft.
-  const draftQuotes = filterQuotes(state.threads, 'utkast');
+  const draftQuotes = quotes;
   const draftTotal = draftQuotes.reduce((sum, t) => sum + calc(t.q).betala, 0);
   const perChannel = new Map<string, number>();
   for (const t of pending) { const ch = state.drafts[t.id]?.ch ?? t.ch; perChannel.set(ch, (perChannel.get(ch) ?? 0) + 1); }

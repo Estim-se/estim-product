@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import type { Thread } from '@/data/inbox';
 import type { Draft } from '@/lib/estim-store';
 import { canSendDraft } from '@/lib/can-send-draft';
-import { daysSinceQuoteSent, isRowTap, sentAgoText, unreadThreads } from '@/lib/hem';
+import { daysSinceQuoteSent, isRowTap, quoteDraftThreads, sentAgoText, unreadThreads } from '@/lib/hem';
 
 const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), editDraft: vi.fn(), delAtt: vi.fn(), openDrawer: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> }, ws: { drafts: [] as unknown[], documentLibrary: [] as unknown[] } }));
 vi.mock('@tanstack/react-router', () => ({
@@ -233,19 +233,27 @@ describe('Hem: Offerter ute', () => {
 });
 
 describe('Hem: Offertutkast att granska', () => {
-  const base = { status: 'svar', read: true, autopilot: false } as const;
-  const q = { nr: '1', owners: 1, addOn: false, prisform: 'fast', lines: [] };
-  it('lists unsent quotes, skips sent, won and ones attached to a pending reply', async () => {
-    const { quoteDraftThreads } = await import('@/lib/hem');
+  const q = { nr: '1', owners: 1, addOn: false, prisform: 'fast' as const, lines: [] };
+  it('lists all unsent quotes, including those attached to pending replies', () => {
+    const attached = thread({ id: 'attached', q });
+    const reply = draft({ att: ['Offert #1'] });
+    fx.state = { threads: [attached], drafts: { attached: reply } };
+    expect(quoteDraftThreads(fx.state.threads as Thread[]).map(t => t.id)).toEqual(['attached']);
+    render(<HemPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Granska offertutkast till Anna Berg' }));
+    expect(fx.openDrawer).toHaveBeenCalledExactlyOnceWith('attached');
+    expect(fx.send).not.toHaveBeenCalled();
+    expect(fx.select).not.toHaveBeenCalled();
+    expect(fx.navigate).not.toHaveBeenCalled();
+  });
+  it('excludes sent and won quotes and conversations without quotes', () => {
     const threads = [
-      { ...base, id: 'draft', q, msgs: [] },
-      { ...base, id: 'sent', q, msgs: [{ quote: true }] },
-      { ...base, id: 'won', status: 'vunnen', q, msgs: [] },
-      { ...base, id: 'attached', q, msgs: [] },
-      { ...base, id: 'noquote', q: null, msgs: [] },
-    ] as never;
-    const drafts = { attached: { att: ['Offert #1'] } } as never;
-    expect(quoteDraftThreads(threads, drafts).map((t: { id: string }) => t.id)).toEqual(['draft']);
+      thread({ id: 'draft', q }),
+      thread({ id: 'sent', q, msgs: [{ id: 'm1', from: 'vi', time: '12:00', text: 'Offert', quote: true }] }),
+      thread({ id: 'won', status: 'vunnen', q }),
+      thread({ id: 'noquote' }),
+    ];
+    expect(quoteDraftThreads(threads).map(t => t.id)).toEqual(['draft']);
   });
 });
 

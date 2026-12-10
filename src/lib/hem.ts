@@ -2,6 +2,7 @@
 import { waitingThreads, type Thread } from '@/data/inbox';
 import type { Draft } from './estim-store';
 import { waHoursLeft } from './channel-rules';
+import { filterQuotes } from './quotes-overview';
 
 /** Threads with a draft waiting for a person's approval, in the order the threads are given. */
 export function pendingDraftThreads(threads: Thread[], drafts: Record<string, Draft>, now = Date.now()) {
@@ -22,10 +23,9 @@ export function sentQuoteThreads(threads: Thread[]) {
   return threads.filter(t => t.q && t.status !== 'vunnen' && t.msgs.some(m => m.quote));
 }
 
-/** Quotes not yet sent to the customer (drafts to review), skipping those already attached to a pending reply. */
-export function quoteDraftThreads(threads: Thread[], drafts: Record<string, Draft>) {
-  const pending = new Set(pendingDraftThreads(threads, drafts).filter(t => t.q && drafts[t.id]?.att.some(a => a.startsWith('Offert'))).map(t => t.id));
-  return threads.filter(t => t.q && t.status !== 'vunnen' && !t.msgs.some(m => m.quote) && !pending.has(t.id));
+/** All quote drafts to review, including those attached to a pending reply, matching Offerter and Hem's totals. */
+export function quoteDraftThreads(threads: Thread[]) {
+  return filterQuotes(threads, 'utkast');
 }
 
 type MessageRow = { thread_id: string; from: string; sent_at: string; attachments: unknown; delivery_status?: string | null };

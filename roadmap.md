@@ -1,5 +1,11 @@
 # Prototype rebuild
 
+## Nya offertutkast på Hem (2026-12-10)
+- [x] Visa även offerter som är bifogade svarsutkast i Hem-listan; samma urval som Offerter och sammanställningen, utan ändrad sparning eller sändning.
+- [x] Lägg till regression för bifogat offertutkast och öppning utan sändning; behåll kontrollen att skickade/vunna offerter inte listas som utkast.
+- [x] Automatisk kompilering utan fel; lokal app öppnas och visar inloggningssidan utan sidfel.
+- [ ] Isolerade Hem-tester blockerade innan Vitest startar av sandlådans loopback-behörighet; inloggad offertöppning kan inte verifieras eftersom projektets Supabase-session inte är tillgänglig här. Ingen publicering.
+
 ## Offertuppgifter i onboardingen (2026-12-10)
 - [x] Lägg till valfria offertuppgifter i både admin- och kundonboarding med befintlig sparning; tillämpas efter godkännande bakom QUOTE_DELIVERY.
 - [x] Flytta E-post på offerter under Offertuppgifter i inställningarna och båda onboardingflödena.
