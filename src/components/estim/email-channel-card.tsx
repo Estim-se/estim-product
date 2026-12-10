@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { disconnectEmail, getEmailConnection, startEmailConnect, type EmailConnection } from '@/lib/email-client';
+import { rememberConnectOrigin, type ConnectOrigin } from '@/lib/email-connect-origin';
 import { Icon } from './icon';
 
 // Real-mode card on the Kanaler page: connect, see status, disconnect the company mailbox.
-/** waitingEmail: e-mail conversations still waiting for an answer, named in the disconnect warning when given. */
-export function EmailChannelCard({ isOwner, waitingEmail = 0 }: { isOwner: boolean; waitingEmail?: number }) {
+/**
+ * waitingEmail: e-mail conversations still waiting for an answer, named in the disconnect warning when given.
+ * returnTo: where /epost-klar sends the person after the mailbox login; without it, Kanaler as before.
+ */
+export function EmailChannelCard({ isOwner, waitingEmail = 0, returnTo }: { isOwner: boolean; waitingEmail?: number; returnTo?: ConnectOrigin }) {
   const [connection, setConnection] = useState<EmailConnection | undefined>(undefined); // undefined = loading
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -29,7 +33,7 @@ export function EmailChannelCard({ isOwner, waitingEmail = 0 }: { isOwner: boole
 
   async function connect(provider: 'google' | 'microsoft') {
     setBusy(true); setConnecting(provider); setError('');
-    try { const { url } = await startEmailConnect(provider); window.location.assign(url); }
+    try { const { url } = await startEmailConnect(provider); rememberConnectOrigin(window.sessionStorage, returnTo ?? null, Date.now()); window.location.assign(url); }
     catch (e) { setError(e instanceof Error ? e.message : 'Något gick fel. Försök igen.'); setBusy(false); setConnecting(null); }
   }
   async function disconnect() {

@@ -35,4 +35,14 @@ export function nextStepIndex(steps: Record<string, unknown>): number {
   return i < 0 ? CUSTOMER_STEPS.length - 1 : i;
 }
 
+/**
+ * Where the wizard opens. Back from the mailbox login (?steg=channels) it opens on Kanaler, but only when every
+ * step with saved values before it is confirmed; otherwise the ordinary next step, so nothing is skipped.
+ */
+export function startStepIndex(steps: Record<string, unknown>, requested?: CustomerStepId): number {
+  const channels = CUSTOMER_STEPS.findIndex(s => s.id === 'channels');
+  if (requested === 'channels' && CUSTOMER_STEPS.slice(0, channels).every(s => !s.key || confirmed(steps, s.key))) return channels;
+  return nextStepIndex(steps);
+}
+
 export const customerOnboardingOpen = (status: string | undefined) => status === 'ready_for_customer' || status === 'in_progress';

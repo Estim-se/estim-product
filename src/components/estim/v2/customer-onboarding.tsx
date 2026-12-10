@@ -12,7 +12,7 @@ import {
 import { autoReplyFromDraft, autoReplyToDraft, type FileKind } from '@/lib/onboarding';
 import { getWhatsAppStatus } from '@/lib/whatsapp-onboarding.functions';
 import { getEmailConnection } from '@/lib/email-client';
-import { CUSTOMER_STEPS, customerOnboardingOpen, nextStepIndex, type CustomerStepId } from '@/lib/onboarding-customer';
+import { CUSTOMER_STEPS, customerOnboardingOpen, startStepIndex, type CustomerStepId } from '@/lib/onboarding-customer';
 import { electricianMoments } from '@/data/electrician-moments';
 import { DOC_TYPES } from '@/lib/documents';
 import { ChannelAutoReplyRows } from '../channel-autoreply-settings';
@@ -50,7 +50,8 @@ function Value({ label, value, children, editing, onEdit, action = 'Ändra' }: {
   </Tile>;
 }
 
-export function CustomerOnboardingPage() {
+/** startStep: the step asked for in the address (?steg=channels after the mailbox login). */
+export function CustomerOnboardingPage({ startStep }: { startStep?: CustomerStepId } = {}) {
   const { enabled, onboarding, loading } = useCustomerOnboarding();
   const workspace = useWorkspace();
   const navigate = useNavigate();
@@ -61,7 +62,7 @@ export function CustomerOnboardingPage() {
   if (onboarding.status === 'applied' && onboarding.finishMode === 'customer_approves' && onboarding.invitations?.failed.length) return <InvitationsResult initial={onboarding.invitations} onDone={toHem} />;
   if (onboarding.status === 'applied') return <AppliedSummary onboarding={onboarding} onDone={toHem} />;
   if (!customerOnboardingOpen(onboarding.status)) return <div className="v2-page"><Card><p>estim förbereder fortfarande ert konto.</p></Card></div>;
-  return <Wizard onboarding={onboarding} onLeave={toHem} />;
+  return <Wizard onboarding={onboarding} onLeave={toHem} {...(startStep ? { startStep } : {})} />;
 }
 
 function useChannelStatus() {
@@ -142,12 +143,12 @@ function AppliedSummary({ onboarding, onDone }: { onboarding: Onboarding; onDone
   </div>;
 }
 
-function Wizard({ onboarding, onLeave }: { onboarding: Onboarding; onLeave: () => void }) {
+function Wizard({ onboarding, onLeave, startStep }: { onboarding: Onboarding; onLeave: () => void; startStep?: CustomerStepId }) {
   const client = useQueryClient();
   const save = useServerFn(saveOnboardingStep), dismiss = useServerFn(dismissOnboarding), approve = useServerFn(approveOnboarding);
   const prepareUpload = useServerFn(prepareOnboardingUpload), confirmUpload = useServerFn(uploadOnboardingFile), removeFileFn = useServerFn(removeOnboardingFile);
   const steps = rec(onboarding.steps);
-  const [index, setIndex] = useState(() => nextStepIndex(steps));
+  const [index, setIndex] = useState(() => startStepIndex(steps, startStep));
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
   const pending = useRef<() => Promise<void>>(async () => undefined);
   const approving = useRef(false);
@@ -378,7 +379,7 @@ function DocumentsView({ onboarding, busy, uploadFile, removeFile }: ViewProps) 
 
 function ChannelsView({ channels }: ViewProps) {
   return <>
-    <div className="v2-restyle"><EmailChannelCard isOwner /></div>
+    <div className="v2-restyle"><EmailChannelCard isOwner returnTo="onboarding" /></div>
     {channels.whatsappStatus
       ? <div className="v2-restyle"><WhatsAppOnboardingCard status={channels.whatsappStatus} isOwner onChanged={channels.refreshWhatsApp} /></div>
       : <Card><div className="v2-tiles"><Tile className="v2-co-channel-row">
