@@ -344,13 +344,15 @@ return [{ json: { parsed: ok, body: ok ? parsed : null } }];
    object", so it shows as a failed execution for the owner. Yes → Split events, which reads `$json.body`, the object
    parsed from the authenticated bytes.
 
-8. **Code** "Split events": one item per incoming text message and per chunk of statuses, across **all** entries,
-   changes and messages (Meta can batch). Each message keeps exactly today's payload, so tenant routing (by
-   `phone_number_id` from the change's own `metadata`) and estim's handling do not change.
+8. **Code** "Split events": one item per incoming text message across **all** entries, changes and messages (Meta can
+   batch). Each message keeps exactly today's payload, so tenant routing (by `phone_number_id` from the change's own
+   `metadata`) and estim's handling do not change. Statuses are not forwarded, as today; status forwarding is added
+   at rollout gate 8 together with `/api/public/whatsapp-status`.
 ```js
-const FORWARD_STATUSES = false;   // true only once /api/public/whatsapp-status is live (rollout step 8)
-const base = 'https://<estim-app>/api/public/';
-const out = [], statuses = [];
+// Split events: one forward per incoming text message, across ALL entries, changes and messages (Meta can batch).
+// Each item carries exactly today's payload, so tenant routing by phone_number_id and estim's handling are unchanged.
+// Reads only $json.body, the object parsed from the authenticated bytes. Statuses are not forwarded (as today; rollout gate 8).
+const out = [];
 const body = $input.first().json.body;
 for (const entry of Array.isArray(body?.entry) ? body.entry : [])
   for (const change of Array.isArray(entry?.changes) ? entry.changes : []) {
@@ -361,32 +363,30 @@ for (const entry of Array.isArray(body?.entry) ? body.entry : [])
     for (const m of Array.isArray(v.messages) ? v.messages : []) {
       if (typeof m?.text?.body !== 'string') continue;   // non-text: skipped as today (see incoming gaps)
       const name = contacts.find(c => c?.wa_id === m.from)?.profile?.name ?? contacts[0]?.profile?.name;
-      out.push({ json: { url: base + 'receive-message', payload: {
+      out.push({ json: { forward: true, payload: {
         channel: 'wa', phone_number_id, customer_phone: m.from, customer_name: name, text: m.text.body, provider_message_id: m.id } } });
     }
-    for (const s of Array.isArray(v.statuses) ? v.statuses : []) statuses.push({
-      phone_number_id: String(phone_number_id ?? ''), wamid: String(s?.id ?? ''), status: String(s?.status ?? ''),
-      timestamp: String(s?.timestamp ?? ''),
-      key: typeof s?.biz_opaque_callback_data === 'string' ? s.biz_opaque_callback_data : null,
-      error_code: Number.isInteger(s?.errors?.[0]?.code) ? s.errors[0].code : null });
   }
-if (FORWARD_STATUSES)
-  for (let i = 0; i < statuses.length; i += 100) out.push({ json: { url: base + 'whatsapp-status', payload: { statuses: statuses.slice(i, i + 100) } } });
-return out.length ? out : [{ json: { url: null } }];
+return out.length ? out : [{ json: { forward: false } }];
 ```
-9. **IF** "Anything to forward" (`{{ $json.url !== null }}`). Split events returns either real items or the single
-   `url: null` item, never both, so only one branch runs: false → **Respond 200** (only non-text messages, or statuses
-   while forwarding is off; nothing to store); true → **HTTP Request** "Forward": `POST {{ $json.url }}`, credential
-   "estim app secret", JSON body `{{ JSON.stringify($json.payload) }}`, timeout 8000 ms, *Include full response*,
+9. **IF** "anything to forward" (`{{ $json.forward === true }}`). Split events returns either real items or the single
+   `forward: false` item, never both, so only one branch runs: false → **Respond 200** `EVENT_RECEIVED` (only
+   non-text messages or statuses; nothing to store); true → **HTTP Request** "Forward to estim": `POST` to the existing
+   receive-message URL (copied from today's forward node), the existing "estim app secret" credential (header
+   `x-estim-secret`), JSON body `{{ JSON.stringify($json.payload) }}`, timeout 8000 ms, *Include full response*,
    *Never error*, Retry On Fail off (Meta retries instead), *On Error: continue (regular output)* so every item reaches
    the next node through one input.
-10. **Code** "Decide" (run once for all items):
+10. **Code** "Decide" (run once for all items). estim's `receive-message` answers 2xx when the message is stored or
+   already known, 400 for invalid input, 404 when the channel is not connected, 413 when too large, and 500 for
+   database or server errors:
 ```js
-// Durably accepted: estim answered 2xx (stored, or a duplicate it already has). Permanent refusals are acknowledged so
-// Meta does not retry them for days: 400 invalid, 404 channel not connected, 413 too large.
+// Decide: acknowledge Meta only after estim durably accepted every message: 2xx (stored, or a duplicate it already has).
+// Permanent refusals are acknowledged so Meta does not retry them for days: 400 invalid, 404 channel not connected,
+// 413 too large. Anything else (401, 5xx, timeout, network error) answers 500 so Meta retries; estim's duplicate
+// check on provider_message_id absorbs messages that were already stored.
 const PERMANENT = new Set([400, 404, 413]);
 const items = $input.all().map(i => i.json);
-const ack = items.length > 0 && items.every(j => (j.statusCode >= 200 && j.statusCode < 300) || PERMANENT.has(j.statusCode));
+const ack = items.length > 0 && items.every(j => Number.isInteger(j.statusCode) && ((j.statusCode >= 200 && j.statusCode < 300) || PERMANENT.has(j.statusCode)));
 return [{ json: { ack } }];
 ```
 11. **IF** `ack` → **Respond 200** `EVENT_RECEIVED`. Else → **Respond 500**: Meta retries the whole delivery ("retried
@@ -464,7 +464,7 @@ Gates, in order:
 7. D2 (keys and part plans in `document-delivery.ts`), coordinated with Dennis after his email, link and PDF
    attachment testing: claims become active. After it has run cleanly, a request without a key is answered 422
    `sent:false` `missing_key`.
-8. `FORWARD_STATUSES = true` in the receive workflow.
+8. Status forwarding in the receive workflow (statuses in chunks of 100 to `/api/public/whatsapp-status`), a separate change.
 9. Delete the temporary test workflow and its synthetic test credential.
 
 ### 6.1 Receive workflow rollout checklist (gate 2, only after explicit approval)
@@ -477,11 +477,13 @@ Before:
    `WhatsAppVerificationTAM`. Keep it privately, never in the repo. Note the time.
 4. Create the production Crypto credential "Meta app secret (HMAC)" with the real App Secret (owner only, typed
    directly into n8n). Compute the production `REF` offline from the App Secret and the verify token configured in
-   Meta (4.1); Meta's verify token is not changed.
+   Meta (4.1); Meta's verify token is not changed. If nobody knows the current token (today's GET does not check it),
+   use a new random token for `REF`: Meta only re-verifies when someone re-saves the callback, and entering the new
+   token in Meta then is a separate Meta change that needs approval.
 
 Change (one edit, same workflow, same URL):
-5. Add the nodes of 4.1 and 4.2 exactly as tested, without the test-only parts (the forced-failure node and the test
-   200 body; the production POST continues into Split events, Forward, Decide and Respond 200/500). Set Raw Body on
+5. Replace the workflow's nodes with [whatsapp-receive.production-nodes.json](whatsapp-receive.production-nodes.json)
+   (4.1 and 4.2 as tested, no test-only parts). Set Raw Body on
    the POST webhook, *Using 'Respond to Webhook' Node* on both webhooks, `REF` in "Check token", the production
    credential on both Crypto nodes, and the D-1 settings. Keep the existing forward to estim, its URL and credential,
    so tenant routing, the Inbox and the automatic-reply settings are unchanged.
@@ -540,9 +542,14 @@ Confirmed on 2026-12-10 (n8n Cloud 2.49.7, Member account, synthetic data, no up
 
 - **Raw-body parsing, GET verification, D-1 retention and leak checks** (section 9.6, run 96f00a55): passed.
 - **S15 constant-time review** (9.6): passed.
+- **Final targeted test** (9.6, run 8f02880b): S8b and every branch touched by removing the monitoring nodes passed.
+
+**Security validation is complete** (runs 96f00a55 and 8f02880b). The production nodes are in
+[whatsapp-receive.production-nodes.json](whatsapp-receive.production-nodes.json): every security node is identical to
+the tested one except the production path and the `REF` placeholder; Split events and Decide were checked offline
+against synthetic batch, non-text, status-only and malformed payloads and all estim response codes.
 
 Still open:
-- **Final targeted test** (9.6): S8b and the branches touched by removing the monitoring nodes.
 - **F-1:** failure monitoring (known limitation, 4.3).
 - **n8n-3:** the signature of a real Meta delivery matches (Meta's guide says only "the JSON payload"). Only a real
   delivery can show this: gate 2, checklist 6.1.
@@ -697,18 +704,18 @@ which the sender chose. No other comparison method is used.
 run 96f00a55 only by the removed monitoring nodes (the record nodes after Respond 401 and Respond 400, the Error
 Trigger and the test alert reader); every signature, parsing and token node is identical. The removed nodes ran only
 after a response had been sent or in the separate Error Trigger run, so they never fed a response or the forward.
-The test covers S8b and every branch whose wiring changed:
+The test covers S8b and every branch whose wiring changed. **Run 8f02880b (2026-12-10): 9 PASS, 0 FAIL, 0 MANUAL.**
 
 | # | Request | Expected | Result |
 |---|---|---|---|
-| T1 | S8b: p1 with `"Hej"` changed to `"Hek"` after signing (still valid JSON) | 401 | pending |
-| T2 | unsigned POST | 401 | pending |
-| T3 | authentic `[1,2]` | 400 (Respond 400, then Stop and Error) | pending |
-| T4 | valid p1 | 200, parsed | pending |
-| T5 | valid p2 (å and an emoji) | 200, parsed exactly | pending |
-| T6 | right verify token | 200, challenge | pending |
-| T7 | wrong verify token | 403 | pending |
-| T8 | after T1–T7 | no execution retained; none holds token or secret | pending |
+| T1 | S8b: p1 with `"Hej"` changed to `"Hek"` after signing (still valid JSON) | 401 | 401 ✔ |
+| T2 | unsigned POST | 401 | 401 ✔ |
+| T3 | authentic `[1,2]` | 400 (Respond 400, then Stop and Error) | 400 ✔ |
+| T4 | valid p1 | 200, parsed | 200, parsed ✔ |
+| T5 | valid p2 (å and an emoji) | 200, parsed exactly | 200, exact ✔ |
+| T6 | right verify token | 200, challenge | 200 ✔ |
+| T7 | wrong verify token | 403 | 403 ✔ |
+| T8 | after T1–T7 | no execution retained; none holds token or secret | 0 retained; 20 scanned, none ✔ |
 
 ### 9.7 Clean up
 After the last validation (rollout gate 9): delete the temporary test workflow and its synthetic test credential, then
