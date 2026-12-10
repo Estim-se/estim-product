@@ -15,6 +15,8 @@ import { maskPhone } from './whatsapp-onboarding';
 import { cleanInviteeName, firstOwnerName, OWNER_NAME_MISSING } from './invitee-name';
 import { inviteeNamesEnabled } from './invitee-name.server';
 import { applyStagedLightPrices } from './autoreply-price.server';
+import { quoteDeliveryEnabled } from './quote-delivery-flag.server';
+import { onboardingQuoteProfileSchema } from './onboarding-quote-profile';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Db = SupabaseClient<any>;
@@ -378,6 +380,16 @@ async function removeDuplicateMoments(admin: Db, companyId: string, row: Row) {
   if (saved.error || !saved.data?.length) throw new Error('Arbetsmomenten kunde inte kontrolleras.');
 }
 
+/** Optional quote details stay in the existing draft until approval; no sending or SQL changes. */
+async function applyStagedQuoteProfile(admin: Db, companyId: string, draft: Record<string, unknown>) {
+  if (!quoteDeliveryEnabled()) return;
+  const company = STEP_SCHEMAS.company.safeParse(draft['company']);
+  if (!company.success || !company.data.quote_profile) return;
+  const profile = onboardingQuoteProfileSchema.parse(company.data.quote_profile);
+  const saved = await admin.from('company_quote_settings').upsert({ company_id: companyId, ...profile }, { onConflict: 'company_id' });
+  if (saved.error) throw new Error('Offertuppgifterna kunde inte tillämpas. Kontakta estim.');
+}
+
 export async function adminApplyOnPhone(admin: Db, actor: string, companyId: string, note: string, invite: Invite) {
   if (!note.trim()) throw new Error('Skriv vem som godkände och när.');
   const row = await readRow(admin, companyId);
@@ -386,6 +398,7 @@ export async function adminApplyOnPhone(admin: Db, actor: string, companyId: str
   const applied = await admin.rpc('estim_apply_onboarding', { company: companyId, approver: actor, mode: 'approved_on_phone', note: note.trim() });
   if (applied.error) throw new Error('Onboardingen kunde inte tillämpas.');
   const after = await readRow(admin, companyId);
+  await applyStagedQuoteProfile(admin, companyId, after.draft);
   await applyStagedAutoReply(admin, companyId, actor, after.draft);
   await applyStagedLightPrices(admin, companyId, actor, after.draft);
   return sendPendingInvitations(admin, companyId, after, invite);
@@ -479,6 +492,7 @@ export async function approveOnboarding(admin: Db, userId: string, companyId: st
   const applied = await admin.rpc('estim_apply_onboarding', { company: companyId, approver: userId, mode: 'customer_approves', note: null });
   if (applied.error) throw new Error('Onboardingen kunde inte tillämpas.');
   const after = await readRow(admin, companyId);
+  await applyStagedQuoteProfile(admin, companyId, after.draft);
   await applyStagedAutoReply(admin, companyId, userId, after.draft);
   await applyStagedLightPrices(admin, companyId, userId, after.draft);
   return sendTeamInvitations(admin, companyId, after, invite);

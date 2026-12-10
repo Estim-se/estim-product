@@ -25,6 +25,9 @@ import { STATUS_TEXT, useWhatsAppAdmin } from './whatsapp-admin';
 import type { WhatsAppRequestStatus } from '@/lib/whatsapp-onboarding';
 import { useInviteeNames } from './use-invitee-names';
 import { INVITEE_NAME_HINT, OWNER_NAME_HINT, OWNER_NAME_MISSING } from '@/lib/invitee-name';
+import { OnboardingQuoteFields } from './onboarding-quote-fields';
+import { useOnboardingQuoteEnabled } from './use-onboarding-quote-enabled';
+import { onboardingQuoteProfile, onboardingQuoteProfileSchema } from '@/lib/onboarding-quote-profile';
 
 type Role = 'ägare' | 'användare';
 type Person = { email: string; role: Role; name?: string };
@@ -336,14 +339,20 @@ function CompanyStep({ data, companyId, register, applied, busy, refresh, run }:
   const saveStep = useSaveStep(companyId), upload = useUpload(companyId, refresh), removeFile = useRemoveFile(companyId, refresh);
   const d = rec(rec(data?.draft)['company']);
   const [signature, setSignature] = useState(String(d['signature'] ?? '')), [reply, setReply] = useState(String(d['reply_to_email'] ?? ''));
-  register(async () => { if (!applied) await saveStep('company', { signature, reply_to_email: reply.trim() }); });
+  const quoteEnabled = useOnboardingQuoteEnabled();
+  const [profile, setProfile] = useState(() => onboardingQuoteProfile(d['quote_profile']));
+  register(async () => { if (!applied) await saveStep('company', { signature, reply_to_email: reply.trim(), ...(quoteEnabled ? { quote_profile: onboardingQuoteProfileSchema.parse(profile) } : d['quote_profile'] ? { quote_profile: d['quote_profile'] } : {}) }); });
   return <>
     <Field label="Signatur"><textarea className="v2-input v2-ob-text" maxLength={2000} rows={4} value={signature} disabled={applied} onChange={e => setSignature(e.target.value)} /></Field>
-    <Field label="E-post på offerter"><input className="v2-input" type="email" maxLength={254} value={reply} disabled={applied} onChange={e => setReply(e.target.value)} /></Field>
     <div className="v2-ob-field"><span className="v2-ob-label">Logga</span>
       <FileChips files={(data?.files ?? []).filter(f => f.kind === 'logo')} disabled={busy} {...(!applied ? { onRemove: (id: string) => void run(() => removeFile(id), false) } : {})} />
       <div><UploadButton label="Ladda upp logga" accept="image/png,image/jpeg,image/webp" disabled={busy || applied} onFile={f => run(() => upload('logo', f), false)} /></div>
     </div>
+    <section className="v2-ob-channel" aria-label="Offertuppgifter">
+      <h2>Offertuppgifter (valfritt)</h2>
+      <Field label="E-post på offerter" hint="Lämnas fältet tomt används den kopplade brevlådan."><input className="v2-input" type="email" maxLength={254} value={reply} disabled={applied} onChange={e => setReply(e.target.value)} /></Field>
+      {quoteEnabled && <OnboardingQuoteFields value={profile} onChange={setProfile} disabled={applied} />}
+    </section>
   </>;
 }
 

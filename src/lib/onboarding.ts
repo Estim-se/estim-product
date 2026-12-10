@@ -7,6 +7,7 @@ import { WAIT_LIMITS, WHATSAPP_WAIT_LIMITS, type AutoReplyChannel, type ChannelA
 import { companyLogoError } from './company-logo';
 import { DOC_TYPES, documentFileError } from './documents';
 import { fileProblem } from './price-import';
+import { onboardingQuoteProfileSchema } from './onboarding-quote-profile';
 
 export const STEP_KEYS = ['company', 'prices', 'moments', 'ai', 'tender', 'team'] as const;
 export type StepKey = typeof STEP_KEYS[number];
@@ -54,7 +55,7 @@ export function autoReplyToDraft(setting: ChannelAutoReplySetting): OnboardingAu
 }
 
 export const STEP_SCHEMAS = {
-  company: z.object({ signature: z.string().max(2000), reply_to_email: z.union([email, z.literal('')]) }).strict(),
+  company: z.object({ signature: z.string().max(2000), reply_to_email: z.union([email, z.literal('')]), quote_profile: onboardingQuoteProfileSchema.optional() }).strict(),
   prices: z.object({ hourly_rate_ex_vat: amount(100000), travel_fee: amount(100000) }).strict(),
   moments: z.array(z.object({
     name: z.string().trim().min(1).max(120),

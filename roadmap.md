@@ -1,5 +1,11 @@
 # Prototype rebuild
 
+## Offertuppgifter i onboardingen (2026-12-10)
+- [x] Lägg till valfria offertuppgifter i både admin- och kundonboarding med befintlig sparning; tillämpas efter godkännande bakom QUOTE_DELIVERY.
+- [x] Flytta E-post på offerter under Offertuppgifter i inställningarna och båda onboardingflödena.
+- [x] Lägg till regressionstester för båda formulären, sparning vid godkännande, äldre utkast och flagga av; lint och automatisk kompilering utan fel, appen öppnas utan webbläsarfel.
+- [ ] Isolerad testkörning blockerad av miljöns loopback-behörighet. Inloggad kontroll av båda onboardingflödena och sparning är inte tillgänglig med projektets användarhanterade Supabase-inloggning. Ingen publicering.
+
 ## Systemmejl i nya kortmallen (2026-12-10)
 - [x] Kortmallen delas mellan app och Edge; knappen är valfri så informationsmejl saknar knapp och länk.
 - [x] Företag avaktiverat, borttagen medlem, raderingsvarningar (konto, företag) och adminmejlet om stoppad frånkoppling använder kortmallen.

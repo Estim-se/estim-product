@@ -66,6 +66,19 @@ const goTo = async (view: ReturnType<typeof render>, title: string) => {
 };
 
 describe('admin onboarding wizard', () => {
+  it('saves optional quote details in the staged company step', async () => {
+    fx.flag.mockResolvedValue({ enabled: true, quoteProfileEnabled: true });
+    fx.saveStep.mockResolvedValue({ ok: true });
+    const view = openWizard();
+    await goTo(view, 'Företagsuppgifter');
+    fireEvent.change(await view.findByLabelText('Organisationsnummer'), { target: { value: '556123-4567' } });
+    fireEvent.change(view.getByLabelText('E-post på offerter'), { target: { value: 'offert@firma.se' } });
+    fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
+    await waitFor(() => expect(fx.saveStep).toHaveBeenCalledWith({ data: { companyId: CID, step: 'company', values: { signature: '', reply_to_email: 'offert@firma.se', quote_profile: { org_nr: '556123-4567', phone: null, address: null, validity_days: 30, terms_text: null } } } }));
+    expect(fx.phone).not.toHaveBeenCalled();
+    expect(fx.send).not.toHaveBeenCalled();
+  });
+
   it('navigates steps with Hoppa över and Tillbaka, and shows each status', async () => {
     const view = openWizard();
     expect(await view.findByText('Steg 1 av 9')).toBeDefined();

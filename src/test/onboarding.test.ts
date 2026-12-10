@@ -115,7 +115,7 @@ beforeEach(() => {
   };
   fake.storage = {};
 });
-afterEach(() => { delete process.env['ONBOARDING_V2']; });
+afterEach(() => { delete process.env['ONBOARDING_V2']; delete process.env['QUOTE_DELIVERY']; });
 
 const adminCalls: [string, () => unknown][] = [
   ['adminStartOnboarding', () => ({ companyName: 'Ny firma', owner: { email: 'a@b.se' }, members: [] })],
@@ -132,6 +132,24 @@ const adminCalls: [string, () => unknown][] = [
 const call = (name: string, opts: { data?: unknown; context: unknown }) => (fns as unknown as Record<string, (o: unknown) => Promise<unknown>>)[name]!(opts);
 
 describe('admin functions', () => {
+  it.each(['customer', 'phone'] as const)('stages quote details and applies them only on %s approval', async mode => {
+    process.env['QUOTE_DELIVERY'] = 'true';
+    const profile = { org_nr: '556123-4567', phone: '0701234567', address: 'Testgatan 1', validity_days: 30, terms_text: 'Betalning 30 dagar' };
+    await fns.adminSaveOnboardingStep({ data: { companyId: A, step: 'company', values: { signature: 'Hej', reply_to_email: 'offert@firma.se', quote_profile: profile } }, context: admin() } as never);
+    expect(fake.tables['company_quote_settings'] ?? []).toEqual([]);
+    if (mode === 'customer') await fns.approveOnboarding({ context: owner() } as never);
+    else await fns.adminApplyApprovedOnPhone({ data: { companyId: A, note: 'Godkänt på telefon' }, context: admin() } as never);
+    expect(fake.tables['company_quote_settings']).toEqual([{ company_id: A, ...profile }]);
+  });
+
+  it('leaves the live quote profile unchanged when quote delivery is off', async () => {
+    process.env['QUOTE_DELIVERY'] = 'false';
+    const profile = { org_nr: null, phone: null, address: null, validity_days: 30, terms_text: null };
+    await fns.adminSaveOnboardingStep({ data: { companyId: A, step: 'company', values: { signature: '', reply_to_email: '', quote_profile: profile } }, context: admin() } as never);
+    await fns.approveOnboarding({ context: owner() } as never);
+    expect(fake.tables['company_quote_settings'] ?? []).toEqual([]);
+  });
+
   it.each(adminCalls)('%s refuses company owners and members', async (name, data) => {
     const before = JSON.stringify(fake.tables);
     for (const context of [owner(), member()]) await expect(call(name, { data: data(), context })).rejects.toThrow('Du saknar behörighet.');
@@ -291,7 +309,7 @@ describe('customer functions', () => {
 describe('flag off', () => {
   it('makes every function unavailable and exposes only false', async () => {
     delete process.env['ONBOARDING_V2'];
-    expect(await fns.getOnboardingFlag({} as never)).toEqual({ enabled: false });
+    expect(await fns.getOnboardingFlag({} as never)).toEqual({ enabled: false, quoteProfileEnabled: false });
     for (const [name, data] of adminCalls) await expect(call(name, { data: data(), context: admin() })).rejects.toThrow('inte aktiverad');
     for (const name of ['getOnboarding', 'saveOnboardingStep', 'dismissOnboarding', 'resumeOnboarding', 'approveOnboarding']) {
       await expect(call(name, { data: { step: 'ai', values: { send_documents: true } }, context: owner() })).rejects.toThrow('inte aktiverad');

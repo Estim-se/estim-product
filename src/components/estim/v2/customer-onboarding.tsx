@@ -27,6 +27,9 @@ import { Btn, Card, Progress, Sheet, Tile } from './index';
 import { CUSTOMER_ONBOARDING_KEY, useCustomerOnboarding } from './use-customer-onboarding';
 import { useInviteeNames } from '../use-invitee-names';
 import { INVITEE_NAME_HINT } from '@/lib/invitee-name';
+import { OnboardingQuoteFields } from '../onboarding-quote-fields';
+import { useOnboardingQuoteEnabled } from '../use-onboarding-quote-enabled';
+import { onboardingQuoteProfile, onboardingQuoteProfileSchema } from '@/lib/onboarding-quote-profile';
 
 type Role = 'ägare' | 'användare';
 type Moment = { name: string; unit: string; hours_per_unit: number; material_per_unit_ex_vat: number; [k: string]: unknown };
@@ -253,17 +256,18 @@ function CompanyView({ onboarding, busy, register, saveStep, uploadFile, removeF
   const workspace = useWorkspace();
   const d = rec(rec(onboarding.draft)['company']);
   const [signature, setSignature] = useState(String(d['signature'] ?? '')), [reply, setReply] = useState(String(d['reply_to_email'] ?? ''));
+  const quoteEnabled = useOnboardingQuoteEnabled();
+  const [profile, setProfile] = useState(() => onboardingQuoteProfile(d['quote_profile']));
   const [edit, setEdit] = useState<string | null>(null);
   register(async () => {
     const trimmed = reply.trim();
     if (trimmed && !validEmail(trimmed)) throw new Error('Ange en giltig e-postadress för offerter.');
-    await saveStep('company', { signature, reply_to_email: trimmed });
+    await saveStep('company', { signature, reply_to_email: trimmed, ...(quoteEnabled ? { quote_profile: onboardingQuoteProfileSchema.parse(profile) } : d['quote_profile'] ? { quote_profile: d['quote_profile'] } : {}) });
   });
   const logos = onboarding.files.filter(f => f.kind === 'logo');
-  return <Card><div className="v2-tiles">
+  return <><Card><div className="v2-tiles">
     <Value label="Företagsnamn" value={workspace.data?.company?.name ?? ''} />
     <Value label="Signatur" value={signature || 'Inte ifylld'} editing={edit === 'signature'} onEdit={() => setEdit('signature')}><textarea className="v2-input v2-ob-text" aria-label="Signatur" rows={4} maxLength={2000} value={signature} onChange={e => setSignature(e.target.value)} /></Value>
-    <Value label="E-post på offerter" value={reply || 'Inte ifyllt'} editing={edit === 'reply'} onEdit={() => setEdit('reply')}><input className="v2-input" aria-label="E-post på offerter" type="email" maxLength={254} value={reply} onChange={e => setReply(e.target.value)} /></Value>
     <Tile className="v2-co-files-tile">
       <span className="v2-co-label">Logga</span>
       {logos.length > 0
@@ -271,7 +275,12 @@ function CompanyView({ onboarding, busy, register, saveStep, uploadFile, removeF
         : <b className="v2-co-text">Ingen logga</b>}
       <div><UploadButton label="Ladda upp logga" accept="image/png,image/jpeg,image/webp" disabled={busy} onFile={f => uploadFile('logo', f)} /></div>
     </Tile>
-  </div></Card>;
+  </div></Card>
+    <Card><h2 className="v2-co-h2">Offertuppgifter (valfritt)</h2>
+      <div className="v2-tiles"><Value label="E-post på offerter" value={reply || 'Inte ifyllt'} editing={edit === 'reply'} onEdit={() => setEdit('reply')}><input className="v2-input" aria-label="E-post på offerter" type="email" maxLength={254} value={reply} onChange={e => setReply(e.target.value)} /></Value></div>
+      {quoteEnabled && <OnboardingQuoteFields value={profile} onChange={setProfile} disabled={busy} />}
+    </Card>
+  </>;
 }
 
 type Person = { email: string; role: Role; name?: string };

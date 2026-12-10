@@ -18,7 +18,8 @@ const parse = <T extends z.ZodTypeAny>(schema: T) => (v: unknown): z.infer<T> =>
 /** Only the boolean reaches the browser. */
 export const getOnboardingFlag = createServerFn({ method: 'POST' }).handler(async () => {
   const { onboardingEnabled } = await import('./onboarding.server');
-  return { enabled: onboardingEnabled() };
+  const { quoteDeliveryEnabled } = await import('./quote-delivery-flag.server');
+  return { enabled: onboardingEnabled(), quoteProfileEnabled: onboardingEnabled() && quoteDeliveryEnabled() };
 });
 
 /** Invitations an admin sends for an onboarding read as coming from the company's owner (role rows, never input). */

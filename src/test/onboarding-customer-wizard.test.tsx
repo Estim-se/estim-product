@@ -64,6 +64,20 @@ function owner(data: Record<string, unknown> = base) {
 afterEach(() => { cleanup(); vi.resetAllMocks(); fx.waStatus = { enabled: true, connected: true, request: null }; fx.priceOffer = false; });
 
 describe('customer onboarding', () => {
+  it('saves quote details with the company step without applying them immediately', async () => {
+    owner(); fx.flag.mockResolvedValue({ enabled: true, quoteProfileEnabled: true }); fx.save.mockResolvedValue({ ok: true });
+    const view = wrap(<CustomerOnboardingPage />);
+    fireEvent.click(await view.findByRole('button', { name: 'Sätt igång' }));
+    fireEvent.change(await view.findByLabelText('Organisationsnummer'), { target: { value: '556123-4567' } });
+    fireEvent.change(view.getByLabelText('Telefon på offerter'), { target: { value: '0701234567' } });
+    fireEvent.change(view.getByLabelText('Företagsadress'), { target: { value: 'Testgatan 1' } });
+    fireEvent.change(view.getByLabelText('Giltighetstid (dagar)'), { target: { value: '45' } });
+    fireEvent.change(view.getByLabelText('Villkorstext på offerter'), { target: { value: 'Betalning 30 dagar' } });
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    await waitFor(() => expect(fx.save).toHaveBeenCalledWith({ data: { step: 'company', values: { signature: 'Hälsningar, Elfirma Norr', reply_to_email: 'info@elfirmanorr.se', quote_profile: { org_nr: '556123-4567', phone: '0701234567', address: 'Testgatan 1', validity_days: 45, terms_text: 'Betalning 30 dagar' } } } }));
+    expect(fx.approve).not.toHaveBeenCalled();
+  });
+
   it('is shown only to owners; members never request it', async () => {
     fx.role = 'användare'; fx.flag.mockResolvedValue({ enabled: true }); fx.get.mockResolvedValue(base);
     const view = wrap(<CustomerOnboardingPage />);
