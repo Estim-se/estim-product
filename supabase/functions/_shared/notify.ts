@@ -19,6 +19,7 @@ import type { SupabaseClient } from "npm:@supabase/supabase-js@2.119.0";
 import { errCode, optNumber } from "./nylas.ts";
 import { sendReply } from "./mail-provider.ts";
 import { escapeHtml } from "./mail-format.ts";
+import { cardMailHtml, cardMailText } from "./email-card.ts";
 import { brandedEmailHtml } from "./notify-layout.ts";
 import { parseFromAddress, resendEnabled, resendFromAddress, sendResendEmail } from "./resend.ts";
 
@@ -266,26 +267,29 @@ export async function notifyConnectionLost(
   });
   if (claim.error) return;
 
-  const firm = company.data?.name ?? "estim";
+  const firm = company.data?.name?.trim() || "estim";
   const mailbox = input.email.trim();
   const reconnectUrl = `${appUrl}/kanaler`;
   const subject = "E-postkopplingen i estim behöver förnyas";
-  const html = brandedEmailHtml({
+  const rows: [string, string][] = [
+    ...(mailbox ? [["Brevlåda", mailbox] as [string, string]] : []),
+    ["Företag", firm],
+  ];
+  const card = {
     preheader: "Nya kundmejl hämtas inte in förrän du har kopplat om brevlådan.",
-    iconEntity: "&#8635;",
+    pill: { text: "Åtgärd krävs", tone: "red" as const },
     heading: "E-postkopplingen behöver förnyas",
-    paragraphs: [
-      `Kopplingen till **${mailbox}** för **${firm}** har avbrutits och behöver förnyas.`,
-      "Nya kundmejl hämtas inte in förrän du har kopplat om brevlådan.",
+    intro: [
+      "Kopplingen till din brevlåda har avbrutits och behöver förnyas. Nya kundmejl hämtas inte in förrän du har kopplat om brevlådan.",
     ],
+    sections: [{ kind: "rows" as const, rows }],
     button: { label: "Koppla om e-posten", url: reconnectUrl },
-    footer: `Du får det här mejlet eftersom du är ägare av ${firm} i estim.`,
+    fallbackLink: true,
+    footer: [`Du får det här mejlet eftersom du är ägare i ${firm} i estim.`, "estim · estim.se"],
     appUrl,
-  });
-  const text =
-    `Kopplingen till ${mailbox} för ${firm} har avbrutits och behöver förnyas.\n\n` +
-    `Nya kundmejl hämtas inte in förrän du har kopplat om brevlådan.\n\n` +
-    `Koppla om e-posten: ${reconnectUrl}`;
+  };
+  const html = cardMailHtml(card);
+  const text = cardMailText(card);
 
   const bucket = Math.floor(Date.now() / (cooldownHours * 3_600_000));
   for (const [idx, to] of emails.entries()) {

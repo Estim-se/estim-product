@@ -337,7 +337,16 @@ Deno.test("notifyConnectionLost: off by default, notifies owners only, respects 
     [...new Set([...String(sent[0]!.html).matchAll(/href="([^"]*)"/g)].map((match) => match[1]))],
     ["https://app.estim.se/kanaler"],
   );
-  assert(String(sent[0]!.html).includes("info@elfirma.se"));
+  const html = String(sent[0]!.html);
+  assert(html.includes("info@elfirma.se"));
+  assert(html.includes("Kalles El"));
+  assert(html.includes("/email/icon.png"), "uses the new card mail icon");
+  assert(html.includes("/email/wordmark.png"), "uses the new card mail wordmark");
+  assert(!html.includes("/email/logo.png"), "does not use the old centered logo layout");
+  assert(html.includes("Åtgärd krävs"), "shows the status pill");
+  assert(html.includes("Fungerar inte knappen?"), "includes the fallback link");
+  assert(String(sent[0]!.text).includes("Brevlåda: info@elfirma.se"));
+  assert(String(sent[0]!.text).includes(`Koppla om e-posten: ${RESEND_ON.APP_URL}/kanaler`));
 });
 
 Deno.test("notifyOpsAlert: no-op without OPS_ALERT_EMAIL, sends and rate-limits when configured", async () => {
