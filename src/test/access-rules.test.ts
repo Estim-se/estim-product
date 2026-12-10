@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canManageCompany, invitationStatus, parseLogin, parseAccept, INVITATION_DAYS, sessionAlreadyEnded, accessErrorMessage, ALREADY_MEMBER_MESSAGE, loginOutcome, linkError, parseInspect, memberChangeErrorMessage, PROVIDER_CALL_REMOVAL_MESSAGE, savedChangeMessage, INVITE_JUNK_HINT } from '@/lib/access-rules';
+import { canManageCompany, invitationStatus, parseLogin, parseAccept, INVITATION_DAYS, sessionAlreadyEnded, accessErrorMessage, ALREADY_MEMBER_MESSAGE, loginOutcome, loginAllowed, adminWithoutActiveCompany, linkError, parseInspect, memberChangeErrorMessage, PROVIDER_CALL_REMOVAL_MESSAGE, savedChangeMessage, INVITE_JUNK_HINT } from '@/lib/access-rules';
 describe('R1b access rules', () => {
   it('binds owners to their own company', () => { expect(canManageCompany(false, { company_id: 'a', role: 'ägare' }, 'b')).toBe(false); expect(canManageCompany(false, { company_id: 'a', role: 'ägare' }, 'a')).toBe(true); });
   it('denies administration to company users', () => { expect(canManageCompany(false, { company_id: 'a', role: 'användare' }, 'a')).toBe(false); });
@@ -46,6 +46,20 @@ describe('login outcome', () => {
     expect(loginOutcome(false, true, false)).toBe('denied');
     expect(loginOutcome(true, false, false)).toBe('denied');
     expect(loginOutcome(false, true, true)).toBe('denied');
+  });
+});
+
+describe('platform admin with a deactivated company', () => {
+  it('lets a platform admin sign in whatever the company state, and anyone else only with an active company', () => {
+    expect(loginAllowed(true, false)).toBe(true);
+    expect(loginAllowed(true, true)).toBe(true);
+    expect(loginAllowed(false, true)).toBe(true);
+    expect(loginAllowed(false, false)).toBe(false);
+  });
+  it('gives only a platform admin without an active company the administration-only workspace', () => {
+    expect(adminWithoutActiveCompany(true, null)).toBe(true);
+    expect(adminWithoutActiveCompany(true, 'company')).toBe(false);
+    expect(adminWithoutActiveCompany(false, null)).toBe(false);
   });
 });
 

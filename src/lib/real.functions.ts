@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { parseMutation } from "./real.schemas";
+import { adminWithoutActiveCompany } from "./access-rules";
 import { saveCompanyAutoReply } from "./company-auto-reply";
 import { anbudEnabled } from "./anbud-flag.server";
 import { WORKSPACE_AUDIT_COLUMNS, WORKSPACE_THREAD_COLUMNS, slimAudit } from "./workspace-columns";
@@ -31,7 +32,12 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     if (platform.error || membership.error || profile.error)
       throw new Error("Kunde inte läsa ditt konto.");
     const isPlatform = Boolean(platform.data);
-    if (!membership.data)
+    // A platform admin whose own company is deactivated keeps the administration: the same workspace as an admin
+    // without a company (no company data). Asked only for admins, so nobody else gets an extra read; a failed answer
+    // falls through to the ordinary read and its error.
+    const activeCompany = isPlatform && membership.data ? await db.rpc("my_company") : null;
+    const adminOnly = Boolean(activeCompany && !activeCompany.error && adminWithoutActiveCompany(isPlatform, activeCompany.data));
+    if (!membership.data || adminOnly)
       return {
         platform: isPlatform,
         role: null,

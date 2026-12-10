@@ -1,6 +1,6 @@
 import { createServerFn } from '@tanstack/react-start';
 import { createClient } from '@supabase/supabase-js';
-import { parseLogin, loginOutcome, NO_ACCESS_MESSAGE } from './access-rules';
+import { parseLogin, loginOutcome, loginAllowed, NO_ACCESS_MESSAGE } from './access-rules';
 import { noCompanyPageEnabled } from './no-company';
 
 // Public authentication returns credentials only to the caller who proves the password.
@@ -22,11 +22,14 @@ export const passwordLogin = createServerFn({ method: 'POST' }).inputValidator(p
       db.from('platform_admins').select('user_id').eq('user_id', signed.data.user.id).maybeSingle(),
     ]);
     lookupOk = !member.error && !platform.error;
+    let companyActive = false;
     if (member.data) {
       const company = await db.from('companies').select('active').eq('id', member.data.company_id).maybeSingle();
       lookupOk = lookupOk && !company.error;
-      allowed = Boolean(company.data?.active);
-    } else allowed = Boolean(platform.data);
+      companyActive = Boolean(company.data?.active);
+    }
+    // A platform admin signs in whatever their own company's state; the administration never depends on it.
+    allowed = loginAllowed(Boolean(platform.data), companyActive);
   }
   // A correct password resets the lockout even without access, so a removed person can still open a new invitation.
   const passwordOk = !signed.error && Boolean(signed.data.session);

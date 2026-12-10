@@ -65,6 +65,18 @@ export function memberChangeErrorMessage(error: { message?: string } | null | un
   return accessErrorMessage(error, 'Ändringen kunde inte sparas.');
 }
 
+/** Who may sign in: a platform admin always (whatever their company's state), anyone else only with an active company. */
+export function loginAllowed(platform: boolean, companyActive: boolean): boolean {
+  return platform || companyActive;
+}
+/**
+ * A platform admin whose own company is deactivated gets the workspace of an admin without a company (administration
+ * only, no company data) instead of a failed read. `activeCompany` is my_company(): null when the company is inactive.
+ */
+export function adminWithoutActiveCompany(platform: boolean, activeCompany: string | null): boolean {
+  return platform && !activeCompany;
+}
+
 export const NO_ACCESS_MESSAGE = 'Kontot saknar åtkomst. Öppna din inbjudan eller kontakta din administratör.';
 /**
  * The lockout counts a correct password as a success even without a company, so a removed person can still reach
