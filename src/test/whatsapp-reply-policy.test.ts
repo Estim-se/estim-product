@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, requestSentences } from '../../supabase/functions/_shared/whatsapp-reply-policy';
+import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, requestSentences, classifySentence, firmRequests } from '../../supabase/functions/_shared/whatsapp-reply-policy';
 
 const history = [
   { from: 'kund', text: 'Jag vill ha en offert på spotlights och 23 uttag.' },
@@ -259,5 +259,94 @@ describe('WhatsApp claims: the evidence must make the same specific claim', () =
     expect(whatsappClaimProblems('Ja, vi har försäkring. Här är vårt försäkringsbevis.', asked)).toEqual([]);
     expect(whatsappClaimProblems('Priset bygger på standardmaterial från vår prislista; dyrare produkter tillkommer.', asked)).toEqual([]);
     expect(whatsappClaimProblems('Behöver ni hjälp med något mer?', asked)).toEqual([]);
+  });
+});
+
+// W5 (2026-12-10): questions, requests and statements; answered or not (conservatively); one legitimate reminder.
+const SAME_Q = 'Samtalsregel: upprepa inte en fråga som firman redan ställt; låt den ligga';
+const ANSWERED = 'Samtalsregel: kunden har redan svarat på frågan; fråga inte igen';
+const REMIND = 'Samtalsregel: påminn om högst en obesvarad fråga, en gång, och bara när svaret behövs för att gå vidare';
+const chat = (...turns: [string, string][]) => turns.map(([from, text]) => ({ from, text }));
+const repeats = (reply: string, history: { from: string; text: string }[]) => whatsappContentProblems(reply, history, null).filter(p => p.startsWith('Samtalsregel'));
+
+describe('W5: questions, requests and statements', () => {
+  it('the firm\'s own statements and promises are never requests', () => {
+    for (const s of ['Jag kan kolla det och återkommer.', 'Vi kontrollerar det.', 'Då kollar jag med elektrikern.', 'Hör av dig om du undrar något.', 'Vi kan komma och titta.'])
+      expect(classifySentence(s)).toBe('statement');
+  });
+  it('questions and requests to the customer are recognised, with or without a question mark', () => {
+    expect(classifySentence('Kan du skicka en bild?')).toBe('question');
+    for (const s of ['Skicka gärna modellnamnet.', 'Kolla gärna säkringsskåpet.', 'Jag behöver veta hur många uttag det gäller.', 'Har du en bild på elcentralen kan du skicka den.', 'Hej Erik, skicka gärna en bild.'])
+      expect(classifySentence(s)).toBe('request');
+    expect(requestSentences('Tack! Jag kollar det. Skicka gärna en bild på centralen.')).toEqual(['Skicka gärna en bild på centralen.']);
+  });
+  it('a repeated firm statement is not a repeated question', () => {
+    expect(repeats('Jag kollar det med elektrikern och återkommer.', chat(['vv', 'Jag kollar det med elektrikern.'], ['kund', 'Okej, tack.']))).toEqual([]);
+  });
+});
+
+describe('W5: previously answered questions (conservative detection)', () => {
+  const asked = ['vv', 'Hur många uttag gäller det?'] as [string, string];
+  it('a clear quantity answer counts: a number with a unit, or next to the question\'s own subject', () => {
+    for (const answer of ['Fyra stycken.', 'Vi vill ha 4 uttag i köket.', 'Ca 6'])
+      expect(firmRequests(chat(asked, ['kund', answer]))[0]).toMatchObject({ answered: true });
+    expect(repeats('Hur många uttag blir det totalt?', chat(asked, ['kund', 'Fyra stycken.'], ['kund', 'Vad kostar det?']))).toEqual([ANSWERED]);
+  });
+  it('an unrelated number, a time, a date or a phone number is not an answer', () => {
+    for (const answer of ['Jag är hemma efter 14 på fredag.', 'Passar 14:00?', 'Den 12 december går bra.', 'Ring mig på 070-123 45 67.'])
+      expect(firmRequests(chat(asked, ['kund', answer]))[0]).toMatchObject({ answered: false });
+  });
+  it('an ambiguous answer or one shared keyword is not an answer; ja/nej to a yes/no question is', () => {
+    expect(firmRequests(chat(['vv', 'Gäller det byte av alla 23 uttag?'], ['kund', 'Kanske, jag får kolla med min sambo.']))[0]).toMatchObject({ answered: false });
+    expect(firmRequests(chat(['vv', 'Vilken färg ska uttagen ha?'], ['kund', 'Uttagen sitter i köket.']))[0]).toMatchObject({ answered: false });
+    expect(firmRequests(chat(['vv', 'Gäller det byte av alla 23 uttag?'], ['kund', 'Ja, alla 23.']))[0]).toMatchObject({ answered: true });
+    // A later "ja" to something else does not answer an earlier question: only the first reply counts for yes/no.
+    expect(firmRequests(chat(['vv', 'Gäller det byte av alla 23 uttag?'], ['kund', 'Har ni försäkring?'], ['kund', 'Ja tack, gärna offert.']))[0]).toMatchObject({ answered: false });
+  });
+  it('two shared content words, a model code or a link answer a question; re-asking it is flagged as answered', () => {
+    expect(repeats('Vilken färg ska uttagen i köket ha?', chat(['vv', 'Vilken färg ska uttagen i köket ha?'], ['kund', 'Vita uttag i köket.']))).toEqual([ANSWERED]);
+    expect(repeats('Kan du skicka modellnamnet på uttaget?', chat(['vv', 'Skicka gärna modellnamnet på uttaget.'], ['kund', 'Det är Schneider WDE002 tror jag.']))).toEqual([ANSWERED]);
+    expect(firmRequests(chat(['vv', 'Skicka gärna modellnamnet på uttaget.'], ['kund', 'Jag skickar den imorgon.']))[0]).toMatchObject({ answered: false });
+  });
+});
+
+describe('W5: unanswered questions and one legitimate reminder', () => {
+  const asked = ['vv', 'Hur många uttag gäller det?'] as [string, string];
+  it('one explicit reminder is allowed when the customer\'s latest message needs the answer to go on', () => {
+    expect(repeats('Som jag frågade tidigare: hur många uttag gäller det?', chat(asked, ['kund', 'Vad kostar det ungefär?']))).toEqual([]);
+  });
+  it('no reminder when the answer is not needed now, and never a plain repeat', () => {
+    expect(repeats('Som jag frågade tidigare: hur många uttag gäller det?', chat(asked, ['kund', 'Har ni försäkring?']))).toEqual([REMIND]);
+    expect(repeats('Hur många uttag gäller det?', chat(asked, ['kund', 'Vad kostar det ungefär?']))).toEqual([SAME_Q]);
+  });
+  it('never a second reminder of the same question', () => {
+    const history = chat(asked, ['kund', 'Vad kostar det?'], ['ai', 'Som jag frågade tidigare: hur många uttag gäller det?'], ['kund', 'Vad blir priset?']);
+    expect(repeats('Påminner om att jag behöver veta: hur många uttag gäller det?', history)).toEqual([REMIND]);
+  });
+  it('several unanswered questions: at most one reminder per reply', () => {
+    const history = chat(['vv', 'Hur många uttag gäller det? Vilken färg ska de ha?'], ['kund', 'Vad kostar det?']);
+    expect(repeats('Som jag frågade tidigare: hur många uttag gäller det? Påminner också om färgen: vilken färg ska de ha?', history)).toEqual([REMIND]);
+    expect(repeats('Som jag frågade tidigare: hur många uttag gäller det?', history)).toEqual([]);
+  });
+});
+
+describe('W5: fewer false positives, same safety', () => {
+  it('a short earlier question no longer matches every longer question that contains its words', () => {
+    expect(repeats('Hur stort ska fönstret i badrummet vara?', chat(['vv', 'Hur stort är badrummet?'], ['kund', 'Vet inte.']))).toEqual([]);
+    expect(repeats('Hur många uttag i köket?', chat(['vv', 'Vilken färg på uttagen i köket?'], ['kund', 'Vet inte än.']))).toEqual([]);
+  });
+  it('an exact or reworded repeat of an open question is still caught, and still needs review', () => {
+    const history = chat(['ai', 'Gäller det byte av alla 23 uttag?'], ['kund', 'har ni försäkring']);
+    expect(repeats('Gäller det byte av alla 23 uttag?', history)).toEqual([SAME_Q]);
+    expect(repeats('Ska vi byta alla 23 uttag?', history)).toEqual([SAME_Q]);
+    expect(whatsappNeedsReview(repeats('Ska vi byta alla 23 uttag?', history))).toBe(true);
+  });
+  it('the WhatsApp prompt allows one reminder and forbids re-asking answered questions; email is unchanged', async () => {
+    const writeReplySystem = await loadPrompt();
+    const wa = writeReplySystem({ companyName: 'Testfirma', signature: 'Erik', channel: 'wa', variant: 'std', fixedPrice: false, firstReply: false });
+    for (const rule of ['Fråga aldrig igen om något kunden redan har svarat på', 'påminna om EN obesvarad fråga en gång', 'Påminn aldrig om samma fråga två gånger', 'Firmans egna besked och löften'])
+      expect(wa).toContain(rule);
+    const email = writeReplySystem({ companyName: 'Testfirma', signature: 'Erik', channel: 'email', variant: 'std', fixedPrice: false, firstReply: true });
+    expect(email).not.toContain('påminna om EN obesvarad fråga');
   });
 });
