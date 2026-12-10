@@ -71,7 +71,9 @@ function useManagement(companyId: string | undefined, enabled: boolean) {
   const bannerMessage = notice && notice.kind !== 'invite' ? notice.text : '';
   // Why a permanent deletion was refused; shown as a pop-up notice so it is not missed when the dialog closes.
   const deleteError = notice?.failed && notice.kind === 'delete-company' ? notice.text : '';
-  return { workspace, query, busy, message, bannerMessage, inviteMessage, deleteError, setMessage, act, remove };
+  // A refused or failed change is shown as a warning, not as an ordinary confirmation line.
+  const failed = Boolean(notice?.failed);
+  return { workspace, query, busy, message, bannerMessage, inviteMessage, deleteError, failed, setMessage, act, remove };
 }
 
 function MembersPanel({ company, busy, inviteMessage, act, remove }: { company: ManagedCompany; busy: boolean; inviteMessage: string; act: Act; remove: (companyId: string, member: Member) => Promise<void> }) {
@@ -175,7 +177,7 @@ function WizardScreen({ companyId }: { companyId?: string | undefined }) {
 
 /** Platform administration: a list of companies on the left, the chosen company (or a form) on the right. */
 export function ManagementPage() {
-  const { workspace, query, busy, message, bannerMessage, inviteMessage, deleteError, setMessage, act, remove } = useManagement(undefined, true);
+  const { workspace, query, busy, message, bannerMessage, inviteMessage, deleteError, failed, setMessage, act, remove } = useManagement(undefined, true);
   const search = useSearch({ from: '/admin' });
   const [filter, setFilter] = useState<Filter>('alla'), [term, setTerm] = useState('');
   // A saved-change notice belongs to the view it was made in.
@@ -264,7 +266,7 @@ export function ManagementPage() {
         {hasDetail && <Link to="/admin" search={{}} className="admin-back"><Icon name="back" />Dashboard</Link>}
         {search.visa === 'nytt' ? <CreateCompany busy={busy} message={message} act={act} />
           : search.visa === 'radering' ? <RetentionSettingsCard fallback={<div className="admin-empty"><h2>Radering av konton och företag</h2><p>Inställningarna för radering är inte påslagna i den här miljön, eller kunde inte läsas.</p></div>} />
-          : selected ? <>{onboarding.active && onboarding.open.has(selected.id) && <Button asChild variant="prototype" className="btn btn-primary btn-sm mt12"><Link to="/admin" search={{ visa: 'nytt', foretag: selected.id }}>Fortsätt onboarding</Link></Button>}<CompanyDetail key={selected.id} company={selected} busy={busy} message={bannerMessage} deleteError={deleteError} inviteMessage={inviteMessage} act={act} remove={remove} wa={wa} /></>
+          : selected ? <>{onboarding.active && onboarding.open.has(selected.id) && <Button asChild variant="prototype" className="btn btn-primary btn-sm mt12"><Link to="/admin" search={{ visa: 'nytt', foretag: selected.id }}>Fortsätt onboarding</Link></Button>}<CompanyDetail key={selected.id} company={selected} busy={busy} message={bannerMessage} failed={failed} deleteError={deleteError} inviteMessage={inviteMessage} act={act} remove={remove} wa={wa} /></>
           : <AdminDashboard totals={totals} wa={wa} dashboard={dashboard} onboardingActive={onboarding.active} busy={busy} message={bannerMessage} act={act} />}
       </section>
     </div>
@@ -286,7 +288,7 @@ function CreateCompany({ busy, message, act }: { busy: boolean; message: string;
 type Tab = 'arenden' | 'medlemmar' | 'inbjudningar' | 'kopplingar' | 'handelser';
 const DELETE_NOTICE_MS = 12_000;
 
-function CompanyDetail({ company, busy, message, deleteError, inviteMessage, act, remove, wa }: { company: ManagedCompany; busy: boolean; message: string; deleteError: string; inviteMessage: string; act: Act; remove: (companyId: string, member: Member) => Promise<void>; wa: ReturnType<typeof useWhatsAppAdmin> }) {
+function CompanyDetail({ company, busy, message, failed, deleteError, inviteMessage, act, remove, wa }: { company: ManagedCompany; busy: boolean; message: string; failed: boolean; deleteError: string; inviteMessage: string; act: Act; remove: (companyId: string, member: Member) => Promise<void>; wa: ReturnType<typeof useWhatsAppAdmin> }) {
   const [tab, setTab] = useState<Tab>('arenden');
   const [deleteOpen, setDeleteOpen] = useState(false), [confirmName, setConfirmName] = useState('');
   // The refusal pops up for a while; the same text stays in the message line below, so nothing is lost when it goes.
@@ -352,7 +354,7 @@ function CompanyDetail({ company, busy, message, deleteError, inviteMessage, act
     </AlertDialog.Root>
     {'mailboxText' in company && company.mailboxText && <p className="price-warn small mt12" role="note">{company.mailboxText}</p>}
     {'deletionText' in company && company.deletionText && <p className="muted small mt8">{company.deletionText}</p>}
-    {message && <p role="status" className="team-message mt12">{message}</p>}
+    {message && <p role="status" className={`team-message mt12${failed ? ' team-message-warn' : ''}`}>{failed && <Icon name="warn" />}<span>{message}</span></p>}
     {deleteError && !noticeHidden && <div className="toast" role="alert"><Icon name="warn" />{deleteError}</div>}
     <div className="admin-tabs" role="tablist" aria-label={`Om ${company.name}`}>{tabs.map(([key, label, n]) => <Button key={key} type="button" variant="prototype" role="tab" id={`admin-tab-${key}`} aria-controls={`admin-panel-${key}`} aria-selected={tab === key} className={`admin-tab${tab === key ? ' on' : ''}`} onClick={() => setTab(key)}>{label}{n !== null && <span className="admin-tab-n">{n}</span>}</Button>)}</div>
     <div role="tabpanel" id={`admin-panel-${tab}`} aria-labelledby={`admin-tab-${tab}`} className="admin-panel">

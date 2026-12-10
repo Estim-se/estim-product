@@ -1156,6 +1156,7 @@ code,kbd,.mono{font-family:'Geist Mono',ui-monospace,monospace}
 .team-invite>.btn{flex:0 0 auto}
 .team-invite>.prototype-control.btn{height:38px}
 .team-message{padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:var(--bg);font-size:13px}
+.team-message-warn{display:flex;gap:8px;align-items:flex-start;background:var(--pink);border-color:var(--pink);font-weight:500}.team-message-warn svg{width:16px;height:16px;flex:none;margin-top:1px}
 @container team-list (max-width:580px){
  .team-row:has(.team-actions){grid-template-columns:32px minmax(0,1fr) auto}
  .team-row:has(.team-actions) .team-actions{grid-column:2/-1}

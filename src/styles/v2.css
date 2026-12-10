@@ -1788,3 +1788,4 @@ html:has(.ui-v2.v2-shell), html:has(.ui-v2.v2-shell) body { background: #fff; }
   /* The arrow alone is a narrow button: its hit area reaches as far to the right as it did with the word. */
   .ui-v2 .v2-ib-band.v2-ib-band-arrow .v2-ib-back::after { content: ''; position: absolute; inset: 0 -8px; }
 }
+.ui-v2 .team-message-warn { background: var(--v2-risk-bg); border-color: var(--v2-risk-bg); color: var(--v2-risk); }
