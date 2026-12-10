@@ -81,7 +81,14 @@ One milestone at a time, each its own pull request to `main`, started only after
   - all current expectations still pass;
   - the three real formats are cut, wrapped lines too;
   - "På mötet skrev ni att …" and "Den offert ni skrev om …" are not cut.
-- Acceptance: the Deno tests pass locally and `bun run test` passes in CI.
+- Decided by the user: no flag, on the condition that it is clearly an improvement and nothing that works today gets worse.
+- Proof of that condition, required before deploy:
+  - no existing test expectation is edited or removed; only new ones are added;
+  - a read-only run of the old and the new rule over every stored email message in `messages.text`: the new rule may cut more only in the three known messages, and the difference is shown to the user (counts and rule, no customer text);
+  - every case the old rule cut and the new one keeps is listed. Expected: only lines without a date or time, such as "På mötet skrev ni att …". An attribution line without a date or trailing `:` would stay visible (history shown, no text lost).
+- Acceptance: the Deno tests pass locally and `bun run test` passes in CI. Deno tests that cannot be run are reported as not run, and the deploy waits.
+- Stop: an existing expectation has to change, or the stored-message run shows a new cut outside the three known messages. Report it; do not deploy.
+- Rollback: redeploy `nylas-webhook` from the previous commit. Text already cut can only be restored by fetching the mail again from the provider (not yet tried).
 - This fixes the failures seen so far and does not replace M1–M5.
 
 ### M1 – Evidence: what replies really look like
