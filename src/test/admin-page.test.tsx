@@ -299,4 +299,20 @@ describe('administration: companies list and one company at a time', () => {
       data: { kind: 'delete-company', companyId: companies[1]!.id, confirmName: 'Ampere AB' },
     }));
   });
+
+  it('shows why a permanent deletion was refused as a notice', async () => {
+    fixture.search = { foretag: companies[1]!.id };
+    fixture.load.mockResolvedValue(companies);
+    fixture.write.mockRejectedValue(new Error('Företaget kan inte raderas eftersom det har Samtal-data.'));
+    const view = show();
+    expect(await view.findByRole('heading', { level: 1, name: 'Ampere AB' })).toBeDefined();
+    expect(view.queryByRole('alert')).toBeNull();
+    fireEvent.keyDown(view.getByRole('button', { name: 'Åtgärder' }), { key: 'Enter' });
+    fireEvent.click(await view.findByRole('menuitem', { name: 'Radera företag permanent' }));
+    fireEvent.change(await view.findByLabelText('Skriv Ampere AB för att bekräfta'), { target: { value: 'Ampere AB' } });
+    fireEvent.click(view.getByRole('button', { name: 'Radera permanent' }));
+    const notice = await view.findByRole('alert');
+    expect(notice.textContent).toBe('Företaget kan inte raderas eftersom det har Samtal-data.');
+    expect(view.getByRole('heading', { level: 1, name: 'Ampere AB' })).toBeDefined();
+  });
 });
