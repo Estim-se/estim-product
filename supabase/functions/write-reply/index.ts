@@ -29,6 +29,7 @@ import { isQuoteAutoAttachEnabled, quoteAttachmentLabel, shouldAttachQuote, with
 import { mailboxChangeReplyEnabled } from '../_shared/mailbox-change-reply.ts';
 import { draftTextForMailboxChange } from '../_shared/mailbox-change-lookup.ts';
 import { REPLY_SAFETY_VERSION, verifiedReplyKind } from '../_shared/reply-safety.ts';
+import { normaliseReplyDashes } from '../_shared/reply-punctuation.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
 
 // Saved on the thread by interpret-request (save_interpretation); only the fields this reply reads.
@@ -179,6 +180,8 @@ Deno.serve(async (req) => {
         : WRITE_REPLY_TOOL;
       last = await callClaudeTool<Reply>({ system: system + documentRule, messages, tool, maxTokens: 1500 });
       last.data.text = continueReply(last.data.text, body.company.signature, firstReply);
+      // Normal hyphens instead of en/em dashes, before every check, the reply-safety verification and the save.
+      last.data.text = normaliseReplyDashes(last.data.text, [body.company.signature, body.company.name, last.data.material_product_reference]);
       problems = check(last.data.text, quote, fixedPrice, channel);
       if (channel === 'wa') problems.push(...whatsappContentProblems(last.data.text, body.messages, last.data.material_product_reference), ...whatsappCommitmentProblems(last.data.text, body.messages, last.data.commitments), ...whatsappClaimProblems(last.data.text, body.messages));
       if (docChannel) {
