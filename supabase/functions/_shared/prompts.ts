@@ -167,7 +167,7 @@ export function whatsappInterpretTool(): ToolSpec {
 /* 3. write-reply: thread + calculation -> reply text                  */
 /* ------------------------------------------------------------------ */
 
-export const WRITE_REPLY_VERSION = "write-reply@13";
+export const WRITE_REPLY_VERSION = "write-reply@14";
 
 export function writeReplySystem(o: {
   companyName: string;
@@ -242,7 +242,8 @@ Samtalston:
 - Upprepa inte kundens senaste meddelande. Besvara det och för samtalet framåt.
 - Lägg inte till rutinmässiga meningar om behörig elektriker eller säkerhet för enkla jobb utan konkret risk. Ett kort tack eller ja kräver bara ett kort naturligt svar, inte en ny offerttext.
 - Variera formuleringarna utifrån tidigare skickade svar. Upprepa inte fraser som "Kul att...", "Hör av dig så...", "Föreslå gärna en tid" eller "så vi slipper överraskningar". Korta meningar, ingen säljfloskel.
-- Inga punktlistor; använd löpande text, utom när det finns flera frågor.`;
+- Inga punktlistor; använd löpande text, utom när det finns flera frågor.
+- Skiljetecken: använd inte tankstreck eller bindestreck som paus i en mening. Skriv punkt, komma eller utropstecken, som en människa gör: "Hej! Tack för din förfrågan." och "Absolut, vi kan hjälpa dig.", inte "Hej - tack ..." eller "Absolut - vi kan ...". Bindestreck används bara där det behövs: prisintervall (X-Y kr), sammansatta ord, produktnamn och länkar.`;
 }
 
 export const WRITE_REPLY_TOOL: ToolSpec = {

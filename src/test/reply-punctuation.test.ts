@@ -1,6 +1,6 @@
-// AI-written customer replies use a normal hyphen instead of en and em dashes
-// (supabase/functions/_shared/reply-punctuation.ts), without touching links, the signature, the customer's own
-// reference or the amounts the guard rails read.
+// AI-written customer replies use natural punctuation instead of dashes
+// (supabase/functions/_shared/reply-punctuation.ts): a pause dash becomes "!", "." or ",", a hyphen stays where it is
+// needed, and links, the signature, the customer's own reference and the amounts the guard rails read are untouched.
 import { describe, expect, it } from "vitest";
 import { normaliseReplyDashes } from "../../supabase/functions/_shared/reply-punctuation";
 import { findUnknownAmounts } from "../../supabase/functions/_shared/amounts";
@@ -12,12 +12,29 @@ describe("normaliseReplyDashes", () => {
     expect(normaliseReplyDashes("ca 5\u00a0000 – 6\u00a0000 kr")).toBe("ca 5\u00a0000 - 6\u00a0000 kr");
   });
 
-  it("writes an em dash as a hyphen", () => {
-    expect(normaliseReplyDashes("Hej — tack för din förfrågan!")).toBe("Hej - tack för din förfrågan!");
+  it.each([
+    ["Hej - tack för din förfrågan!", "Hej! Tack för din förfrågan."],
+    ["Hej — tack för din förfrågan!", "Hej! Tack för din förfrågan."],
+    ["Hej Anna – tack för bilderna. Hur gammal är elcentralen?", "Hej Anna! Tack för bilderna. Hur gammal är elcentralen?"],
+    ["Absolut - vi kan hjälpa dig.", "Absolut, vi kan hjälpa dig."],
+    ["Det låter bra - när passar det?", "Det låter bra. När passar det?"],
+    ["Tack—vi tittar på det.", "Tack, vi tittar på det."],
+    ["Vi kan – om du vill – komma förbi.", "Vi kan, om du vill, komma förbi."],
+    ["Tack för bilderna.\nAbsolut – det ser bra ut!", "Tack för bilderna.\nAbsolut, det ser bra ut!"],
+  ])("writes a pause dash as ordinary punctuation: %s", (before, after) => {
+    expect(normaliseReplyDashes(before)).toBe(after);
   });
 
-  it("keeps an em dash between two words a pause", () => {
-    expect(normaliseReplyDashes("Tack—vi tittar på det.")).toBe("Tack - vi tittar på det.");
+  it.each([
+    "Det blir ca 5 000 - 6 000 kr inkl. moms.",
+    "Totalt - 5 000 kr.",
+    "Vi kommer kl 8 - 10.",
+    "Vi byter el-centralen och drar ROT-avdrag.",
+    "Det gäller inne- och utebelysning.",
+    "Frågor:\n- Vilket rum gäller det?\n- Hur många uttag?",
+    "Modell WDE-002212 passar.",
+  ])("keeps a hyphen that is needed: %s", (text) => {
+    expect(normaliseReplyDashes(text)).toBe(text);
   });
 
   it("returns text without such dashes unchanged", () => {
@@ -35,7 +52,7 @@ describe("normaliseReplyDashes", () => {
     const ref = "Schneider Exxact WDE–002212";
     const text = `Hej — vi monterar ${ref} – ca 1 000–2 000 kr.\n\n${sig}`;
     expect(normaliseReplyDashes(text, [sig, null, ref])).toBe(
-      `Hej - vi monterar ${ref} - ca 1 000-2 000 kr.\n\n${sig}`,
+      `Hej! Vi monterar ${ref} - ca 1 000-2 000 kr.\n\n${sig}`,
     );
   });
 
