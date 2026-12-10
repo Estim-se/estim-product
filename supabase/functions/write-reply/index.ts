@@ -28,7 +28,6 @@ import { isQuoteDeliveryEnabled, isQuotePortalEnabled } from '../_shared/sent-qu
 import { isQuoteAutoAttachEnabled, quoteAttachmentLabel, shouldAttachQuote, withQuoteAttachment, rereadQuoteAttachments } from '../_shared/quote-auto-attach.ts';
 import { mailboxChangeReplyEnabled } from '../_shared/mailbox-change-reply.ts';
 import { draftTextForMailboxChange } from '../_shared/mailbox-change-lookup.ts';
-import { REPLY_SAFETY_VERSION, verifiedReplyKind } from '../_shared/reply-safety.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
 
 // Saved on the thread by interpret-request (save_interpretation); only the fields this reply reads.
@@ -264,23 +263,6 @@ Deno.serve(async (req) => {
       ...(docChannel ? { document_ids: result.document_ids } : {}),
       ...(attachments ? { attachments } : {}) }).eq("thread_id", threadId);
     if (saved.error) throw new Error("draft save failed: " + saved.error.message);
-    // Shared automatic-reply policy (docs/channels/autoreply-reply-safety.sql): record whether this exact draft is a
-    // verified plain question or acknowledgement, for every channel. Only an AI job may record it; the database binds
-    // it to the saved text, so an edit or a new draft voids it. Unverified, failed or not yet applied: manual as today.
-    if (auth.jobId) {
-      const kind = verifiedReplyKind({
-        text: result.text, signature: body.company.signature, latestCustomer: focus.latest,
-        followUpQuestions: body.interpretation?.follow_up_questions?.length ?? 0,
-        recommendedAction: body.interpretation?.recommended_action,
-        warnings: result.warnings.length, needsReview: result.needs_review,
-        attachments: (attachments ?? body.attachments).length,
-        documents: docChannel ? (result.document_ids?.length ?? 0) : 0,
-      });
-      const recorded = await db.rpc("estim_record_reply_safety", {
-        p_job_id: auth.jobId, p_text: result.text, p_kind: kind, p_policy_version: REPLY_SAFETY_VERSION,
-      });
-      if (recorded.error) console.warn({ stage: "reply-safety", code: recorded.error.code });
-    }
     await db.from("threads").update({ status: "svar" }).eq("id", threadId);
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
       model: last.model, promptVersion: WRITE_REPLY_VERSION, input: body, output: result,
