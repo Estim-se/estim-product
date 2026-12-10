@@ -198,21 +198,36 @@ node would skip the claim. Every external call continues on error, so the Meta n
 The existing receive workflow keeps its production URL and both webhook nodes on the path `WhatsAppVerificationTAM`:
 GET for Meta's verification and POST for deliveries. The changes below are added to it in place after testing.
 
-**Decision D-1 (decided 2026-12-10, verified in run 96f00a55):** the GET query carries the verify token, and n8n
-saves execution data per workflow, not per webhook. A failed run is saved in full, so turning off only successful
-executions would still keep the token whenever a GET run failed. The receive workflow therefore uses:
+**What is rolled out first (approved 2026-12-10): the minimal security update in 4.4.** It adds the tested signature
+and verify-token checks around the existing nodes and keeps today's Filter, HTTP Request, responses and processing.
+Strict parsing of the authenticated bytes (4.2 steps 6–7), batch handling, acknowledging Meta only after estim stored
+the messages, and status forwarding (4.2 steps 8–11) are **deferred** to a separate change.
+
+**Decision D-1 (2026-12-10, verified in run 96f00a55):** with all four execution settings on *Do not save*, no
+successful, failed or manual execution was retained, and no execution or export contained the synthetic token or
+secret. That configuration fits the full design (4.2 with durable acknowledgement and the monitoring follow-up F-1).
+
+**Decision D-1b (approved 2026-12-10) for the minimal security update (4.4):** Meta still gets 200 before the forward
+runs, as today, so a failed forward is visible only in n8n's failed-execution history. Failed executions therefore stay
+saved:
 
 | Workflow setting | Value |
 |---|---|
-| Save failed production executions | Do not save |
+| Save failed production executions | Save (as today) |
 | Save successful production executions | Do not save |
 | Save manual executions | Do not save |
-| Save execution progress | Do not save |
-| Error Workflow | No workflow (unchanged) |
+| Save execution progress | Do not save (as today) |
+| Error Workflow, Timezone | unchanged |
 
-Verified: no successful, failed or manual execution was retained, and no execution or export contained the
-synthetic token or secret. Consequence: n8n keeps no history of incoming messages (a privacy gain) and no record of
-failures either; see the known limitation in 4.3.
+**Remaining privacy risk under D-1b.** A failed POST run is saved in full, as today: the customer's message text,
+phone number and profile name, and Meta's request headers (including the signature, which is not a secret). A failed
+GET run would contain the verify token; this is unlikely because "Token HMAC" and "Check token" continue on error and
+end in a 403, so the GET path does not fail in practice. Successful runs, including every successful verification, are
+no longer kept, which removes most of today's stored personal data and the token. Controls, checked by the owner
+before publishing (rollout 6.1 step 4b): only the workflow's owner and the people the workflow or its project is
+shared with can open its executions; n8n Cloud deletes execution data after the plan's retention period; failed
+executions are deleted by hand once investigated. Revisit (all *Do not save*, D-1) together with durable
+acknowledgement and monitoring.
 
 ### 4.1 GET (existing webhook node, path unchanged)
 
@@ -395,10 +410,39 @@ return [{ json: { ack } }];
    `provider_message_id` and `messages_provider_unique` enforces it, so a retry never creates a second message or AI
    job. The status route is idempotent in the same way.
 
+### 4.4 Minimal security update (approved 2026-12-10)
+
+The nodes are in [whatsapp-receive.security-update.nodes.json](whatsapp-receive.security-update.nodes.json) (12 nodes). Nine are the tested nodes with unchanged parameters, renamed with a `Sig:` or
+`Verify:` prefix so they cannot collide with existing names; "Verify: Check token" differs only by a comment and the
+`REF` placeholder. The other three are new and trivial.
+
+```
+POST  META→WhatsApp (Raw Body on) ─┬─> Sig: Signature HMAC ─> Sig: Merge input 1
+                                   └──────────────────────> Sig: Merge input 2
+      Sig: Merge ─> Sig: Verify signature ─> Sig: IF valid ─┬─ no  ─> Sig: Respond 401
+                                                            └─ yes ─> Sig: Respond 200 ─> Sig: Restore request
+                                                                         ─> Filter ─> HTTP Request   (existing, unchanged)
+GET   Webhook (GET) ─> Verify: Token HMAC ─> Verify: Check token ─> Verify: IF ok ─┬─ yes ─> Verify: Respond 200 challenge
+                                                                                   └─ no  ─> Verify: Respond 403
+```
+
+- **Necessary:** Raw Body on the POST webhook; the signature chain; "Sig: Restore request", which hands the existing
+  Filter exactly the webhook's item (headers, params, query and the body n8n parsed from the same raw bytes), so
+  Filter, HTTP Request, its URL, credential, six fields and tenant routing stay unchanged; disconnecting the legacy
+  "Only Text Messages" branch from the POST webhook (its nodes stay, deactivated), so nothing runs before the check.
+- **Strongly recommended:** POST *Respond* set to *Using 'Respond to Webhook' Node*, with "Sig: Respond 200" (the same
+  `{"message":"Workflow was started"}` that n8n answers today, sent before filtering and forwarding, as today) and
+  "Sig: Respond 401". Without it, a forged or mismatching request would also get 200. A 401 is not assumed to be
+  retried by Meta; see 6.1.
+- **Recommended:** the verify-token check (GET). It replaces today's "Respond to Webhook" node, which echoes the
+  challenge without checking the token.
+- **Deferred:** strict parsing of the authenticated bytes, batch handling, acknowledging only after estim stored,
+  status forwarding (4.2 steps 6–11).
+
 ### 4.3 Known limitation: no failure monitoring (follow-up F-1)
 
-With execution history off (D-1), n8n keeps no record of failures in the receive workflow, and this change adds no
-alerting. Not recorded or reported: requests refused with 401 (including, after a future Meta change, genuine
+With D-1b, failed executions are still saved as today, but n8n sends no alert and successful runs are not kept;
+with the full design (D-1) no record is kept at all. This change adds no alerting. Not recorded or reported: requests refused with 401 (including, after a future Meta change, genuine
 deliveries), authentic but unusable payloads (400), failed forwards answered with 500, and failed runs. What remains
 visible: messages arriving in estim's Inbox, and estim's own logs for requests that reach `/api/public/receive-message`.
 Until F-1 is done, a text from the test phone (rollout checklist 6.1) is the only end-to-end check.
@@ -450,11 +494,11 @@ webhook paths, and so its URLs, stay the same. n8n's own version history is not 
 
 Gates, in order:
 1. **Security tests pass** in the temporary test workflow (section 9). If any fails, stop and report.
-2. **Receive workflow** (status forwarding off): signature check, durable acknowledgement, batch handling and the D-1
-   settings, in one edit (no monitoring, see 4.3). **Decision D-2 (decided 2026-12-10): enforce at once** (the 401 is
-   active from the first delivery), with the checklist in 6.1. Meta retries refused deliveries ("over the next 7
-   days"), but this is not a guarantee: messages refused before a rollback may arrive late or not at all, and their
-   senders may have to write again. The checklist keeps that window short and detects it within minutes.
+2. **Receive workflow, minimal security update (4.4)** with D-1b, in one in-place edit. **Decision D-2 (2026-12-10):
+   enforce at once** (the 401 is active from the first delivery), with the checklist in 6.1. Meta's retries of a
+   refused delivery are not relied on: messages refused before a rollback may never arrive, and their senders may
+   have to write again. The checklist keeps that window short and detects it within minutes. The deferred parts of
+   4.2 (strict parsing, batches, acknowledging only after storing, statuses) follow as a separate change.
 3. PR #310 (phase A) merged and deployed.
 4. **Phase B operational:** its SQL applied by Lovable and its callers deployed (`docs/channels/whatsapp-uncertain-delivery.*`,
    PR #310). The send workflow's new classification must not go live before this.
@@ -469,46 +513,43 @@ Gates, in order:
 
 ### 6.1 Receive workflow rollout checklist (gate 2, only after explicit approval)
 
-Before:
-1. The final targeted test (9.6) has passed.
+Before (no production change except removing pinned data):
+1. Security validation complete (9.6).
 2. Pick a low-traffic time. Someone with access to the test phone, n8n and Meta's dashboard is present.
-3. In "Estim – WhatsApp Receive": note whether it is active and its execution settings, clear its pinned data (it holds
-   a real customer's name and number), then *Download* it. Check that the file has the GET and POST webhooks on
-   `WhatsAppVerificationTAM`. Keep it privately, never in the repo. Note the time.
+3. In "Estim – WhatsApp Receive": note the published version, remove the pinned data (it held a real customer's name
+   and number) and save as a draft without publishing, then *Download* a backup. Check that it has the GET and POST
+   webhooks on `WhatsAppVerificationTAM` and no pinned data. Keep it privately, never in the repo.
 4. Create the production Crypto credential "Meta app secret (HMAC)" with the real App Secret (owner only, typed
    directly into n8n). Compute the production `REF` offline from the App Secret and the verify token configured in
-   Meta (4.1); Meta's verify token is not changed. If nobody knows the current token (today's GET does not check it),
-   use a new random token for `REF`: Meta only re-verifies when someone re-saves the callback, and entering the new
-   token in Meta then is a separate Meta change that needs approval.
+   Meta (4.1); Meta's verify token is not changed.
+4b. Check who can open the workflow's executions (its sharing and project members) and the plan's execution-data
+   retention period (D-1b).
 
-Change (one edit, same workflow, same URL):
-5. Keep the two existing Webhook nodes (same webhook ids, path `WhatsAppVerificationTAM`, URL unchanged). On the POST
-   webhook set *Respond: Using 'Respond to Webhook' Node* and *Raw Body* on. Remove today's active path (POST →
-   Filter → HTTP Request, and GET → Respond to Webhook). Disconnect the legacy "Only Text Messages" branch from the
-   POST webhook; its nodes are already deactivated and stay in the workflow untouched, so nothing runs before the
-   signature check. Paste the other 22 nodes of
-   [whatsapp-receive.production-nodes.json](whatsapp-receive.production-nodes.json) and connect POST → Signature HMAC,
-   POST → Merge input 2 and GET → Token HMAC. In "Forward to estim" use today's URL and the existing "estim app secret"
-   credential; it sends today's six fields. Select the production Crypto credential on both Crypto nodes, put `REF`
-   in "Check token", and set the D-1 settings.
-6. Save (a draft, production unchanged), review against the backup, then publish.
+Change, saved as a draft (production keeps running the published version):
+5. On the POST webhook "META→WhatsApp": *Respond: Using 'Respond to Webhook' Node*, *Raw Body* on; path, method and
+   authentication unchanged. Remove the links POST → Filter, POST → Only Text Messages and GET → Respond to Webhook,
+   and delete only that GET "Respond to Webhook" node. Filter and HTTP Request stay unchanged.
+6. Paste the 12 nodes of [whatsapp-receive.security-update.nodes.json](whatsapp-receive.security-update.nodes.json). Link: POST → "Sig: Signature HMAC", POST → "Sig: Merge" input 2,
+   "Sig: Restore request" → Filter, GET → "Verify: Token HMAC". Select "Meta app secret (HMAC)" on both Crypto nodes and
+   put `REF` in "Verify: Check token".
+7. Save the draft and review it against the backup: Filter and HTTP Request unchanged, the legacy nodes linked to
+   neither webhook, no red warnings.
 
-Check, immediately:
-7. Send a text from the test phone. It must arrive once in the Inbox of the test company within 2 minutes, and the AI
-   handling and automatic-reply behaviour must be as before.
-8. Send a second text with å, ä, ö and an emoji; it must arrive with the characters intact.
+Publish (separate approval):
+8. Set the D-1b execution settings, then publish.
+9. Immediately: a text from the test phone arrives once in the test company's Inbox within 2 minutes, with AI
+   handling and automatic-reply behaviour as before; an unsigned POST from the owner's machine gets 401; a GET with the
+   real token (entered hidden) returns the challenge, and a wrong token gets 403.
 
-Rollback, at once if step 7 or 8 fails:
-9. Import the backup into the same workflow, restore its execution settings, save and publish, send the test message
-   again and confirm it arrives.
-10. Record the time window between change and rollback. Meta's retries are not guaranteed, and n8n keeps no record of
-    refused requests (4.3), so check with the affected companies for messages sent in that window and ask customers
-    to resend where needed.
+Rollback, at once if any check in 9 fails:
+10. Restore the noted published version from the workflow history (or import the backup into the same workflow), put
+    the execution settings back, publish, and confirm the test message arrives.
+11. Record the window between publishing and rollback. Meta's retries of refused deliveries are not relied on, so
+    check with the affected companies for messages sent in that window and ask customers to resend where needed.
 
 After:
-11. Keep the backup for at least 7 days, then delete it.
-12. Delete the temporary test workflow's REF, its synthetic test credential and the n8n API key used for testing
-    (9.7). The temporary workflow itself is deleted at gate 9.
+12. Keep the backup for at least 7 days, then delete it. Delete the temporary test workflow, its synthetic test
+    credential and the n8n API key used for testing (gate 9 and 9.7).
 
 ## 7. Tests after each in-place change (test company and test number only, synthetic text)
 
@@ -548,10 +589,9 @@ Confirmed on 2026-12-10 (n8n Cloud 2.49.7, Member account, synthetic data, no up
 - **S15 constant-time review** (9.6): passed.
 - **Final targeted test** (9.6, run 8f02880b): S8b and every branch touched by removing the monitoring nodes passed.
 
-**Security validation is complete** (runs 96f00a55 and 8f02880b). The production nodes are in
-[whatsapp-receive.production-nodes.json](whatsapp-receive.production-nodes.json): every security node is identical to
-the tested one except the production path and the `REF` placeholder; Split events and Decide were checked offline
-against synthetic batch, non-text, status-only and malformed payloads and all estim response codes.
+**Security validation is complete** (runs 96f00a55 and 8f02880b). The production nodes for the minimal update
+are in [whatsapp-receive.security-update.nodes.json](whatsapp-receive.security-update.nodes.json) (4.4). The deferred parts of 4.2 (Split events, Decide) were also checked offline against
+synthetic payloads and all estim response codes, for the later change.
 
 Still open:
 - **F-1:** failure monitoring (known limitation, 4.3).
