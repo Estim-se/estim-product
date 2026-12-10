@@ -72,7 +72,7 @@ describe('WhatsApp sender routing per company', () => {
     const input = { ...base, phoneNumberId: '200000000000002' };
     for (const reply of [{ phone_number_id: '100000000000001' }, {}, { phone_number_id: 200000000000002 }]) {
       const result = await deliverWhatsApp(input, async () => Response.json({ ok: true, message_id: 'wamid.x', ...reply }));
-      expect(result).toEqual({ sent: false, error: WA_SENDER_UNCONFIRMED, providerId: 'wamid.x' });
+      expect(result).toEqual({ sent: false, uncertain: true, error: WA_SENDER_UNCONFIRMED, providerId: 'wamid.x' });
     }
   });
   it('rejects a manipulated sender id before contacting n8n', async () => {
