@@ -1467,6 +1467,43 @@ export type Database = {
           },
         ]
       }
+      message_mailboxes: {
+        Row: {
+          company_id: string
+          created_at: string
+          mailbox_email: string
+          message_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          mailbox_email: string
+          message_id: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          mailbox_email?: string
+          message_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "message_mailboxes_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "message_mailboxes_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: true
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       messages: {
         Row: {
           approved_by: string | null
