@@ -831,12 +831,16 @@
 /* Sign-in pages: calm card on the page ground; mobile gets a compact black title band */
 .ui-v2.v2-standalone .account-page, .ui-v2.v2-standalone .auth-card { background: var(--v2-card); border-radius: 20px; box-shadow: var(--v2-shadow); }
 .ui-v2.v2-standalone .account-page { padding: 28px; }
+.ui-v2.v2-standalone:has(> .invitation-page) { display: flow-root; }
+.ui-v2.v2-standalone .invitation-page > h1 { overflow-wrap: anywhere; }
+.ui-v2.v2-standalone .invitation-page .account-form > p { overflow-wrap: anywhere; }
 .ui-v2.v2-standalone .auth-shell { background: var(--v2-ground); }
 .ui-v2.v2-standalone .auth-card .field { font-size: 14px; letter-spacing: 0; text-transform: none; color: var(--v2-muted); }
 .ui-v2.v2-standalone h1 { font-family: var(--v2-font-head); font-weight: 600; color: var(--v2-ink); }
 @media (max-width: 767px) {
   .ui-v2.v2-standalone .account-page { margin: 0; border-radius: 0; box-shadow: none; min-height: 100vh; max-width: none; }
   .ui-v2.v2-standalone .onboarding-page > h1:first-child, .ui-v2.v2-standalone .account-page > h1 { background: var(--v2-ink); color: #fff; margin: -28px -28px 0; padding: 16px 20px; width: calc(100% + 56px); font-size: 22px; }
+  .ui-v2.v2-standalone .invitation-page > h1 { background: transparent; color: var(--v2-ink); margin: 0; padding: 0; width: 100%; }
 }
 
 /* Kanaler (new look): the e-mail card keeps its own height and matches the WhatsApp card's spacing and status pill. */

@@ -130,11 +130,13 @@ export function InvitationPage() {
       case 'signed_in':
         return <form className="account-form" onSubmit={e => submit(e, view)}><p>Välj visningsnamn och lösenord för att gå med i <b>{view.companyName}</b>.</p>{nameField}{passwordFields}{submitButton(`Gå med i ${view.companyName}`, 'Går med…')}</form>;
       case 'new_account':
-        return <form className="account-form" onSubmit={e => submit(e, view)}><p>Skapa konto för <b>{view.email}</b> och gå med i <b>{view.companyName}</b>.</p>{nameField}{passwordFields}{submitButton('Skapa konto och gå med', 'Skapar konto…')}</form>;
+        return <form className="account-form" onSubmit={e => submit(e, view)}><p>Skapa konto för <b>{view.email}</b> för att ansluta:</p>{nameField}{passwordFields}{submitButton('Skapa konto och gå med', 'Skapar konto…')}</form>;
       case 'existing':
         return <form className="account-form" onSubmit={e => submit(e, view)}><p>{view.signedIn ? 'Ange ditt lösenord' : 'Logga in med ditt befintliga konto'} för att gå med i <b>{view.companyName}</b>.</p><label className="field">E-post<input className="input" type="email" value={view.email} readOnly autoComplete="username" /></label><label className="field">Lösenord<input className="input" type="password" minLength={MIN_PASSWORD_LENGTH} maxLength={200} value={password} onChange={e => setPassword(e.target.value)} required autoComplete="current-password" /></label>{submitButton(`Gå med i ${view.companyName}`, 'Går med…')}</form>;
     }
   }
 
-  return <main className="account-page"><Logo /><h1>Inbjudan</h1>{body()}{error && <p role="alert">{error}</p>}<Link to="/auth" className="link">Till inloggningen</Link></main>;
+  const companyName = phase.kind === 'view' && 'companyName' in phase.view ? phase.view.companyName : null;
+
+  return <main className="account-page invitation-page"><Logo /><h1>Inbjudan{companyName ? ` till ${companyName}` : ''}</h1>{body()}{error && <p role="alert">{error}</p>}<Link to="/auth" className="link">Till inloggningen</Link></main>;
 }
