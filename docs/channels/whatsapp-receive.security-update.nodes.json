@@ -1,0 +1,338 @@
+{
+  "nodes": [
+    {
+      "id": "a2945daa-0f76-43cb-9840-66cf850bc4e8",
+      "name": "Sig: Signature HMAC",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        400,
+        700
+      ],
+      "parameters": {
+        "action": "hmac",
+        "binaryData": true,
+        "binaryPropertyName": "data",
+        "type": "SHA256",
+        "dataPropertyName": "signature",
+        "encoding": "hex"
+      }
+    },
+    {
+      "id": "db274363-fdfd-4f18-834a-da8099724241",
+      "name": "Sig: Merge",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3.2,
+      "position": [
+        620,
+        800
+      ],
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineByPosition",
+        "options": {}
+      }
+    },
+    {
+      "id": "b6b5b806-c46b-4fb0-8138-87aba80baad7",
+      "name": "Sig: Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        840,
+        800
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Verify signature (as tested in step 2). `signature` is the HMAC computed by the Crypto node, not the request header.\nconst crypto = require('crypto');\nconst item = $input.first();\n// n8n lower-cases header names; a repeated header arrives joined with \", \" (or as an array) and fails the pattern.\nconst header = item.json.headers?.['x-hub-signature-256'];\nconst given = typeof header === 'string' ? /^sha256=([0-9a-fA-F]{64})$/.exec(header) : null;\nconst digest = typeof item.json.signature === 'string' && /^[0-9a-fA-F]{64}$/.test(item.json.signature)\n  ? item.json.signature.toLowerCase() : null;\nlet reason = 'ok';\nif (header === undefined) reason = 'missing';\nelse if (!given) reason = 'malformed';\nelse if (!digest) reason = 'no_digest';\nelse if (!crypto.timingSafeEqual(Buffer.from(given[1].toLowerCase(), 'hex'), Buffer.from(digest, 'hex'))) reason = 'mismatch';\nreturn [{ json: { valid: reason === 'ok', reason }, binary: item.binary }];"
+      }
+    },
+    {
+      "id": "a1a9a266-59e1-40f5-920e-df7a56d6a32f",
+      "name": "Sig: IF valid",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1060,
+        800
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9471580b-d020-4da4-bd45-9bc6a322ccd3",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "24904d7a-32d9-46d4-8b0f-42af080c476e",
+      "name": "Sig: Respond 401",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1280,
+        900
+      ],
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 401
+        }
+      }
+    },
+    {
+      "id": "03bb1847-ada3-40b5-b619-d407459ee060",
+      "name": "Verify: Token HMAC",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        400,
+        1100
+      ],
+      "onError": "continueRegularOutput",
+      "parameters": {
+        "action": "hmac",
+        "binaryData": false,
+        "type": "SHA256",
+        "value": "={{ String($json.query['hub.verify_token'] ?? '') }}",
+        "dataPropertyName": "token_mac",
+        "encoding": "hex"
+      }
+    },
+    {
+      "id": "4d3340c7-7c42-44d7-b8a8-b5ac7d1d6024",
+      "name": "Verify: Check token",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        620,
+        1100
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Check token: no secret here. REF = HMAC-SHA256(App Secret, verify token), computed offline (spec 4.1).\nconst crypto = require('crypto');\nconst REF = 'PASTE_PRODUCTION_REF';\nconst j = $input.first().json;\nconst q = j.query ?? {};\nconst mac = typeof j.token_mac === 'string' ? j.token_mac.toLowerCase() : '';\nconst challenge = typeof q['hub.challenge'] === 'string' ? q['hub.challenge'] : '';\nlet ok = false;\nif (q['hub.mode'] === 'subscribe' && typeof q['hub.verify_token'] === 'string' && /^[0-9]{1,32}$/.test(challenge)\n    && /^[0-9a-f]{64}$/.test(mac) && /^[0-9a-f]{64}$/.test(REF)) {\n  ok = crypto.timingSafeEqual(Buffer.from(mac, 'hex'), Buffer.from(REF, 'hex'));   // two 32-byte buffers: constant time\n}\nreturn [{ json: { ok, challenge: ok ? challenge : '' } }];"
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "id": "d44b8d07-01c8-49ae-a201-dbdd65beaed6",
+      "name": "Verify: IF ok",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        840,
+        1100
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "9a5af977-a87d-42f5-b473-e9071516c571",
+              "leftValue": "={{ $json.ok === true }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "f3ee7165-7321-4eb7-8dc3-4c2ea1d4ef59",
+      "name": "Verify: Respond 200 challenge",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1060,
+        1000
+      ],
+      "parameters": {
+        "respondWith": "text",
+        "options": {
+          "responseCode": 200
+        },
+        "responseBody": "={{ $json.challenge }}"
+      }
+    },
+    {
+      "id": "6c6f064a-6310-4ed0-aac4-6fbf4ddad518",
+      "name": "Verify: Respond 403",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1060,
+        1200
+      ],
+      "parameters": {
+        "respondWith": "noData",
+        "options": {
+          "responseCode": 403
+        }
+      }
+    },
+    {
+      "id": "318f81b4-5b5c-4a8d-b95c-c851d006d09a",
+      "name": "Sig: Respond 200",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1280,
+        700
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "{\"message\":\"Workflow was started\"}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    },
+    {
+      "id": "b5053fdb-e513-4fe7-8ef3-9d40955497d1",
+      "name": "Sig: Restore request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        700
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Restore request: hands the existing Filter exactly the item the webhook produced (headers, params, query and the\n// body n8n parsed from the same raw bytes the signature was checked over). Reached only when the signature matched.\n// The computed HMAC is dropped so it does not travel further.\nconst { signature, ...request } = $('Sig: Merge').first().json;\nreturn [{ json: request }];"
+      }
+    }
+  ],
+  "connections": {
+    "Sig: Signature HMAC": {
+      "main": [
+        [
+          {
+            "node": "Sig: Merge",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sig: Merge": {
+      "main": [
+        [
+          {
+            "node": "Sig: Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sig: Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Sig: IF valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sig: IF valid": {
+      "main": [
+        [
+          {
+            "node": "Sig: Respond 200",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sig: Respond 401",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sig: Respond 200": {
+      "main": [
+        [
+          {
+            "node": "Sig: Restore request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify: Token HMAC": {
+      "main": [
+        [
+          {
+            "node": "Verify: Check token",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify: Check token": {
+      "main": [
+        [
+          {
+            "node": "Verify: IF ok",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify: IF ok": {
+      "main": [
+        [
+          {
+            "node": "Verify: Respond 200 challenge",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Verify: Respond 403",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {}
+}
