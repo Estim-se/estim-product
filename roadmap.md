@@ -1,5 +1,11 @@
 # Prototype rebuild
 
+## Email reply trimming — approved milestone workflow
+- [x] Plan approved: M0.5 without a flag, conditional on preserving existing successful behaviour; no deployment before the regression and read-only comparison gates pass.
+- [ ] M0 baseline blocked: `bun run test` refuses this root sandbox (`test_launcher_must_run_as_unprivileged_user`). The three Deno email suites could not start with an empty environment and no network: `@supabase/supabase-js` is absent from the Deno cache. No isolation bypass or dependency installation performed.
+- [ ] M0.5 attribution fix waits for a passing M0 baseline; no email code changed or deployed.
+- [ ] M1 provider/client fixtures wait for approved synthetic test replies and capture access; M2–M5 wait for preceding milestone merges and approval.
+
 ## Nya offertutkast på Hem (2026-12-10)
 - [x] Visa även offerter som är bifogade svarsutkast i Hem-listan; samma urval som Offerter och sammanställningen, utan ändrad sparning eller sändning.
 - [x] Lägg till regression för bifogat offertutkast och öppning utan sändning; behåll kontrollen att skickade/vunna offerter inte listas som utkast.
