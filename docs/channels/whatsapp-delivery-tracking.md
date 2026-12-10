@@ -103,7 +103,7 @@ before parsing, service-role client, logs with stage and code only (no numbers, 
 - 200 with one result per item (`applied`, `duplicate`, `unmatched`, `unknown_channel`, `invalid`), so a bad item never
   makes n8n resend the good ones. 503 only when the database fails, so n8n's retry is safe.
 
-## D2: change in `document-delivery.ts` (Dennis's file, needs coordination)
+## D2: change in `document-delivery.ts` (Dennis's file, coordinated with him after his email, link and PDF attachment testing)
 
 When the flag is on, `deliverDocumentReply`:
 1. builds the part list (table above) from the documents it already resolves;
@@ -165,8 +165,14 @@ default globs. All data is synthetic: companies A and B, senders `10000000000000
 - P8 one document → one part (the document), no text part.
 
 **Application code (default suite, fakes only)**
-- n8n Classify logic as a pure function: accepted; each `REJECTED` code with 4xx → refused; the same code with 5xx →
-  uncertain; 131000, 131047 and unknown codes → uncertain; 4xx without a code, 2xx without wamid, timeout → uncertain.
+- n8n Classify logic as a pure function: accepted; a code in the validated allowlist with 4xx and no wamid → refused;
+  the same code with 5xx or with a wamid → uncertain; candidate codes not yet validated, throttling (4, 80007, 130429,
+  131056), 131000, 131047 and unknown codes → uncertain; 4xx without a code, 2xx without wamid, timeout → uncertain;
+  an empty allowlist makes every failure uncertain. Uncertain is never retried.
+- Receive v2 decision logic as pure functions: signature compare (valid, tampered, malformed, missing, uppercase);
+  "Split events" on synthetic batches (several entries, changes and messages; contact names; non-text skipped;
+  statuses chunked by 100 and only when enabled; each message keeps today's payload and its change's
+  `phone_number_id`); "Decide" (all 2xx → 200; a 5xx, timeout or 401 anywhere → 500; 400/404/413 acknowledged).
 - D2: one key per part in send order; a failing plan sends nothing; flag off sends no key and calls no plan.
 - Adapter: the v2 answers (`duplicate:true`, 409 with and without `sent:false`, 422 `meta_<code>`, 502) map to
   sent/failed/uncertain (extends PR #310's tests when that has merged).

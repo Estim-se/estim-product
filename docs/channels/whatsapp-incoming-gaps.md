@@ -1,8 +1,12 @@
 # WhatsApp incoming: known gaps outside phases D and F
 
-Recorded 2026-12-10 from the export of the operational receive workflow, so they are not forgotten. Not part of #309's
-phases and not scheduled; each needs its own issue and an explicit yes from the WhatsApp/n8n owner. Signature and
-verify-token checks are handled by phase F0 ([whatsapp-n8n-v2.md](whatsapp-n8n-v2.md)).
+Recorded 2026-12-10 from the export of the operational receive workflow, so they are not forgotten. Each needs an
+explicit yes from the WhatsApp/n8n owner.
+
+Status: the receive v2 specification in [whatsapp-n8n-v2.md §4.2](whatsapp-n8n-v2.md) covers the signature and
+verify-token checks, **1** (it answers Meta 200 only after estim has stored every message, 500 otherwise, so Meta
+retries) and **2** (it forwards every message in a webhook). Until v2 is live, the live workflow keeps both problems.
+3, 4 and 5 remain open.
 
 ## 1. Incoming messages can be lost
 
