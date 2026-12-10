@@ -10,7 +10,10 @@ import tempfile
 
 def main():
     root = Path(__file__).resolve().parent.parent
-    proposals = len(sys.argv) > 1 and sys.argv[1] == "--samtal-proposals"
+    # Explicit opt-in suites outside the required discovery (AGENTS.md, "CI and accepted tests").
+    suites = {"--samtal-proposals": "vitest.samtal-proposals.config.ts",
+              "--channel-proposals": "vitest.channel-proposals.config.ts"}
+    proposals = suites.get(sys.argv[1]) if len(sys.argv) > 1 else None
     args = sys.argv[2:] if proposals else sys.argv[1:]
     with tempfile.TemporaryDirectory(prefix="estim-tests-") as directory:
         target = Path(directory)
@@ -49,7 +52,7 @@ def main():
                     shutil.copytree(source, snapshot / name, ignore=ignore)
         command = ["node_modules/.bin/vitest", "run"]
         if proposals:
-            command += ["--config", "vitest.samtal-proposals.config.ts"]
+            command += ["--config", proposals]
         command += args
         # The guard checks a distinct namespace and removes inherited credentials;
         # it sets ESTIM_TEST_* only AFTER isolation is verified.

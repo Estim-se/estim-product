@@ -12,6 +12,7 @@
     "format": "prettier --write .",
     "test": "python3 scripts/run-tests-isolated.py",
     "test:samtal-proposals": "python3 scripts/run-tests-isolated.py --samtal-proposals",
+    "test:channel-proposals": "python3 scripts/run-tests-isolated.py --channel-proposals",
     "test:watch": "vitest"
   },
   "overrides": {
