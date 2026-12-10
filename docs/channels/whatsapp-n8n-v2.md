@@ -482,12 +482,16 @@ Before:
    token in Meta then is a separate Meta change that needs approval.
 
 Change (one edit, same workflow, same URL):
-5. Replace the workflow's nodes with [whatsapp-receive.production-nodes.json](whatsapp-receive.production-nodes.json)
-   (4.1 and 4.2 as tested, no test-only parts). Set Raw Body on
-   the POST webhook, *Using 'Respond to Webhook' Node* on both webhooks, `REF` in "Check token", the production
-   credential on both Crypto nodes, and the D-1 settings. Keep the existing forward to estim, its URL and credential,
-   so tenant routing, the Inbox and the automatic-reply settings are unchanged.
-6. Save and publish.
+5. Keep the two existing Webhook nodes (same webhook ids, path `WhatsAppVerificationTAM`, URL unchanged). On the POST
+   webhook set *Respond: Using 'Respond to Webhook' Node* and *Raw Body* on. Remove today's active path (POST →
+   Filter → HTTP Request, and GET → Respond to Webhook). Disconnect the legacy "Only Text Messages" branch from the
+   POST webhook; its nodes are already deactivated and stay in the workflow untouched, so nothing runs before the
+   signature check. Paste the other 22 nodes of
+   [whatsapp-receive.production-nodes.json](whatsapp-receive.production-nodes.json) and connect POST → Signature HMAC,
+   POST → Merge input 2 and GET → Token HMAC. In "Forward to estim" use today's URL and the existing "estim app secret"
+   credential; it sends today's six fields. Select the production Crypto credential on both Crypto nodes, put `REF`
+   in "Check token", and set the D-1 settings.
+6. Save (a draft, production unchanged), review against the backup, then publish.
 
 Check, immediately:
 7. Send a text from the test phone. It must arrive once in the Inbox of the test company within 2 minutes, and the AI
