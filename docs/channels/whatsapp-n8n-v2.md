@@ -198,13 +198,21 @@ node would skip the claim. Every external call continues on error, so the Meta n
 The existing receive workflow keeps its production URL and both webhook nodes on the path `WhatsAppVerificationTAM`:
 GET for Meta's verification and POST for deliveries. The changes below are added to it in place after testing.
 
-**Decision D-1 (open):** the GET query carries the verify token, and n8n saves execution data per workflow, not per
-webhook. The options are:
-1. Turn off *Save successful production executions* for the receive workflow. Incoming customer messages also stop
-   being kept in n8n's history, which is a privacy gain but leaves less to debug. Failed executions are still saved,
-   so the GET branch is built so that it cannot fail.
-2. Keep saving on, and delete the GET execution by hand after each verification. Meta verifies only when someone
-   re-saves the callback in its dashboard, and the production URL does not change, so this is rare.
+**Decision D-1 (decided 2026-12-10, verified in run 96f00a55):** the GET query carries the verify token, and n8n
+saves execution data per workflow, not per webhook. A failed run is saved in full, so turning off only successful
+executions would still keep the token whenever a GET run failed. The receive workflow therefore uses:
+
+| Workflow setting | Value |
+|---|---|
+| Save failed production executions | Do not save |
+| Save successful production executions | Do not save |
+| Save manual executions | Do not save |
+| Save execution progress | Do not save |
+| Error Workflow | No workflow (the workflow's own Error Trigger handles failures, 4.3) |
+
+Verified: no successful, failed or manual execution was retained, and no execution, monitoring record or export
+contained the synthetic token or secret. Consequence: n8n keeps no history of incoming messages (a privacy gain), so
+failures are reported by the monitoring in 4.3 instead.
 
 ### 4.1 GET (existing webhook node, path unchanged)
 
@@ -237,12 +245,15 @@ const q = j.query ?? {};
 const mac = typeof j.token_mac === 'string' ? j.token_mac.toLowerCase() : '';
 const challenge = typeof q['hub.challenge'] === 'string' ? q['hub.challenge'] : '';
 let ok = false;
-if (q['hub.mode'] === 'subscribe' && /^[0-9]{1,32}$/.test(challenge) && /^[0-9a-f]{64}$/.test(mac) && /^[0-9a-f]{64}$/.test(REF)) {
+if (q['hub.mode'] === 'subscribe' && typeof q['hub.verify_token'] === 'string' && /^[0-9]{1,32}$/.test(challenge)
+    && /^[0-9a-f]{64}$/.test(mac) && /^[0-9a-f]{64}$/.test(REF)) {
   ok = crypto.timingSafeEqual(Buffer.from(mac, 'hex'), Buffer.from(REF, 'hex'));   // two 32-byte buffers: constant time
 }
 return [{ json: { ok, challenge: ok ? challenge : '' } }];
 ```
-   A repeated query parameter arrives as an array, fails the `typeof … === 'string'` checks and is refused. Comparing the
+   A repeated query parameter arrives as an array, fails the `typeof … === 'string'` checks and is refused (G6). The
+   "Token HMAC" Crypto node and "Check token" are set to *On Error: Continue (regular output)*, so a failure in either
+   ends in the 403, never in a failed run. Comparing the
    HMACs (not the tokens) means the comparison time never depends on the token's length or content.
 4. **IF** `ok` → **Respond 200**, *Respond With: Text*, body `{{ $json.challenge }}`. Else → **Respond 403**, empty body.
 
@@ -272,7 +283,11 @@ External Secrets):
 - The full signature check (steps 1–5 below) accepted a valid signature and rejected an incorrect, missing, malformed
   or repeated signature and a tampered body (section 9.3, verified results).
 
-1. **Webhook** POST (the existing node): *Options → Raw Body* on, response "Using Respond to Webhook node" (today it
+1. **Webhook** POST (the existing node). Note: n8n's own body parser runs before the workflow on every request with
+   `Content-Type: application/json` and answers **422** if the body is not valid JSON (n8n 2.49.7,
+   `middlewares/body-parser.ts`). The workflow never uses that parsed body: it authenticates and parses the raw bytes
+   itself. Meta always sends valid JSON, so this only affects forged or broken requests, which get 422 instead of 401.
+   *Options → Raw Body* on, response "Using Respond to Webhook node" (today it
    answers on receipt), authentication none. Its output goes to both the Crypto node and Merge input 2.
 2. **Crypto** "Signature HMAC": action *Hmac*, type SHA256, encoding hex, *Binary File* on, binary property `data`,
    property `signature`, credential "Meta app secret (HMAC)". Outputs only the digest; the secret stays in the
@@ -380,6 +395,31 @@ return [{ json: { ack } }];
    `provider_message_id` and `messages_provider_unique` enforces it, so a retry never creates a second message or AI
    job. The status route is idempotent in the same way.
 
+### 4.3 Monitoring without execution history (proposal, decision M-1)
+
+With history off (D-1), something else must report failures. Two mechanisms were tested in run 96f00a55:
+- **Error Trigger inside the receive workflow** (no extra workflow): n8n runs it whenever the workflow fails, even when
+  the failed run is not saved (n8n 2.49.7, `execution-lifecycle-hooks.ts`, `execute-error-workflow.ts`). Verified for a
+  failed GET (M1a).
+- **Recording each outcome in workflow static data** (M1a–M1e). M1b failed: the record of a failed POST was lost.
+  Cause: static data is one object per workflow that each run reads when it starts and writes back whole when it ends.
+  The Error Trigger runs asynchronously after the failed run, so it overlapped with the next request (the test's
+  unsigned POST, which recorded a 401) and the later write replaced the earlier one. M1a passed because the request
+  after it recorded nothing. Static data is therefore not a reliable store under concurrent runs, and in production
+  nobody could read it anyway.
+
+Proposed fix (smallest reliable change): **send one alert per event, at the moment it happens, with no shared
+state.** Error Trigger, and the branches after Respond 401, Respond 400 and Respond 500, each lead to one HTTP Request
+"Send alert" (retry on fail 3×) to the alert channel chosen in M-1. The alert carries only: workflow name, kind
+(`workflow_failed`, `signature_rejected`, `unusable_payload`, `forward_failed`), the failed node's name or the
+rejection reason, and the time; never headers, body, token, phone numbers or message text. Static data is used only as
+a throttle: at most one alert per kind and detail per 15 minutes. Under concurrency the throttle can only send an
+extra alert, never suppress the first alert of a window, because its timestamp is written only after an alert was
+sent.
+
+**Decision M-1 (open):** the alert channel, for example an email through estim's existing Resend account using a
+restricted sending-only API key stored in an n8n Header Auth credential. No extra workflow, no estim code, no SQL.
+
 **n8n-6:** measure the time from request to answer with a batch of messages; Meta's response timeout is not stated in the
 pages read. If an answer is late, Meta retries and the duplicate check absorbs it.
 
@@ -420,13 +460,11 @@ webhook paths, and so its URLs, stay the same. n8n's own version history is not 
 
 Gates, in order:
 1. **Security tests pass** in the temporary test workflow (section 9). If any fails, stop and report.
-2. **Receive workflow** (status forwarding off): signature check, durable acknowledgement and batch handling, in one
-   edit. Then a text from the test phone. Rollback if that message does not arrive. **Decision D-2 (open):**
-   - **Enforce at once:** the 401 is active from the first delivery. If real Meta signatures did not match (n8n-3),
-     deliveries would be refused until rollback. Meta retries refused deliveries ("over the next 7 days"), and the
-     URL stays the same, so they arrive once the backup is restored: delayed, not lost.
-   - **Record first:** for a short window, record the verdict but forward as today. This adds no risk compared with
-     today, but forwards unauthenticated requests during that window.
+2. **Receive workflow** (status forwarding off): signature check, durable acknowledgement, batch handling, the D-1
+   settings and the 4.3 monitoring, in one edit. **Decision D-2 (decided 2026-12-10): enforce at once** (the 401 is
+   active from the first delivery), with the checklist in 6.1. Meta retries refused deliveries ("over the next 7
+   days"), but this is not a guarantee: messages refused before a rollback may arrive late or not at all, and their
+   senders may have to write again. The checklist keeps that window short and detects it within minutes.
 3. PR #310 (phase A) merged and deployed.
 4. **Phase B operational:** its SQL applied by Lovable and its callers deployed (`docs/channels/whatsapp-uncertain-delivery.*`,
    PR #310). The send workflow's new classification must not go live before this.
@@ -438,6 +476,36 @@ Gates, in order:
    `sent:false` `missing_key`.
 8. `FORWARD_STATUSES = true` in the receive workflow.
 9. Delete the temporary test workflow and its synthetic test credential.
+
+### 6.1 Receive workflow rollout checklist (gate 2, only after explicit approval)
+
+Before:
+1. Temporary test workflow results complete (9.6), M-1 decided and its retest passed.
+2. Pick a low-traffic time. Someone with access to the test phone, n8n and Meta's dashboard is present.
+3. In "Estim – WhatsApp Receive": note whether it is active, clear its pinned data (it holds a real customer's name and
+   number), then *Download* it. Check that the file has the GET and POST webhooks on `WhatsAppVerificationTAM`. Keep it
+   privately, never in the repo. Note the time.
+4. Create the production Crypto credential "Meta app secret (HMAC)" with the real App Secret (owner only, typed
+   directly into n8n). Compute the production `REF` offline (4.1).
+
+Change (one edit, same workflow, same URL):
+5. Add the nodes of 4.1, 4.2 and 4.3 without the test-only nodes (forced failure, alert reader, test 200 body). Set
+   Raw Body on the POST webhook and the D-1 settings. Keep the existing forward target and its credential.
+6. Save and publish.
+
+Check, immediately:
+7. Send a text from the test phone. It must arrive in the Inbox of the test company within 2 minutes and the AI
+   handling and automatic-reply settings must behave as before.
+8. Watch the alert channel for 15 minutes: no `signature_rejected` from a real delivery, no `workflow_failed`, no
+   `forward_failed`.
+
+Rollback, at once if step 7 fails or any such alert arrives:
+9. Import the backup into the same workflow, save and publish, send the test message again and confirm it arrives.
+10. Record the time window between change and rollback. Because Meta's retries are not guaranteed, check with the
+    affected companies for messages sent in that window and ask customers to resend where needed.
+
+After:
+11. Keep the backup for at least 7 days, then delete it.
 
 ## 7. Tests after each in-place change (test company and test number only, synthetic text)
 
@@ -473,23 +541,14 @@ Confirmed on 2026-12-10 (n8n Cloud 2.49.7, Member account, synthetic data, no up
   Crypto credentials, the raw binary, HMAC-SHA256 and `crypto.timingSafeEqual` work without an n8n upgrade, so the
   estim fallback in section 10 is not needed for the signature check.
 
-Remaining requirements, all in the existing temporary test workflow before any production edit (rollout gate 1):
-- **Authenticated raw-body parsing** (4.2 steps 6–7): the parse node reads only the bytes that passed the signature
-  check and accepts only strict UTF-8 holding a JSON object. Tests: S1 for p2–p5 (UTF-8, escapes, whitespace, 1 MB),
-  S9 and S10 (the received bytes are hashed, not re-serialized JSON), S11 (authentic but unusable bodies → 400 and a
-  failed execution), S12 (an unsigned body is never parsed), S13 (execution trace).
-- **GET verification** (4.1): `hub.mode=subscribe`, the token compared as HMACs with `timingSafeEqual` against `REF`,
-  a digits-only challenge returned as plain text, everything else 403. Tests G1–G7, together with decision D-1.
-- **Signature variants not reported one by one:** upper-case hex (S2, expected 200), only the SHA-1 header (expected
-  `missing`), and each malformed variant in S4. Low risk, because the code tested is the same; confirm them in the
-  same run as the parse tests.
-- **Leak checks S14 (n8n-4) and the constant-time review S15.**
+- **Raw-body parsing, GET verification, D-1 retention and leak checks** (section 9.6, run 96f00a55): passed.
+- **S15 constant-time review** (9.6): passed.
 
-Still open beyond the tests:
+Still open:
+- **M1b / M-1:** the monitoring fix in 4.3, then the targeted retest in 9.6.
 - **n8n-3:** the signature of a real Meta delivery matches (Meta's guide says only "the JSON payload"). Only a real
-  delivery can show this: gate 2 and decision D-2.
+  delivery can show this: gate 2, checklist 6.1.
 - **n8n-6:** answer time for batches.
-- **D-1:** where the GET execution data goes.
 - **V-2:** header name of the "estim app secret" credential.
 - **E-1:** payload equivalence between the new Meta HTTP call and today's WhatsApp nodes.
 
@@ -571,8 +630,7 @@ and payload, 4.2 steps 1–5 with the code shown there). All eight cases passed:
 | wrong, then correct header (S5c) | rejected |
 | tampered body (S8) | rejected |
 
-Still to run: S1 for p2–p5, S2, the remaining S4 variants (including SHA-1 only), S9–S12 (parsing of the
-authenticated bytes), S13–S15, and G1–G7. See section 8, remaining requirements.
+The remaining tests ran automated in run 96f00a55; see 9.6.
 
 Then inspect the saved executions and an export:
 - **S13:** in the S1 execution, "Verify signature" shows `reason: ok` and "Parse authenticated bytes" shows
@@ -602,7 +660,53 @@ triggered safely, record Meta's HTTP status, `error.code` and body, and confirm 
 and that no status webhook for it follows within 24 hours. Only a code that passes is added to `REFUSED_CODES`, with the
 date and evidence noted in this document. Authorization codes that cannot be triggered reliably stay uncertain.
 
-### 9.6 Clean up
+### 9.6 Automated run 96f00a55 (2026-12-10)
+
+Run with `Test-EstimSignature.ps1` against the temporary test workflow "Estim – Webhook Signature TEST" (n8n Cloud
+2.49.7, Member account, synthetic secret, token and payloads, a short-lived n8n API key). The script ran only after
+checking through the API that the workflow id and its webhooks (exactly one GET and one POST, test path only) were
+the temporary workflow's, read only that workflow's executions, and deleted only its own tagged synthetic executions.
+Result: **93 PASS, 1 FAIL, 1 MANUAL.**
+
+| Area | Tests | Result |
+|---|---|---|
+| Signature | S1 (p1–p5), S2, S3, S4a–S4j (incl. SHA-1 only), S5a–S5c, S6, S7, S9, S10a–b, S12a–b | pass |
+| Tampered body | S8 | pass, but HTTP 422 instead of 401 (below) |
+| Parsing of the authenticated bytes | S1 (UTF-8, `\u00e5` escape, whitespace, 1 MB), S11 (invalid UTF-8, BOM, array, empty → 400) | pass |
+| Execution traces | S13 (reason per case; the parse node never ran after a rejection) | pass (S8 skipped) |
+| Verify token | G1–G6, G8 (forced failure: no 200, nothing echoed) | pass |
+| D-1 retention | successful, failed and manual executions not retained; no execution holds token or secret | pass |
+| Export | S14 (no secret, no token, no pinned data) | pass |
+| Monitoring | M1a, M1c, M1d, M1e | pass |
+| Monitoring | M1b (failed POST recorded by the Error Trigger) | **fail**, cause and fix in 4.3 |
+| Constant time | S15 | manual review below: pass |
+
+**S8, HTTP 422:** the byte the test flipped turned a `"` into `#`, so the body was no longer JSON and n8n's own body
+parser refused it before the workflow ran (4.2 step 1). The request was still refused and nothing was forwarded, but
+the signature check was not exercised. The retest uses a tampered body that stays valid JSON.
+
+**S15, constant-time review (passed).** "Verify signature": every branch before the comparison depends only on the
+header (attacker-supplied, public) or on the format of the computed digest, which is always 64 hex characters; the
+only comparison of secret-derived values is `crypto.timingSafeEqual` on two 32-byte buffers, so it cannot throw and
+its time does not depend on where the values differ. Outcomes (401 or parse) differ in time, but the status code
+reveals them anyway. "Check token": the branches depend on `hub.mode`, `hub.challenge` and whether the token is a
+single string (all public); the token itself is compared only as its HMAC against `REF`, with `timingSafeEqual` on
+two 32-byte buffers, so neither the token's length nor its content affects the comparison time. No secret or token is
+held in either Code node; `REF` does not reveal the token. The HMAC computation time depends on the token's length,
+which the sender chose. No other comparison method is used.
+
+**Targeted retest (after M-1 is decided; only what the fix touches):**
+
+| # | Request | Expected |
+|---|---|---|
+| R1 | S8b: p1 with `"Hej"` changed to `"Hek"` after signing (still valid JSON) | 401, reason `mismatch` |
+| R2 | failed POST (authentic `[1,2]`), immediately followed by an unsigned POST: the M1b sequence | one `workflow_failed` (Stop and Error) and one `signature_rejected` alert |
+| R3 | forced GET failure | one `workflow_failed` alert (TEST ONLY forced failure) |
+| R4 | authentic `[1,2]` again within 15 minutes | 400; no second `unusable_payload` alert (throttle) |
+| R5 | after R1–R4 | no execution retained, alerts hold no token, secret or message content |
+| R6 | S1 p1 and G1 | 200 (the signature and token paths are unchanged by the fix) |
+
+### 9.7 Clean up
 After the last validation (rollout gate 9): delete the temporary test workflow and its synthetic test credential, then
 `Remove-Item -Recurse $dir` and close the PowerShell session (the variables hold the synthetic secret and token).
 
