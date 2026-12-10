@@ -102,7 +102,7 @@ export function InvitationPage() {
 
   if (phase.kind === 'legacy') return <PasswordPage invitation />;
 
-  const nameField = <label className="field">Visningsnamn<input className="input" value={name} onChange={e => setName(e.target.value)} maxLength={100} required autoComplete="name" /></label>;
+  const nameField = <label className="field">Ditt namn (visas för kollegor)<input className="input" value={name} onChange={e => setName(e.target.value)} maxLength={100} required autoComplete="name" /></label>;
   const passwordFields = <>
     <label className="field">Lösenord (minst {MIN_PASSWORD_LENGTH} tecken)<input className="input" type="password" minLength={MIN_PASSWORD_LENGTH} maxLength={200} value={password} onChange={e => setPassword(e.target.value)} required autoComplete="new-password" /></label>
     <label className="field">Bekräfta lösenord<input className="input" type="password" minLength={MIN_PASSWORD_LENGTH} maxLength={200} value={repeat} onChange={e => setRepeat(e.target.value)} required autoComplete="new-password" /></label>
@@ -128,7 +128,7 @@ export function InvitationPage() {
       case 'passwordless':
         return <p>Kontot <b>{view.email}</b> saknar lösenord. Välj Glömt lösenord? på inloggningssidan och öppna sedan inbjudan igen.</p>;
       case 'signed_in':
-        return <form className="account-form" onSubmit={e => submit(e, view)}><p>Välj visningsnamn och lösenord för att gå med i <b>{view.companyName}</b>.</p>{nameField}{passwordFields}{submitButton(`Gå med i ${view.companyName}`, 'Går med…')}</form>;
+        return <form className="account-form" onSubmit={e => submit(e, view)}><p>Ange ditt namn och välj lösenord för att gå med i <b>{view.companyName}</b>.</p>{nameField}{passwordFields}{submitButton(`Gå med i ${view.companyName}`, 'Går med…')}</form>;
       case 'new_account':
         return <form className="account-form" onSubmit={e => submit(e, view)}><p>Skapa konto för <b>{view.email}</b> för att ansluta:</p>{nameField}{passwordFields}{submitButton('Skapa konto och gå med', 'Skapar konto…')}</form>;
       case 'existing':
