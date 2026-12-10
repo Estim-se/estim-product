@@ -1,5 +1,13 @@
 # Prototype rebuild
 
+## Avisering vid företagsavaktivering (2026-12-10)
+- [x] Separat modul bakom COMPANY_DEACTIVATION_NOTIFY=true (av som standard), via befintlig administratörsåtgärd och Resend; mejl till företagets medlemmar endast vid aktiv → avaktiverad.
+- [x] Befintlig e-postfrånkoppling och raderingsvarningar lämnas oförändrade; misslyckat mejl återaktiverar inte företaget och visas som en notis.
+- [x] Följ befintlig mejlmall: samma brandedEmailHtml som informationsmejlet vid medlemsborttagning, med estim-logotyp och befintlig supportadress; ingen ny mall.
+- [x] Automatisk kompilering och lint på ändrade kod-/testfiler utan fel; regressionstester tillagda för utskick, behörighet, flagga av, återaktivering och leveransfel.
+- [ ] Isolerade tester blockerade innan Vitest startar: sandlådan nekar att aktivera loopback även med projektets vanliga användarstartare. Verklig avaktivering/leverans inte kontrollerad eftersom det skulle ändra levande företagsdata och skicka mejl från utkastet.
+- [ ] Aktivering och verkligt utskick inväntar godkännande efter att utkastet accepterats; inga hemligheter eller levande data ändras här.
+
 ## Öppna och stäng hela offertkortet (2026-12-10)
 - [x] Klick på hela skickade offertkortet öppnar/stänger raderna; Öppna PDF och Dra in offert fungerar separat.
 - [x] Dragning eller långtryck för textmarkering lämnar kortet öppet; nästa vanliga klick stänger.

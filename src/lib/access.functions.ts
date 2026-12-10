@@ -99,6 +99,16 @@ export const manageAccess = createServerFn({ method: 'POST' }).middleware([requi
     return removal.afterRemoval({ facts, callerOwnsCompany, bearer, appUrl: redirectOrigin });
   }
   if (data.kind === 'active') {
+    if (!data.active && process.env['COMPANY_DEACTIVATION_NOTIFY'] === 'true') {
+      const { deactivateCompanyAndNotify } = await import('./company-deactivation.server');
+      const notification = await deactivateCompanyAndNotify(db, data.companyId, redirectOrigin,
+        () => audit(data.companyId, 'Företag avaktiverat', { active: false }));
+      if (process.env['DEACTIVATION_DISCONNECTS_EMAIL'] !== 'true') return notification;
+      const { disconnectAfterDeactivation } = await import('./deactivation-email.server');
+      const disconnect = await disconnectAfterDeactivation(db, data.companyId, context.userId);
+      const notice = [notification.notice, disconnect?.notice].filter(Boolean).join(' ');
+      return notice ? { notice } : {};
+    }
     const changed = await db.from('companies').update({ active: data.active }).eq('id', data.companyId);
     if (changed.error) throw new Error('Kunde inte ändra företagets status.');
     await audit(data.companyId, data.active ? 'Företag aktiverat' : 'Företag avaktiverat', { active: data.active });
