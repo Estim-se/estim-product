@@ -333,3 +333,16 @@
 - [x] Samma portalknapp direkt under översikten och längst ned; endast mejlets presentation ändrad.
 - [x] Lokalt mejlexempel med 25 poster kontrollerat på dator och mobil; båda länkarna har samma mål. Lint och automatisk kompilering OK.
 - [ ] Isolerade tester blockerade: godkänd teststartare vägrar root-användare i sandlådan. Ingen driftsättning eller mejlsändning gjord.
+
+## Svar efter brevlådebyte och offertsidans knappar (2026-12-10)
+- [x] Flagga MAILBOX_CHANGE_REPLY (av): avvisat trådsvar skickas som nytt mejl med rad om ny adress; godkännaren får notis.
+- [x] Nytt mejl bär sammanhang: rad om tidigare skickad offert, offertens PDF bifogad igen, vårt senaste svar citerat.
+- [x] Kanaler: varning vid frånkoppling om väntande e-postkonversationer och råd om vidarebefordran.
+- [x] Offertmejl: knappen för prisuppskattning visar att kunden kan godkänna på sidan.
+- [x] Kundens offertsida: "Ja, gå vidare" och "Avböj" ska se ut som knappar.
+- [ ] Driftsätt email-send: godkänt av användaren 2026-12-10, men driftsättning vägras från ett utkast; görs från huvudprojektet när utkastet är godkänt. Användaren sätter MAILBOX_CHANGE_REPLY=true i Edge-secrets.
+- [ ] Inte kontrollerat: riktigt utskick efter brevlådebyte, Kanaler-varningen inloggad, och isolerad testkörning (startaren går inte i sandlådan).
+- [x] WhatsApp-länken för prisuppskattning heter "Öppna och godkänn prisuppskattning" (godkänt av användaren).
+- [x] Raden om ny adress och tidigare offert hamnar i svarsutkastet (write-reply) när kundens senaste mejl kom in till en annan brevlåda; mottagningen sparar adressen (nylas-webhook) och email-send skickar den godkända texten oförändrad som nytt mejl. Bakom MAILBOX_CHANGE_REPLY; saknad tabell = som förut.
+- [ ] Väntar på användaren: docs/channels/message-mailbox.sql körs i huvudprojektet (tabellen fanns inte 2026-12-10 11:15 UTC); utkastet godkänns; därefter driftsätts nylas-webhook, write-reply och email-send från huvudprojektet.
+- [ ] Inte kontrollerat: riktigt mejl in och utkast efter brevlådebyte (kräver tabellen och driftsatta funktioner).

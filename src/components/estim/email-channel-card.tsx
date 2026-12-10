@@ -4,7 +4,8 @@ import { disconnectEmail, getEmailConnection, startEmailConnect, type EmailConne
 import { Icon } from './icon';
 
 // Real-mode card on the Kanaler page: connect, see status, disconnect the company mailbox.
-export function EmailChannelCard({ isOwner }: { isOwner: boolean }) {
+/** waitingEmail: e-mail conversations still waiting for an answer, named in the disconnect warning when given. */
+export function EmailChannelCard({ isOwner, waitingEmail = 0 }: { isOwner: boolean; waitingEmail?: number }) {
   const [connection, setConnection] = useState<EmailConnection | undefined>(undefined); // undefined = loading
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -51,7 +52,7 @@ export function EmailChannelCard({ isOwner }: { isOwner: boolean }) {
     {expired && <p>Anslutningen har gått ut. Anslut igen.</p>}
     {isOwner && connection !== undefined && (active
       ? (confirming
-        ? <div className="price-warn col gap-3" role="group" aria-label="Bekräfta frånkoppling"><p className="break-words">Koppla från {connection.email}? Nya mejl kommer inte längre in och svar kan inte skickas. Befintliga ärenden finns kvar.</p><div className="row wrap"><Button variant="prototype" className="btn btn-sm chip-pink border border-foreground" disabled={busy} onClick={disconnect}>Koppla från</Button><Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setConfirming(false)}>Avbryt</Button></div></div>
+        ? <div className="price-warn col gap-3" role="group" aria-label="Bekräfta frånkoppling"><p className="break-words">Koppla från {connection.email}? Nya mejl kommer inte längre in och svar kan inte skickas. Befintliga ärenden finns kvar.</p>{waitingEmail > 0 && <p className="break-words"><b>{waitingEmail === 1 ? '1 e-postkonversation väntar på svar.' : `${waitingEmail} e-postkonversationer väntar på svar.`}</b> Svara gärna på dem innan ni kopplar från.</p>}<p className="break-words">Tänker ni ansluta en annan adress? Då kan pågående konversationer inte fortsätta i samma mejltråd, och kunder som svarar på gamla mejl skriver till {connection.email}. Ställ in vidarebefordran från {connection.email} till den nya adressen hos er e-postleverantör, så kommer deras svar in.</p><div className="row wrap"><Button variant="prototype" className="btn btn-sm chip-pink border border-foreground" disabled={busy} onClick={disconnect}>Koppla från</Button><Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => setConfirming(false)}>Avbryt</Button></div></div>
         : null)
       : <div className="mt12"><div className="row wrap"><Button variant="prototype" className="btn btn-ghost" disabled={busy} aria-busy={connecting === 'google'} onClick={() => connect('google')}>{connecting === 'google' ? 'Öppnar Google…' : 'Google'}</Button><Button variant="prototype" className="btn btn-ghost" disabled={busy} aria-busy={connecting === 'microsoft'} onClick={() => connect('microsoft')}>{connecting === 'microsoft' ? 'Öppnar Microsoft…' : 'Microsoft 365'}</Button></div>{connecting && <p className="muted small mt8" role="status">Du skickas vidare till {connecting === 'google' ? 'Google' : 'Microsoft'}. Det kan ta några sekunder.</p>}</div>)}
     {!isOwner && !active && connection !== undefined && <p className="muted small mt12">Be en ägare koppla e-post.</p>}

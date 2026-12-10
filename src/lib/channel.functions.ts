@@ -66,7 +66,7 @@ export const sendMessage = createServerFn({ method: 'POST' }).middleware([requir
         : null;
     const outgoingText =
       message.data && message.data.channel === 'wa' && portalUrl
-        ? `${message.data.text}\n\n${quotePrepared.ok && quotePrepared.prisform === 'fast' ? 'Visa och godkänn offert' : 'Öppna prisuppskattning'}: ${portalUrl}`
+        ? `${message.data.text}\n\n${quotePrepared.ok && quotePrepared.prisform === 'fast' ? 'Visa och godkänn offert' : 'Öppna och godkänn prisuppskattning'}: ${portalUrl}`
         : (message.data?.text ?? '');
     const delivered = message.data ? await deliver({ channel: message.data.channel ?? '', text: outgoingText,
       lastCustomerWaAt: thread.data.last_customer_wa_at, messageId: prepared.data,
@@ -79,5 +79,6 @@ export const sendMessage = createServerFn({ method: 'POST' }).middleware([requir
     const finished = await admin.rpc('estim_finish_send', { mid: prepared.data, delivered: delivered.sent,
       ...(delivered.error ? { failure: delivered.error } : {}), ...(delivered.providerId ? { provider_id: delivered.providerId } : {}) });
     if (finished.error) throw new Error('Kunde inte spara leveransstatus.');
-    return { sent: delivered.sent, error: delivered.error, id: prepared.data };
+    const notice = 'notice' in delivered && typeof delivered.notice === 'string' ? delivered.notice : null;
+    return { sent: delivered.sent, error: delivered.error, id: prepared.data, ...(notice ? { notice } : {}) };
   });

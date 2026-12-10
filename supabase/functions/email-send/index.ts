@@ -16,11 +16,23 @@ import { env, MAX_ATTACHMENT_BYTES, optNumber, readBounded } from "../_shared/ny
 import { sendReplyWithRfcId } from "../_shared/mail-provider.ts";
 import { sendFailureReason } from "../_shared/email-send-error.ts";
 import { renderHtml, renderHtmlWithQuote } from "../_shared/mail-format.ts";
+import {
+  earlierQuoteLine,
+  earlierQuoteStillCurrent,
+  mailboxChanged,
+  mailboxChangeReplyEnabled,
+  mentionsQuote,
+  newMailReplyText,
+  quotedContext,
+  withNewAddressNote,
+} from "../_shared/mailbox-change-reply.ts";
+import { receivedMailbox } from "../_shared/mailbox-change-lookup.ts";
 import { documentFilename, emailDocumentsEnabled, documentPromiseWithoutAttachment } from "../_shared/document-policy.ts";
 import type { LibraryEmailAttachment } from "../_shared/library-email-request.ts";
 import {
   claimManualAttachment, libraryFileCurrent, loadManualAttachments, manualAttachmentBucket, manualAttachmentFilename, markManualAttachment,
   MANUAL_ATTACHMENT_TYPES, type ManualAttachment,
+  safeCompanyPath,
 } from "../_shared/manual-attachments.ts";
 import { parseChannelAutoReplyFlag } from "../_shared/channel-autoreply-flag.ts";
 import { renderQuoteCardEmailHtml } from "../_shared/quote-email-card.ts";
@@ -130,6 +142,47 @@ async function loadManualEmailAttachments(
     attachments.push({ filename, contentType, bytes });
   }
   return { ok: true, attachments };
+}
+
+/**
+ * MAILBOX_CHANGE_REPLY: what a reply sent as a new mail carries so the customer recognises the conversation: our latest
+ * sent reply and the quote sent earlier (still current, not withdrawn or declined), attached again when `pdfBudget`
+ * allows. `pdfBudget` null = the reply carries its own quote, so no earlier one is named. Never throws.
+ */
+async function loadNewMailContext(
+  db: SupabaseClient,
+  companyId: string,
+  threadId: string,
+  messageId: string,
+  pdfBudget: number | null,
+): Promise<{ quoteLine: string | null; quoteNr: string | null; pdf: LibraryEmailAttachment | null; ourLastReply: string | null }> {
+  const out: { quoteLine: string | null; quoteNr: string | null; pdf: LibraryEmailAttachment | null; ourLastReply: string | null } = { quoteLine: null, quoteNr: null, pdf: null, ourLastReply: null };
+  try {
+    const [last, earlier] = await Promise.all([
+      db.from("messages").select("text").eq("company_id", companyId).eq("thread_id", threadId).in("from", ["vv", "ai"])
+        .eq("delivery_status", "sent").neq("id", messageId).order("sent_at", { ascending: false }).limit(1).maybeSingle(),
+      pdfBudget === null
+        ? Promise.resolve({ data: null, error: null })
+        : db.from("sent_quotes").select("quote_nr,prisform,pdf_path,created_at,decision,superseded_at").eq("company_id", companyId)
+          .eq("thread_id", threadId).neq("message_id", messageId).order("created_at", { ascending: false }).limit(1).maybeSingle(),
+    ]);
+    if (!last.error && typeof last.data?.text === "string") out.ourLastReply = last.data.text;
+    const q = earlier.error ? null : (earlier.data as Record<string, unknown> | null);
+    const prisform = q?.["prisform"];
+    if (!q || typeof q["quote_nr"] !== "string" || (prisform !== "fast" && prisform !== "ungefar") || !earlierQuoteStillCurrent({ decision: q["decision"], superseded_at: q["superseded_at"] })) return out;
+    const pdfPath = q["pdf_path"];
+    if (typeof pdfPath === "string" && safeCompanyPath(companyId, pdfPath) && pdfBudget !== null && pdfBudget > 0) {
+      try {
+        const signed = await db.storage.from(QUOTE_PDF_BUCKET).createSignedUrl(pdfPath, 60);
+        const fetched = signed.error || !signed.data?.signedUrl ? null : await fetch(signed.data.signedUrl, { signal: AbortSignal.timeout(15_000) });
+        const bytes = fetched?.ok ? await readBounded(fetched, pdfBudget) : null;
+        if (bytes && bytes.byteLength > 0) out.pdf = { filename: sentQuoteFilename(q["quote_nr"], prisform), contentType: "application/pdf", bytes };
+      } catch { /* the line below then does not promise an attachment */ }
+    }
+    out.quoteNr = q["quote_nr"];
+    out.quoteLine = earlierQuoteLine({ quoteNr: q["quote_nr"], prisform, sentAt: String(q["created_at"] ?? ""), attached: out.pdf !== null });
+  } catch { /* context is optional */ }
+  return out;
 }
 
 // The local part may contain an apostrophe (o'brien@kund.se); separators that could add a recipient are refused.
@@ -300,13 +353,13 @@ Deno.serve(async (req) => {
       .maybeSingle(),
     db
       .from("email_connections")
-      .select("grant_id,status")
+      .select("grant_id,status,email")
       .eq("company_id", companyId)
       .maybeSingle(),
     // The customer's latest mail in this thread: the reply goes into the same mail thread.
     db
       .from("messages")
-      .select("provider_message_id,email_subject,text")
+      .select("id,provider_message_id,email_subject,text")
       .eq("company_id", companyId)
       .eq("thread_id", threadId)
       .eq("from", "kund")
@@ -420,20 +473,65 @@ Deno.serve(async (req) => {
     const html = sentQuote
       ? renderQuoteCardEmailHtml({ replyText: text, snapshot: sentQuote.snapshot, ...(verifiedPortalUrl ? { portalUrl: verifiedPortalUrl } : {}) })
       : renderHtml(text);
+    // MAILBOX_CHANGE_REPLY: a reply that cannot continue the customer's mail thread (the mail came in to another
+    // mailbox) goes out as a new mail that says so. Off: the fallback text and the retry rule are exactly as before.
+    const mailboxChange = mailboxChangeReplyEnabled(Deno.env?.get?.("MAILBOX_CHANGE_REPLY"));
+    const fallbackText = mailboxChange ? withNewAddressNote(text) : text;
+    let sentAsNew = false;
+    // Known before sending (message_mailboxes): the customer's mail came in to another mailbox than the connected one.
+    // The draft already carried the note for the person approving, so the approved text goes out as it is, as a new
+    // mail with the conversation quoted; the earlier quote's PDF follows only while the text still names that quote.
+    // Unknown mailbox (no row, missing table, failed read): null, and the refused-send retry below works as before.
+    let knownChange: { html: string; attachments: LibraryEmailAttachment[] | undefined } | null = null;
+    const parentId = (parent.data as { id?: unknown } | null)?.id;
+    if (mailboxChange && typeof parentId === "string" && mailboxChanged(await receivedMailbox(db, companyId, parentId), (conn.data as { email?: unknown } | null)?.email)) {
+      const used = (attachments ?? []).reduce((sum, a) => sum + a.bytes.byteLength, 0);
+      const ctx = await loadNewMailContext(db, companyId, threadId, messageId, sentQuote ? null : MAX_ATTACHMENT_BYTES - used);
+      const quoted = quotedContext(parentText, ctx.ourLastReply);
+      const pdf = ctx.pdf && ctx.quoteNr && mentionsQuote(text, ctx.quoteNr) ? ctx.pdf : null;
+      knownChange = {
+        html: sentQuote
+          ? renderQuoteCardEmailHtml({ replyText: text, snapshot: sentQuote.snapshot, ...(verifiedPortalUrl ? { portalUrl: verifiedPortalUrl } : {}), ...(quoted ? { quotedParentText: quoted } : {}) })
+          : quoted ? renderHtmlWithQuote(text, quoted) : renderHtml(text),
+        attachments: pdf ? [...(attachments ?? []), pdf] : attachments,
+      };
+      sentAsNew = true;
+    }
     const fallbackHtml = parentText
       ? sentQuote
-        ? renderQuoteCardEmailHtml({ replyText: text, snapshot: sentQuote.snapshot, ...(verifiedPortalUrl ? { portalUrl: verifiedPortalUrl } : {}), quotedParentText: parentText })
-        : renderHtmlWithQuote(text, parentText)
+        ? renderQuoteCardEmailHtml({ replyText: fallbackText, snapshot: sentQuote.snapshot, ...(verifiedPortalUrl ? { portalUrl: verifiedPortalUrl } : {}), quotedParentText: parentText })
+        : renderHtmlWithQuote(fallbackText, parentText)
       : null;
     const { id, rfcMessageId } = await sendReplyWithRfcId({
       grantId: mailbox,
       to: { email: to, ...(customer.data?.name ? { name: customer.data.name } : {}) },
       subject,
-      html,
-      fallbackHtml,
-      replyToMessageId: parent.data?.provider_message_id ?? null,
-      ...(attachments ? { attachments } : {}),
+      html: knownChange?.html ?? html,
+      fallbackHtml: knownChange ? null : fallbackHtml,
+      replyToMessageId: knownChange ? null : (parent.data?.provider_message_id ?? null),
+      ...((knownChange ? knownChange.attachments : attachments) ? { attachments: (knownChange ? knownChange.attachments : attachments)! } : {}),
       ...(isAutoReply ? { requireProviderId: true } : {}),
+      ...(mailboxChange && !knownChange
+        ? {
+            newMailOnInvalidReply: true,
+            onSentAsNew: () => { sentAsNew = true; },
+            // Built only if the thread link is refused: the new mail names the quote the customer already got
+            // (attached again when it fits) and quotes our latest reply. Any failed read leaves that part out.
+            prepareFallback: async () => {
+              const used = (attachments ?? []).reduce((sum, a) => sum + a.bytes.byteLength, 0);
+              const ctx = await loadNewMailContext(db, companyId, threadId, messageId, sentQuote ? null : MAX_ATTACHMENT_BYTES - used);
+              const replyText = newMailReplyText(text, ctx.quoteLine);
+              const quoted = quotedContext(parentText, ctx.ourLastReply);
+              const all = ctx.pdf ? [...(attachments ?? []), ctx.pdf] : attachments;
+              return {
+                html: sentQuote
+                  ? renderQuoteCardEmailHtml({ replyText, snapshot: sentQuote.snapshot, ...(verifiedPortalUrl ? { portalUrl: verifiedPortalUrl } : {}), quotedParentText: quoted })
+                  : renderHtmlWithQuote(replyText, quoted),
+                ...(all ? { attachments: all } : {}),
+              };
+            },
+          }
+        : {}),
     });
     if (rfcMessageId) {
       const savedRfc = await db
@@ -444,7 +542,7 @@ Deno.serve(async (req) => {
       if (savedRfc.error) console.error("[email-send] could not save rfc_message_id");
     }
     for (const a of manualRows) await markManualAttachment(db, a.id, "sent", id ?? null);
-    return json({ ok: true, provider_message_id: id });
+    return json({ ok: true, provider_message_id: id, ...(mailboxChange && sentAsNew ? { sent_as_new: true } : {}) });
   } catch (e) {
     for (const a of manualRows) await markManualAttachment(db, a.id, "unknown");
     console.error("[email-send] send failed:", e instanceof Error ? e.message : "unknown"); // never log mail content

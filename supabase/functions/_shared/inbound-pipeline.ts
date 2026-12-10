@@ -11,6 +11,8 @@ import { pickAttachments, safeFileName } from "./mail-format.ts";
 import { aiBudgetLeft, FLOOD_WARNING, floodDecision, floodGuardV2 } from "./mail-flood.ts";
 import { type SenderVerdict, withUnverifiedWarning } from "./sender-auth.ts";
 import { parseChannelAutoReplyFlag } from "./channel-autoreply-flag.ts";
+import { mailboxChangeReplyEnabled } from "./mailbox-change-reply.ts";
+import { recordReceivedMailbox } from "./mailbox-change-lookup.ts";
 import {
   type CandidateMessage,
   decideQuarantine,
@@ -46,6 +48,7 @@ export interface InboundMail {
   senderCheck?: SenderVerdict; // set with EMAIL_SENDER_CHECK or EMAIL_INBOUND_LEVEL >= 1
   threadHeaders?: ThreadHeaders; // parsed Message-ID / In-Reply-To / References (read only when EMAIL_INBOUND_LEVEL >= 2)
   headers?: MailHeader[]; // optional raw headers fallback when threadHeaders is not pre-parsed
+  mailboxEmail?: string | null; // the company mailbox that received the mail (stored only with MAILBOX_CHANGE_REPLY)
 }
 export interface Outcome {
   retry?: boolean;
@@ -634,6 +637,23 @@ export async function ingestMail(
     .eq("channel", "email")
     .eq("provider_message_id", mail.messageKey);
   if (extra.error) console.error(`[${tag}] could not save attachment info`);
+
+  // MAILBOX_CHANGE_REPLY: remember which mailbox received the mail, so a reply written after the company changed
+  // mailbox can say so in the draft. Optional: a missing table or failed write changes nothing. Flag off: no calls.
+  if (mailboxChangeReplyEnabled(Deno.env.get("MAILBOX_CHANGE_REPLY")) && mail.mailboxEmail) {
+    const received = await db
+      .from("messages")
+      .select("id")
+      .eq("company_id", companyId)
+      .eq("thread_id", threadId)
+      .eq("channel", "email")
+      .eq("provider_message_id", mail.messageKey)
+      .maybeSingle();
+    const receivedId = (received.data as { id?: string } | null)?.id;
+    if (receivedId && !(await recordReceivedMailbox(db, companyId, receivedId, mail.mailboxEmail))) {
+      console.error(`[${tag}] could not save receiving mailbox`);
+    }
+  }
 
   // EMAIL_SENDER_CHECK / EMAIL_INBOUND_LEVEL >= 1: the From address could not be verified. Logged without address or content.
   if (unverified) {

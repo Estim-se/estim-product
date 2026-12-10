@@ -254,6 +254,95 @@ Deno.test("sendEmail: retries once without reply_to_provider_id and uses fallbac
   assertEquals(bodies[1]?.html, "<p>Hej</p><blockquote>Kundens fråga</blockquote>");
 });
 
+Deno.test("sendEmail: a mail from another mailbox (400 invalid_parameters) goes out as a new mail only when asked to", async () => {
+  const refuse = () => Response.json({ type: "provider/invalid_parameters", detail: "secret kund@example.com" }, { status: 400 });
+  const args = {
+    accountId: "acc_new",
+    to: { email: "kund@example.com" },
+    subject: "Re: Offert",
+    html: "<p>Hej</p>",
+    fallbackHtml: "<p>Ny adress</p><p>Hej</p>",
+    replyToId: "id-in-old-mailbox",
+  };
+  // Off (default): one call, reported as before.
+  let offCalls = 0;
+  let offErr: unknown;
+  try {
+    await sendEmail(args, () => { offCalls++; return Promise.resolve(refuse()); });
+  } catch (e) {
+    offErr = e;
+  }
+  assertEquals(offCalls, 1);
+  assert(offErr instanceof UnipileSendError);
+  assertEquals(sendFailureReason(offErr), "send_rejected");
+
+  // On: one retry without the thread link, with the fallback text, and the caller is told.
+  const bodies: Record<string, unknown>[] = [];
+  let asNew = 0;
+  const id = await sendEmail(
+    { ...args, newMailOnInvalidReply: true, onSentAsNew: () => { asNew++; } },
+    (_path: string, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+      return Promise.resolve(bodies.length === 1 ? refuse() : Response.json({ id: "em_new", message_id: "<new-1@foretag.se>" }));
+    },
+  );
+  assertEquals(id, "new-1@foretag.se");
+  assertEquals(bodies.length, 2);
+  assertEquals(bodies[0]?.reply_to_provider_id, "id-in-old-mailbox");
+  assertEquals("reply_to_provider_id" in (bodies[1] ?? {}), false);
+  assertEquals(bodies[1]?.html, "<p>Ny adress</p><p>Hej</p>");
+  assertEquals(asNew, 1);
+
+  // On, but the retry is refused too (the 400 had another cause): still reported as rejected, never as sent.
+  let failCalls = 0;
+  let failErr: unknown;
+  let failAsNew = 0;
+  try {
+    await sendEmail({ ...args, newMailOnInvalidReply: true, onSentAsNew: () => { failAsNew++; } }, () => { failCalls++; return Promise.resolve(refuse()); });
+  } catch (e) {
+    failErr = e;
+  }
+  assertEquals(failCalls, 2);
+  assertEquals(failAsNew, 0);
+  assertEquals(sendFailureReason(failErr), "send_rejected");
+});
+
+Deno.test("sendEmail: the new mail's text and attachments are prepared only when the retry happens", async () => {
+  const pdf = { filename: "Offert-1001.pdf", contentType: "application/pdf", bytes: new Uint8Array([37, 80, 68, 70]) };
+  const base = { accountId: "acc_new", to: { email: "kund@example.com" }, subject: "Re: Offert", html: "<p>Hej</p>", fallbackHtml: "<p>Enkel</p>", replyToId: "old-id", newMailOnInvalidReply: true };
+  let prepared = 0;
+  const prepareFallback = () => { prepared++; return Promise.resolve({ html: "<p>Med sammanhang</p>", attachments: [pdf] }); };
+
+  // Threaded send works: nothing is prepared.
+  await sendEmail({ ...base, prepareFallback }, () => Promise.resolve(Response.json({ id: "em_ok", message_id: "<ok@foretag.se>" })));
+  assertEquals(prepared, 0);
+
+  // Thread link refused: the retry carries the prepared text and the extra attachment, without the thread link.
+  const sent: (BodyInit | null | undefined)[] = [];
+  await sendEmail({ ...base, prepareFallback }, (_path: string, init?: RequestInit) => {
+    sent.push(init?.body);
+    return Promise.resolve(sent.length === 1
+      ? Response.json({ type: "provider/invalid_parameters" }, { status: 400 })
+      : Response.json({ id: "em_new", message_id: "<new@foretag.se>" }));
+  });
+  assertEquals(prepared, 1);
+  const form = sent[1];
+  assert(form instanceof FormData);
+  assertEquals(form.get("html"), "<p>Med sammanhang</p>");
+  assertEquals(form.has("reply_to_provider_id"), false);
+  assertEquals((form.get("attachments[0]") as File).name, "Offert-1001.pdf");
+
+  // Preparing fails: the simple fallback text is used and the reply still goes out.
+  const bodies: Record<string, unknown>[] = [];
+  await sendEmail({ ...base, prepareFallback: () => Promise.reject(new Error("storage down")) }, (_path: string, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+    return Promise.resolve(bodies.length === 1
+      ? Response.json({ type: "provider/invalid_parameters" }, { status: 400 })
+      : Response.json({ id: "em_new2", message_id: "<new2@foretag.se>" }));
+  });
+  assertEquals(bodies[1]?.html, "<p>Enkel</p>");
+});
+
 Deno.test("sendEmail: normal threaded reply never sends fallbackHtml", async () => {
   const bodies: Record<string, unknown>[] = [];
   const id = await sendEmail(

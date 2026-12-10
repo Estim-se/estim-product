@@ -1,4 +1,5 @@
 import { deliverWhatsApp } from '../../supabase/functions/_shared/whatsapp';
+import { SENT_AS_NEW_NOTICE } from '../../supabase/functions/_shared/mailbox-change-reply';
 
 interface DeliveryInput {
   channel: string; text: string; lastCustomerWaAt: string | null;
@@ -32,7 +33,7 @@ async function deliverEmail(input: DeliveryInput, request: typeof fetch) {
     });
     const result = await response.json().catch(() => null);
     if (result?.ok === true && result.skipped === true) return { sent: true, error: null, providerId: null };
-    if (response.ok && result?.ok === true && typeof result.provider_message_id === 'string' && result.provider_message_id) return { sent: true, error: null, providerId: result.provider_message_id as string };
+    if (response.ok && result?.ok === true && typeof result.provider_message_id === 'string' && result.provider_message_id) return { sent: true, error: null, providerId: result.provider_message_id as string, ...(result.sent_as_new === true ? { notice: SENT_AS_NEW_NOTICE } : {}) };
     if (result?.reason === 'mailbox_not_connected') return fail('E-post är inte ansluten. Anslut e-post under Kanaler.');
     if (result?.reason === 'mailbox_reconnect_required') return fail('E-postkopplingen har gått ut eller hittas inte. Koppla från och anslut e-post igen under Kanaler.');
     if (result?.reason === 'no_recipient') return fail('Kunden saknar en giltig e-postadress.');

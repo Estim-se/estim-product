@@ -154,7 +154,8 @@ describe('public quote portal /offert/$token (M3)', () => {
       snapshot: { ...SNAP, prisform: 'ungefar' },
       portalUrl: url,
     });
-    expect(estHtml).toContain('Öppna prisuppskattning');
+    expect(estHtml).toContain('Öppna och godkänn prisuppskattning');
+    expect(estHtml).toContain('godkänner för nästa steg eller avböjer');
   });
 
   it('handles accepted decision with receipt PDF, company mailbox confirmation, and Resend notice', async () => {

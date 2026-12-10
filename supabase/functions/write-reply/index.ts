@@ -26,6 +26,8 @@ import { documentsEnabled, emailDocumentsEnabled, selectDocuments, requestedDocu
 import { parseChannelAutoReplyFlag } from '../_shared/channel-autoreply-flag.ts';
 import { isQuoteDeliveryEnabled, isQuotePortalEnabled } from '../_shared/sent-quote-delivery.ts';
 import { isQuoteAutoAttachEnabled, quoteAttachmentLabel, shouldAttachQuote, withQuoteAttachment, rereadQuoteAttachments } from '../_shared/quote-auto-attach.ts';
+import { mailboxChangeReplyEnabled } from '../_shared/mailbox-change-reply.ts';
+import { draftTextForMailboxChange } from '../_shared/mailbox-change-lookup.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
 
 // Saved on the thread by interpret-request (save_interpretation); only the fields this reply reads.
@@ -235,6 +237,26 @@ Deno.serve(async (req) => {
         (stage) => console.warn({ stage }),
       );
       if (attachments === null) delete result.quote_attached;
+    }
+    // MAILBOX_CHANGE_REPLY: the customer's mail came in to another mailbox than the connected one, so the reply will go
+    // out as a new mail. The note about the new address (and the quote already sent) is put in the draft, where the
+    // person approving can edit or remove it. Unknown mailbox, missing table or a failed read: the text is unchanged.
+    if (channel === "email" && mailboxChangeReplyEnabled(Deno.env?.get?.("MAILBOX_CHANGE_REPLY"))) {
+      const held = attachments ?? body.attachments;
+      result.text = await draftTextForMailboxChange(db, {
+        companyId, threadId, text: result.text,
+        carriesQuote: held.some((a) => typeof a === "string" && a.startsWith("Offert")),
+        // A job reads with the service role; a signed-in person reads their own company's connection.
+        currentMailbox: async () => {
+          if (auth.jobId) {
+            const c = await db.from("email_connections").select("email,status").eq("company_id", companyId).maybeSingle();
+            return c.data?.status === "active" ? c.data.email : null;
+          }
+          const c = await db.rpc("estim_email_connection");
+          const row = c.data as { email?: unknown; status?: unknown } | null;
+          return row?.status === "active" ? row.email : null;
+        },
+      });
     }
     const saved = await db.from("drafts").update({ text: result.text, variant: body.variant, channel,
       edited: false, warnings: result.warnings, needs_review: result.needs_review,

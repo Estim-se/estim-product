@@ -241,7 +241,7 @@ export function createRealStore() {
   let toastTimer: ReturnType<typeof setTimeout> | undefined;
   let writeError = false;
   let ai: RealAi | undefined;
-  let delivery: ((id: string) => Promise<{ sent: boolean; error: string | null }>) | undefined;
+  let delivery: ((id: string) => Promise<{ sent: boolean; error: string | null; notice?: string }>) | undefined;
   const AI_TIMEOUT_MS = 60000;
   const withTimeout = <T>(p: Promise<T>) =>
     new Promise<T>((res, rej) => {
@@ -832,7 +832,9 @@ export function createRealStore() {
           await reload?.();
           if (result.sent) {
             toast(
-              d.ch === "wa"
+              result.notice
+                ? result.notice
+                : d.ch === "wa"
                 ? "Svar skickat via WhatsApp."
                 : state.threads.find((t) => t.id === id)?.emailSent
                   ? "Svar skickat via e-post."
@@ -906,7 +908,7 @@ export function createRealStore() {
     connectAi(next: RealAi) {
       ai = next;
     },
-    connectDelivery(next: (id: string) => Promise<{ sent: boolean; error: string | null }>) {
+    connectDelivery(next: (id: string) => Promise<{ sent: boolean; error: string | null; notice?: string }>) {
       delivery = next;
     },
     // "Försök igen": rerun only the missing steps (a saved quote means interpretation already ran).

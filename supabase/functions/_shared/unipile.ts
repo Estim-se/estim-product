@@ -7,6 +7,7 @@ import { env, MAX_ATTACHMENT_BYTES, readBounded, type Addr, type NylasMessage } 
 import { headerValueLimit } from "./sender-auth.ts";
 import { parseUnipileErrorType, UnipileSendError } from "./email-send-error.ts";
 import { buildLibraryEmailRequest, type LibraryEmailAttachment } from "./library-email-request.ts";
+import { retryAsNewMail } from "./mailbox-change-reply.ts";
 
 export { parseUnipileErrorType, UnipileSendError };
 
@@ -334,6 +335,15 @@ export async function sendEmail(
     fallbackHtml?: string | null | undefined;
     attachments?: LibraryEmailAttachment[] | undefined;
     requireProviderId?: boolean | undefined;
+    /** MAILBOX_CHANGE_REPLY: also retry as a new mail when the referenced mail belongs to another mailbox (400). */
+    newMailOnInvalidReply?: boolean | undefined;
+    /** Called once when the reply went out without the thread link (after a successful retry). */
+    onSentAsNew?: (() => void) | undefined;
+    /**
+     * Built only when the retry is needed: the new mail's text and attachments (e.g. an earlier quote attached again).
+     * null or a failure keeps fallbackHtml and the reply's own attachments.
+     */
+    prepareFallback?: (() => Promise<{ html: string; attachments?: LibraryEmailAttachment[] | undefined } | null>) | undefined;
   },
   request: typeof unipileFetch = unipileFetch,
 ): Promise<string> {
@@ -342,17 +352,17 @@ export async function sendEmail(
     to: [{ email: args.to.email, ...(args.to.name ? { display_name: args.to.name.replace(/[\r\n]/g, " ").slice(0, 100) } : {}) }],
     subject: args.subject.replace(/[\r\n]/g, " ").slice(0, 300),
   };
-  const post = (html: string, replyToId?: string | null) =>
+  const post = (html: string, replyToId?: string | null, attachments: LibraryEmailAttachment[] | undefined = args.attachments) =>
     request(path, {
       method: "POST",
       timeoutMs: 25_000,
-      body: args.attachments?.length
+      body: attachments?.length
         ? buildLibraryEmailRequest("unipile", {
             to: args.to,
             subject: args.subject,
             html,
             replyToMessageId: replyToId ?? null,
-            attachments: args.attachments,
+            attachments,
           }).body
         : JSON.stringify(replyToId ? { ...baseBody, html, reply_to_provider_id: replyToId } : { ...baseBody, html }),
     });
@@ -364,16 +374,19 @@ export async function sendEmail(
     // migrated from Nylas, or moved/deleted in Outlook) or the account itself is gone. Nothing was sent, so retry once
     // without reply_to_provider_id (using fallbackHtml with the customer's latest message quoted when available): if the
     // original mail was missing the customer still gets the reply with context; if the account is gone the retry also 404s.
-    if (res.status === 404 && args.replyToId) {
+    const otherMailbox = args.newMailOnInvalidReply === true && retryAsNewMail(res.status, errorType, Boolean(args.replyToId));
+    if ((res.status === 404 && args.replyToId) || otherMailbox) {
       console.warn(
-        "[unipile] send 404 with reply_to_provider_id, retrying without thread link:",
+        `[unipile] send ${res.status} with reply_to_provider_id, retrying without thread link:`,
         errorType ?? "unknown",
       );
-      res = await post(args.fallbackHtml || args.html, null);
+      const prepared = args.prepareFallback ? await args.prepareFallback().catch(() => null) : null;
+      res = await post(prepared?.html || args.fallbackHtml || args.html, null, prepared?.attachments ?? args.attachments);
       if (!res.ok) {
         const retryErrorType = await readUnipileErrorType(res);
         throw new UnipileSendError(res.status, retryErrorType);
       }
+      args.onSentAsNew?.();
     } else {
       throw new UnipileSendError(res.status, errorType);
     }

@@ -293,6 +293,7 @@ async function processInbound(
       messageKey: msg.id,
       fromEmail: sender.email,
       fromName: sender.name,
+      mailboxEmail: typeof conn.data.email === "string" ? conn.data.email : null,
       subject: msg.subject ?? "",
       text: cleaned,
       ts: msg.date,

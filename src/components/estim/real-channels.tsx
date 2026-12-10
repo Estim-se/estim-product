@@ -6,11 +6,15 @@ import { Button } from '@/components/ui/button';
 import { TopHeader } from './top-header';
 import { useWorkspace } from './workspace-provider';
 import { EmailChannelCard } from './email-channel-card';
+import { waitingThreads } from '@/data/inbox';
 import { Icon } from './icon';
 
 /** whatsAppCard replaces the WhatsApp card only when given (WHATSAPP_ONBOARDING); otherwise the card is unchanged. */
 export function RealChannels({ whatsAppCard }: { whatsAppCard?: ReactNode } = {}) {
   const workspace = useWorkspace();
+  // Read at render from the company's own store (no demo-store provider needed here); the card re-renders with the workspace.
+  const realStore = workspace.mode === 'real' ? (workspace.realStore as typeof workspace.realStore | undefined) : undefined;
+  const waitingEmail = realStore ? waitingThreads(realStore.getSnapshot().threads).filter(t => t.ch === 'email').length : 0;
   const [number, setNumber] = useState(workspace.data?.channels?.find(c => c.type === 'wa')?.phone_number_id ?? '');
   const [busy, setBusy] = useState(false), [message, setMessage] = useState('');
   const [endpoint, setEndpoint] = useState(receiveMessageUrl);
@@ -18,7 +22,7 @@ export function RealChannels({ whatsAppCard }: { whatsAppCard?: ReactNode } = {}
   useEffect(() => { setEndpoint(`${window.location.origin}/api/public/receive-message`); }, []);
   const save = useServerFn(saveWhatsAppChannel);
   const connected = Boolean(workspace.data?.whatsAppSendingConnected && workspace.data.channels?.some(c => c.type === 'wa' && c.phone_number_id));
-  return <><TopHeader title={`Kanaler · ${workspace.data?.company?.name ?? ''}`} subtitle="Anslut de kanaler där du vill ha kontakt med dina kunder. Alla meddelanden samlas i samma inkorg." /><div className="grid2 fadein channels-grid"><EmailChannelCard isOwner={workspace.data?.role==='ägare'}/>{whatsAppCard ?? <section className="card chcard">
+  return <><TopHeader title={`Kanaler · ${workspace.data?.company?.name ?? ''}`} subtitle="Anslut de kanaler där du vill ha kontakt med dina kunder. Alla meddelanden samlas i samma inkorg." /><div className="grid2 fadein channels-grid"><EmailChannelCard isOwner={workspace.data?.role==='ägare'} waitingEmail={waitingEmail}/>{whatsAppCard ?? <section className="card chcard">
     <div className="top"><span className="chi"><Icon name="wa" /></span><div className="grow"><h3>WhatsApp</h3></div><span className={`chip ${connected ? 'chip-sage' : 'chip-line'}`}>{connected && <span className="dot" />}{connected ? 'Ansluten' : 'Inte ansluten'}</span></div>
     <p>Kundens WhatsApp-meddelanden samlas i inkorgen och svar skickas i samma chatt. Fria svar inom 24 timmar från kundens senaste meddelande.</p>
     <div className="row"><Button variant="prototype" className="btn btn-ghost" aria-expanded={advanced} aria-controls="whatsapp-advanced" onClick={() => setAdvanced(!advanced)}>Anslut WhatsApp</Button></div>

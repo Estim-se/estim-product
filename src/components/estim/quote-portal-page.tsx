@@ -318,21 +318,32 @@ export function QuotePortalPage({ token }: { token: string }) {
                     <span className="font-medium text-[#2B2539]">Antal ägare som delar på ROT</span>
                     <span className="block text-[#7B7486]">Max 50 000 kr/ägare. Inga personnummer lämnas här.</span>
                   </div>
-                  <div className="inline-flex rounded-full border border-[#EBE9E4] bg-white p-0.5" role="group" aria-label="Antal ägare för ROT">
-                    {([1, 2] as const).map((n) => (
-                      <button
-                        key={n}
-                        type="button"
-                        disabled={!isOpen || busy}
-                        aria-pressed={owners === n}
-                        onClick={() => setOwners(n)}
-                        className={`rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                          owners === n ? 'bg-[#2B2539] text-white' : 'text-[#4A4458]'
-                        }`}
-                      >
-                        {n} {n === 1 ? 'ägare' : 'ägare'}
-                      </button>
-                    ))}
+                  <div className="inline-flex items-center gap-2" role="group" aria-label="Antal ägare för ROT">
+                    <button
+                      type="button"
+                      aria-label="Färre ägare"
+                      disabled={!isOpen || busy || owners <= 1}
+                      onClick={() => setOwners(1)}
+                      className="grid h-8 w-8 place-items-center rounded-full border! border-[#CFCBC2]! bg-white! text-base font-medium text-[#2B2539] transition-colors disabled:opacity-40"
+                    >
+                      −
+                    </button>
+                    <span
+                      aria-live="polite"
+                      aria-label={`${owners} ägare`}
+                      className="grid h-8 w-8 place-items-center rounded-full bg-[#2B2539] text-sm font-semibold text-white"
+                    >
+                      {owners}
+                    </span>
+                    <button
+                      type="button"
+                      aria-label="Fler ägare"
+                      disabled={!isOpen || busy || owners >= 2}
+                      onClick={() => setOwners(2)}
+                      className="grid h-8 w-8 place-items-center rounded-full border! border-[#CFCBC2]! bg-white! text-base font-medium text-[#2B2539] transition-colors disabled:opacity-40"
+                    >
+                      +
+                    </button>
                   </div>
                 </div>
               )}
@@ -434,7 +445,7 @@ export function QuotePortalPage({ token }: { token: string }) {
                     variant="prototype"
                     type="button"
                     disabled={busy}
-                    className="rounded-full bg-[#2B2539] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#3a334c]"
+                    className="rounded-full! bg-[#2B2539]! px-6! py-3! text-sm! font-semibold! text-white! hover:bg-[#3a334c]!"
                     onClick={() => void handleDecision(estimate ? 'proceeded' : 'accepted')}
                   >
                     {busy ? 'Skickar…' : estimate ? 'Ja, gå vidare' : 'Godkänn offert'}
@@ -443,7 +454,7 @@ export function QuotePortalPage({ token }: { token: string }) {
                     variant="prototype"
                     type="button"
                     disabled={busy}
-                    className="rounded-full border border-[#EBE9E4] bg-white px-4 py-2.5 text-sm text-[#4A4458] hover:bg-[#F3F2EF]"
+                    className="rounded-full! border! border-[#CFCBC2]! bg-white! px-6! py-3! text-sm! font-medium! text-[#2B2539]! hover:bg-[#F3F2EF]!"
                     onClick={() => setDeclineOpen((o) => !o)}
                   >
                     Avböj
@@ -469,7 +480,7 @@ export function QuotePortalPage({ token }: { token: string }) {
                         variant="prototype"
                         type="button"
                         disabled={busy}
-                        className="rounded-full bg-[#8A3A2E] px-4 py-2 text-xs font-medium text-white"
+                        className="rounded-full! bg-[#8A3A2E]! px-5! py-2.5! text-sm! font-medium! text-white!"
                         onClick={() => void handleDecision('declined')}
                       >
                         {busy ? 'Skickar…' : 'Bekräfta avböj'}
@@ -478,7 +489,7 @@ export function QuotePortalPage({ token }: { token: string }) {
                         variant="prototype"
                         type="button"
                         disabled={busy}
-                        className="rounded-full px-3 py-2 text-xs text-[#7B7486]"
+                        className="rounded-full! border! border-[#CFCBC2]! bg-white! px-5! py-2.5! text-sm! text-[#4A4458]!"
                         onClick={() => setDeclineOpen(false)}
                       >
                         Avbryt

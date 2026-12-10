@@ -210,10 +210,11 @@ export function renderQuoteCardEmailHtml(input: QuoteCardEmailInput): string {
     ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:24px 0 0 0;">
         <tr>
           <td align="center" bgcolor="${INK}" style="border-radius:999px;">
-            <a href="${escapeHtml(input.portalUrl)}" style="display:block;padding:15px 24px;${FONT}font-size:15px;color:#FFFFFF;text-decoration:none;border-radius:999px;">${estimate ? "Öppna prisuppskattning" : "Visa och godkänn offert"}&nbsp;&nbsp;&rsaquo;</a>
+            <a href="${escapeHtml(input.portalUrl)}" style="display:block;padding:15px 24px;${FONT}font-size:15px;color:#FFFFFF;text-decoration:none;border-radius:999px;">${estimate ? "Öppna och godkänn prisuppskattning" : "Visa och godkänn offert"}&nbsp;&nbsp;&rsaquo;</a>
           </td>
         </tr>
-      </table>`
+      </table>
+      <p style="margin:8px 0 0 0;${FONT}font-size:12px;line-height:1.5;color:${MUTED};text-align:center;">${estimate ? "Inte bindande. På sidan ser du hela prisuppskattningen och godkänner för nästa steg eller avböjer." : "På sidan ser du hela offerten och godkänner eller avböjer."}</p>`
     : "";
 
   const footerParts = [

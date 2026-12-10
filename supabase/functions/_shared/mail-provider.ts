@@ -53,6 +53,9 @@ export async function sendReplyWithRfcId(args: {
   fallbackHtml?: string | null | undefined;
   attachments?: LibraryEmailAttachment[] | undefined;
   requireProviderId?: boolean | undefined;
+  newMailOnInvalidReply?: boolean | undefined;
+  onSentAsNew?: (() => void) | undefined;
+  prepareFallback?: (() => Promise<{ html: string; attachments?: LibraryEmailAttachment[] | undefined } | null>) | undefined;
 }): Promise<{ id: string; rfcMessageId: string | null }> {
   if (providerOf(args.grantId) === "unipile") {
     const id = await sendEmail({
@@ -64,6 +67,9 @@ export async function sendReplyWithRfcId(args: {
       fallbackHtml: args.fallbackHtml ?? null,
       attachments: args.attachments,
       requireProviderId: args.requireProviderId,
+      newMailOnInvalidReply: args.newMailOnInvalidReply,
+      onSentAsNew: args.onSentAsNew,
+      prepareFallback: args.prepareFallback,
     });
     return { id, rfcMessageId: normalizeMessageId(id) };
   }
