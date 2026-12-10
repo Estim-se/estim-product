@@ -72,11 +72,15 @@ const thread: Thread = {
 };
 const message = { id: MID, from: 'ai', ch: 'email', text: 'Här kommer offerten.', time: '10:00', quote: true } as InboxMessage;
 
-function renderBox({ client = true }: { client?: boolean } = {}) {
-  const workspace = { mode: 'real', data: { company: { name: 'Firma AB' } } } as never;
+function renderBox({ client = true, portal = false }: { client?: boolean; portal?: boolean } = {}) {
+  const workspace = { mode: 'real', data: { company: { name: 'Firma AB' }, quotePortal: portal } } as never;
+  const cardThread: Thread = portal ? {
+    ...thread,
+    sentQuote: { nr: '1042', version: 1, decision: 'pending', openedAt: null, decidedAt: null, reason: null, messageId: MID, expiresAt: '2099-01-01T00:00:00Z' },
+  } : thread;
   const tree = (
     <WorkspaceContext.Provider value={workspace}>
-      <Message message={message} thread={thread} />
+      <Message message={message} thread={cardThread} />
     </WorkspaceContext.Provider>
   );
   return render(client ? <QueryClientProvider client={new QueryClient()}>{tree}</QueryClientProvider> : tree);
@@ -130,6 +134,92 @@ describe('sent quote box in Inbox', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Visa skickade rader' }));
     expect(screen.getByText('Tillval laddbox · 1 st')).toBeTruthy();
     expect(screen.getByText('Kunden betalar').nextElementSibling?.textContent?.replace(/\s/g, ' ')).toBe(shown(13500));
+  });
+
+  it('toggles the sent lines from the title, job, amount and empty card space', async () => {
+    readMock.mockResolvedValue({ enabled: true, sent: toSentQuoteView(sentRow()) });
+    const { container } = renderBox();
+    await screen.findByText(sentPrice);
+    const card = container.querySelector('.qcard');
+    if (!card) throw new Error('Sent quote card missing');
+    for (const target of [screen.getByText('Offert #1042'), screen.getByText('Byte av elcentral'), screen.getByText(sentPrice), card]) {
+      fireEvent.click(target);
+      expect(screen.getByText('Jordfelsbrytare · 2 st')).toBeTruthy();
+      fireEvent.click(target);
+      expect(screen.queryByText('Jordfelsbrytare · 2 st')).toBeNull();
+    }
+  });
+
+  it('opens the PDF without toggling the sent lines', async () => {
+    readMock.mockResolvedValue({ enabled: true, sent: toSentQuoteView(sentRow()) });
+    const tab = { opener: null, location: { href: '' }, close: vi.fn() };
+    const open = vi.spyOn(window, 'open').mockReturnValue(tab as unknown as Window);
+    otherMock.mockResolvedValue({ url: 'https://example.test/quote.pdf' });
+    try {
+      renderBox();
+      fireEvent.click(await screen.findByRole('button', { name: 'Öppna PDF' }));
+      await waitFor(() => expect(tab.location.href).toBe('https://example.test/quote.pdf'));
+      expect(screen.queryByText('Jordfelsbrytare · 2 st')).toBeNull();
+      fireEvent.click(screen.getByText('Offert #1042'));
+      fireEvent.click(screen.getByRole('button', { name: 'Öppna PDF' }));
+      expect(screen.getByText('Jordfelsbrytare · 2 st')).toBeTruthy();
+    } finally {
+      open.mockRestore();
+    }
+  });
+
+  it('keeps the card open after a drag and closes on the next click without dragging', async () => {
+    readMock.mockResolvedValue({ enabled: true, sent: toSentQuoteView(sentRow()) });
+    renderBox();
+    await screen.findByText(sentPrice);
+    const title = screen.getByText('Offert #1042');
+    fireEvent.click(title);
+    fireEvent.pointerDown(title);
+    fireEvent.dragStart(screen.getByText('Jordfelsbrytare · 2 st'));
+    fireEvent.click(title);
+    expect(screen.getByText('Jordfelsbrytare · 2 st')).toBeTruthy();
+    fireEvent.click(title);
+    expect(screen.queryByText('Jordfelsbrytare · 2 st')).toBeNull();
+  });
+
+  it('keeps the card open when a long press selects text, then allows an ordinary click', async () => {
+    readMock.mockResolvedValue({ enabled: true, sent: toSentQuoteView(sentRow()) });
+    renderBox();
+    await screen.findByText(sentPrice);
+    const title = screen.getByText('Offert #1042');
+    fireEvent.click(title);
+    const selection = window.getSelection();
+    if (!selection) throw new Error('Selection unavailable');
+    selection.removeAllRanges();
+    fireEvent.pointerDown(title);
+    const range = document.createRange();
+    range.selectNodeContents(screen.getByText('Jordfelsbrytare · 2 st'));
+    selection.addRange(range);
+    fireEvent.pointerUp(title);
+    fireEvent.click(title);
+    expect(screen.getByText('Jordfelsbrytare · 2 st')).toBeTruthy();
+    fireEvent.pointerDown(title);
+    selection.removeAllRanges();
+    fireEvent.pointerUp(title);
+    fireEvent.click(title);
+    expect(screen.queryByText('Jordfelsbrytare · 2 st')).toBeNull();
+  });
+
+  it('asks to withdraw without toggling the sent lines or withdrawing immediately', async () => {
+    readMock.mockResolvedValue({ enabled: true, sent: toSentQuoteView(sentRow()) });
+    renderBox({ portal: true });
+    await screen.findByText(sentPrice);
+    fireEvent.click(screen.getByRole('button', { name: 'Dra in offert' }));
+    await screen.findByRole('alertdialog');
+    expect(screen.queryByText('Jordfelsbrytare · 2 st')).toBeNull();
+    expect(otherMock).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Avbryt' }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    fireEvent.click(screen.getByText('Offert #1042'));
+    fireEvent.click(screen.getByRole('button', { name: 'Dra in offert' }));
+    await screen.findByRole('alertdialog');
+    expect(screen.getByText('Jordfelsbrytare · 2 st')).toBeTruthy();
+    expect(otherMock).not.toHaveBeenCalled();
   });
 
   it('shows Öppna PDF only when the message has a stored PDF', async () => {

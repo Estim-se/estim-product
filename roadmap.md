@@ -1,5 +1,11 @@
 # Prototype rebuild
 
+## Öppna och stäng hela offertkortet (2026-12-10)
+- [x] Klick på hela skickade offertkortet öppnar/stänger raderna; Öppna PDF och Dra in offert fungerar separat.
+- [x] Dragning eller långtryck för textmarkering lämnar kortet öppet; nästa vanliga klick stänger.
+- [x] Lokal kontroll med syntetiskt kort och verklig musdragning: text markeras utan stängning, nästa klick stänger och separata knappar fungerar; lint och automatisk kompilering OK.
+- [ ] Fokuserade isolerade tester blockerade av sandlådans loopback-behörighet; inloggad Inkorg inte verifierad eftersom projektets Supabase-session inte kan hämtas här. Ingen publicering.
+
 ## Notismejlets summor och Att kontrollera-ikon (2026-12-09)
 - [x] Notismejlet visar "Summa exkl. moms" och "Kunden betalar inkl. moms" (efter ROT när ROT gäller), räknat med calc i src/lib/quote.ts; förhandsraden följer samma belopp. Ingen PDF.
 - [x] "Att kontrollera" har en röd cirkel med vitt utropstecken som inline-HTML; textversionen är oförändrad.

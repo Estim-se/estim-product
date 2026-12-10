@@ -1,7 +1,7 @@
 // The box under a sent quote message in Inbox. With the server flag SENT_QUOTE_VIEW (off by default) it shows the
 // price and lines that message actually carried (its sent_quotes snapshot); otherwise, and whenever that cannot be
 // read, it shows today's box, calculated from the conversation's latest quote version.
-import { useContext, useState } from 'react';
+import { useContext, useRef, useState } from 'react';
 import { QueryClientContext, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
 import type { Thread } from '@/data/inbox';
@@ -13,6 +13,7 @@ import { canWithdrawSentQuote } from '@/lib/quote-withdraw';
 import { SentQuotePdfButton } from './sent-quote-pdf-button';
 import { WithdrawQuoteButton } from './withdraw-quote';
 import { WorkspaceContext } from './workspace-context';
+import { Button } from '@/components/ui/button';
 
 type Props = { messageId: string | undefined; thread: Thread; real: boolean };
 
@@ -92,8 +93,34 @@ function SnapshotBox(props: Props & { messageId: string }) {
 function SentBox({ view, messageId, thread }: { view: SentQuoteView; messageId: string; thread: Thread }) {
   const fallbackJob = thread.job;
   const [open, setOpen] = useState(false);
+  const pointer = useRef<{ x: number; y: number; selection: string; dragged: boolean } | null>(null);
   return (
-    <div className="qcard">
+    <div
+      className="qcard cursor-pointer"
+      onPointerDown={(event) => {
+        pointer.current = { x: event.clientX, y: event.clientY, selection: window.getSelection()?.toString() ?? '', dragged: false };
+      }}
+      onPointerMove={(event) => {
+        const start = pointer.current;
+        if (start && Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) start.dragged = true;
+      }}
+      onPointerUp={() => {
+        const start = pointer.current;
+        const selection = window.getSelection()?.toString() ?? '';
+        if (start && selection && selection !== start.selection) start.dragged = true;
+      }}
+      onDragStart={() => {
+        if (pointer.current) pointer.current.dragged = true;
+      }}
+      onClick={(event) => {
+        const dragged = pointer.current?.dragged;
+        pointer.current = null;
+        if (dragged) return;
+        // Keep the PDF, withdrawal (including its portalled dialog) and chevron actions independent.
+        if (!(event.target instanceof Element) || event.target.closest('.sent-quote-actions, button, a, [role="alertdialog"]')) return;
+        setOpen((x) => !x);
+      }}
+    >
       <div className="row between">
         <b>{view.prisform !== 'fast' ? `Prisuppskattning #${view.nr}` : `Offert #${view.nr}`}</b>
       </div>
@@ -102,7 +129,8 @@ function SentBox({ view, messageId, thread }: { view: SentQuoteView; messageId: 
         <div className="quote-amount">
           {kr(view.betala)} <span className="xs muted">{view.av > 0 ? 'efter ROT' : 'inkl. moms'}</span>
         </div>
-        <button
+        <Button
+          variant="prototype"
           type="button"
           className="sent-quote-toggle"
           aria-expanded={open}
@@ -112,7 +140,7 @@ function SentBox({ view, messageId, thread }: { view: SentQuoteView; messageId: 
           <span className={`sent-quote-chev${open ? ' open' : ''}`} aria-hidden="true">
             <Icon name="chev" />
           </span>
-        </button>
+        </Button>
       </div>
       {open && (
         // Same view as Versionshistorik in the quote panel, with the total the customer was sent.
