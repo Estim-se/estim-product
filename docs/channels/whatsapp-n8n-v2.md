@@ -202,54 +202,116 @@ methods. If not, both go into one workflow whose execution saving is off, which 
 n8n's history.
 
 ### 4.1 GET: "estim – WhatsApp verify v2"
-Workflow settings: *Save successful production executions* **off**, *Save failed production executions* **off**,
-*Save manual executions* **off**, so the verify token in the query never reaches saved execution data.
 
+The verify token is only used when the callback URL is (re)configured in Meta's dashboard. Rules:
+- Choose a random token of 32–64 characters from `A–Z a–z 0–9` (no characters that need URL escaping), keep it only in
+  a password manager and Meta's dashboard, and enter it there only when switching the callback URL (a Meta setting,
+  changed later and only with approval).
+- n8n never stores the token. It stores `REF`, the HMAC-SHA256 of the token under the App Secret (section 2), which is
+  safe in a node and in exports.
+- Workflow settings: *Save successful production executions* **off**, *Save failed production executions* **off**,
+  *Save manual executions* **off**, and no error workflow, so the query (which carries the token) never reaches saved
+  execution data. Never use *Listen for test event* with the real token: the editor would display it.
+
+Compute `REF` on your own machine with the same key handling as the Crypto node (the credential's secret string as
+UTF-8 bytes):
+```powershell
+$secret = Read-Host 'App Secret'; $token = Read-Host 'Verify token'
+$h = [System.Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($secret))
+(($h.ComputeHash([Text.Encoding]::UTF8.GetBytes($token))) | ForEach-Object { $_.ToString('x2') }) -join ''
+```
+
+Nodes:
 1. **Webhook** GET, path `estim-wa-in-v2`, response "Using Respond to Webhook node", authentication none.
-2. **Crypto** "Token HMAC": action *Hmac*, type SHA256, encoding hex, value `{{ $json.query['hub.verify_token'] ?? '' }}`,
+2. **Crypto** "Token HMAC": action *Hmac*, type SHA256, encoding hex, value `{{ String($json.query['hub.verify_token'] ?? '') }}`,
    property `token_mac`, credential "Meta app secret (HMAC)".
-3. **Code** "Check token" (no secret here; `REF` is the reference value from section 2):
+3. **Code** "Check token" (no secret here):
 ```js
 const crypto = require('crypto');
-const REF = '<64 hex characters: HMAC-SHA256(App Secret, verify token), computed offline>';
+const REF = '<64 lowercase hex characters, computed as above>';
 const j = $input.first().json;
 const q = j.query ?? {};
-const mac = String(j.token_mac ?? '').toLowerCase();
-const challenge = String(q['hub.challenge'] ?? '');
+const mac = typeof j.token_mac === 'string' ? j.token_mac.toLowerCase() : '';
+const challenge = typeof q['hub.challenge'] === 'string' ? q['hub.challenge'] : '';
 let ok = false;
-if (q['hub.mode'] === 'subscribe' && /^[0-9]{1,20}$/.test(challenge) && /^[0-9a-f]{64}$/.test(mac) && /^[0-9a-f]{64}$/.test(REF)) {
-  ok = crypto.timingSafeEqual(Buffer.from(mac, 'hex'), Buffer.from(REF, 'hex'));   // both 32 bytes: constant time
+if (q['hub.mode'] === 'subscribe' && /^[0-9]{1,32}$/.test(challenge) && /^[0-9a-f]{64}$/.test(mac) && /^[0-9a-f]{64}$/.test(REF)) {
+  ok = crypto.timingSafeEqual(Buffer.from(mac, 'hex'), Buffer.from(REF, 'hex'));   // two 32-byte buffers: constant time
 }
 return [{ json: { ok, challenge: ok ? challenge : '' } }];
 ```
-4. **IF** `ok` → Respond 200, text `{{ $json.challenge }}`; else Respond 403, empty body.
+   A repeated query parameter arrives as an array, fails the `typeof … === 'string'` checks and is refused. Comparing the
+   HMACs (not the tokens) means the comparison time never depends on the token's length or content.
+4. **IF** `ok` → **Respond 200**, *Respond With: Text*, body `{{ $json.challenge }}`. Else → **Respond 403**, empty body.
 
 ### 4.2 POST: "estim – WhatsApp in v2"
 
-Flow: Webhook → Signature HMAC → Compare → [invalid] 401 / [valid] Split events → Forward → Decide → 200 or 500.
+Flow: Webhook → Read raw body → Signature HMAC → Verify signature → [401 / 400 / accept] → Split events → Forward →
+Decide → 200 or 500.
+
+Verified on 2026-12-10 on n8n Cloud 2.49.7 with a Member account (synthetic secret and payload): Crypto credentials hold
+the HMAC secret; the Webhook's *Raw Body* exposes the raw request bytes as binary property `data`; the Crypto node
+computes HMAC-SHA256 over that binary with hex output, and the result matched an independent PowerShell
+HMAC-SHA256 of the same bytes.
 
 1. **Webhook** POST, path `estim-wa-in-v2`, *Options → Raw Body* on, response "Using Respond to Webhook node",
-   authentication none. n8n's Webhook source stores `req.rawBody` (the bytes as received, before JSON parsing) as binary
-   property `data`; the parsed JSON stays in `json.body`.
-2. **Crypto** "Signature HMAC": action *Hmac*, type SHA256, encoding hex, *Binary File* on, binary property `data`,
-   property `computed`, credential "Meta app secret (HMAC)". The node reads the secret from the credential
-   (`getCredentials('crypto')` in n8n's source) and outputs only the digest.
-3. **Code** "Compare signature" (no secret here):
+   authentication none.
+2. **Code** "Read raw body" (no secret here). Parses **the same bytes** the Crypto node will hash, and passes the binary
+   through unchanged so the next node hashes exactly what was parsed. n8n's own parsed `json.body` is not used.
+```js
+const item = $input.first();
+const raw = await this.helpers.getBinaryDataBuffer(0, 'data');
+let parsed = null;
+try {
+  const text = raw.toString('utf8');
+  // Strict UTF-8: invalid sequences would be replaced on decoding, so the round trip would not reproduce the bytes.
+  if (Buffer.from(text, 'utf8').equals(raw)) parsed = JSON.parse(text);   // a BOM or trailing garbage fails to parse
+} catch { parsed = null; }
+const parseOk = parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed);
+return [{ json: { headers: item.json.headers ?? {}, parsed: parseOk ? parsed : null, parse_ok: parseOk },
+          binary: item.binary }];
+```
+3. **Crypto** "Signature HMAC": action *Hmac*, type SHA256, encoding hex, *Binary File* on, binary property `data`,
+   property `computed`, credential "Meta app secret (HMAC)". Outputs only the digest; the secret stays in the credential.
+4. **Code** "Verify signature" (no secret here):
 ```js
 const crypto = require('crypto');
 const j = $input.first().json;
-const header = String(j.headers?.['x-hub-signature-256'] ?? '').toLowerCase();
-const computed = String(j.computed ?? '').toLowerCase();
+const header = typeof j.headers?.['x-hub-signature-256'] === 'string' ? j.headers['x-hub-signature-256'] : '';
+const given = /^sha256=([0-9a-fA-F]{64})$/.exec(header);
+const computed = typeof j.computed === 'string' && /^[0-9a-fA-F]{64}$/.test(j.computed) ? j.computed.toLowerCase() : null;
 let valid = false;
-if (/^sha256=[0-9a-f]{64}$/.test(header) && /^[0-9a-f]{64}$/.test(computed)) {
-  valid = crypto.timingSafeEqual(Buffer.from(header.slice(7), 'hex'), Buffer.from(computed, 'hex'));   // 32 bytes each
+if (given && computed) {
+  valid = crypto.timingSafeEqual(Buffer.from(given[1].toLowerCase(), 'hex'), Buffer.from(computed, 'hex'));
 }
-return [{ json: { valid, body: valid ? j.body : null } }];
+const result = !valid ? 'reject_401' : j.parse_ok ? 'accept' : 'reject_400';
+return [{ json: { result, body: result === 'accept' ? j.parsed : null } }];
 ```
-   Format checks first, so both buffers are always 32 bytes and `timingSafeEqual` never throws; the comparison takes the
-   same time wherever the bytes differ. Missing or malformed header, or a missing digest, is invalid (fail closed).
-4. **IF** `valid` → Split events. Else → **Respond 401**, empty body, and stop: nothing reaches estim.
-5. **Code** "Split events": one item per incoming text message and per chunk of statuses, across **all** entries,
+   Header rules, all fail closed (`reject_401`):
+
+   | Header | Result |
+   |---|---|
+   | missing, empty, or only `X-Hub-Signature` (SHA-1) | rejected: only SHA-256 is accepted |
+   | not exactly `sha256=` + 64 hex characters (63 or 65 characters, non-hex, inner spaces, other prefix or casing of `sha256=`) | rejected |
+   | sent twice (Node.js joins repeated headers with `, `, so the value no longer matches the pattern) | rejected |
+   | well-formed but not equal to the computed HMAC | rejected |
+   | well-formed and equal, hex in upper or lower case | valid |
+
+   Constant time: the format checks depend only on the header (public) and the digest's format, never on the secret.
+   The comparison is `crypto.timingSafeEqual` on two 32-byte buffers, so it takes the same time wherever they differ
+   and never throws.
+5. **Switch** on `result`:
+   - `reject_401` → **Respond 401**, empty body, stop. Nothing reaches estim. Meta never sends unsigned requests, so
+     only forged or broken deliveries end here.
+   - `reject_400` → **Respond 400**, empty body, then **Stop and Error** "authentic payload is not a UTF-8 JSON object"
+     so it shows as a failed execution for the owner. Authentic but unusable; nothing to store.
+   - `accept` → Split events (it reads `$json.body`, the object parsed from the authenticated bytes).
+
+**If `require('crypto')` were not available in the Code node** (to confirm, A-2): compare with a second HMAC instead.
+Two Crypto nodes compute `HMAC(secret, given)` and `HMAC(secret, computed)` with the same credential, and an IF
+compares the two outputs as strings. An attacker cannot predict those values, so any timing in the string comparison
+reveals nothing. Same fallback for the GET token.
+
+6. **Code** "Split events": one item per incoming text message and per chunk of statuses, across **all** entries,
    changes and messages (Meta can batch). Each message keeps exactly today's payload, so tenant routing (by
    `phone_number_id` from the change's own `metadata`) and estim's handling do not change.
 ```js
@@ -279,13 +341,13 @@ if (FORWARD_STATUSES)
   for (let i = 0; i < statuses.length; i += 100) out.push({ json: { url: base + 'whatsapp-status', payload: { statuses: statuses.slice(i, i + 100) } } });
 return out.length ? out : [{ json: { url: null } }];
 ```
-6. **IF** "Anything to forward" (`{{ $json.url !== null }}`). Split events returns either real items or the single
+7. **IF** "Anything to forward" (`{{ $json.url !== null }}`). Split events returns either real items or the single
    `url: null` item, never both, so only one branch runs: false → **Respond 200** (only non-text messages, or statuses
    while forwarding is off; nothing to store); true → **HTTP Request** "Forward": `POST {{ $json.url }}`, credential
    "estim app secret", JSON body `{{ JSON.stringify($json.payload) }}`, timeout 8000 ms, *Include full response*,
    *Never error*, Retry On Fail off (Meta retries instead), *On Error: continue (regular output)* so every item reaches
    the next node through one input.
-7. **Code** "Decide" (run once for all items):
+8. **Code** "Decide" (run once for all items):
 ```js
 // Durably accepted: estim answered 2xx (stored, or a duplicate it already has). Permanent refusals are acknowledged so
 // Meta does not retry them for days: 400 invalid, 404 channel not connected, 413 too large.
@@ -294,7 +356,7 @@ const items = $input.all().map(i => i.json);
 const ack = items.length > 0 && items.every(j => (j.statusCode >= 200 && j.statusCode < 300) || PERMANENT.has(j.statusCode));
 return [{ json: { ack } }];
 ```
-8. **IF** `ack` → **Respond 200** `EVENT_RECEIVED`. Else → **Respond 500**: Meta retries the whole delivery ("retried
+9. **IF** `ack` → **Respond 200** `EVENT_RECEIVED`. Else → **Respond 500**: Meta retries the whole delivery ("retried
    immediately, then a few more times with decreasing frequency over the next 7 days" per Meta's webhook guide).
    Retried messages that estim already stored come back as duplicates, because `estim_receive` checks
    `provider_message_id` and `messages_provider_unique` enforces it, so a retry never creates a second message or AI
@@ -371,80 +433,119 @@ Gates, in order:
 
 ## 8. Open points to verify before building
 
-- **n8n-1:** a Member can create and use a Crypto credential.
-- **n8n-2:** the Crypto node hashes the exact raw bytes with this workflow's binary mode ("separate").
-- **n8n-3:** the signature of a real Meta delivery matches (Meta's guide says only "the JSON payload").
-- **n8n-4:** no secret or token appears in exports or saved executions.
+Confirmed on 2026-12-10 (n8n Cloud 2.49.7, Member account, synthetic data):
+- **n8n-1:** a Member can create and use a Crypto credential with an HMAC secret.
+- **n8n-2:** *Raw Body* exposes the request bytes as binary `data`, and the Crypto node's HMAC-SHA256 over it (Binary
+  File, hex) matches an independent PowerShell HMAC of the same bytes.
+
+Still open:
+- **A-1:** the Code node can read the binary with `this.helpers.getBinaryDataBuffer(0, 'data')`, passes it on unchanged,
+  and the Crypto node keeps the incoming `json` (headers, `parsed`) next to `computed` (tests S1 and S13).
+- **A-2:** `require('crypto')` works in Code nodes on this instance (n8n's Cloud docs say it is available). If not,
+  use the second-HMAC comparison in 4.2.
+- **n8n-3:** the signature of a real Meta delivery matches (Meta's guide says only "the JSON payload"). This needs the
+  callback URL switch, so it is gate 2 of the rollout.
+- **n8n-4:** no secret or token appears in exports or saved executions (tests S14 and G7).
 - **n8n-5:** two workflows on one path with different methods.
 - **n8n-6:** answer time for batches.
 - **V-2:** header name of the "estim app secret" credential.
 - **E-1:** payload equivalence with the v1 WhatsApp nodes.
 - Whether Meta offers a per-WABA callback override for a staged switch.
 
-## 9. Testing Crypto credentials in an isolated workflow (synthetic data only)
+## 9. Isolated tests with synthetic data
 
-Nothing here touches the live workflows, Meta, estim or real secrets. Use a synthetic secret and synthetic payloads;
-delete everything afterwards.
+Nothing here touches the live workflows, Meta, estim or real secrets. Use a synthetic secret, token and payloads, the
+"TEST synthetic HMAC" credential, and delete everything afterwards.
 
-### 9.1 Prepare on your own machine
-1. Create a synthetic secret and token (never reuse them anywhere):
-   `openssl rand -hex 32` → `TEST_SECRET`; `openssl rand -hex 24` → `TEST_TOKEN`.
-2. Create payload files with an editor that saves exactly what you type (UTF-8, no BOM):
-   - `p1.json`: `{"object":"whatsapp_business_account","entry":[{"changes":[{"field":"messages","value":{"metadata":{"phone_number_id":"100000000000001"},"messages":[{"from":"46700000001","id":"wamid.TEST-0001","type":"text","text":{"body":"Hej"}}]}}]}]}`
-   - `p2.json`: the same with body `"Går det bra på tisdag? 👍"` written literally (multi-byte UTF-8).
-   - `p3.json`: the same with body `"Går det bra"` written with the escape (different bytes, same JSON value as p2's start).
-   - `p4.json`: `p1.json` pretty-printed with spaces, line breaks and a different key order.
-   - `p5.json`: about 1 MB (for example p1 with a 1 MB text body of synthetic characters).
-3. For each file compute the expected signature over its exact bytes:
-   `openssl dgst -sha256 -hmac "$TEST_SECRET" -r p1.json | cut -d' ' -f1` → `SIG1`, and so on.
-4. Compute the reference value for the verify-token test:
-   `printf %s "$TEST_TOKEN" | openssl dgst -sha256 -hmac "$TEST_SECRET" -r | cut -d' ' -f1` → `TEST_REF`.
+### 9.1 Prepare (PowerShell on your machine)
+```powershell
+$dir = New-Item -ItemType Directory -Force "$env:TEMP\meta-sig-test"
+$rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+function New-Hex([int]$n) { $b = New-Object byte[] $n; $rng.GetBytes($b); ($b | ForEach-Object { $_.ToString('x2') }) -join '' }
+$TEST_SECRET = New-Hex 32; $TEST_TOKEN = New-Hex 24          # synthetic, never reused
+function Get-Sig([byte[]]$bytes, [string]$secret = $TEST_SECRET) {
+  $h = [System.Security.Cryptography.HMACSHA256]::new([Text.Encoding]::UTF8.GetBytes($secret))
+  ($h.ComputeHash($bytes) | ForEach-Object { $_.ToString('x2') }) -join '' }
+function Save-Bytes($name, [byte[]]$bytes) { [IO.File]::WriteAllBytes("$dir\$name", $bytes) }
+$utf8 = [Text.UTF8Encoding]::new($false)
+$p1 = '{"object":"whatsapp_business_account","entry":[{"changes":[{"field":"messages","value":{"metadata":{"phone_number_id":"100000000000001"},"messages":[{"from":"46700000001","id":"wamid.TEST-0001","type":"text","text":{"body":"Hej"}}]}}]}]}'
+Save-Bytes p1.json $utf8.GetBytes($p1)
+Save-Bytes p2.json $utf8.GetBytes($p1.Replace('"Hej"', '"G' + [char]0xE5 + 'r det bra p' + [char]0xE5 + ' tisdag? ' + [char]::ConvertFromUtf32(0x1F44D) + '"'))
+Save-Bytes p3.json $utf8.GetBytes($p1.Replace('"Hej"', '"G\u00e5r"'))   # six-character JSON escape, ASCII bytes
+Save-Bytes p3b.json $utf8.GetBytes($p1.Replace('"Hej"', '"G' + [char]0xE5 + 'r"'))   # the same text with a literal å (two UTF-8 bytes)
+Save-Bytes p4.json $utf8.GetBytes("{`n  `"entry`": [ { `"changes`": [ { `"value`": { `"messages`": [ { `"text`": { `"body`": `"Hej`" }, `"type`": `"text`", `"id`": `"wamid.TEST-0001`", `"from`": `"46700000001`" } ], `"metadata`": { `"phone_number_id`": `"100000000000001`" } }, `"field`": `"messages`" } ] } ],`n  `"object`": `"whatsapp_business_account`"`n}`n")
+Save-Bytes p5.json $utf8.GetBytes($p1.Replace('"Hej"', '"' + ('x' * 1000000) + '"'))
+Save-Bytes bad-utf8.bin ([byte[]](0x7B,0x22,0x61,0x22,0x3A,0x22,0xC3,0x28,0x22,0x7D))  # {"a":"<invalid>"}
+Save-Bytes bom.json ([byte[]](0xEF,0xBB,0xBF) + $utf8.GetBytes('{"a":1}'))
+Save-Bytes array.json $utf8.GetBytes('[1,2]')
+Save-Bytes empty.bin ([byte[]]@())
+$TEST_REF = Get-Sig $utf8.GetBytes($TEST_TOKEN)
+function Send($file, $header) {
+  $h = if ($null -ne $header) { @('-H', "X-Hub-Signature-256: $header") } else { @() }
+  curl.exe -s -o NUL -w "%{http_code}`n" -X POST -H 'Content-Type: application/json' @h --data-binary "@$dir\$file" $URL }
+function SigOf($file) { 'sha256=' + (Get-Sig ([IO.File]::ReadAllBytes("$dir\$file"))) }
+```
+`--data-binary` sends the file's bytes unchanged. Never use `-d`, which strips line breaks.
 
-### 9.2 Build the test workflows in n8n
-1. *Credentials → Create → Crypto*, name "TEST synthetic HMAC", *Hmac Secret* = `TEST_SECRET`. Save. (n8n-1: if a
-   Member cannot create it, stop and report.)
-2. New workflow "TEST – Meta signature", settings: binary mode "separate" (as the receive workflow), executions saved
-   (needed to inspect them in 9.3 step 6). Build 4.2 steps 1–4 with path `test-meta-sig-<random>` and the test
-   credential; after the IF put Respond 200 `{"valid":true}` and Respond 401.
-3. New workflow "TEST – Meta verify", built as 4.1 with path `test-meta-verify-<random>`, `REF = TEST_REF`, the test
-   credential, and execution saving **off** as specified.
-4. Activate both (production URLs) or use *Listen for test event*.
+### 9.2 Build the test workflows
+1. *Credentials → Create → Crypto*, name "TEST synthetic HMAC", *Hmac Secret* = `$TEST_SECRET`.
+2. Workflow "TEST – Meta signature": 4.2 steps 1–5 with path `test-meta-sig-<random>` and the test credential, binary
+   mode "separate" (as the receive workflow), executions saved (needed for S13–S14). In place of Split events:
+   *Respond 200* with body `{{ JSON.stringify({ entries: $json.body.entry.length, text: $json.body.entry[0].changes[0].value.messages?.[0]?.text?.body ?? null }) }}`,
+   so the answer shows what was parsed.
+3. Workflow "TEST – Meta verify": 4.1 with path `test-meta-verify-<random>`, `REF = $TEST_REF`, the test credential,
+   execution saving off as specified.
+4. Activate both and set `$URL` to the production URL of "TEST – Meta signature".
 
-### 9.3 Run the checks (signature)
-Always send with `--data-binary` (keeps bytes and line breaks exactly):
-`curl -s -o /dev/null -w '%{http_code}\n' -X POST -H 'Content-Type: application/json' -H "X-Hub-Signature-256: sha256=$SIG1" --data-binary @p1.json https://<n8n-host>/webhook/test-meta-sig-<random>`
+### 9.3 Signature tests
 
-| # | Send | Expected | Proves |
+| # | Command | Expected | Proves |
 |---|---|---|---|
-| 1 | p1 … p5 each with its own signature | 200 | HMAC is right, including UTF-8, escapes, whitespace and size (n8n-2) |
-| 2 | p4 with the signature of a compact re-serialization of p4 (`jq -c . p4.json` signed separately) | 401 | the node hashes the received bytes, not re-serialized JSON |
-| 3 | p3 with p2's signature, and p2 with p3's | 401 | escaped and literal characters are different bytes |
-| 4 | p1 with one byte changed after signing | 401 | tampering is detected |
-| 5 | no header; `sha256=` with 63 or 65 hex characters; `sha1=` header only; uppercase hex of the right value | 401, 401, 401, 200 | fail closed; uppercase accepted by design |
-| 6 | p1 signed with another random secret | 401 | the credential's secret is used |
+| S1 | `Send p1.json (SigOf p1.json)`, same for p2, p3, p3b, p4, p5 | 200; p2's text comes back with å and 👍 intact | valid signatures pass; parsing of the authenticated bytes is right for UTF-8, escapes, whitespace, key order and 1 MB |
+| S2 | p1 with `SigOf p1.json` but its hex in upper case | 200 | hex case is accepted |
+| S3 | p1 without the header | 401 | missing header |
+| S4 | p1 with `''`, `'sha256='`, `'sha256= ' + hex`, 63 and 65 hex characters, `'SHA256=' + hex`, `'sha1=' + hex`, a non-hex character | 401 each | malformed headers |
+| S5 | p1 with the header sent twice (`-H` twice, both correct) | 401 | repeated header |
+| S6 | p1 with the signature of p2 | 401 | wrong signature |
+| S7 | p1 with a signature from another random secret (`Get-Sig … (New-Hex 32)`) | 401 | the credential's secret is used |
+| S8 | p1 with one byte changed after signing (copy, edit a letter, send with p1's signature) | 401 | tampering |
+| S9 | p4 with the signature of its compact form (`ConvertFrom-Json` then `ConvertTo-Json -Compress -Depth 20`, signed) | 401 | the received bytes are hashed, not re-serialized JSON |
+| S10 | p3 with p3b's signature, and p3b with p3's | 401 | the escaped `\u00e5` and a literal `å` parse to the same text but are different bytes |
+| S11 | `bad-utf8.bin`, `bom.json`, `array.json`, `empty.bin`, each with its own correct signature | 400, and a failed execution | authentic but unusable payloads are not accepted |
+| S12 | `bad-utf8.bin` and `empty.bin` without a valid signature | 401 | the signature is decided first; an unsigned request never learns how its body was judged |
 
-Then inspect the saved executions and an export (n8n-4):
-- Open each node's output in the executions: the Crypto node shows only `computed`; no node shows `TEST_SECRET`.
-- *Download* the workflow JSON and search it for `TEST_SECRET` and `TEST_TOKEN`: neither may appear; the credential is
-  referenced only by id and name.
-- Constant time: confirm by review that the comparison is the `timingSafeEqual` call in "Compare signature" on two
-  32-byte buffers after format checks (a timing measurement over the internet cannot show it).
+Then inspect the saved executions and an export:
+- **S13 (A-1):** in the S1 execution, "Read raw body" shows `parse_ok: true`, and the Crypto node's output still holds
+  `headers` and `parsed` next to `computed`.
+- **S14 (n8n-4):** no node output in any execution shows `$TEST_SECRET`. *Download* the workflow JSON and search it for
+  `$TEST_SECRET` and `$TEST_TOKEN`: neither may appear; the credential is named only by id and name.
+- **S15 (constant time):** review "Verify signature" and "Check token": the only comparison of secret-derived values is
+  `crypto.timingSafeEqual` on two 32-byte buffers, reached only after format checks. A timing measurement over the
+  internet cannot prove constant time, so this is checked by review. A-2 is confirmed if S1 passes, because S1 runs
+  `require('crypto')`.
 
-### 9.4 Run the checks (verify token and error codes)
-Verify token:
-- `curl "https://<n8n-host>/webhook/test-meta-verify-<random>?hub.mode=subscribe&hub.verify_token=$TEST_TOKEN&hub.challenge=1234567890"` → 200, body `1234567890`.
-- Wrong token, missing token, `hub.mode=unsubscribe`, non-numeric challenge → 403.
-- The executions list of "TEST – Meta verify" stays empty, and its export contains neither `TEST_TOKEN` nor `TEST_SECRET`.
+### 9.4 Verify-token tests
+`$V = 'https://<n8n-host>/webhook/test-meta-verify-<random>'`, then `curl.exe -s -w "%{http_code}`n" "<url>"` with:
 
-Error codes (send v2 test copy, test number, synthetic text, only after the signature tests pass): trigger each
-candidate in 3.9 that can be triggered safely, record Meta's HTTP status, `error.code` and body, and confirm on the test
-phone that no message arrives and that no status webhook for it follows within 24 hours. Only a code that passes is
-added to `REFUSED_CODES`, with the date and evidence noted in this document. The authorization codes that cannot be
-triggered reliably stay uncertain.
+| # | Query | Expected |
+|---|---|---|
+| G1 | `hub.mode=subscribe&hub.verify_token=$TEST_TOKEN&hub.challenge=1234567890` | 200, body exactly `1234567890` |
+| G2 | the same with a wrong token, with the token missing a character, with an extra character | 403 |
+| G3 | without `hub.verify_token` | 403 |
+| G4 | `hub.mode=unsubscribe` with the right token | 403 |
+| G5 | right token with challenge missing, `abc`, or 33 digits | 403 |
+| G6 | right token twice (`&hub.verify_token=…&hub.verify_token=…`) | 403 |
+| G7 | after G1–G6: the executions list of "TEST – Meta verify" is empty, and its exported JSON contains neither `$TEST_TOKEN` nor `$TEST_SECRET` | as stated |
 
-### 9.5 Clean up
-Deactivate and delete both test workflows and the "TEST synthetic HMAC" credential; delete the local secret, token and
-payload files.
+### 9.5 Error codes (later, send v2 test copy)
+Only after the tests above pass. Use the test number and synthetic text: trigger each candidate in 3.9 that can be
+triggered safely, record Meta's HTTP status, `error.code` and body, and confirm on the test phone that no message arrives
+and that no status webhook for it follows within 24 hours. Only a code that passes is added to `REFUSED_CODES`, with the
+date and evidence noted in this document. Authorization codes that cannot be triggered reliably stay uncertain.
+
+### 9.6 Clean up
+Deactivate and delete both test workflows and the "TEST synthetic HMAC" credential, then
+`Remove-Item -Recurse $dir` and close the PowerShell session (the variables hold the synthetic secret and token).
 
 ## 10. Fallback: signature check in estim (only if section 9 fails)
 
