@@ -269,23 +269,27 @@ External Secrets):
   payload.
 - `require('crypto')` works in Code nodes. `timingSafeEqual` returned true for equal and false for different 32-byte
   buffers, and threw on a length mismatch.
+- The full signature check (steps 1–5 below) accepted a valid signature and rejected an incorrect, missing, malformed
+  or repeated signature and a tampered body (section 9.3, verified results).
 
 1. **Webhook** POST (the existing node): *Options → Raw Body* on, response "Using Respond to Webhook node" (today it
    answers on receipt), authentication none. Its output goes to both the Crypto node and Merge input 2.
 2. **Crypto** "Signature HMAC": action *Hmac*, type SHA256, encoding hex, *Binary File* on, binary property `data`,
-   property `computed`, credential "Meta app secret (HMAC)". Outputs only the digest; the secret stays in the
+   property `signature`, credential "Meta app secret (HMAC)". Outputs only the digest; the secret stays in the
    credential. Its output goes to Merge input 1.
 3. **Merge** (verified configuration): *Mode* Combine, *Combine By* Position, *Number of Inputs* 2. Input 1 is the
-   Crypto output (headers, `computed`), input 2 the Webhook output (headers, binary `data`). The webhook always yields
+   Crypto output (headers, `signature`), input 2 the Webhook output (headers, binary `data`). The webhook always yields
    exactly one item, so the positions always pair the digest with the bytes it was computed from.
-4. **Code** "Verify signature" (no secret here, nothing parsed):
+4. **Code** "Verify signature" (*Run Once for All Items*; no secret here, nothing parsed; this exact code passed the
+   signature tests in 9.3). `signature` is the HMAC the Crypto node computed, not the request header:
 ```js
 const crypto = require('crypto');
 const item = $input.first();
+// n8n lower-cases header names; a repeated header arrives joined with ", " (or as an array) and fails the pattern.
 const header = item.json.headers?.['x-hub-signature-256'];
 const given = typeof header === 'string' ? /^sha256=([0-9a-fA-F]{64})$/.exec(header) : null;
-const digest = typeof item.json.computed === 'string' && /^[0-9a-fA-F]{64}$/.test(item.json.computed)
-  ? item.json.computed.toLowerCase() : null;
+const digest = typeof item.json.signature === 'string' && /^[0-9a-fA-F]{64}$/.test(item.json.signature)
+  ? item.json.signature.toLowerCase() : null;
 let reason = 'ok';
 if (header === undefined) reason = 'missing';
 else if (!given) reason = 'malformed';
@@ -299,7 +303,7 @@ return [{ json: { valid: reason === 'ok', reason }, binary: item.binary }];
    |---|---|
    | absent, or only `X-Hub-Signature` (SHA-1) | `missing` (only SHA-256 is accepted) |
    | empty, `sha256=` alone, not exactly 64 hex characters, non-hex, inner spaces, other prefix or casing of `sha256=` | `malformed` |
-   | sent twice (Node.js joins repeated headers with `, `, so the value no longer matches; test S5) | `malformed` |
+   | sent twice, in any order and even when both copies are correct (verified, tests S5a–S5c) | `malformed` |
    | well-formed but different from the computed HMAC | `mismatch` |
    | well-formed and equal, hex in upper or lower case | `ok` |
 
@@ -464,10 +468,24 @@ Confirmed on 2026-12-10 (n8n Cloud 2.49.7, Member account, synthetic data, no up
   inputs) restores it, and a Code node reads it with `getBinaryDataBuffer`: its length and SHA-256 matched the
   payload.
 - **A-2:** `require('crypto')` and `timingSafeEqual` work in Code nodes.
+- **Signature validation** (section 9.3, verified results): valid accepted; incorrect, missing, malformed and
+  repeated headers (both orders, and two identical correct copies) and a tampered body rejected with 401. Native
+  Crypto credentials, the raw binary, HMAC-SHA256 and `crypto.timingSafeEqual` work without an n8n upgrade, so the
+  estim fallback in section 10 is not needed for the signature check.
 
-Still open:
-- **Signature tests S1–S15 and verify-token tests G1–G7** (section 9), including how n8n handles a repeated header (S5)
-  and the leak checks (n8n-4).
+Remaining requirements, all in the existing temporary test workflow before any production edit (rollout gate 1):
+- **Authenticated raw-body parsing** (4.2 steps 6–7): the parse node reads only the bytes that passed the signature
+  check and accepts only strict UTF-8 holding a JSON object. Tests: S1 for p2–p5 (UTF-8, escapes, whitespace, 1 MB),
+  S9 and S10 (the received bytes are hashed, not re-serialized JSON), S11 (authentic but unusable bodies → 400 and a
+  failed execution), S12 (an unsigned body is never parsed), S13 (execution trace).
+- **GET verification** (4.1): `hub.mode=subscribe`, the token compared as HMACs with `timingSafeEqual` against `REF`,
+  a digits-only challenge returned as plain text, everything else 403. Tests G1–G7, together with decision D-1.
+- **Signature variants not reported one by one:** upper-case hex (S2, expected 200), only the SHA-1 header (expected
+  `missing`), and each malformed variant in S4. Low risk, because the code tested is the same; confirm them in the
+  same run as the parse tests.
+- **Leak checks S14 (n8n-4) and the constant-time review S15.**
+
+Still open beyond the tests:
 - **n8n-3:** the signature of a real Meta delivery matches (Meta's guide says only "the JSON payload"). Only a real
   delivery can show this: gate 2 and decision D-2.
 - **n8n-6:** answer time for batches.
@@ -528,7 +546,9 @@ Use the existing temporary HMAC test workflow and its synthetic test credential;
 | S2 | p1 with `SigOf p1.json` but its hex in upper case | 200 | hex case is accepted |
 | S3 | p1 without the header | 401 | missing header |
 | S4 | p1 with `''`, `'sha256='`, `'sha256= ' + hex`, 63 and 65 hex characters, `'SHA256=' + hex`, `'sha1=' + hex`, a non-hex character | 401 each | malformed headers |
-| S5 | p1 with the header sent twice (`-H` twice, both correct) | 401 | repeated header |
+| S5a | p1 with the header sent twice (`-H` twice, both correct) | 401 | repeated header |
+| S5b | p1 with the header twice, correct then wrong | 401 | repeated header, order 1 |
+| S5c | p1 with the header twice, wrong then correct | 401 | repeated header, order 2 |
 | S6 | p1 with the signature of p2 | 401 | wrong signature |
 | S7 | p1 with a signature from another random secret (`Get-Sig … (New-Hex 32)`) | 401 | the credential's secret is used |
 | S8 | p1 with one byte changed after signing (copy, edit a letter, send with p1's signature) | 401 | tampering |
@@ -536,6 +556,23 @@ Use the existing temporary HMAC test workflow and its synthetic test credential;
 | S10 | p3 with p3b's signature, and p3b with p3's | 401 | the escaped `\u00e5` and a literal `å` parse to the same text but are different bytes |
 | S11 | `bad-utf8.bin`, `bom.json`, `array.json`, `empty.bin`, each with its own correct signature | 400, and a failed execution | authentic but unusable payloads are not accepted |
 | S12 | `bad-utf8.bin` and `empty.bin` without a valid signature | 401 | the signature is checked before any parsing; an unsigned body is never parsed |
+
+**Verified results, 2026-12-10** (n8n Cloud 2.49.7, Member account, the temporary test workflow, synthetic secret
+and payload, 4.2 steps 1–5 with the code shown there). All eight cases passed:
+
+| Case | Result |
+|---|---|
+| valid signature (S1, p1) | accepted |
+| incorrect signature (S6/S7) | rejected |
+| missing signature (S3) | rejected |
+| malformed signature (S4) | rejected |
+| two identical correct headers (S5a) | rejected |
+| correct, then wrong header (S5b) | rejected |
+| wrong, then correct header (S5c) | rejected |
+| tampered body (S8) | rejected |
+
+Still to run: S1 for p2–p5, S2, the remaining S4 variants (including SHA-1 only), S9–S12 (parsing of the
+authenticated bytes), S13–S15, and G1–G7. See section 8, remaining requirements.
 
 Then inspect the saved executions and an export:
 - **S13:** in the S1 execution, "Verify signature" shows `reason: ok` and "Parse authenticated bytes" shows
