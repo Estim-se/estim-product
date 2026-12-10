@@ -198,6 +198,12 @@ jobs:
         # Otherwise it uses sudo only to create the namespace, then drops privileges before Vitest.
         run: python3 scripts/run-tests-isolated.py
 
+      # Proposed channel SQL (docs/channels/tests) on PGlite with synthetic data, through the same isolation launcher.
+      # A separate step so the required suite above keeps its own discovery.
+      - name: Channel proposal SQL tests
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: python3 scripts/run-tests-isolated.py --channel-proposals
+
       - name: No root-owned files left by the isolated tests
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |

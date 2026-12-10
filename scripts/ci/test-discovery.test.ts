@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { existsSync, readFileSync } from 'node:fs';
 import base from '../../vitest.config';
 import proposals from '../../vitest.samtal-proposals.config';
+import channelProposals from '../../vitest.channel-proposals.config';
 
 describe('required and opt-in Samtal test discovery', () => {
   it('keeps the original required discovery rules', () => {
@@ -33,6 +34,17 @@ describe('required and opt-in Samtal test discovery', () => {
     expect(tests).not.toContain('sudo -n env PATH="$PATH"');
     expect(tests).not.toContain('continue-on-error');
     expect(tests).not.toContain('--samtal-proposals');
+  });
+  it('runs the proposed channel SQL tests as their own CI step through the launcher, outside required discovery', () => {
+    expect(channelProposals.test?.include).toEqual(['docs/channels/tests/**/*.{test,spec}.{ts,tsx}']);
+    expect(channelProposals.test?.setupFiles).toEqual(base.test?.setupFiles);
+    const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+    const required = workflow.split('      - name: Tests\n')[1]?.split('      - name: ')[0];
+    expect(required).not.toContain('--channel-proposals');
+    const step = workflow.split('      - name: Channel proposal SQL tests\n')[1]?.split('      - name: ')[0];
+    expect(step).toContain('run: python3 scripts/run-tests-isolated.py --channel-proposals');
+    expect(step).not.toContain('continue-on-error');
+    expect(readFileSync('scripts/run-tests-isolated.py', 'utf8')).toContain('"--channel-proposals": "vitest.channel-proposals.config.ts"');
   });
 });
 describe('isolated runner dependencies', () => {
