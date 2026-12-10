@@ -412,7 +412,7 @@
 .ui-v2 .v2-ib-filter.on { background: var(--v2-ink); color: #fff; }
 .ui-v2 .v2-ib-filter.on .v2-count { background: #fff; color: var(--v2-ink); }
 .ui-v2 .v2-ib-filter .v2-count { min-width: 24px; height: 24px; font-size: 13px; }
-.ui-v2 .v2-ib-cards { display: grid; gap: 12px; }
+.ui-v2 .v2-ib-cards { display: grid; align-content: start; grid-auto-rows: max-content; gap: 12px; }
 .ui-v2 .v2-ib-card { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 14px; align-items: start; width: 100%; min-height: 44px; text-align: left; padding: 18px; border: 2px solid transparent; border-radius: 20px; background: var(--v2-card); box-shadow: var(--v2-shadow); color: var(--v2-ink); cursor: pointer; font: inherit; }
 .ui-v2 .v2-ib-card.on { border-color: var(--v2-ink); }
 .ui-v2 .v2-ib-card-identity { display: grid; justify-items: center; gap: 10px; width: 50px; }
