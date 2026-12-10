@@ -831,7 +831,7 @@
 /* Sign-in pages: calm card on the page ground; mobile gets a compact black title band */
 .ui-v2.v2-standalone .account-page, .ui-v2.v2-standalone .auth-card { background: var(--v2-card); border-radius: 20px; box-shadow: var(--v2-shadow); }
 .ui-v2.v2-standalone .account-page { padding: 28px; }
-.ui-v2.v2-standalone:has(> .invitation-page) { display: flow-root; }
+.ui-v2.v2-standalone:has(> .account-page) { display: grid; place-items: center; min-height: 100svh; padding: 24px; box-sizing: border-box; }
 .ui-v2.v2-standalone .invitation-page > h1 { overflow-wrap: anywhere; }
 .ui-v2.v2-standalone .invitation-page .account-form > p { overflow-wrap: anywhere; }
 .ui-v2.v2-standalone .auth-shell { background: var(--v2-ground); }
@@ -842,6 +842,7 @@
   .ui-v2.v2-standalone .onboarding-page > h1:first-child, .ui-v2.v2-standalone .account-page > h1 { background: var(--v2-ink); color: #fff; margin: -28px -28px 0; padding: 16px 20px; width: calc(100% + 56px); font-size: 22px; }
   .ui-v2.v2-standalone .invitation-page > h1 { background: transparent; color: var(--v2-ink); margin: 0; padding: 0; width: 100%; }
 }
+.ui-v2.v2-standalone > .account-page { width: 100%; max-width: 460px; min-height: 0; margin: 0; box-sizing: border-box; border-radius: 20px; box-shadow: var(--v2-shadow); }
 
 /* Kanaler (new look): the e-mail card keeps its own height and matches the WhatsApp card's spacing and status pill. */
 .ui-v2 .v2-restyle .channels-grid .chcard { gap: 14px; }
