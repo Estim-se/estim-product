@@ -267,7 +267,7 @@ Deno.test("notifyDraftReady (Resend): notifies sole proprietor even without emai
 Deno.test("notifyConnectionLost: off by default, notifies owners only, respects cooldown", async () => {
   const db = new FakeDb({
     tables: {
-      companies: [{ id: "c1", name: "Kalles El" }],
+      companies: [{ id: "c1", name: "Kalles El", active: true }],
       company_members: [
         { company_id: "c1", user_id: "u1", role: "ägare" },
         { company_id: "c1", user_id: "u2", role: "användare" },

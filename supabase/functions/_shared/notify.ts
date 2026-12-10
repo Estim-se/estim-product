@@ -226,7 +226,8 @@ export interface ConnectionLostInput {
 
 /**
  * Alerts company owners via Resend when a previously active mailbox connection unexpectedly expires or is revoked
- * at the provider. Strictly gated on RESEND_NOTIFY_ENABLED=true and cooldown-deduplicated via audit_log.
+ * at the provider. Deactivated companies receive only the separate deactivation notice, never a reconnect alert.
+ * Strictly gated on RESEND_NOTIFY_ENABLED=true and cooldown-deduplicated via audit_log.
  */
 export async function notifyConnectionLost(
   db: SupabaseClient,
@@ -247,14 +248,16 @@ export async function notifyConnectionLost(
   if (recent.error || (recent.count ?? 0) > 0) return;
 
   const [company, owners] = await Promise.all([
-    db.from("companies").select("name").eq("id", input.companyId).maybeSingle(),
+    db.from("companies").select("name,active").eq("id", input.companyId).maybeSingle(),
     db
       .from("company_members")
       .select("user_id")
       .eq("company_id", input.companyId)
       .eq("role", "ägare"),
   ]);
-  if (owners.error) return;
+  // The provider can report the intentional disconnect before our connection row has been marked revoked.
+  // Check the company here for both providers and both event states; an unreadable company must not trigger mail.
+  if (company.error || company.data?.active !== true || owners.error) return;
 
   const exclude = new Set<string>();
   const sysFrom = resendFromAddress();
