@@ -1185,6 +1185,59 @@ export type Database = {
           },
         ]
       }
+      draft_reply_safety: {
+        Row: {
+          company_id: string
+          content_md5: string
+          draft_id: string
+          kind: string
+          policy_version: number
+          thread_id: string
+          verified_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          content_md5: string
+          draft_id: string
+          kind: string
+          policy_version: number
+          thread_id: string
+          verified_at?: string
+        }
+        Update: {
+          company_id?: string
+          content_md5?: string
+          draft_id?: string
+          kind?: string
+          policy_version?: number
+          thread_id?: string
+          verified_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "draft_reply_safety_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "draft_reply_safety_draft_id_fkey"
+            columns: ["draft_id"]
+            isOneToOne: true
+            referencedRelation: "drafts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "draft_reply_safety_thread_id_fkey"
+            columns: ["thread_id"]
+            isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       drafts: {
         Row: {
           attachments: NonNullable<Json>
@@ -1200,8 +1253,9 @@ export type Database = {
           updated_at: string
           variant: string
           warnings: NonNullable<Json>
+          estim_reply_safety_kind: string | null
         }
-        ComputedFields: never
+        ComputedFields: "estim_reply_safety_kind"
         Insert: {
           attachments?: NonNullable<Json>
           channel?: string
@@ -4732,6 +4786,7 @@ export type Database = {
           p_draft_text: string
           p_interpretation: Json
           p_light_prices?: boolean
+          p_safe_kind?: string
         }
         Returns: string
       }
@@ -5047,6 +5102,15 @@ export type Database = {
         }
         Returns: boolean
       }
+      estim_record_reply_safety: {
+        Args: {
+          p_job_id: string
+          p_kind: string
+          p_policy_version: number
+          p_text: string
+        }
+        Returns: boolean
+      }
       estim_record_sent_quote: {
         Args: {
           p_company_id: string
@@ -5096,6 +5160,19 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      estim_reply_safety_digest: {
+        Args: { p_attachments: Json; p_document_ids: Json; p_text: string }
+        Returns: string
+      }
+      estim_reply_safety_kind: {
+        Args: {
+          p_draft: Omit<
+            Database["public"]["Tables"]["drafts"]["Row"],
+            Database["public"]["Tables"]["drafts"]["ComputedFields"]
+          >
+        }
+        Returns: string
       }
       estim_request: { Args: { payload: Json }; Returns: string }
       estim_request_whatsapp: {
