@@ -710,6 +710,14 @@
 /* States shown in place of a page (loading, error, no access) keep the page margins */
 .ui-v2 .v2-state > h1, .ui-v2 .v2-state > div > h1 { font-size: 28px; line-height: 1.15; margin: 0; color: var(--v2-ink); }
 .ui-v2 .v2-state .mt24:first-child { margin-top: 0; }
+/* Standalone steps and messages (mailbox connection, no access, failed load) sit in a centred card like the account pages */
+.ui-v2 .v2-state-centered { display: grid; place-items: center; min-height: min(72svh, 620px); }
+.ui-v2 .v2-state-card { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; width: 100%; max-width: 460px; box-sizing: border-box; padding: 28px; background: var(--v2-card); border-radius: 20px; box-shadow: var(--v2-shadow); overflow-wrap: anywhere; }
+.ui-v2 .v2-state-card > *, .ui-v2 .v2-state-card > div > * { margin-top: 0; }
+.ui-v2 .v2-state-card > div { display: flex; flex-direction: column; align-items: flex-start; gap: 16px; width: 100%; }
+.ui-v2 .v2-state-card h1 { font-size: 28px; line-height: 1.15; margin: 0; color: var(--v2-ink); }
+.ui-v2 .v2-state-card p { margin: 0; }
+.ui-v2 .v2-working { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--v2-muted); font-size: 15px; }
 
 /* Existing pages restyled with the new look (Företaget, Kanaler, Samtal, Administration, sign-in). Logic unchanged. */
 .ui-v2 .v2-restyle { color: var(--v2-ink); }

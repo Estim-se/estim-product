@@ -33,12 +33,21 @@ export function Skeleton({ label, rows = 3, shape = 'rows', showLabel = false }:
   </div>;
 }
 
+/** Something is being worked on with nothing to stand in for (a connection, a check): a spinner beside the text. */
+export function Working({ label }: { label: string }) {
+  const on = useNewUi();
+  if (!on) return <p role="status">{label}</p>;
+  return <p className="v2-working" role="status" aria-live="polite"><span className="spin" aria-hidden="true" />{label}</p>;
+}
+
 /**
  * Page frame for states shown in place of a page (loading, error, no access): with the new look they get the same
- * margins as an ordinary page instead of sitting in the corner of the content panel. Unchanged with the flag off.
+ * margins as an ordinary page instead of sitting in the corner of the content panel. card centres a standalone step
+ * or message in a card like the account pages. Unchanged with the flag off.
  */
-export function StatePage({ children }: { children: ReactNode }) {
+export function StatePage({ card = false, children }: { card?: boolean; children: ReactNode }) {
   const on = useNewUi();
   if (!on) return <>{children}</>;
+  if (card) return <div className="v2-restyle"><section className="page v2-state v2-state-centered"><div className="v2-state-card">{children}</div></section></div>;
   return <div className="v2-restyle"><section className="page v2-state">{children}</section></div>;
 }
