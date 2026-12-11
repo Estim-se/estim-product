@@ -66,6 +66,22 @@ const goTo = async (view: ReturnType<typeof render>, title: string) => {
 };
 
 describe('admin onboarding wizard', () => {
+  it.each(['', '0', '400', '30.5'])('blocks invalid quote validity %s and allows correction before saving', async value => {
+    fx.flag.mockResolvedValue({ enabled: true, quoteProfileEnabled: true }); fx.saveStep.mockResolvedValue({ ok: true });
+    const view = openWizard();
+    await goTo(view, 'Företagsuppgifter');
+    const field = await view.findByLabelText('Giltighetstid (dagar)');
+    fireEvent.change(field, { target: { value } });
+    expect((field as HTMLInputElement).value).toBe(value);
+    fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
+    await view.findByRole('alert');
+    expect(fx.saveStep).not.toHaveBeenCalled();
+    expect(fx.phone).not.toHaveBeenCalled();
+    expect(fx.send).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: '30' } });
+    fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
+    await waitFor(() => expect(fx.saveStep).toHaveBeenCalledWith({ data: { companyId: CID, step: 'company', values: expect.objectContaining({ quote_profile: expect.objectContaining({ validity_days: 30 }) }) } }));
+  });
   it('saves optional quote details in the staged company step', async () => {
     fx.flag.mockResolvedValue({ enabled: true, quoteProfileEnabled: true });
     fx.saveStep.mockResolvedValue({ ok: true });

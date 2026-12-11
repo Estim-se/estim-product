@@ -64,6 +64,23 @@ function owner(data: Record<string, unknown> = base) {
 afterEach(() => { cleanup(); vi.resetAllMocks(); fx.waStatus = { enabled: true, connected: true, request: null }; fx.priceOffer = false; });
 
 describe('customer onboarding', () => {
+  it.each(['', '0', '400', '30.5'])('blocks invalid quote validity %s and allows correction before saving', async value => {
+    owner(); fx.flag.mockResolvedValue({ enabled: true, quoteProfileEnabled: true }); fx.save.mockResolvedValue({ ok: true });
+    const view = wrap(<CustomerOnboardingPage />);
+    fireEvent.click(await view.findByRole('button', { name: 'Sätt igång' }));
+    const field = await view.findByLabelText('Giltighetstid (dagar)');
+    fx.save.mockClear();
+    fireEvent.change(field, { target: { value } });
+    expect((field as HTMLInputElement).value).toBe(value);
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    await view.findByRole('alert');
+    expect(fx.save).not.toHaveBeenCalled();
+    expect(fx.approve).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: '30' } });
+    fireEvent.click(view.getByRole('button', { name: 'Stämmer, nästa' }));
+    await waitFor(() => expect(fx.save).toHaveBeenCalledWith({ data: { step: 'company', values: expect.objectContaining({ quote_profile: expect.objectContaining({ validity_days: 30 }) }) } }));
+    await view.findByText('Steg 3 av 8');
+  });
   it('saves quote details with the company step without applying them immediately', async () => {
     owner(); fx.flag.mockResolvedValue({ enabled: true, quoteProfileEnabled: true }); fx.save.mockResolvedValue({ ok: true });
     const view = wrap(<CustomerOnboardingPage />);

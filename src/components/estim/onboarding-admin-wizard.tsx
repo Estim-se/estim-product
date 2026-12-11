@@ -28,7 +28,7 @@ import { INVITEE_NAME_HINT, OWNER_NAME_HINT, OWNER_NAME_MISSING } from '@/lib/in
 import { OnboardingQuoteFields } from './onboarding-quote-fields';
 import { Skeleton } from './v2/scope';
 import { useOnboardingQuoteEnabled } from './use-onboarding-quote-enabled';
-import { onboardingQuoteProfile, onboardingQuoteProfileSchema } from '@/lib/onboarding-quote-profile';
+import { onboardingQuoteProfile, parseOnboardingQuoteProfile } from '@/lib/onboarding-quote-profile';
 
 type Role = 'ägare' | 'användare';
 type Person = { email: string; role: Role; name?: string };
@@ -342,7 +342,7 @@ function CompanyStep({ data, companyId, register, applied, busy, refresh, run }:
   const [signature, setSignature] = useState(String(d['signature'] ?? '')), [reply, setReply] = useState(String(d['reply_to_email'] ?? ''));
   const quoteEnabled = useOnboardingQuoteEnabled();
   const [profile, setProfile] = useState(() => onboardingQuoteProfile(d['quote_profile']));
-  register(async () => { if (!applied) await saveStep('company', { signature, reply_to_email: reply.trim(), ...(quoteEnabled ? { quote_profile: onboardingQuoteProfileSchema.parse(profile) } : d['quote_profile'] ? { quote_profile: d['quote_profile'] } : {}) }); });
+  register(async () => { if (!applied) await saveStep('company', { signature, reply_to_email: reply.trim(), ...(quoteEnabled ? { quote_profile: parseOnboardingQuoteProfile(profile) } : d['quote_profile'] ? { quote_profile: d['quote_profile'] } : {}) }); });
   return <>
     <Field label="Signatur"><textarea className="v2-input v2-ob-text" maxLength={2000} rows={4} value={signature} disabled={applied} onChange={e => setSignature(e.target.value)} /></Field>
     <div className="v2-ob-field"><span className="v2-ob-label">Logga</span>
