@@ -4,6 +4,8 @@
 - [x] Decisions (Dennis): always merge (current order kept); a failed read saves no new version; notes carry no dash ("... Kontrollera."); a hand-priced "X (Ej i prislista)" stays alone with a note when the price list later gets X.
 - [x] Built: _shared/quote-merge.ts, interpret-request wiring, tests (16 merge + 6 flow), AGENTS.md line; local run only, not CI evidence. No SQL in this step; settings still reset in job mode until the later estim_job_quote SQL.
 - [ ] Not deployed; QUOTE_KEEP_EDITS not set.
+- [ ] Found after the build: lastAi from the latest saved AI version makes hand edits survive only one customer message (the merged version becomes the next lastAi). Proposed fix (plan step 5): store the AI's own lines in interpretation.quote_ai_lines. Waits for Dennis's yes.
+- [ ] Price choice box (plan steps 6-9, Dennis 2026-12-11): hand price vs price list is chosen in a box, no draft until chosen, choice kept for the conversation, button "Ersätt med prislistans pris" with a confirmation popup. Plan in Files (quote-keep-edits-plan.md); not built.
 
 ## Price-gap email notices (2026-12-11)
 - [x] Read-only genomgång av dubblettskydd: worker reserverar message_id före utskick, äldre väg avstår vid färsk heartbeat, no_draft för prisnotiser bevarar samma reservation. Befintliga tester täcker upprepad worker-körning och redan reserverat meddelande.
