@@ -48,7 +48,7 @@ export function PriceChoiceBox({ threadId, names, busy, compact = false }: { thr
     {!rows.length && <p className="small muted price-choice-wait" role="status">{interpretation.failed ? 'Priserna kunde inte läsas. Ladda om sidan och försök igen.' : 'Hämtar priserna…'}</p>}
     {error && <p className="small price-gap-error" role="alert">{error}</p>}
     <div className="price-gap-foot">
-      <Button variant="prototype" type="submit" className="btn btn-primary btn-sm" disabled={locked || !priceChoiceReady(rows, picks)}>{locked ? 'Uppdaterar offerten och skriver svar…' : 'Använd valet och skriv svar'}</Button>
+      <Button variant="prototype" type="submit" className="btn btn-primary btn-sm" disabled={locked || !priceChoiceReady(rows, picks)}>{locked ? 'Uppdaterar offerten och skriver svar…' : 'Godkänn val'}</Button>
       {locked && <span className="spin" role="status" aria-label="Arbetar" />}
     </div>
     <p className="xs muted price-choice-note">Priser exkl. moms. Inget skickas till kunden.</p>

@@ -173,7 +173,7 @@ describe('Composer price choice box', () => {
     expect(screen.getByText('2 tim x 500 kr + material 250 kr')).toBeTruthy();
     expect(screen.getByText('900 kr')).toBeTruthy();
     expect(screen.getByText('1 250 kr')).toBeTruthy();
-    const submit = screen.getByRole('button', { name: 'Använd valet och skriv svar' }) as HTMLButtonElement;
+    const submit = screen.getByRole('button', { name: 'Godkänn val' }) as HTMLButtonElement;
     expect(submit.disabled).toBe(true);
     fireEvent.click(screen.getByRole('radio', { name: /Prislistan/ }));
     expect(submit.disabled).toBe(false);
@@ -187,7 +187,7 @@ describe('Composer price choice box', () => {
     ai.interpret.mockRejectedValue(new Error('down'));
     await screen.findByText('1 st x 900 kr');
     fireEvent.click(screen.getByRole('radio', { name: /Ditt pris/ }));
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Använd valet och skriv svar' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Godkänn val' })); });
     expect((await screen.findByRole('alert')).textContent).toContain('Kunde inte använda valet');
     expect(ai.write).not.toHaveBeenCalled();
   });
