@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useState } from 'react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { calc, kr, type Quote } from '@/lib/quote';
@@ -9,6 +9,9 @@ import { useWorkspace } from './workspace-provider';
 import { useThreadHistory } from './thread-history-hook';
 import { useNewUi } from '@/lib/new-ui';
 import { QuoteConversation } from './v2/quote-conversation';
+import { replaceableFor } from '@/lib/price-choice';
+import { PriceReplaceButton } from './price-choice-box';
+import { useReplaceableLines } from './price-choice-hook';
 
 export function QuoteDrawer() {
   const { state, actions } = useEstim();
@@ -21,6 +24,8 @@ export function QuoteDrawer() {
   const t = state.threads.find(t => t.id === state.drawer), q = t?.q;
   // LAZY_INBOX: older quote versions and the conversation are read when the drawer opens.
   useThreadHistory(t?.id);
+  // QUOTE_KEEP_EDITS: lines kept at the person's own price can be replaced with the price list's; none with the flag off.
+  const replaceable = useReplaceableLines(real ? t?.id : undefined, t?.ch, opened0(state.drawer, q));
   // Snapshot of the quote when the drawer opened: decides between "Spara" (changed) and "Bifoga" (unchanged).
   const [opened, setOpened] = useState<{ id: string; json: string } | null>(null);
   const [shownVersion, setShownVersion] = useState<string | null>(null);
@@ -79,7 +84,7 @@ export function QuoteDrawer() {
     <div className="dr-h"><div><div className="eyebrow">Offert #{q.nr}</div><h2 id="quote-heading" className="overlay-heading">{t.job} · {t.name}</h2><div className="small muted mt4">{real?'Priser exkl. moms. Varje ändring sparas som en ny version.':'Priser exkl. moms. AI:n räknar om svaret till kunden när du ändrar.'}</div></div><Button variant="prototype" className="xbtn" aria-label="Stäng offert" onClick={actions.closeDrawer}><Icon name="x" /></Button></div>
     {newUi && <div className="v2-drawer-total" role="status">Kunden betalar <b>{kr(calc(q).betala)}</b> inkl. moms efter ROT</div>}
     <div className="dr-b"><div className="lrow h"><span>Rad</span><span>Antal</span><span className="line-price">À-pris</span><span>ROT</span><span /></div>
-      {q.lines.map((l, i) => !l.opt && <QuoteLineRow key={`${i}-${q.lines.length}`} line={l} index={i} />)}
+      {q.lines.map((l, i) => { if (l.opt) return null; const row = replaceableFor(l, replaceable); return <Fragment key={`${i}-${q.lines.length}`}><QuoteLineRow line={l} index={i} />{row && <PriceReplaceButton threadId={t.id} row={row} disabled={dirty || saving || draftBusy} why={dirty ? 'Spara offerten först' : undefined} onDone={() => setOpened(null)} />}</Fragment>; })}
       <div className="quote-add-row mt8"><Button variant="prototype" className="btn btn-ghost btn-xs" onClick={() => actions.addL()}><Icon name="plus" />Rad</Button>{real&&<select aria-label="Lägg till arbetsmoment" className="input quote-moment-select" value="" onChange={e=>workspace.realStore.addMoment(e.target.value)}><option value="">Välj moment</option>{workspace.data?.moments.filter(m=>m.active).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select>}</div>
       <div className="addbox"><div className="row between"><b className="small">Tillval kunden kan bocka i</b><Button variant="prototype" className="btn btn-ghost btn-xs" onClick={() => actions.addL(true)}><Icon name="plus" />Tillval</Button></div>{hasAdd ? q.lines.map((l, i) => l.opt && <QuoteLineRow key={`${i}-${q.lines.length}`} line={l} index={i} />) : <div className="xs muted mt8">Inga tillval. Lägg till t.ex. golvvärme eller extra uttag.</div>}</div>
       <div className="grid2 mt16"><div className="field"><label>Ägare som delar ROT</label><div className="quote-stepper"><Button variant="prototype" className="btn btn-ghost btn-xs" aria-label="Färre ägare" disabled={q.owners <= 1} onClick={() => actions.setOwners(q.owners - 1)}>−</Button><span className="quote-stepper-n" aria-live="polite" aria-label={`${q.owners} ${q.owners === 1 ? 'ägare' : 'ägare'}`}>{q.owners}</span><Button variant="prototype" className="btn btn-ghost btn-xs" aria-label="Fler ägare" disabled={q.owners >= 2} onClick={() => actions.setOwners(q.owners + 1)}>+</Button></div></div><div className="field"><label>Prisform</label><div className="seg"><Button variant="prototype" className={q.prisform === 'fast' ? 'on' : ''} aria-pressed={q.prisform === 'fast'} onClick={() => actions.setPriceForm('fast')}>Slutgiltigt pris</Button><Button variant="prototype" className={q.prisform !== 'fast' ? 'on' : ''} aria-pressed={q.prisform !== 'fast'} onClick={() => actions.setPriceForm('ungefar')}>Prisuppskattning</Button></div></div></div>
@@ -88,6 +93,11 @@ export function QuoteDrawer() {
       {real&&<section className="mt16"><h3>Versionshistorik</h3>{workspace.data?.quotes.filter(v=>v.thread_id===t.id).map(v=><div key={v.id} className="quote-version-card small mt8"><button type="button" className="quote-version-btn" aria-expanded={shownVersion===v.id} onClick={()=>setShownVersion(x=>x===v.id?null:v.id)}><span>Version {v.version}</span><span className="quote-version-meta"><span>{new Date(v.created_at).toLocaleString('sv-SE')}</span><span className={`quote-version-chev${shownVersion===v.id?' open':''}`} aria-hidden="true"><Icon name="chev" /></span></span></button>{shownVersion===v.id&&<VersionView lines={(v.lines??[]) as Quote['lines']} owners={v.owners} />}</div>)}</section>}
     </div><div className="dr-f"><span className={`dr-f-status small muted${statusOk && !(draftBusy && dirty) ? ' ok' : ''}`}>{draftBusy && dirty ? <span className="spin" aria-hidden="true" /> : statusOk ? <Icon name="check" /> : null}<span>{statusText}</span></span><div className="row dr-f-actions">{canShowConv && <Button variant="prototype" className="btn btn-ghost" aria-pressed={convOpen} onClick={() => setConvOpen(o => !o)}><Icon name="chatt" />{convOpen ? 'Dölj konversation' : 'Konversation'}</Button>}{showSecondary && (inInbox ? <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={() => { const id = t.id; actions.closeDrawer(); actions.select(id); void navigate({ to: '/inkorg' }); }}><Icon name="inbox" />Inkorgen</Button>)}{!dirty && hasDraft ? (attached ? <Button variant="prototype" className="btn btn-primary" onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className={`btn btn-primary${savedClean ? ' confirm-send armed' : ''}`} disabled={saving || draftSending} onClick={() => { actions.addAtt(t.id, quoteAtt); actions.closeDrawer(); actions.toast(`${quoteAtt} bifogad till utkastet`); }}><Icon name="plus" />Bifoga</Button>) : savedClean ? <Button variant="prototype" className="btn btn-primary" onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-primary" disabled={saving || draftBusy} onClick={save}><Icon name="check" />{saving ? 'Sparar…' : 'Spara'}</Button>}</div></div>
   </section></>;
+}
+
+/** Changes when the open quote's lines change, so the saved interpretation is read again after a new version. */
+function opened0(drawer: string | null | undefined, q: Quote | null | undefined): string {
+  return drawer && q ? `${q.nr}:${q.lines.map(l => `${l.t}|${l.q}|${l.p}`).join(';')}` : '';
 }
 
 /** Read-only view of a saved quote version. */

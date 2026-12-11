@@ -79,6 +79,7 @@ beforeEach(async () => {
   await import(/* @vite-ignore */ edgeModule);
 });
 const run = async () => (await state.handler!(new Request('https://test.example/interpret-request', { method: 'POST', body: JSON.stringify({ thread_id: 'test-thread' }) }))).json();
+const post = async (body: Record<string, unknown>) => state.handler!(new Request('https://test.example/interpret-request', { method: 'POST', body: JSON.stringify({ thread_id: 'test-thread', ...body }) }));
 
 describe('interpret-request on WhatsApp: active job, stable mapping, safe address', () => {
   it('a new request quotes only the new job, as ordinary outlets, and saves the customer\'s own address into the empty field', async () => {
@@ -216,5 +217,109 @@ describe('interpret-request: QUOTE_KEEP_EDITS', () => {
       expect(state.rpc).toEqual([]);
       expect(savedThread().facts).toContainEqual(['warn', 'Offerten kunde inte läsas, så ingen ny version sparades. Kontrollera offerten.']);
     }
+  });
+
+  it('flag off: the saved interpretation carries none of the keep-edits fields', async () => {
+    edited();
+    await run();
+    for (const field of ['quote_ai_lines', 'price_choices', 'price_conflicts', 'price_kept']) expect(savedThread().interpretation).not.toHaveProperty(field);
+  });
+
+  describe('hand edits survive message after message (the AI\'s own lines are kept on the thread)', () => {
+    const thread = (interpretation: unknown) => ({ id: 'test-thread', customer_id: 'test-customer', place: null, channel: 'email', interpretation });
+    // One customer message: the quote in the database is what the previous run saved, plus the person's edits.
+    const message = async (quantity: number, current: unknown[], previous: unknown) => {
+      Object.assign(state, { rpc: [], updates: [], channel: 'email', env: { QUOTE_KEEP_EDITS: 'email' }, answer: interpretation({ items: [uttag(quantity)] }),
+        rows: { threads: thread(previous), quotes: { nr: '1001', version: 9, lines: current, owners: 1, add_on: false, prisform: 'ungefar' }, audit_log: { after: { thread_id: 'test-thread', by: 'ai', version: 9 } }, sent_quotes: null } });
+      // The latest AI version in audit_log is the merged one: the same lines as the current version.
+      state.aiQuote = { lines: current };
+      await run();
+      return { lines: (payload() as { lines: ReturnType<typeof line>[] }).lines, saved: savedThread().interpretation };
+    };
+
+    it('a hand price, a hand-added line and a hand-removed line are kept over three messages', async () => {
+      // The person raised the hourly price, added Rivning and removed the material line.
+      const start = [line('Rivning', 'arbete', 3, 'h', 500, true), line('Byte av uttag', 'arbete', 2, 'h', 750, true), aiLines[2]!];
+      let current = start, previous: unknown = { items: [], quote_ai_lines: aiLines };
+      for (const quantity of [6, 8, 10]) {
+        const out = await message(quantity, current, previous);
+        expect(out.lines.map(l => `${l.t}: ${l.p}`)).toEqual(['Rivning: 500', 'Byte av uttag: 750', 'Framkörning: 400']);
+        // What is stored for the next run is the AI's own lines, not the merged version.
+        expect(out.saved['quote_ai_lines']).toEqual([line('Byte av uttag', 'arbete', quantity / 2, 'h', 600, true), line('Byte av uttag · material', 'material', quantity, 'st', 60, false), aiLines[2]]);
+        current = out.lines; previous = out.saved;
+      }
+    });
+    it('without stored AI lines (the first run with the flag on) the latest AI version in audit_log is used', async () => {
+      edited();
+      state.env = { QUOTE_KEEP_EDITS: 'email' };
+      await run();
+      expect((payload() as { lines: { p: number }[] }).lines[1]).toMatchObject({ t: 'Byte av uttag', p: 750 });
+      expect(savedThread().interpretation['quote_ai_lines']).toMatchObject([{ t: 'Byte av uttag', q: 3, p: 600 }, { q: 6 }, { t: 'Framkörning' }]);
+    });
+    it('a won quote does not advance the stored AI lines', async () => {
+      edited();
+      Object.assign(state, { env: { QUOTE_KEEP_EDITS: 'email' }, rows: { ...state.rows, threads: thread({ items: [], quote_ai_lines: aiLines }), sent_quotes: { decision: 'accepted' } } });
+      await run();
+      expect(savedThread().interpretation).toMatchObject({ quote_ai_lines: aiLines, price_conflicts: [] });
+    });
+  });
+
+  describe('price choice: a price set by hand meets the price list', () => {
+    const thread = (interpretation: unknown) => ({ id: 'test-thread', customer_id: 'test-customer', place: null, channel: 'email', interpretation });
+    const hand = line('Dimmer (Ej i prislista)', 'arbete', 1, 'st', 900, false);
+    const dimmer = [line('Dimmer', 'arbete', 0.5, 'h', 600, true), line('Dimmer · material', 'material', 1, 'st', 300, false)];
+    const unpricedBefore = [line('Dimmer (Ej i prislista)', 'arbete', 1, 'st', 0, false), aiLines[2]!];
+    const setup = (previous: Record<string, unknown>) => {
+      Object.assign(state, { rpc: [], updates: [], channel: 'email', env: { QUOTE_KEEP_EDITS: 'email' },
+        answer: interpretation({ items: [{ moment_id: 'dimmer', moment_name: 'Dimmer', quantity: 1, unit: 'st', note: null }] }),
+        rows: { threads: thread({ items: [], quote_ai_lines: unpricedBefore, ...previous }), quotes: { nr: '1001', version: 4, lines: [hand, aiLines[2]], owners: 1, add_on: false, prisform: 'ungefar' }, audit_log: null, sent_quotes: null } });
+    };
+    const conflict = { name: 'Dimmer', hand, list: dimmer };
+
+    it('without a choice: the hand line stays alone and the conflict is saved for the box', async () => {
+      setup({});
+      await run();
+      expect((payload() as { lines: unknown[] }).lines).toEqual([hand, aiLines[2]]);
+      expect(savedThread().interpretation).toMatchObject({ price_conflicts: [conflict], price_kept: [], price_choices: {} });
+      expect(savedThread().facts.flat().join(' ')).not.toContain('prislistan');
+    });
+    it('"hand" from a signed-in person: kept, remembered, and nothing waits', async () => {
+      setup({ price_conflicts: [conflict] });
+      expect((await post({ price_choice: { name: 'Dimmer', use: 'hand' } })).status).toBe(200);
+      expect((payload() as { lines: unknown[] }).lines).toEqual([hand, aiLines[2]]);
+      expect(savedThread().interpretation).toMatchObject({ price_conflicts: [], price_kept: [conflict], price_choices: { dimmer: 'hand' } });
+    });
+    it('"list" from a signed-in person: the price list\'s lines replace the hand line', async () => {
+      setup({ price_conflicts: [conflict] });
+      expect((await post({ price_choice: [{ name: 'dimmer', use: 'list' }] })).status).toBe(200);
+      expect((payload() as { lines: unknown[] }).lines).toEqual([...dimmer, aiLines[2]]);
+      expect(savedThread().interpretation).toMatchObject({ price_conflicts: [], price_kept: [], price_choices: { dimmer: 'list' } });
+    });
+    it('the choice is carried to the next customer message without being sent again', async () => {
+      setup({ price_choices: { dimmer: 'hand' }, quote_ai_lines: [...dimmer, aiLines[2]] });
+      await run();
+      expect((payload() as { lines: unknown[] }).lines).toEqual([hand, aiLines[2]]);
+      expect(savedThread().interpretation).toMatchObject({ price_conflicts: [], price_kept: [conflict], price_choices: { dimmer: 'hand' } });
+    });
+    it('"Ersätt" later: a kept item can be switched to the price list', async () => {
+      setup({ price_choices: { dimmer: 'hand' }, price_kept: [conflict], quote_ai_lines: [...dimmer, aiLines[2]] });
+      expect((await post({ price_choice: { name: 'Dimmer', use: 'list' } })).status).toBe(200);
+      expect((payload() as { lines: unknown[] }).lines).toEqual([...dimmer, aiLines[2]]);
+      expect(savedThread().interpretation).toMatchObject({ price_choices: { dimmer: 'list' }, price_kept: [] });
+    });
+    it('refuses an unknown item or value, and any choice with the flag off, before anything is changed', async () => {
+      for (const choice of [{ name: 'Annat', use: 'list' }, { name: 'Dimmer', use: 'both' }, 'list', []]) {
+        setup({ price_conflicts: [conflict] });
+        const res = await post({ price_choice: choice });
+        expect(res.status).toBe(400);
+        expect(state.rpc).toEqual([]);
+        expect(state.updates).toEqual([]);
+        expect(state.calls).toEqual([]);
+      }
+      setup({ price_conflicts: [conflict] });
+      state.env = {};
+      expect((await post({ price_choice: { name: 'Dimmer', use: 'list' } })).status).toBe(400);
+      expect(state.updates).toEqual([]);
+    });
   });
 });

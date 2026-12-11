@@ -31,6 +31,7 @@ import { draftTextForMailboxChange } from '../_shared/mailbox-change-lookup.ts';
 import { REPLY_SAFETY_VERSION, verifiedReplyKind } from '../_shared/reply-safety.ts';
 import { normaliseReplyDashes } from '../_shared/reply-punctuation.ts';
 import { missingPriceItems, priceGapChannels, priceGapOn, priceGapWarnings } from '../_shared/price-gap.ts';
+import { priceChoiceWarnings, priceConflicts, quoteKeepEditsChannels, quoteKeepEditsOn } from '../_shared/quote-merge.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
 
 // Saved on the thread by interpret-request (save_interpretation); only the fields this reply reads.
@@ -87,8 +88,12 @@ Deno.serve(async (req) => {
   // PRICE_GAP_BOX (channel list, empty by default): a job item without a price gets no AI draft. The model is not
   // called; the draft is left empty for a person, with one "Pris saknas: X" per item. An empty draft cannot be sent.
   const missingPrices = priceGapOn(priceGapChannels(Deno.env?.get?.("PRICE_GAP_BOX")), channel) ? missingPriceItems(body.interpretation) : [];
-  if (missingPrices.length) {
-    const warnings = priceGapWarnings(missingPrices);
+  // QUOTE_KEEP_EDITS (channel list, empty by default): an item priced by hand in the quote that the price list now has
+  // too waits for a person's choice ("Välj pris: X"), the same way: no model call and an empty draft. A missing price
+  // comes first; the choice is asked for on the run after it.
+  const priceChoice = !missingPrices.length && quoteKeepEditsOn(quoteKeepEditsChannels(Deno.env?.get?.("QUOTE_KEEP_EDITS")), channel) ? priceConflicts(body.interpretation) : [];
+  if (missingPrices.length || priceChoice.length) {
+    const warnings = missingPrices.length ? priceGapWarnings(missingPrices) : priceChoiceWarnings(priceChoice);
     if (auth.jobId) {
       const job = await db.from('ai_jobs').select('state').eq('id', auth.jobId).single();
       if (job.data?.state !== 'running') return json({ error: "Kunde inte skriva svaret" }, 500);
@@ -105,8 +110,8 @@ Deno.serve(async (req) => {
       return json({ error: "Kunde inte skriva svaret" }, 500);
     }
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
-      promptVersion: WRITE_REPLY_VERSION, input: body, output: { price_gap: missingPrices.map(item => item.name) } });
-    return json({ text: "", warnings, needs_review: true, missing_prices: missingPrices });
+      promptVersion: WRITE_REPLY_VERSION, input: body, output: missingPrices.length ? { price_gap: missingPrices.map(item => item.name) } : { price_choice: priceChoice.map(item => item.name) } });
+    return json({ text: "", warnings, needs_review: true, ...(missingPrices.length ? { missing_prices: missingPrices } : { price_choices: priceChoice.map(item => item.name) }) });
   }
   let library: LibraryDocument[] = [];
   const used: string[] = [];

@@ -12,6 +12,7 @@ const paths: Record<string, string> = {
   "more": "<circle cx=\"5\" cy=\"12\" r=\"1\"/><circle cx=\"12\" cy=\"12\" r=\"1\"/><circle cx=\"19\" cy=\"12\" r=\"1\"/>",
   "chev": "<path d=\"M9 6l6 6-6 6\"/>",
   "plug": "<path d=\"M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4\"/>",
+  "swap": "<path d=\"M4 8h14l-3.5-3.5M20 16H6l3.5 3.5\"/>",
   "check": "<path d=\"M5 12.5l4.5 4.5L19 7.5\"/>",
   "save": "<path d=\"M5 3h12l4 4v14H3V3z\"/><path d=\"M7 3v6h10V3M7 21v-8h10v8M14 5v2\"/>",
   "x": "<path d=\"M6 6l12 12M18 6L6 18\"/>",

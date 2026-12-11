@@ -5,6 +5,7 @@ import { adminWithoutActiveCompany } from "./access-rules";
 import { saveCompanyAutoReply } from "./company-auto-reply";
 import { anbudEnabled } from "./anbud-flag.server";
 import { priceGapChannelList } from "./price-gap-flag.server";
+import { quoteKeepEditsChannelList } from "./quote-keep-edits-flag.server";
 import { WORKSPACE_AUDIT_COLUMNS, WORKSPACE_THREAD_COLUMNS, slimAudit } from "./workspace-columns";
 import { lazyInboxEnabled, readLazyInboxRows } from "./lazy-inbox.server";
 import { quotePortalEnabled } from "./quote-portal-flag.server";
@@ -54,6 +55,8 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         channels: [],
         anbudEnabled: anbudEnabled(),
         priceGapChannels: priceGapChannelList(),
+        // Server flag QUOTE_KEEP_EDITS (channel list, empty by default): where the price choice box and "Ersätt" may show.
+        quoteKeepEditsChannels: quoteKeepEditsChannelList(),
         lazy: false,
         quotePortal: false,
         sentQuotes: [],
@@ -150,6 +153,8 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       anbudEnabled: anbudEnabled(),
       // Server flag PRICE_GAP_BOX (channel list, empty by default): the channels where the price box may show.
       priceGapChannels: priceGapChannelList(),
+      // Server flag QUOTE_KEEP_EDITS (channel list, empty by default): where the price choice box and "Ersätt" may show.
+      quoteKeepEditsChannels: quoteKeepEditsChannelList(),
       // True when messages, quotes and audit hold only what the lists show; the browser then reads a conversation's
       // history when it is opened (src/lib/thread-history.ts).
       lazy: Boolean(lazy),

@@ -13,6 +13,8 @@ const state = vi.hoisted(() => ({
   latest: 'har ni försäkring?',
   unverified: null as null | string[],
   customerName: 'Erik',
+  env: {} as Record<string, string>,
+  extra: {} as Record<string, unknown>,
   versions: null as null | { version: number; created_at: string; lines: { t: string; typ: string; q: number }[] }[],
   history: [
     { from: 'kund', text: 'Jag behöver spotlights och 23 uttag.', sent_at: '2026-11-20T10:00:00Z' },
@@ -23,7 +25,7 @@ const state = vi.hoisted(() => ({
 vi.mock('../../supabase/functions/_shared/auth.ts', () => ({ requireCompany: async () => ({ companyId: 'test-company', db: {
   from: (table: string) => {
     const rows: Record<string, unknown> = {
-      threads: { id: 'test-thread', customer_id: 'test-customer', interpretation: { customer_questions: [{ question: 'Vad kostar spotlights?' }], follow_up_questions: ['Gäller det byte av alla 23 uttag?'], recommended_action: 'offert', ...(state.unverified ? { unverified_items: state.unverified } : {}) } },
+      threads: { id: 'test-thread', customer_id: 'test-customer', interpretation: { customer_questions: [{ question: 'Vad kostar spotlights?' }], follow_up_questions: ['Gäller det byte av alla 23 uttag?'], recommended_action: 'offert', ...(state.unverified ? { unverified_items: state.unverified } : {}), ...state.extra } },
       companies: { name: 'Testfirma', signature: 'Mohamed ali', settings: state.settings }, customers: { name: state.customerName },
       quotes: { nr: '1001', owners: 1, add_on: false, prisform: 'uppskattning', lines: [{ id: 'work', t: 'Byte av uttag', typ: 'arbete', q: 1, p: 700, rot: true }] },
       drafts: { channel: 'wa', variant: 'std', attachments: [] }, company_documents: state.library, company_document_deliveries: state.deliveries,
@@ -56,8 +58,8 @@ const defaultHistory = structuredClone(state.history);
 const response = (text: string) => ({ text, why: 'Test', answered_questions: ['har ni försäkring?'], document_ids: [], material_product_reference: null });
 beforeEach(async () => {
   state.calls = []; state.replies = []; state.saved = null; state.writes = []; state.replyArrivesDuringModel = false; state.settings = []; state.library = [];
-  state.deliveries = []; state.latest = 'har ni försäkring?'; state.customerName = 'Erik'; state.versions = null; state.unverified = null; state.history = structuredClone(defaultHistory);
-  vi.stubGlobal('Deno', { serve: (handler: (req: Request) => Promise<Response>) => { state.handler = handler; } });
+  state.deliveries = []; state.latest = 'har ni försäkring?'; state.customerName = 'Erik'; state.versions = null; state.unverified = null; state.env = {}; state.extra = {}; state.history = structuredClone(defaultHistory);
+  vi.stubGlobal('Deno', { serve: (handler: (req: Request) => Promise<Response>) => { state.handler = handler; }, env: { get: (name: string) => state.env[name] } });
   vi.resetModules();
   // Keep Deno-only modules out of the application's TypeScript graph while exercising the real handler in Vitest.
   const edgeModule = '../../supabase/functions/write-reply/index.ts';
@@ -236,3 +238,33 @@ describe('WhatsApp draft generation and persisted review rules', () => {
   });
 });
 
+describe('write-reply: price choice (QUOTE_KEEP_EDITS)', () => {
+  const conflict = { name: 'Golvvärme', hand: { t: 'Golvvärme (Ej i prislista)', typ: 'arbete', q: 1, u: 'st', p: 900, rot: false },
+    list: [{ t: 'Golvvärme', typ: 'arbete', q: 2, u: 'h', p: 500, rot: true }] };
+
+  it('holds the draft while a choice waits: no model call, an empty draft with "Välj pris: X" and no documents', async () => {
+    state.env = { QUOTE_KEEP_EDITS: 'whatsapp' };
+    state.extra = { price_conflicts: [conflict] };
+    const result = await draft();
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ text: '', warnings: ['Välj pris: Golvvärme'], needs_review: true, price_choices: ['Golvvärme'] });
+    expect(state.calls).toHaveLength(0);
+    expect(state.saved).toMatchObject({ text: '', edited: false, warnings: ['Välj pris: Golvvärme'], needs_review: true, document_ids: [] });
+  });
+  it.each([[{}], [{ QUOTE_KEEP_EDITS: 'email' }], [{ QUOTE_KEEP_EDITS: '' }]])('flag off or another channel (%j): the reply is written as today', async env => {
+    state.env = env;
+    state.extra = { price_conflicts: [conflict] };
+    state.replies = [response('Jag behöver kontrollera våra försäkringsuppgifter först.')];
+    const result = await (await draft()).json();
+    expect(state.calls).toHaveLength(1);
+    expect(result.text).toBe('Jag behöver kontrollera våra försäkringsuppgifter först.');
+    expect(result).not.toHaveProperty('price_choices');
+  });
+  it('flag on and nothing waiting: the reply is written as today', async () => {
+    state.env = { QUOTE_KEEP_EDITS: 'whatsapp' };
+    state.extra = { price_conflicts: [], price_kept: [conflict], price_choices: { golvvärme: 'hand' } };
+    state.replies = [response('Jag behöver kontrollera våra försäkringsuppgifter först.')];
+    expect((await (await draft()).json()).text).toBe('Jag behöver kontrollera våra försäkringsuppgifter först.');
+    expect(state.calls).toHaveLength(1);
+  });
+});

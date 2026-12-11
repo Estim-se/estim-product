@@ -17,7 +17,8 @@ import { toAttachmentItems } from "./mail-attachments";
 
 // AI steps are injected so the store stays testable without network access.
 export interface RealAi {
-  interpret(id: string): Promise<unknown>;
+  /** `priceChoice` (QUOTE_KEEP_EDITS): the person's choice between their own price and the price list's. */
+  interpret(id: string, priceChoice?: { name: string; use: "hand" | "list" }[]): Promise<unknown>;
   write(id: string, v: Draft["v"], ch: "email" | "sms" | "wa"): Promise<unknown>;
 }
 
@@ -522,6 +523,37 @@ export function createRealStore() {
       patchDraft(id, (x) => (x.busy ? { ...x, busy: false } : x));
     }
   };
+  // Price choice (QUOTE_KEEP_EDITS): the person's choice is applied by a new interpretation, which saves the quote
+  // version. The reply is then written, except with `keepPersonDraft` when a person wrote or changed the draft, or
+  // when the customer did not write last (the "Försök igen" rule): that draft stays and "kept" is returned. A failed
+  // step rejects after the conversation is usable again; nothing is ever sent.
+  const resolvePriceChoice = async (id: string, choices: { name: string; use: "hand" | "list" }[], keepPersonDraft = false): Promise<"written" | "kept"> => {
+    const d = state.drafts[id];
+    const t = state.threads.find((t) => t.id === id);
+    if (!ai || !t || !choices.length || d?.busy) throw new Error("busy");
+    const keep = keepPersonDraft && (!canUseAiDraft(t.msgs) || Boolean(d && (d.edited || d.manual) && d.text.trim()));
+    patchDraft(id, (x) => ({ ...x, busy: true }));
+    update((s) => {
+      const th = s.threads.find((th) => th.id === id);
+      if (th) th.status = "analys";
+    });
+    try {
+      await withTimeout(ai.interpret(id, choices));
+      if (keep) await persist({ kind: "thread", id, status: "svar" });
+      else await withTimeout(ai.write(id, d?.v ?? "std", d?.ch === "sms" || d?.ch === "wa" ? d.ch : "email"));
+    } catch {
+      await aiFailed(id);
+      throw new Error("price choice failed");
+    } finally {
+      patchDraft(id, (x) => (x.busy ? { ...x, busy: false } : x));
+    }
+    try {
+      await reload?.();
+    } catch {
+      /* a failed refresh keeps the local state; the next reload catches up */
+    }
+    return keep ? "kept" : "written";
+  };
   // "Försök igen": rewrite the reply (a quoted thread) or rerun the request flow. Writes a draft, never sends.
   const retryAi = (id: string) => {
     const t = state.threads.find((t) => t.id === id);
@@ -944,6 +976,7 @@ export function createRealStore() {
     // "Försök igen": rerun only the missing steps (a saved quote means interpretation already ran).
     retryAi,
     resolvePriceGap,
+    resolvePriceChoice,
     // New request flow: analys -> interpret -> code-built quote -> reply draft -> svar. Never sends.
     runRequest: actions_runRequest,
     connect(write: (input: RealMutation) => Promise<unknown>, read: () => Promise<void>) {

@@ -3,9 +3,12 @@
 ## Quote keep edits (QUOTE_KEEP_EDITS, 2026-12-11)
 - [x] Decisions (Dennis): always merge (current order kept); a failed read saves no new version; notes carry no dash ("... Kontrollera."); a hand-priced "X (Ej i prislista)" stays alone with a note when the price list later gets X.
 - [x] Built: _shared/quote-merge.ts, interpret-request wiring, tests (16 merge + 6 flow), AGENTS.md line; local run only, not CI evidence. No SQL in this step; settings still reset in job mode until the later estim_job_quote SQL.
-- [ ] Not deployed; QUOTE_KEEP_EDITS not set.
-- [ ] Found after the build: lastAi from the latest saved AI version makes hand edits survive only one customer message (the merged version becomes the next lastAi). Proposed fix (plan step 5): store the AI's own lines in interpretation.quote_ai_lines. Waits for Dennis's yes.
-- [ ] Price choice box (plan steps 6-9, Dennis 2026-12-11): hand price vs price list is chosen in a box, no draft until chosen, choice kept for the conversation, button "Ersätt med prislistans pris" with a confirmation popup. Plan in Files (quote-keep-edits-plan.md); not built.
+- [x] Fix (plan step 5, Dennis's yes 2026-12-11): hand edits are compared against the AI's own lines of its previous run (interpretation.quote_ai_lines), so they survive message after message; audit_log is used only before the first run with the flag on.
+- [x] Price choice (plan steps 6-8): a hand price on "X (Ej i prislista)" that meets X in the price list holds the draft ("Välj pris: X"), the box in Inkorg, Hem and the phone view shows both prices, the choice is kept for the conversation, and the quote drawer has "Ersätt" (icon + word, full text as tooltip) with a popup naming the item and both prices. A line still at 0 kr is replaced by the price list without asking.
+- [x] Notice mail (plan step 9): kind price_choice in the inbox worker and the older notice path, in the missing-price layout with both prices per item; stored as no_draft, audit event price_choice.
+- [x] Tests: merge 26, interpret flow, reply flow, box/button/store (price-choice-ui), notices and worker; whole suite in the local stand-in 2631 passed, the 50 failures are the sandbox's git and Postgres limits in CI-guard and Samtal files (not CI evidence). Deno notify_test 7/7, deno check clean.
+- [ ] Not deployed, not published, QUOTE_KEEP_EDITS not set. Switch-on: deploy interpret-request, write-reply and nylas-webhook (older notice path), set QUOTE_KEEP_EDITS for the Edge functions and the app, publish, then test with Borås Estim. Needs Dennis's yes; not seen signed in.
+- [ ] Known limits: job mode still resets owners/add-on/price form until the later estim_job_quote SQL; a quote edited in the seconds between read and save can be overwritten; no way back from "Ersätt" other than editing the line.
 
 ## Price-gap email notices (2026-12-11)
 - [x] Read-only genomgång av dubblettskydd: worker reserverar message_id före utskick, äldre väg avstår vid färsk heartbeat, no_draft för prisnotiser bevarar samma reservation. Befintliga tester täcker upprepad worker-körning och redan reserverat meddelande.

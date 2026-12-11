@@ -33,9 +33,9 @@ export async function extractPrices(file: File) {
 }
 
 /** Core flow step 1: interpret the inquiry thread. The server loads everything from the thread. */
-export function interpretRequest(threadId: string) {
+export function interpretRequest(threadId: string, priceChoice?: { name: string; use: "hand" | "list" }[]) {
   return call<{ recommended_action: "offert" | "fragor" | "platsbesok"; quote_nr: string | null; warnings: string[] }>(
-    "interpret-request", { thread_id: threadId });
+    "interpret-request", { thread_id: threadId, ...(priceChoice?.length ? { price_choice: priceChoice } : {}) });
 }
 
 /** Core flow step 3: write the reply. Amounts are checked in code on the server. */

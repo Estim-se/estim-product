@@ -21,6 +21,8 @@ import { sendReply } from "./mail-provider.ts";
 import { escapeHtml } from "./mail-format.ts";
 import { cardMailHtml, cardMailText } from "./email-card.ts";
 import { priceGapChannels, priceGapNames, priceGapOn } from "./price-gap.ts";
+import { handPriceText, listPriceText, priceChoiceNames, priceChoiceSums, priceConflicts, priceSum, quoteKeepEditsChannels, quoteKeepEditsOn,
+  type PriceChoiceSums } from "./quote-merge.ts";
 import { parseFromAddress, resendEnabled, resendFromAddress, sendResendEmail } from "./resend.ts";
 
 export type DraftNotifyKind = "draft" | "form_quarantine";
@@ -129,6 +131,46 @@ function priceGapCopy(firm: string, threadUrl: string, appUrl: string, branded: 
   };
 }
 
+// Price choice (QUOTE_KEEP_EDITS covers email): the AI finished without a draft and the price choice box asks which of
+// two prices applies. Built like the price gap notice, plus per item the company's own two prices that clash (its
+// quote line and its price list); no customer text. The button opens the conversation, where the box is.
+function priceChoiceCopy(firm: string, threadUrl: string, appUrl: string, branded: boolean, rows: PriceChoiceSums[]): { subject: string; html: string; text: string } {
+  const subject = "estim behöver veta vilket pris som gäller för att kunna svara på en förfrågan";
+  const what = "estim har läst en förfrågan till";
+  const rest = "men ett arbete har både ett pris som du har satt i offerten och ett pris i prislistan. Välj i estim vilket som ska gälla.";
+  const note = "Priser exkl. moms. Inget svar skickas till kunden förrän du har valt pris och godkänt svaret.";
+  const lines = (r: PriceChoiceSums): [string, string][] => [
+    [`Ditt pris (${handPriceText(r)})`, priceSum(r.hand.sum)],
+    [`Prislistan (${listPriceText(r)})`, priceSum(r.list.sum)],
+  ];
+  const plain = rows.map((r) => `${r.name}\n${lines(r).map(([k, v]) => `${k}: ${v}`).join("\n")}`).join("\n\n");
+  const text = `${what} ${firm}, ${rest}\n\n${plain ? plain + "\n\n" : ""}Välj pris: ${threadUrl}\n\n${note}`;
+  if (branded) {
+    return {
+      subject,
+      html: cardMailHtml({
+        preheader: "Ett arbete har två priser.",
+        pill: { text: "Välj pris", tone: "amber" },
+        heading: "Välj pris så att estim kan skriva klart svaret",
+        intro: [`${what} **${firm.replaceAll("*", "")}**, ${rest}`],
+        sections: rows.map((r) => ({ kind: "lines" as const, label: r.name, lines: lines(r) })),
+        button: { label: "Välj pris", url: threadUrl },
+        buttonNote: note,
+        fallbackLink: true,
+        footer: [`Du får det här mejlet eftersom du är användare i ${firm} i estim.`, "estim · estim.se"],
+        appUrl,
+      }),
+      text,
+    };
+  }
+  const items = rows.map((r) => `<p><b>${escapeHtml(r.name)}</b><br>${lines(r).map(([k, v]) => `${escapeHtml(k)}: ${escapeHtml(v)}`).join("<br>")}</p>`).join("");
+  return {
+    subject,
+    html: `<div style="font-family:Arial,sans-serif;font-size:15px"><p>${what} ${escapeHtml(firm)}, ${rest}</p>${items}<p><a href="${escapeHtml(threadUrl)}">Välj pris</a></p><p style="color:#666">${note}</p></div>`,
+    text,
+  };
+}
+
 /**
  * INBOX_NOTIFY=true and the inbox worker (src/lib/inbox-notify-worker.server.ts) ran in the last 5 minutes: it sends
  * one notice per conversation after the AI, so this pipeline sends none. Flag off: no database read at all. A missing
@@ -194,17 +236,22 @@ export async function notifyDraftReady(
   // Only when a real draft exists (write-reply filled it), or, with PRICE_GAP_BOX covering email, when the empty
   // draft is the one write-reply saved for the price box. Flag unset: the read is exactly as before.
   const gapOn = opts?.kind === undefined && priceGapOn(priceGapChannels(Deno.env.get("PRICE_GAP_BOX")), "email");
+  // QUOTE_KEEP_EDITS covering email: the same for the empty draft saved for the price choice box.
+  const choiceOn = opts?.kind === undefined && quoteKeepEditsOn(quoteKeepEditsChannels(Deno.env.get("QUOTE_KEEP_EDITS")), "email");
   const draft = await db
     .from("drafts")
-    .select(gapOn ? "text,warnings,edited" : "text")
+    .select(gapOn || choiceOn ? "text,warnings,edited" : "text")
     .eq("thread_id", threadId)
     .eq("company_id", companyId)
     .maybeSingle();
   const draftRow = draft.data as { text?: string | null; warnings?: unknown; edited?: boolean | null } | null;
   let priceGap = false;
+  let priceChoice: string[] = [];
   if (!draftRow?.text?.trim()) {
-    if (!gapOn || !draftRow || draftRow.edited || !Array.isArray(draftRow.warnings) || !priceGapNames(draftRow.warnings).length) return;
-    priceGap = true;
+    if (!draftRow || draftRow.edited || !Array.isArray(draftRow.warnings)) return;
+    if (gapOn && priceGapNames(draftRow.warnings).length) priceGap = true;
+    else if (choiceOn && priceChoiceNames(draftRow.warnings).length) priceChoice = priceChoiceNames(draftRow.warnings);
+    else return;
   }
 
   const [company, members] = await Promise.all([
@@ -225,7 +272,7 @@ export async function notifyDraftReady(
   const after = {
     thread_id: threadId, key,
     ...(useResend ? { transport: "resend" } : {}),
-    ...(priceGap ? { kind: "price_gap" } : {}),
+    ...(priceGap ? { kind: "price_gap" } : priceChoice.length ? { kind: "price_choice" } : {}),
   };
   const claim = await db
     .from("audit_log")
@@ -234,9 +281,20 @@ export async function notifyDraftReady(
 
   const firm = company.data?.name ?? "estim";
   const kind: DraftNotifyKind = useResend && opts?.kind === "form_quarantine" ? "form_quarantine" : "draft";
+  // The two prices per item come from the saved interpretation; a failed read sends the notice without them.
+  let choiceRows: PriceChoiceSums[] = [];
+  if (priceChoice.length) {
+    const saved = await db.from("threads").select("interpretation").eq("id", threadId).eq("company_id", companyId).maybeSingle();
+    const wanted = new Set(priceChoice.map((n) => n.toLowerCase()));
+    choiceRows = priceConflicts((saved.data as { interpretation?: unknown } | null)?.interpretation)
+      .filter((c) => wanted.has(c.name.toLowerCase())).map(priceChoiceSums);
+  }
+  const threadUrl = `${appUrl}/inkorg?konversation=${encodeURIComponent(threadId)}`;
   const copy = priceGap
-    ? priceGapCopy(firm, `${appUrl}/inkorg?konversation=${encodeURIComponent(threadId)}&pris=1`, appUrl, useResend)
-    : draftCopy(kind, firm, appUrl, useResend);
+    ? priceGapCopy(firm, `${threadUrl}&pris=1`, appUrl, useResend)
+    : priceChoice.length
+      ? priceChoiceCopy(firm, threadUrl, appUrl, useResend, choiceRows)
+      : draftCopy(kind, firm, appUrl, useResend);
 
   for (const [idx, to] of emails.entries()) {
     try {

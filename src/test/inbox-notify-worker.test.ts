@@ -303,3 +303,41 @@ describe('runInboxNotify price gap (PRICE_GAP_BOX)', () => {
     expect(sent[0]!.text).not.toContain('vägguttag');
   });
 });
+
+describe('runInboxNotify price choice (QUOTE_KEEP_EDITS)', () => {
+  const conflict = { name: 'Golvvärme', hand: { t: 'Golvvärme (Ej i prislista)', typ: 'arbete', q: 1, u: 'st', p: 900, rot: false },
+    list: [{ t: 'Golvvärme', typ: 'arbete', q: 2, u: 'h', p: 500, rot: true }, { t: 'Golvvärme · material', typ: 'material', q: 1, u: 'st', p: 250, rot: false }] };
+  const run = async (flag: string | undefined, channel: string, over: Row = {}) => {
+    const { db, sent, deps } = setup();
+    db.thread('t1', { channel, draft: '' });
+    Object.assign(db.tables['drafts']!.find(d => d['thread_id'] === 't1')!, { warnings: ['Välj pris: Golvvärme'], edited: false, ...over });
+    db.tables['threads']!.find(t => t['id'] === 't1')!['interpretation'] = { items: [], price_conflicts: [conflict] };
+    await runInboxNotify({ ...deps, env: flag === undefined ? ENV : { ...ENV, QUOTE_KEEP_EDITS: flag } });
+    return { db, sent };
+  };
+  const CHOICE = 'estim behöver veta vilket pris som gäller för att kunna svara Karin';
+
+  it.each([
+    [undefined, 'email', false], ['off', 'email', false], ['email', 'email', true], ['email', 'wa', false],
+    ['whatsapp', 'wa', true], ['whatsapp', 'email', false], ['[REDACTED]', 'form', false],
+  ] as const)('flag %s, channel %s: price choice notice %s', async (flag, channel, expected) => {
+    const { sent } = await run(flag, channel);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.subject === CHOICE).toBe(expected);
+    if (!expected) expect(sent[0]!.subject).toContain('inget utkast');
+  });
+
+  it('stores the claim as no_draft, records price_choice in the event, and mails both prices and the link', async () => {
+    const { db, sent } = await run('email', 'email');
+    expect(db.tables['inbox_notices']!.map(r => r['kind'])).toEqual(['no_draft']);
+    expect(db.tables['audit_log']!.map(r => (r['after'] as Row)['kind'])).toEqual(['price_choice']);
+    expect(sent[0]!.text).toContain('Ditt pris (1 st x 900 kr): 900 kr');
+    expect(sent[0]!.text).toContain('Prislistan (2 tim x 500 kr + material 250 kr): 1 250 kr');
+    expect(sent[0]!.text).toContain(`Välj pris: ${ENV.APP_URL}/inkorg?konversation=t1`);
+  });
+
+  it('gives the ordinary no-draft notice when a person touched the draft', async () => {
+    expect((await run('email', 'email', { edited: true })).sent[0]!.subject).toContain('inget utkast');
+  });
+});
+

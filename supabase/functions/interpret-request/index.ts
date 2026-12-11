@@ -3,7 +3,8 @@
 // It picks moments ONLY from the company's catalog. Code then validates the
 // moment ids and sets the confidence level by fixed rules.
 //
-// Body: { thread_id }. Company, catalog, customer and messages are loaded
+// Body: { thread_id, price_choice? }. price_choice ({ name, use: "hand" | "list" }, or a list of them) is a signed-in
+// person's choice between their own price and the price list's (QUOTE_KEEP_EDITS); never read in job mode. Company, catalog, customer and messages are loaded
 // from the database for the logged-in user's company (RLS applies).
 // Saves asks, facts, why and the interpretation on the thread, then builds
 // the quote in code whenever at least one item matches the catalog.
@@ -20,7 +21,8 @@ import { normaliseInterpretation } from "../_shared/interpretation-shape.ts";
 import { startMessageJob } from '../_shared/message-job.ts';
 import { loadConversation, formatConversation } from '../_shared/conversation.ts';
 import { matchCatalogByName, priceGapChannels, priceGapOn } from '../_shared/price-gap.ts';
-import { mergeQuoteLines, quoteKeepEditsChannels, quoteKeepEditsOn, WON_QUOTE_FACT, type MergeLine } from '../_shared/quote-merge.ts';
+import { aiQuoteLines, mergeQuoteLines, parsePriceChoice, priceChoices, priceConflicts, priceKept, quoteKeepEditsChannels, quoteKeepEditsOn, WON_QUOTE_FACT,
+  type MergeLine, type PriceConflict } from '../_shared/quote-merge.ts';
 
 interface Interpretation {
   job_title: string; place: string | null;
@@ -55,6 +57,16 @@ Deno.serve(async (req) => {
   if (company.error || moments.error || msgs.error || !msgs.data?.length) return json({ error: "Kunde inte läsa tråden" }, 400);
   // QUOTE_KEEP_EDITS (channel list, empty by default): the status is read here because the next line overwrites it.
   const keepEdits = quoteKeepEditsOn(quoteKeepEditsChannels(Deno.env?.get?.("QUOTE_KEEP_EDITS")), thread.data.channel);
+  // A person's price choice is checked before anything is changed: only for an item this conversation holds a choice
+  // for, only with the flag on for the channel, and never from a job (its body is not a person's).
+  const previous = thread.data.interpretation;
+  const choices = keepEdits ? priceChoices(previous) : {};
+  if (input?.price_choice !== undefined) {
+    const chosen = keepEdits && !auth.jobId
+      ? parsePriceChoice(input.price_choice, [...priceConflicts(previous), ...priceKept(previous)].map(c => c.name)) : null;
+    if (!chosen) return json({ error: "Prisvalet kunde inte användas" }, 400);
+    Object.assign(choices, chosen);
+  }
   const statusBefore = keepEdits ? await db.from("threads").select("status").eq("id", threadId).eq("company_id", companyId).maybeSingle() : null;
   await db.from("threads").update({ status: "analys" }).eq("id", threadId);
   const body = {
@@ -91,6 +103,8 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
 
     // Quote is built in code from the catalog, never by the AI.
     let quoteNr: string | null = null;
+    // QUOTE_KEEP_EDITS: set when this run saved a quote version; otherwise the previous run's values are carried.
+    let kept: { ai: MergeLine[]; conflicts: PriceConflict[]; kept: PriceConflict[] } | null = null;
     const facts: string[][] = out.facts.map((f) => [f.kind, f.text]);
     if (wa) {
       // The active job only, with the earlier catalog mapping kept; the address is saved only into an empty field.
@@ -126,13 +140,17 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
           if (base.kind === 'won') facts.push(['info', WON_QUOTE_FACT]);
           else if (base.kind === 'failed') facts.push(['warn', QUOTE_READ_FAILED]);
           else {
-            const merged = mergeQuoteLines(base.current, base.lastAi, lines as MergeLine[]);
+            // Hand edits are told from the AI's lines by the AI's own lines of its previous run (quote_ai_lines).
+            // The saved version cannot be used for that: it is the merged one and already carries the hand edits.
+            // Before the first run with the flag on, the latest AI version in audit_log is the AI's own lines.
+            const merged = mergeQuoteLines(base.current, aiQuoteLines(previous) ?? base.lastAi, lines as MergeLine[], choices);
             merged.notes.forEach((n) => facts.push(['warn', n]));
             // estim_job_quote ignores keep_settings until its SQL exists; estim_quote takes the current settings.
             const saved = auth.jobId
               ? await db.rpc('estim_job_quote', { cid: companyId, tid: threadId, payload: { lines: merged.lines, keep_settings: true } })
               : await db.rpc("estim_quote", { tid: threadId, payload: { by: "ai", nr: "auto", owners: base.owners, addOn: base.addOn, prisform: base.prisform, lines: merged.lines } });
             if (saved.error) throw new Error("quote save failed: " + saved.error.message);
+            kept = { ai: lines as MergeLine[], conflicts: merged.conflicts, kept: merged.kept };
           }
         } else {
         const saved = auth.jobId
@@ -143,6 +161,12 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
         const latest = await db.from("quotes").select("nr").eq("thread_id", threadId).order("version", { ascending: false }).limit(1).maybeSingle();
         quoteNr = latest.data?.nr ?? null;
       }
+    }
+    if (keepEdits) {
+      // No version saved (won quote, failed read, nothing priced): the AI's lines are not advanced and nothing waits.
+      const ai = kept?.ai ?? aiQuoteLines(previous);
+      out = { ...out, ...(ai ? { quote_ai_lines: ai } : {}), price_choices: choices,
+        price_conflicts: kept?.conflicts ?? [], price_kept: kept?.kept ?? priceKept(previous) } as typeof out;
     }
     const asks = out.customer_questions.map((q) => [q.question, q.answerable_now ? 1 : 0]);
     const saved = await db.from("threads").update({

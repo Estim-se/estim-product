@@ -32,6 +32,8 @@ import { useCustomerOnboarding } from './use-customer-onboarding';
 import { canUseAiDraft } from '@/lib/can-use-ai-draft';
 import { priceGapVisible, withoutPriceGap } from '@/lib/price-gap';
 import { PriceGapBox } from '../price-gap-box';
+import { priceChoiceVisible, withoutPriceChoice } from '@/lib/price-choice';
+import { PriceChoiceBox } from '../price-choice-box';
 
 // Anbud cards are downloaded only when ANBUD_ENABLED is on and there are tenders to show.
 const HemTenderItem = lazy(() => import('./hem-tenders').then(m => ({ default: m.HemTenderItem })));
@@ -148,7 +150,9 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
   const gate = canSendDraft(t, d, real);
   // Price box (PRICE_GAP_BOX): empty with the flag off, so the review is unchanged.
   const gap = real && canUseAiDraft(t.msgs) ? priceGapVisible(workspace.data?.priceGapChannels, t.ch, d) : [];
-  const warn = gap.length ? withoutPriceGap(d?.warn) : d?.warn ?? [];
+  // Price choice (QUOTE_KEEP_EDITS): empty with the flag off.
+  const choice = real && canUseAiDraft(t.msgs) && !gap.length ? priceChoiceVisible(workspace.data?.quoteKeepEditsChannels, t.ch, d) : [];
+  const warn = gap.length ? withoutPriceGap(d?.warn) : choice.length ? withoutPriceChoice(d?.warn) : d?.warn ?? [];
   const quoteAttIndex = d?.att.findIndex(a => a.startsWith('Offert')) ?? -1;
   const withQuote = Boolean(t.q && quoteAttIndex >= 0);
   const otherAtts = (d?.att ?? []).map((label, index) => ({ label, index })).filter(({ index }) => !(withQuote && index === quoteAttIndex));
@@ -225,8 +229,8 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       </> : <>
       {editing && d ? <div className="v2-ib-reply v2-ib-reply-dark v2-hem-composer"><Composer thread={t} embedded footer={decision} /></div> : <>
       <p className="v2-hem-review-label">Meddelande som skickas</p>
-      {aiBusy && gap.length === 0 && <p className="v2-hem-review-busy" role="status"><span className="spin" aria-hidden="true" /><span>AI uppdaterar svarsutkastet…</span></p>}
-      {gap.length > 0 ? <PriceGapBox threadId={t.id} names={gap} busy={Boolean(d?.busy)} /> : (d?.text?.trim() || !aiBusy) && <p className={`v2-hem-review-text${aiBusy ? ' is-busy' : ''}`}>{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
+      {aiBusy && gap.length === 0 && choice.length === 0 && <p className="v2-hem-review-busy" role="status"><span className="spin" aria-hidden="true" /><span>AI uppdaterar svarsutkastet…</span></p>}
+      {gap.length > 0 ? <PriceGapBox threadId={t.id} names={gap} busy={Boolean(d?.busy)} /> : choice.length > 0 ? <PriceChoiceBox threadId={t.id} names={choice} busy={Boolean(d?.busy)} /> : (d?.text?.trim() || !aiBusy) && <p className={`v2-hem-review-text${aiBusy ? ' is-busy' : ''}`}>{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
       {withQuote && t.q && d && <AttachedQuoteCard label={d.att[quoteAttIndex]!} quote={t.q} onOpen={() => actions.openDrawer(t.id)} />}
       {(otherAtts.length > 0 || waDocs.length > 0) && <div className="v2-hem-review-atts">
         <p className="v2-hem-review-label">Bilagor</p>

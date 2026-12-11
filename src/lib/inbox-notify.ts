@@ -4,6 +4,7 @@
 // are removed. Notices about an unverified sender or a sender to approve carry no customer content at all.
 import type { CardMail, CardSection } from './email-card';
 import { calc, type Quote } from './quote';
+import { handPriceText, listPriceText, priceSum, type PriceChoiceSums } from './price-choice';
 
 /** Channels whose customer messages show in Inkorgen and get notices. SMS is hidden; Samtal has its own flow. */
 export const NOTIFY_CHANNELS = ['email', 'wa', 'form'] as const;
@@ -17,8 +18,11 @@ export const GIVE_UP_MS = 4 * 60_000;
 /** The worker's heartbeat counts as running for this long; the email pipeline stays silent only meanwhile. */
 export const HEARTBEAT_FRESH_MS = 5 * 60_000;
 
-/** 'price_gap' (flag PRICE_GAP_BOX): the AI finished, wrote no draft and asks for a price in the price box. */
-export type NoticeKind = 'draft' | 'no_draft' | 'unverified' | 'approve' | 'price_gap';
+/**
+ * 'price_gap' (flag PRICE_GAP_BOX): the AI finished, wrote no draft and asks for a price in the price box.
+ * 'price_choice' (flag QUOTE_KEEP_EDITS): the same, asking which of two prices applies in the price choice box.
+ */
+export type NoticeKind = 'draft' | 'no_draft' | 'unverified' | 'approve' | 'price_gap' | 'price_choice';
 /** What the worker records for a conversation: a notice to send, or a reason to send none. */
 export type ThreadOutcome = NoticeKind | 'covered' | 'answered';
 
@@ -38,6 +42,8 @@ export interface ThreadFacts {
   answeredSince: boolean;
   /** Item names the price box asks for; set only when PRICE_GAP_BOX covers the conversation's channel. */
   priceGap?: readonly string[] | undefined;
+  /** Item names the price choice box asks about; set only when QUOTE_KEEP_EDITS covers the conversation's channel. */
+  priceChoice?: readonly string[] | undefined;
 }
 
 /** The outcome for a conversation, or null while it should wait for its AI job. */
@@ -51,15 +57,17 @@ export function decideThread(f: ThreadFacts, now: number): ThreadOutcome | null 
   if (f.job?.state === 'done' && f.draftText.trim()) return 'draft';
   // Only a finished job: by then write-reply has saved the empty draft the price box shows in.
   if (f.job?.state === 'done' && f.priceGap?.length) return 'price_gap';
+  if (f.job?.state === 'done' && f.priceChoice?.length) return 'price_choice';
   return 'no_draft';
 }
 
 /**
- * The kind stored in inbox_notices, whose check constraint does not know 'price_gap': it is stored as 'no_draft'.
+ * The kind stored in inbox_notices, whose check constraint knows neither 'price_gap' nor 'price_choice': both are
+ * stored as 'no_draft'.
  * The row only claims the message (one notice per message); the audit event keeps the real kind.
  */
-export function storedKind(o: ThreadOutcome): Exclude<ThreadOutcome, 'price_gap'> {
-  return o === 'price_gap' ? 'no_draft' : o;
+export function storedKind(o: ThreadOutcome): Exclude<ThreadOutcome, 'price_gap' | 'price_choice'> {
+  return o === 'price_gap' || o === 'price_choice' ? 'no_draft' : o;
 }
 
 export function isNoticeKind(o: ThreadOutcome): o is NoticeKind {
@@ -96,6 +104,8 @@ export interface NoticeContent {
   check: string | null;
   /** price_gap only: the job items without a price; quantity 0 or less is left out of the mail. */
   missing?: { name: string; quantity?: number | undefined; unit?: string | undefined }[];
+  /** price_choice only: per item the person's own price and the price list's, excl. VAT. */
+  choices?: PriceChoiceSums[];
 }
 
 const VIA: Record<string, string> = { email: 'e-post', wa: 'WhatsApp', form: 'webbformulär' };
@@ -260,9 +270,34 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
   if (job) rows.push(['Uppdrag', job]);
   if (rows.length) sections.push({ kind: 'rows', rows });
 
+  const first = clean(c.customerName, 80).split(' ')[0] ?? '';
+  const whose = first ? `${/[sxz]$/i.test(first) ? first : `${first}s`} förfrågan` : 'en förfrågan';
+
+  if (c.kind === 'price_choice') {
+    const choices = c.choices ?? [];
+    const one = choices.length <= 1;
+    return {
+      subject: `estim behöver veta vilket pris som gäller för att kunna svara ${first || 'en kund'}`,
+      card: {
+        preheader: one ? 'Ett arbete har två priser.' : 'Några arbeten har två priser.',
+        pill: { text: 'Välj pris', tone: 'amber' },
+        heading: 'Välj pris så att estim kan skriva klart svaret',
+        intro: [one
+          ? `estim har läst ${whose}, men följande arbete har både ett pris som du har satt i offerten och ett pris i din prislista. Välj i estim vilket som ska gälla.`
+          : `estim har läst ${whose}, men följande arbeten har både ett pris som du har satt i offerten och ett pris i din prislista. Välj i estim vilka som ska gälla.`],
+        // Same layout as the missing-price notice: request, customer rows, then per item the two prices that clash.
+        sections: [...sections, ...choices.map((ch): CardSection => ({ kind: 'lines', label: clean(ch.name, 80), lines: [
+          [`Ditt pris (${handPriceText(ch)})`, priceSum(ch.hand.sum)],
+          [`Prislistan (${listPriceText(ch)})`, priceSum(ch.list.sum)],
+        ] }))],
+        button: { label: 'Välj pris', url: input.threadUrl },
+        buttonNote: 'Priser exkl. moms. Inget svar skickas till kunden förrän du har valt pris och godkänt svaret.',
+        footer,
+      },
+    };
+  }
+
   if (c.kind === 'price_gap') {
-    const first = clean(c.customerName, 80).split(' ')[0] ?? '';
-    const whose = first ? `${/[sxz]$/i.test(first) ? first : `${first}s`} förfrågan` : 'en förfrågan';
     const qty = (n: number) => n.toLocaleString('sv-SE').replace(/\s/g, ' ');
     const missing: [string, string][] = (c.missing ?? []).map(m => [
       clean(m.name, 80),

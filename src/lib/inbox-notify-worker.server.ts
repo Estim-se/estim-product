@@ -19,6 +19,8 @@ import {
   type ThreadOutcome,
 } from './inbox-notify';
 import { missingPriceItems, priceGapChannels, priceGapNames, priceGapOn } from '../../supabase/functions/_shared/price-gap';
+import { priceChoiceNames, quoteKeepEditsChannels, quoteKeepEditsOn } from '../../supabase/functions/_shared/quote-merge';
+import { priceChoiceRows } from './price-choice';
 import { isResendEnabled, parseResendFromAddress, sendResendSystemEmail, type SystemEmailInput } from './resend.server';
 
 type Env = Record<string, string | undefined>;
@@ -137,9 +139,11 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
   // PRICE_GAP_BOX (channel list, empty by default): only then are the draft's warnings read, to tell a price box from
   // an ordinary empty draft. Unset: the reads below are exactly as before.
   const gapChannels = priceGapChannels(env['PRICE_GAP_BOX']);
+  // QUOTE_KEEP_EDITS (channel list, empty by default): the same, to tell a price choice box from an ordinary empty draft.
+  const choiceChannels = quoteKeepEditsChannels(env['QUOTE_KEEP_EDITS']);
   const [threads, drafts, jobs, replies, audits] = await Promise.all([
     db.from('threads').select('id,company_id,customer_id,job,place,pending_sender,interpretation').in('id', threadIds),
-    db.from('drafts').select(gapChannels.size ? 'thread_id,text,warnings,edited' : 'thread_id,text').in('thread_id', threadIds),
+    db.from('drafts').select(gapChannels.size || choiceChannels.size ? 'thread_id,text,warnings,edited' : 'thread_id,text').in('thread_id', threadIds),
     db.from('ai_jobs').select('incoming_message_id,state,updated_at').in('incoming_message_id', [...newest.values()].map(m => m.id)),
     db.from('messages').select('thread_id,created_at').in('thread_id', threadIds).in('from', ['vv', 'ai']).gte('created_at', oldestIso),
     db.from('audit_log').select('company_id,event,created_at,after').in('company_id', companyIds)
@@ -152,6 +156,8 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
   const draftText = new Map(draftRows.map(d => [d.thread_id, d.text ?? '']));
   // The names the price box asks for: the empty draft write-reply saved, untouched by a person.
   const gapNames = new Map(draftRows.map(d => [d.thread_id, !(d.text ?? '').trim() && !d.edited && Array.isArray(d.warnings) ? priceGapNames(d.warnings) : []]));
+  // The names the price choice box asks about, under the same conditions.
+  const choiceNames = new Map(draftRows.map(d => [d.thread_id, !(d.text ?? '').trim() && !d.edited && Array.isArray(d.warnings) ? priceChoiceNames(d.warnings) : []]));
   const jobOf = new Map(((jobs.data ?? []) as { incoming_message_id: string; state: string; updated_at: string }[])
     .map(j => [j.incoming_message_id, { state: j.state, updatedAt: ms(j.updated_at) }]));
   const replyList = (replies.data ?? []) as { thread_id: string; created_at: string }[];
@@ -175,6 +181,7 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
       notifiedSince: threadAudits.some(a => a.event === NOTICE_EVENT && a.after?.['source'] !== 'inbox_notify' && ms(a.created_at) >= oldestAt),
       answeredSince: replyList.some(r => r.thread_id === threadId && ms(r.created_at) > newestAt),
       priceGap: priceGapOn(gapChannels, newestMsg.channel) ? gapNames.get(threadId) ?? [] : [],
+      priceChoice: quoteKeepEditsOn(choiceChannels, newestMsg.channel) ? choiceNames.get(threadId) ?? [] : [],
     }, now);
     if (outcome) decided.push({ thread, outcome, messages: list });
   }
@@ -206,7 +213,7 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
     if (!toSend.length) continue;
 
     // Content: company, recipients with their role, and for draft, no-draft and price notices the customer, quote and history.
-    const withContent = toSend.filter(d => d.outcome === 'draft' || d.outcome === 'no_draft' || d.outcome === 'price_gap');
+    const withContent = toSend.filter(d => d.outcome === 'draft' || d.outcome === 'no_draft' || d.outcome === 'price_gap' || d.outcome === 'price_choice');
     const contentIds = withContent.map(d => d.thread.id);
     const customerIds = [...new Set(withContent.map(d => d.thread.customer_id).filter((x): x is string => !!x))];
     const [company, members, customers, quotes, earlier] = await Promise.all([
@@ -266,6 +273,7 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
           return { name, quantity: item?.quantity, unit: item?.unit };
         });
       }
+      if (d.outcome === 'price_choice') content.choices = priceChoiceRows(choiceNames.get(d.thread.id) ?? [], d.thread.interpretation);
       const threadUrl = `${url}/inkorg?konversation=${encodeURIComponent(d.thread.id)}`;
       for (const [i, r] of recipients.entries()) {
         const mail = noticeMail(content, { companyName, role: r.role, threadUrl, now });

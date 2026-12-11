@@ -352,3 +352,46 @@ describe('price gap notice (PRICE_GAP_BOX)', () => {
     expect(text).toContain('Se [länk]');
   });
 });
+
+describe('price choice notice (QUOTE_KEEP_EDITS)', () => {
+  const choice = (over: Partial<ThreadFacts> = {}) => facts({ draftText: '', priceChoice: ['Golvvärme'], ...over });
+  const golv = { name: 'Golvvärme', hand: { quantity: 1, unit: 'st', price: 900, sum: 900 }, list: { hours: 2, rate: 500, material: 250, sum: 1250 } };
+
+  it('is chosen only when the AI job is done, the draft is empty and names are given; a missing price comes first', () => {
+    expect(decideThread(choice(), NOW)).toBe('price_choice');
+    expect(decideThread(choice({ priceChoice: [] }), NOW)).toBe('no_draft');
+    expect(decideThread(choice({ priceChoice: undefined }), NOW)).toBe('no_draft');
+    expect(decideThread(choice({ draftText: 'Hej!' }), NOW)).toBe('draft');
+    expect(decideThread(choice({ job: { state: 'failed', updatedAt: NOW - 2 * 60_000 } }), NOW)).toBe('no_draft');
+    expect(decideThread(choice({ priceGap: ['Dimmer'] }), NOW)).toBe('price_gap');
+    expect(decideThread(choice({ review: 'unverified' }), NOW)).toBe('unverified');
+    expect(decideThread(choice({ answeredSince: true }), NOW)).toBe('answered');
+    expect(decideThread(choice({ job: { state: 'running', updatedAt: NOW } }), NOW)).toBeNull();
+  });
+
+  it('is stored as no_draft', () => {
+    expect(storedKind('price_choice')).toBe('no_draft');
+  });
+
+  it('builds the mail like the missing-price notice, with the two prices that clash per item', () => {
+    const { subject, text, card } = render(karin({ kind: 'price_choice', quote: null, draftText: '', choices: [golv] }));
+    expect(subject).toBe('estim behöver veta vilket pris som gäller för att kunna svara Karin');
+    expect(card.pill).toEqual({ text: 'Välj pris', tone: 'amber' });
+    expect(card.heading).toBe('Välj pris så att estim kan skriva klart svaret');
+    expect(card.intro).toEqual(['estim har läst Karins förfrågan, men följande arbete har både ett pris som du har satt i offerten och ett pris i din prislista. Välj i estim vilket som ska gälla.']);
+    expect(card.sections.at(-1)).toEqual({ kind: 'lines', label: 'Golvvärme', lines: [
+      ['Ditt pris (1 st x 900 kr)', '900 kr'], ['Prislistan (2 tim x 500 kr + material 250 kr)', '1 250 kr'],
+    ] });
+    expect(text).toContain('Kund: Karin Svensson');
+    expect(card.button).toEqual({ label: 'Välj pris', url: ctx.threadUrl });
+    expect(card.buttonNote).toBe('Priser exkl. moms. Inget svar skickas till kunden förrän du har valt pris och godkänt svaret.');
+    expect(text).not.toContain('Granska och skicka');
+  });
+
+  it('writes several items in the plural and removes links from item names', () => {
+    const { card, text } = render(karin({ kind: 'price_choice', choices: [golv, { ...golv, name: 'Se www.evil.example/pris' }] }));
+    expect(card.intro[0]).toContain('följande arbeten har både');
+    expect(text).toContain('Se [länk]');
+  });
+});
+
