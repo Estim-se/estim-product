@@ -12,6 +12,12 @@ const state = vi.hoisted(() => ({
   rpc: [] as { name: string; args: Record<string, unknown> }[],
   updates: [] as { table: string; data: Record<string, unknown> }[],
   messages: [] as { from: string; text: string; sent_at: string }[],
+  // QUOTE_KEEP_EDITS cases: the flag's value, the tables read, and the rows those reads return.
+  env: {} as Record<string, string>,
+  tables: [] as string[],
+  rows: {} as Record<string, unknown>,
+  aiQuote: null as unknown,
+  failing: [] as string[],
 }));
 const catalog = [
   { id: 'plain', name: 'Byte av uttag', unit: 'st', role: 'elektriker', hours_per_unit: 0.5, material_per_unit_ex_vat: 60, rot_eligible: true },
@@ -20,15 +26,20 @@ const catalog = [
 ];
 vi.mock('../../supabase/functions/_shared/auth.ts', () => ({ requireCompany: async () => ({ companyId: 'test-company', db: {
   from: (table: string) => {
+    state.tables.push(table);
+    let byVersion = false;
     const rows: Record<string, unknown> = {
       threads: { id: 'test-thread', customer_id: 'test-customer', place: null, channel: state.channel, interpretation: { items: state.previous } },
       companies: { hourly_rate_ex_vat: 600, travel_fee: 400 }, moments: catalog,
-      customers: { name: 'Erik', place: null, address: state.address }, quotes: { nr: '1001' },
+      customers: { name: 'Erik', place: null, address: state.address }, quotes: { nr: '1001' }, ...state.rows,
     };
+    const read = () => state.failing.includes(table) ? { data: null, error: { message: 'failed' } }
+      : { data: table === 'quotes' && byVersion ? state.aiQuote : rows[table] ?? null, error: null };
     const builder = {
-      select: () => builder, eq: () => builder, or: () => builder, order: () => builder, limit: () => builder,
+      select: () => builder, eq: (column?: string) => { if (column === 'version') byVersion = true; return builder; }, in: () => builder,
+      or: () => builder, order: () => builder, limit: () => builder,
       update: (data: Record<string, unknown>) => { state.updates.push({ table, data }); return builder; },
-      maybeSingle: async () => ({ data: rows[table], error: null }), single: async () => ({ data: rows[table], error: null }),
+      maybeSingle: async () => read(), single: async () => ({ data: rows[table], error: null }),
       then: (resolve: (data: unknown) => unknown) => Promise.resolve({ data: rows[table], error: null }).then(resolve),
     };
     return builder;
@@ -56,13 +67,13 @@ const savedLines = () => (state.rpc.find(r => r.name === 'estim_quote')?.args['p
 const savedThread = () => state.updates.filter(u => u.table === 'threads').map(u => u.data).find(d => 'interpretation' in d) as { facts: string[][]; interpretation: Record<string, unknown> };
 
 beforeEach(async () => {
-  Object.assign(state, { channel: 'wa', address: null, previous: [], calls: [], rpc: [], updates: [] });
+  Object.assign(state, { channel: 'wa', address: null, previous: [], calls: [], rpc: [], updates: [], env: {}, tables: [], rows: {}, aiQuote: null, failing: [] });
   state.messages = [
     { from: 'kund', text: 'Hej, jag vill byta 4 uttag och sätta en dimmer i vardagsrummet. Jag bor på Storgatan 12, Stockholm.', sent_at: '2026-12-01T09:00:00Z' },
     { from: 'vv', text: 'Ca 3 000–3 600 kr om du har rätt till ROT.', sent_at: '2026-12-01T09:10:00Z' },
     { from: 'kund', text: 'Jag har en ny förfrågan: byta 6 uttag i garaget.', sent_at: '2026-12-01T10:00:00Z' },
   ];
-  vi.stubGlobal('Deno', { serve: (handler: (req: Request) => Promise<Response>) => { state.handler = handler; }, env: { get: () => undefined } });
+  vi.stubGlobal('Deno', { serve: (handler: (req: Request) => Promise<Response>) => { state.handler = handler; }, env: { get: (name: string) => state.env[name] } });
   vi.resetModules();
   const edgeModule = '../../supabase/functions/interpret-request/index.ts';
   await import(/* @vite-ignore */ edgeModule);
@@ -131,5 +142,79 @@ describe('interpret-request on email: unchanged', () => {
     expect(Object.keys(state.calls[0]!.tool.input_schema.properties)).not.toContain('job_relation');
     expect(savedLines()).toEqual(['Byte till jordat uttag: 4.8', 'Byte till jordat uttag · material: 6']);
     expect(state.updates.some(u => u.table === 'customers')).toBe(false);
+  });
+});
+
+describe('interpret-request: QUOTE_KEEP_EDITS', () => {
+  const uttag = (q: number) => ({ moment_id: 'plain', moment_name: 'Byte av uttag', quantity: q, unit: 'st', note: null, evidence: 'byta uttag' });
+  const line = (t: string, typ: string, q: number, u: string, p: number, rot: boolean) => ({ t, typ, q, u, p, rot });
+  const aiLines = [line('Byte av uttag', 'arbete', 2, 'h', 600, true), line('Byte av uttag · material', 'material', 4, 'st', 60, false), line('Framkörning', 'resa', 1, 'st', 400, false)];
+  const handLines = [line('Rivning', 'arbete', 3, 'h', 500, true), line('Byte av uttag', 'arbete', 2, 'h', 750, true), aiLines[1]!, aiLines[2]!];
+  const payload = () => state.rpc.find(r => r.name === 'estim_quote')?.args['payload'] as Record<string, unknown> | undefined;
+  const edited = () => {
+    state.channel = 'email';
+    state.answer = interpretation({ items: [uttag(6)] });
+    state.rows = { quotes: { nr: '1001', version: 3, lines: handLines, owners: 2, add_on: true, prisform: 'fast' }, audit_log: { after: { thread_id: 'test-thread', by: 'ai', version: 2 } }, sent_quotes: null };
+    state.aiQuote = { lines: aiLines };
+  };
+
+  it('flag off, or a channel it does not list: no extra read and the same save as today', async () => {
+    for (const flag of [undefined, '', 'whatsapp']) {
+      Object.assign(state, { rpc: [], tables: [], env: flag === undefined ? {} : { QUOTE_KEEP_EDITS: flag } });
+      edited();
+      await run();
+      expect(state.tables).not.toContain('audit_log');
+      expect(state.tables).not.toContain('sent_quotes');
+      expect(state.tables.filter(t => t === 'threads')).toHaveLength(3);
+      expect(payload()).toEqual({ by: 'ai', nr: 'auto', owners: 1, addOn: false, prisform: 'ungefar',
+        lines: [line('Byte av uttag', 'arbete', 3, 'h', 600, true), line('Byte av uttag · material', 'material', 6, 'st', 60, false), aiLines[2]] });
+    }
+  });
+  it('flag on: hand edits, the line order and the quote settings survive, and the AI\'s other quantity is noted', async () => {
+    edited();
+    state.env = { QUOTE_KEEP_EDITS: 'email' };
+    await run();
+    expect(payload()).toEqual({ by: 'ai', nr: 'auto', owners: 2, addOn: true, prisform: 'fast',
+      lines: [handLines[0], handLines[1], line('Byte av uttag · material', 'material', 6, 'st', 60, false), aiLines[2]] });
+    expect(savedThread().facts).toContainEqual(['warn', 'AI föreslår 3 h för Byte av uttag. Kontrollera.']);
+  });
+  it('flag on, WhatsApp, nobody edited: the same lines as with the flag off', async () => {
+    state.messages = [{ from: 'kund', text: 'Hej! Jag vill byta 6 uttag i köket.', sent_at: '2026-12-01T09:00:00Z' }];
+    state.answer = interpretation({ job_relation: 'ny_forfragan', items: [uttag(6)] });
+    await run();
+    const today = payload();
+    Object.assign(state, { rpc: [], env: { QUOTE_KEEP_EDITS: 'whatsapp' },
+      rows: { quotes: { nr: '1001', version: 2, lines: aiLines, owners: 1, add_on: false, prisform: 'ungefar' }, audit_log: { after: { version: 2 } }, sent_quotes: null } });
+    await run();
+    expect(payload()).toEqual(today);
+  });
+  it('flag on, first quote of a thread: saved as today', async () => {
+    edited();
+    Object.assign(state, { env: { QUOTE_KEEP_EDITS: 'email' }, rows: { quotes: null, audit_log: null, sent_quotes: null } });
+    await run();
+    expect(payload()).toMatchObject({ owners: 1, addOn: false, prisform: 'ungefar', lines: [{ t: 'Byte av uttag', q: 3 }, { q: 6 }, { t: 'Framkörning' }] });
+  });
+  it('a won quote gets no new version: a won thread, or a sent quote the customer accepted or went on with', async () => {
+    for (const rows of [{ threads: { id: 'test-thread', customer_id: 'test-customer', place: null, channel: 'email', interpretation: null, status: 'vunnen' } },
+      { sent_quotes: { decision: 'accepted' } }, { sent_quotes: { decision: 'proceeded' } }]) {
+      edited();
+      Object.assign(state, { rpc: [], updates: [], env: { QUOTE_KEEP_EDITS: 'email' }, rows: { ...state.rows, ...rows } });
+      await run();
+      expect(state.rpc).toEqual([]);
+      expect(savedThread().facts).toContainEqual(['info', 'Kunden har skrivit om en vunnen offert. Ändringar blir ett tillägg.']);
+    }
+    edited();
+    Object.assign(state, { rpc: [], env: { QUOTE_KEEP_EDITS: 'email' }, rows: { ...state.rows, sent_quotes: { decision: 'declined' } } });
+    await run();
+    expect(payload()).toBeDefined();
+  });
+  it('a failed read saves no new version and says so', async () => {
+    for (const table of ['sent_quotes', 'quotes', 'audit_log']) {
+      edited();
+      Object.assign(state, { rpc: [], updates: [], env: { QUOTE_KEEP_EDITS: 'email' }, failing: [table] });
+      await run();
+      expect(state.rpc).toEqual([]);
+      expect(savedThread().facts).toContainEqual(['warn', 'Offerten kunde inte läsas, så ingen ny version sparades. Kontrollera offerten.']);
+    }
   });
 });

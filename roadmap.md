@@ -1,5 +1,10 @@
 # Prototype rebuild
 
+## Quote keep edits (QUOTE_KEEP_EDITS, 2026-12-11)
+- [x] Decisions (Dennis): always merge (current order kept); a failed read saves no new version; notes carry no dash ("... Kontrollera."); a hand-priced "X (Ej i prislista)" stays alone with a note when the price list later gets X.
+- [x] Built: _shared/quote-merge.ts, interpret-request wiring, tests (16 merge + 6 flow), AGENTS.md line; local run only, not CI evidence. No SQL in this step; settings still reset in job mode until the later estim_job_quote SQL.
+- [ ] Not deployed; QUOTE_KEEP_EDITS not set.
+
 ## Price-gap email notices (2026-12-11)
 - [x] Read-only genomgång av dubblettskydd: worker reserverar message_id före utskick, äldre väg avstår vid färsk heartbeat, no_draft för prisnotiser bevarar samma reservation. Befintliga tester täcker upprepad worker-körning och redan reserverat meddelande.
 - [ ] Slutkontroll av verkliga utskick och övergång mellan aviseringsvägarna kräver korrekt aktivering, godkända tester och driftsättning; inget utskickstest gjort.

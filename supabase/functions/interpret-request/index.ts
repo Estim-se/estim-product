@@ -12,7 +12,7 @@
 import { handleOptions, json } from "../_shared/cors.ts";
 import { AiError, callClaudeTool, type ContentBlock } from "../_shared/anthropic.ts";
 import { logAiCall } from "../_shared/log.ts";
-import { requireCompany } from "../_shared/auth.ts";
+import { requireCompany, type AuthContext } from "../_shared/auth.ts";
 import { buildQuoteLines } from "../_shared/build-quote.ts";
 import { INTERPRET_SYSTEM, INTERPRET_TOOL, INTERPRET_VERSION, WHATSAPP_INTERPRET_RULES, whatsappInterpretTool } from "../_shared/prompts.ts";
 import { scopeToActiveJob, stabiliseMoments, addressUpdate, type JobItem, type AddressClaim } from "../_shared/whatsapp-job.ts";
@@ -20,6 +20,7 @@ import { normaliseInterpretation } from "../_shared/interpretation-shape.ts";
 import { startMessageJob } from '../_shared/message-job.ts';
 import { loadConversation, formatConversation } from '../_shared/conversation.ts';
 import { matchCatalogByName, priceGapChannels, priceGapOn } from '../_shared/price-gap.ts';
+import { mergeQuoteLines, quoteKeepEditsChannels, quoteKeepEditsOn, WON_QUOTE_FACT, type MergeLine } from '../_shared/quote-merge.ts';
 
 interface Interpretation {
   job_title: string; place: string | null;
@@ -52,6 +53,9 @@ Deno.serve(async (req) => {
     loadConversation(db, threadId, companyId).then(data => ({ data, error: null })).catch(() => ({ data: null, error: true })),
   ]);
   if (company.error || moments.error || msgs.error || !msgs.data?.length) return json({ error: "Kunde inte läsa tråden" }, 400);
+  // QUOTE_KEEP_EDITS (channel list, empty by default): the status is read here because the next line overwrites it.
+  const keepEdits = quoteKeepEditsOn(quoteKeepEditsChannels(Deno.env?.get?.("QUOTE_KEEP_EDITS")), thread.data.channel);
+  const statusBefore = keepEdits ? await db.from("threads").select("status").eq("id", threadId).eq("company_id", companyId).maybeSingle() : null;
   await db.from("threads").update({ status: "analys" }).eq("id", threadId);
   const body = {
     company_id: companyId, request_id: threadId,
@@ -116,10 +120,26 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
       unpriced.forEach((n) => facts.push(["warn", `Ej i prislista: ${n}`]));
       if (out.items.some((i) => i.moment_id)) {
         if (auth.jobId) { const job = await db.from('ai_jobs').select('state').eq('id', auth.jobId).single(); if (job.data?.state !== 'running') throw new Error('Job expired'); }
+        if (keepEdits) {
+          // The new version starts from the current one; a won quote, or one that cannot be read, gets no new version.
+          const base = await quoteBase(db, companyId, threadId, statusBefore);
+          if (base.kind === 'won') facts.push(['info', WON_QUOTE_FACT]);
+          else if (base.kind === 'failed') facts.push(['warn', QUOTE_READ_FAILED]);
+          else {
+            const merged = mergeQuoteLines(base.current, base.lastAi, lines as MergeLine[]);
+            merged.notes.forEach((n) => facts.push(['warn', n]));
+            // estim_job_quote ignores keep_settings until its SQL exists; estim_quote takes the current settings.
+            const saved = auth.jobId
+              ? await db.rpc('estim_job_quote', { cid: companyId, tid: threadId, payload: { lines: merged.lines, keep_settings: true } })
+              : await db.rpc("estim_quote", { tid: threadId, payload: { by: "ai", nr: "auto", owners: base.owners, addOn: base.addOn, prisform: base.prisform, lines: merged.lines } });
+            if (saved.error) throw new Error("quote save failed: " + saved.error.message);
+          }
+        } else {
         const saved = auth.jobId
           ? await db.rpc('estim_job_quote', { cid: companyId, tid: threadId, payload: { lines } })
           : await db.rpc("estim_quote", { tid: threadId, payload: { by: "ai", nr: "auto", owners: 1, addOn: false, prisform: "ungefar", lines } });
         if (saved.error) throw new Error("quote save failed: " + saved.error.message);
+        }
         const latest = await db.from("quotes").select("nr").eq("thread_id", threadId).order("version", { ascending: false }).limit(1).maybeSingle();
         quoteNr = latest.data?.nr ?? null;
       }
@@ -142,6 +162,41 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
     return json({ error: "Kunde inte tolka förfrågan" }, e instanceof AiError ? e.status : 500);
   }
 });
+
+const QUOTE_READ_FAILED = 'Offerten kunde inte läsas, så ingen ny version sparades. Kontrollera offerten.';
+
+type QuoteBase = { kind: 'won' } | { kind: 'failed' }
+  | { kind: 'ok'; current: MergeLine[] | null; lastAi: MergeLine[] | null; owners: number; addOn: boolean; prisform: string };
+type Read = { data: Record<string, unknown> | null; error: unknown } | null;
+
+/**
+ * QUOTE_KEEP_EDITS: what the next quote version starts from. `current` is the latest version, `lastAi` the latest
+ * version the AI wrote (audit_log, after.by = 'ai'). A failed read is never taken for a missing row: it saves nothing.
+ */
+async function quoteBase(db: AuthContext['db'], companyId: string, threadId: string, statusBefore: Read): Promise<QuoteBase> {
+  if (!statusBefore || statusBefore.error) return { kind: 'failed' };
+  if (statusBefore.data?.['status'] === 'vunnen') return { kind: 'won' };
+  const sent: Read = await db.from('sent_quotes').select('decision').eq('thread_id', threadId).eq('company_id', companyId)
+    .order('created_at', { ascending: false }).limit(1).maybeSingle();
+  if (sent?.error) return { kind: 'failed' };
+  if (sent?.data?.['decision'] === 'accepted' || sent?.data?.['decision'] === 'proceeded') return { kind: 'won' };
+  const current: Read = await db.from('quotes').select('version,lines,owners,add_on,prisform').eq('thread_id', threadId).eq('company_id', companyId)
+    .order('version', { ascending: false }).limit(1).maybeSingle();
+  if (current?.error) return { kind: 'failed' };
+  if (!current?.data) return { kind: 'ok', current: null, lastAi: null, owners: 1, addOn: false, prisform: 'ungefar' };
+  const row = current.data;
+  const settings = { owners: Number(row['owners']) || 1, addOn: row['add_on'] === true, prisform: typeof row['prisform'] === 'string' ? row['prisform'] : 'ungefar' };
+  const lines = Array.isArray(row['lines']) ? row['lines'] as MergeLine[] : null;
+  const audit: Read = await db.from('audit_log').select('after').eq('company_id', companyId).in('event', ['Offert skapad', 'Offert ändrad'])
+    .eq('after->>thread_id', threadId).eq('after->>by', 'ai').order('created_at', { ascending: false }).limit(1).maybeSingle();
+  if (audit?.error) return { kind: 'failed' };
+  const aiVersion = Number((audit?.data?.['after'] as { version?: unknown } | null | undefined)?.version);
+  if (!Number.isInteger(aiVersion)) return { kind: 'ok', current: lines, lastAi: null, ...settings };
+  if (aiVersion === Number(row['version'])) return { kind: 'ok', current: lines, lastAi: lines, ...settings };
+  const ai: Read = await db.from('quotes').select('lines').eq('thread_id', threadId).eq('company_id', companyId).eq('version', aiVersion).maybeSingle();
+  if (ai?.error) return { kind: 'failed' };
+  return { kind: 'ok', current: lines, lastAi: Array.isArray(ai?.data?.['lines']) ? ai.data['lines'] as MergeLine[] : null, ...settings };
+}
 
 /** Code-side rules: unknown moments are flagged, confidence follows the spec's table. */
 function validate(d: Interpretation, ids: Set<string>, catalog?: readonly { id: string; name: string }[]) {
