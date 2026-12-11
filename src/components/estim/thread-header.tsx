@@ -8,6 +8,8 @@ import { useWorkspace } from './workspace-provider';
 import { realSentStatus, telHref } from '@/lib/real-presentation';
 import { ConfirmDialog } from './confirm-dialog';
 import { ChannelAutoReplyToggle } from './channel-autoreply-toggle';
+import { AUTO_REPLY_TEXTS } from '@/lib/channel-autoreply';
+import { isOwnerRole } from '@/lib/owner-ai-settings';
 
 // Thread identity and actions live at the top of the info column so they stay reachable
 // while the conversation scrolls, without taking vertical space from the messages.
@@ -23,7 +25,9 @@ export function ThreadHeader({
   onCreateQuote?: (() => void) | undefined;
 }) {
   const { actions } = useEstim();
-  const real = useWorkspace().mode === 'real';
+  const workspace = useWorkspace(), real = workspace.mode === 'real';
+  // Only an owner switches automatic replies for a conversation; demo mode is unchanged.
+  const autoLocked = real && !isOwnerRole(workspace.data?.role);
   const tel = real ? telHref(t.phone) : null;
   const status = real && t.status === 'skickad' ? realSentStatus(t) : threadStatus(t);
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -72,7 +76,8 @@ export function ThreadHeader({
             variant="prototype"
             className="apt"
             role="switch"
-            disabled={real && t.ch !== 'wa'}
+            disabled={(real && t.ch !== 'wa') || autoLocked}
+            title={autoLocked ? AUTO_REPLY_TEXTS.askOwner : undefined}
             aria-checked={t.autopilot}
             onClick={() => actions.toggleAuto(t.id)}
           >

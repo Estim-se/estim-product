@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/integrations/supabase/types';
 import { AUTO_REPLY_TEXTS, canSetThreadAutoReply, type AutoReplyMode } from './channel-autoreply';
+import { isOwnerRole } from './owner-ai-settings';
 
 /** Uses the caller's RLS client; no privileged client or caller-supplied company/role. */
 export async function readThreadAutoReply(db: SupabaseClient<Database>, userId: string, threadId: string) {
@@ -26,17 +27,17 @@ export async function readThreadAutoReply(db: SupabaseClient<Database>, userId: 
     ? (moduleOverride.data.enabled as boolean)
     : null;
   const override = explicitOverride ?? (channel === 'whatsapp' ? thread.data.whatsapp_auto_override : null);
-  return { companyId, channel, mode: mode as AutoReplyMode, isOwner: member.data.role === 'ägare', active: override ?? mode !== 'off' };
+  return { companyId, channel, mode: mode as AutoReplyMode, isOwner: isOwnerRole(member.data.role), active: override ?? mode !== 'off' };
 }
 
-export async function assertThreadAutoReplyChange(db: SupabaseClient<Database>, userId: string, threadId: string, next: boolean) {
+export async function assertThreadAutoReplyChange(db: SupabaseClient<Database>, userId: string, threadId: string) {
   const current = await readThreadAutoReply(db, userId, threadId);
-  if (!canSetThreadAutoReply(next, current.mode, current.isOwner)) throw new Error(AUTO_REPLY_TEXTS.askOwner);
+  if (!canSetThreadAutoReply(current.isOwner)) throw new Error(AUTO_REPLY_TEXTS.askOwner);
   return current;
 }
 
 export async function saveThreadAutoReply(db: SupabaseClient<Database>, userId: string, threadId: string, next: boolean) {
-  const current = await assertThreadAutoReplyChange(db, userId, threadId, next);
+  const current = await assertThreadAutoReplyChange(db, userId, threadId);
   const client = db as unknown as { rpc?: (name: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: { code?: string } | null }> };
   if (typeof client.rpc === 'function') {
     const rpc = await client.rpc('estim_set_thread_autoreply', { p_thread_id: threadId, p_enabled: next });
@@ -45,6 +46,7 @@ export async function saveThreadAutoReply(db: SupabaseClient<Database>, userId: 
   }
   const result = await db.from('threads').update({ autopilot: next, ...(current.channel === 'whatsapp' ? { whatsapp_auto_override: next } : {}) })
     .eq('id', threadId).eq('company_id', current.companyId).select('id,autopilot').single();
+  if (result.error?.code === '42501') throw new Error(AUTO_REPLY_TEXTS.askOwner);
   if (result.error || !result.data) throw new Error('Autosvaret kunde inte sparas.');
   return { active: result.data.autopilot };
 }

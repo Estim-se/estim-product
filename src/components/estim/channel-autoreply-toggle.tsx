@@ -8,7 +8,7 @@ import { getThreadChannelAutoReply, setThreadChannelAutoReply } from '@/lib/chan
 import { useWorkspace } from './workspace-provider';
 import { useEstim } from './store-provider';
 
-/** Flag-off renders the existing control; enabled mode shares server-enforced owner rules. */
+/** Flag-off renders the existing control; enabled mode shares server-enforced owner rules (owners only, on and off). */
 export function ChannelAutoReplyToggle({ threadId, supported, fallback }: { threadId: string; supported: boolean; fallback: ReactNode }) {
   const workspace = useWorkspace();
   const { actions } = useEstim();
@@ -18,7 +18,7 @@ export function ChannelAutoReplyToggle({ threadId, supported, fallback }: { thre
   const status = useQuery({ queryKey: ['thread-channel-autoreply', workspace.data?.company?.id, threadId], queryFn: () => read({ data: { threadId } }), enabled: workspace.mode === 'real' && supported, retry: false, staleTime: 0, refetchInterval: 30_000 });
   if (!supported || workspace.mode !== 'real' || status.data?.enabled === false) return fallback;
   const current = status.data?.enabled ? status.data : null;
-  const allowed = current ? canSetThreadAutoReply(!current.active, current.mode, current.isOwner) : false;
+  const allowed = current ? canSetThreadAutoReply(current.isOwner) : false;
   const toggle = async () => {
     if (!current || busy) return;
     if (!allowed) { actions.toast(AUTO_REPLY_TEXTS.askOwner); return; }

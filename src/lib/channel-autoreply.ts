@@ -104,10 +104,9 @@ export function minutesFromTime(value: string): number | null {
 }
 export const timeFromMinutes = (v: number) => `${String(Math.floor(v / 60)).padStart(2, '0')}:${String(v % 60).padStart(2, '0')}`;
 
-/** Per-conversation toggle: anyone may switch AI off; switching on needs company auto-reply on, or an owner. */
-export function canSetThreadAutoReply(next: boolean, companyMode: AutoReplyMode, isOwner: boolean): boolean {
-  if (!next) return true;
-  return companyMode !== 'off' || isOwner;
+/** Per-conversation toggle: only an owner switches automatic replies on, off or back (docs/channels/owner-only-ai-settings.md). */
+export function canSetThreadAutoReply(isOwner: boolean): boolean {
+  return isOwner;
 }
 
 /** An explicit on choice enables the company's selected timing, not an immediate-send bypass. */

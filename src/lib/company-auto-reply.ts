@@ -1,10 +1,12 @@
 import type { SupabaseClient } from '@supabase/supabase-js';
 import type { Database } from '@/integrations/supabase/types';
+import { AUTO_REPLY_TEXTS } from './channel-autoreply';
 
 // Return structural database reasons only; raw details can contain private data.
 export function companySettingFailure(code: string): string {
-  const reason = code === '42501' ? 'Du saknar behörighet att ändra företagets WhatsApp-inställning.'
-    : code === 'PGRST116' ? 'Företaget kunde inte uppdateras. Kontrollera att du har åtkomst och att företaget är aktivt.'
+  // Only an owner changes automatic replies; the database refuses everyone else with 42501.
+  if (code === '42501') return AUTO_REPLY_TEXTS.askOwner;
+  const reason = code === 'PGRST116' ? 'Företaget kunde inte uppdateras. Kontrollera att du har åtkomst och att företaget är aktivt.'
     : code === 'PGRST204' || code === '42703' ? 'WhatsApp-inställningen saknas i databasen.'
     : 'Databasen kunde inte spara företagets WhatsApp-inställning.';
   const safeCode = /^[A-Z0-9]{5,10}$/.test(code) ? code : 'UNKNOWN';

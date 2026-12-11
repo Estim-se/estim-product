@@ -55,19 +55,31 @@ Why triggers and not revoked grants: nothing a code path writes today is taken a
 sending the whole settings list (unchanged values pass), the server and the trusted functions are untouched, and
 owners keep using the existing saves. No table, column, grant, policy or stored value changes.
 
-## Proposed change, part 2: app (not written yet)
+## Part 2: app (written, not published)
 
 The database part is complete on its own; the app part makes the refusal visible instead of an error after the click.
+Rules live in `src/lib/owner-ai-settings.ts` (browser-safe) and `src/lib/owner-ai-settings.server.ts`.
 
-- `src/lib/channel-autoreply.ts`: `canSetThreadAutoReply` returns `isOwner` (today: off for anyone, on for an owner
-  or while the company mode is not off). `channel-autoreply-toggle.tsx` already uses it to disable the switch.
-- `src/lib/real.functions.ts`, `mutateWorkspace`:
-  - `whatsapp-auto` and `thread` with `autopilot`: read the caller's role under their own access and refuse with
-    `AUTO_REPLY_TEXTS.askOwner` before writing;
-  - `company`: for a non-owner, refuse when `settings[3]` or `settings[7]` differs from the stored value, otherwise
-    leave `settings` out of the update.
-- Screens: disable the two document switches, the older WhatsApp button and the older per-conversation switch for
-  non-owners, with the existing "ask an owner" text. Demo mode is unchanged.
+- The role is always read on the server from the caller's own `company_members` row for their active company
+  (`callerIsOwner`), under the caller's access. No request carries a role; a failed read is never "owner".
+- `mutateWorkspace` (`src/lib/real.functions.ts`):
+  - `company`: every member saves name, signature, e-mail on quotes, hourly rate, travel fee and the other
+    settings positions. For a non-owner the stored values of positions 3 and 7 are read just before the write and
+    kept (`preserveOwnerOnlySettings`), so the rest of the save goes through and a form opened before an owner
+    changed a switch cannot change it back. If an owner changes a switch between that read and the write, the
+    database refuses once and the save is tried once more with the new stored values.
+  - `whatsapp-auto` and `thread` with `autopilot`: `assertOwner` runs before anything is written, so marking read or
+    a status change in the same request is never stored alone. Read and status stay every member's.
+- `canSetThreadAutoReply` returns `isOwner`: on, off and back are an owner's choice. No employee emergency stop.
+- Error 42501 from an owner-only write becomes `AUTO_REPLY_TEXTS.askOwner` (`saveFailure`, `companySettingFailure`,
+  `saveThreadAutoReply`, `saveCompanyDetails`); other failures keep the general message.
+- Screens, real companies only (demo mode unchanged): the two document switches in the settings form show the
+  stored value and are disabled for non-owners; the older WhatsApp button, the older per-conversation switch in both
+  inbox versions (`thread-header.tsx`, `v2/inbox-v2.tsx`) and the module switch are disabled with the ask-an-owner
+  text. The real store refuses before the optimistic flip and still rolls back when the server refuses.
+- The settings form's other saves were checked, not changed: `channelDraft.save`, `lightPrices.save` and
+  `quoteProfile.save` write nothing for a non-owner (their drafts cannot change), so an employee's save is company
+  details, prices and catalog only and "Uppgifterna är sparade." is true.
 - No Edge Function, n8n flow, Meta or mail change. No new flag: this is a permission correction, not a feature.
 
 ## Tests
@@ -76,15 +88,19 @@ The database part is complete on its own; the app part makes the refusal visible
   `docs/channels/tests/owner-only-ai-settings-sql.test.ts`, 27 checks on PGlite with production's grants and
   policies: the gap before, each refusal after, what employees keep, the server and trusted functions, tenant
   isolation, a deactivated company, the production checksum, rollback and re-apply.
-- With the app part: update `src/test/channel-autoreply.test.ts`, `channel-autoreply-thread.test.ts` and
-  `channel-autoreply-toggle.test.tsx` for the new rule; add server tests for the three `mutateWorkspace` cases.
+- App part, in the default suite: `src/test/owner-ai-settings.test.ts` (the pure rule, the role read, company
+  saves for owner and employee, stale forms, the retry, 42501, tenant filters, the order of checks in
+  `mutateWorkspace`), `src/test/owner-ai-settings-form.test.tsx` (settings form and older WhatsApp button as owner
+  and employee), and updated `channel-autoreply.test.ts`, `channel-autoreply-thread.test.ts`,
+  `channel-autoreply-toggle.test.tsx`, `real-store.test.ts`, `inbox-v2.test.tsx`.
 - After applying: move the SQL test to `src/test/` and run the WhatsApp, e-mail and auto-reply suites.
 
 ## Rollout and rollback
 
 1. Review this file, the SQL and its rollback.
 2. Compare the checksum in the SQL header with production, apply the SQL, run the check at its end.
-3. Merge and publish the app part. Either order is safe.
+3. Publish the app part. Either order is safe; database first is preferred, so the rule is enforced before the
+   screens change.
 
 Rollback: run the rollback file. It removes the triggers and helper and restores `estim_set_thread_autoreply`
 byte for byte (checked in the test). The app part works with and without the database part.
@@ -93,8 +109,9 @@ byte for byte (checked in the test). The app part works with and without the dat
 
 - Employees can no longer pause automatic replies on a conversation; today they can switch it off. This follows
   the confirmed model. In production one company has an employee (Bygg Demo AB, one person).
-- Until the app part is published, an employee who flips a document switch and saves the company form gets the
-  general "Kunde inte spara" message, and the other parts of that save may already be stored.
+- If the database part is applied before the app part is published, an employee who flips a document switch and
+  saves the company form gets the general "Kunde inte spara" message, and the other parts of that save may already
+  be stored. Publishing the app part removes this.
 - The triggers check only statements that run directly as a signed-in person. A future SECURITY DEFINER function
   that writes these fields must make its own owner check.
 - The document switches are positions 3 and 7 of a list. A change of that layout must change the trigger with it.

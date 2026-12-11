@@ -10,6 +10,8 @@ import { telHref } from '@/lib/real-presentation';
 import { formatFullSwedishDateTime } from '@/lib/format-time';
 import { calc, kr } from '@/lib/quote';
 import { threadUiStatus } from '@/lib/ui-status';
+import { AUTO_REPLY_TEXTS } from '@/lib/channel-autoreply';
+import { isOwnerRole } from '@/lib/owner-ai-settings';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { AppShell } from '../app-shell';
 import { Icon } from '../icon';
@@ -328,7 +330,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Btn variant="tonal" icon="more" aria-label="Mer" className="v2-ib-menu" /></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="ui-v2 v2-menu">
-            <DropdownMenuCheckboxItem checked={t.autopilot} disabled={real && t.ch !== 'wa'} onSelect={e => e.preventDefault()} onCheckedChange={() => actions.toggleAuto(t.id)}>AI svarar själv</DropdownMenuCheckboxItem>
+            <DropdownMenuCheckboxItem checked={t.autopilot} disabled={real && (t.ch !== 'wa' || !isOwnerRole(workspace.data?.role))} title={real && !isOwnerRole(workspace.data?.role) ? AUTO_REPLY_TEXTS.askOwner : undefined} onSelect={e => e.preventDefault()} onCheckedChange={() => actions.toggleAuto(t.id)}>AI svarar själv</DropdownMenuCheckboxItem>
             <DropdownMenuItem onSelect={() => setConfirmWon(true)}>{isWon ? 'Återställ vunnet jobb' : 'Markera vunnen'}</DropdownMenuItem>
             {real && (t.suggestedMergeThreadId || t.customerId) && <DropdownMenuItem onSelect={() => setSheet(true)}>Slå ihop</DropdownMenuItem>}
           </DropdownMenuContent>

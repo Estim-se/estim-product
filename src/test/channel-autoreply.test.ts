@@ -50,10 +50,8 @@ describe('decideAutoSend', () => {
 });
 
 describe('canSetThreadAutoReply', () => {
-  it('anyone can switch a conversation off', () => expect(canSetThreadAutoReply(false, 'off', false)).toBe(true));
-  it('anyone can switch on when the company has auto-reply on', () => expect(canSetThreadAutoReply(true, 'deadline', false)).toBe(true));
-  it('only an owner can switch on when the company has auto-reply off', () => {
-    expect(canSetThreadAutoReply(true, 'off', false)).toBe(false);
-    expect(canSetThreadAutoReply(true, 'off', true)).toBe(true);
+  it('only an owner changes a conversation, on or off, whatever the company setting', () => {
+    expect(canSetThreadAutoReply(true)).toBe(true);
+    expect(canSetThreadAutoReply(false)).toBe(false);
   });
 });

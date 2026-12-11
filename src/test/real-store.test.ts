@@ -11,6 +11,8 @@ describe('R1 real-mode rules',()=>{
  it('persists WhatsApp opt-in per thread and does not enable other channels',async()=>{
   const store=createRealStore(),write=vi.fn(async(_input:RealMutation)=>null);store.connect(write,async()=>{});
   const t=initialThreads()[0];if(!t)throw new Error('Missing fixture');
+  // Only an owner switches automatic replies for a conversation.
+  store.hydrate({platform:false,role:'ägare',company:null,profile:null,threads:[],customers:[],messages:[],quotes:[],drafts:[],moments:[],audit:[],channels:[]} as never);
   store.actions.update(s=>{s.threads=[{...t,ch:'wa',autopilot:false}];});
   store.actions.toggleAuto(t.id);await store.flush();await vi.waitFor(()=>expect(store.getSnapshot().threads[0]?.autopilot).toBe(true));
   expect(write).toHaveBeenLastCalledWith({kind:'thread',id:t.id,autopilot:true});
@@ -94,6 +96,7 @@ describe('R1 real-mode rules',()=>{
  it('skips redundant read writes on already-read threads and rolls back failed optimistic toggleAuto',async()=>{
   const store=createRealStore(),write=vi.fn(async(_input:RealMutation)=>null);store.connect(write,async()=>{});
   const t=initialThreads()[0];if(!t)throw new Error('Missing fixture');
+  store.hydrate({platform:false,role:'ägare',company:null,profile:null,threads:[],customers:[],messages:[],quotes:[],drafts:[],moments:[],audit:[],channels:[]} as never);
   store.actions.update(s=>{s.threads=[{...t,ch:'wa',read:true,autopilot:false}];});
   store.actions.select(t.id);await store.flush();
   expect(write).toHaveBeenCalledTimes(0);
@@ -177,5 +180,41 @@ describe('R1 real-mode rules',()=>{
   await store.flush();
   expect(store.getSnapshot().drafts[t.id]).toMatchObject({text:'Ny AI-text med uppdaterat pris',att:['Offert #1004']});
   expect(write).toHaveBeenLastCalledWith(expect.objectContaining({kind:'draft',id:t.id,draft:expect.objectContaining({text:'Ny AI-text med uppdaterat pris',att:['Offert #1004']})}));
+ });
+});
+
+describe('owner-only automatic reply per conversation (real store)',()=>{
+ const empty=(role:string)=>({platform:false,role,company:null,profile:null,threads:[],customers:[],messages:[],quotes:[],drafts:[],moments:[],audit:[],channels:[]}) as never;
+ it('an employee never writes and is told to ask an owner',async()=>{
+  const store=createRealStore(),write=vi.fn(async(_input:RealMutation)=>null);store.connect(write,async()=>{});
+  const t=initialThreads()[0];if(!t)throw new Error('Missing fixture');
+  store.hydrate(empty('användare'));
+  store.actions.update(s=>{s.threads=[{...t,ch:'wa',autopilot:true}];});
+  store.actions.toggleAuto(t.id);await store.flush();
+  expect(write).not.toHaveBeenCalled();
+  expect(store.getSnapshot().threads[0]?.autopilot).toBe(true);
+  expect(store.getSnapshot().toast).toBe('Be ägaren slå på autosvar i inställningarna');
+ });
+ it('a refusal from the server rolls the switch back and shows the ask-an-owner text',async()=>{
+  const store=createRealStore(),write=vi.fn(async(_input:RealMutation)=>null);store.connect(write,async()=>{});
+  const t=initialThreads()[0];if(!t)throw new Error('Missing fixture');
+  store.hydrate(empty('ägare'));
+  store.actions.update(s=>{s.threads=[{...t,ch:'wa',autopilot:false}];});
+  write.mockRejectedValueOnce(new Error('Be ägaren slå på autosvar i inställningarna'));
+  store.actions.toggleAuto(t.id);
+  expect(store.getSnapshot().threads[0]?.autopilot).toBe(true);
+  await expect(store.flush()).rejects.toThrow();
+  await vi.waitFor(()=>expect(store.getSnapshot().threads[0]?.autopilot).toBe(false));
+  expect(store.getSnapshot().toast).toBe('Be ägaren slå på autosvar i inställningarna');
+ });
+ it('an employee cannot flip the document switches, other switches still save',async()=>{
+  const store=createRealStore(),write=vi.fn(async(_input:RealMutation)=>null);store.connect(write,async()=>{});
+  store.hydrate({...(empty('användare') as object),company:{id:'c1',name:'Test AB',signature:'',hourly_rate_ex_vat:650,travel_fee:450,reply_to_email:null,settings:[true,true,false,true,true,true,false,true],whatsapp_auto_reply:false,active:true}} as never);
+  store.actions.toggleSetting(3);store.actions.toggleSetting(7);await store.flush();
+  expect(write).not.toHaveBeenCalled();
+  expect(store.getSnapshot().settings[3]).toBe(true);
+  expect(store.getSnapshot().toast).toBe('Bara ägaren kan ändra AI-inställningarna.');
+  store.actions.toggleSetting(0);await store.flush();
+  expect(write).toHaveBeenCalledTimes(1);
  });
 });

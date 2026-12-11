@@ -12,6 +12,7 @@ const fx = vi.hoisted(() => ({
   spies: {} as Record<string, ReturnType<typeof vi.fn>>,
   mode: 'demo' as 'demo' | 'real',
   newUi: false,
+  role: null as string | null,
 }));
 
 vi.mock('@/lib/new-ui', async orig => ({ ...(await orig<typeof import('@/lib/new-ui')>()), useNewUi: () => fx.newUi }));
@@ -31,7 +32,7 @@ vi.mock('@/components/estim/store-provider', () => ({
   },
 }));
 vi.mock('@/components/estim/workspace-provider', () => ({
-  useWorkspace: () => ({ mode: fx.mode, data: null, realStore: { createQuote: vi.fn(), retryAi: vi.fn() } }),
+  useWorkspace: () => ({ mode: fx.mode, data: fx.role ? { role: fx.role, threads: [], drafts: [] } : null, realStore: { createQuote: vi.fn(), retryAi: vi.fn() } }),
 }));
 vi.mock('@/components/estim/app-shell', () => ({ AppShell: ({ children }: { children: ReactNode }) => <main className="ui-v2">{children}</main> }));
 vi.mock('@/components/estim/top-header', () => ({ TopHeader: ({ title }: { title: string }) => <h1>{title}</h1> }));
@@ -46,7 +47,7 @@ import { InboxV2 } from '@/components/estim/v2/inbox-v2';
 import { InboxScreen } from '@/components/estim/inbox-screen';
 import { markOpenFromHem } from '@/components/estim/v2/open-from-hem';
 
-beforeEach(() => { fx.store = createEstimStore(); fx.spies = {}; fx.mode = 'demo'; fx.newUi = false; });
+beforeEach(() => { fx.store = createEstimStore(); fx.spies = {}; fx.mode = 'demo'; fx.newUi = false; fx.role = null; });
 afterEach(() => cleanup());
 
 const snap = () => fx.store.getSnapshot();
@@ -119,6 +120,19 @@ describe('Inkorg v2', () => {
     expect(snap()).toBe(before);
     expect(fx.spies['addAtt']).toBeUndefined();
     expect(fx.spies['send']).toBeUndefined();
+  });
+
+  it.each([['användare', true], ['ägare', false]] as const)("in a real company 'AI svarar själv' is locked for %s: %s", async (role, locked) => {
+    fx.mode = 'real'; fx.role = role;
+    const t = snap().threads[0]!;
+    act(() => { fx.store.actions.update(s => { s.threads.find(x => x.id === t.id)!.ch = 'wa'; }); });
+    openThread(t.id);
+    render(<InboxV2 />);
+    openMenu(screen.getByRole('button', { name: 'Mer' }));
+    const item = await screen.findByRole('menuitemcheckbox', { name: 'AI svarar själv' });
+    expect(item.getAttribute('aria-disabled') === 'true').toBe(locked);
+    fireEvent.click(item);
+    expect(fx.spies['toggleAuto']?.mock.calls.length ?? 0).toBe(locked ? 0 : 1);
   });
 
   it("'AI svarar själv' reflects state and toggles once per click", async () => {

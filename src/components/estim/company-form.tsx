@@ -21,6 +21,7 @@ import { useQuoteProfileSettings } from './use-quote-profile-settings';
 import { useAutoReplyPriceSettings } from './use-autoreply-price-settings';
 import { LightPriceRow } from './autoreply-price-row';
 import { parseMutation } from '@/lib/real.schemas';
+import { isOwnerRole, OWNER_ONLY_TEXT, ownerRuleMessage } from '@/lib/owner-ai-settings';
 import { assertBoundedInput } from '@/lib/input-limits';
 import { CompanyLogo } from './company-logo';
 import { InfoNote } from './info-note';
@@ -33,16 +34,20 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
  const workspace=useWorkspace();const mailbox=useQuery({queryKey:['email-connection'],queryFn:()=>getEmailConnection(),enabled:workspace.mode==='real',retry:false,staleTime:30_000});const company=workspace.data?.company;
  const [values,setValues]=useState({name:company?.name??'',signature:company?.signature??'',reply_to_email:company?.reply_to_email??'',hourly_rate_ex_vat:company?.hourly_rate_ex_vat??650,travel_fee:company?.travel_fee??450,settings:Array.isArray(company?.settings)?company.settings.map(Boolean):[true,true,false,true,true,true,true]});
  const readChannelAuto=useServerFn(getChannelAutoReply);const channelAuto=useQuery({queryKey:['channel-autoreply',company?.id],queryFn:()=>readChannelAuto(),enabled:workspace.mode==='real'&&Boolean(company?.id),retry:false,staleTime:30_000});
- const isOwner=workspace.data?.role==='ägare';
+ const isOwner=isOwnerRole(workspace.data?.role);
+ // The document switches are an owner's choice in a real company; demo mode is unchanged. Others see the stored value.
+ const docLocked=workspace.mode==='real'&&!isOwner;
+ const storedSettings:unknown[]=Array.isArray(company?.settings)?company.settings:[];
  const channelDraft=useChannelAutoReplySettings(channelAuto.data,company?.id,isOwner,async()=>{await channelAuto.refetch();});
  const quoteProfile=useQuoteProfileSettings(company?.id,workspace.mode==='real'&&!onboarding,isOwner);
  const moduleChannel=(c:AutoReplyChannel)=>channelAuto.data?.enabled===true&&channelAuto.data.channels.includes(c);
  // "AI får bifoga dokument ur biblioteket" per channel: WhatsApp is settings[3]; email is settings[7], which follows [3] until chosen.
  const docIndex=(c:AutoReplyChannel)=>c==='whatsapp'?3:7;
- const docOn=(c:AutoReplyChannel)=>c==='whatsapp'?values.settings[3]??false:values.settings[7]??values.settings[3]??false;
- const setDoc=(c:AutoReplyChannel,on:boolean)=>setValues(v=>{const next=[...v.settings];while(next.length<=docIndex(c))next.push(next[3]??false);next[docIndex(c)]=on;return {...v,settings:next};});
+ const docSource=docLocked?storedSettings.map(Boolean):values.settings;
+ const docOn=(c:AutoReplyChannel)=>c==='whatsapp'?docSource[3]??false:docSource[7]??docSource[3]??false;
+ const setDoc=(c:AutoReplyChannel,on:boolean)=>docLocked?undefined:setValues(v=>{const next=[...v.settings];while(next.length<=docIndex(c))next.push(next[3]??false);next[docIndex(c)]=on;return {...v,settings:next};});
  const docLabel=settings[3]?.label??'AI får bifoga dokument ur biblioteket';
- const docToggle=(c:AutoReplyChannel)=><label className="kop cursor-pointer"><span className="grow"><b>{docLabel}</b></span><span className="relative"><input className="peer sr-only" type="checkbox" aria-label={`${docLabel} (${c==='whatsapp'?'WhatsApp':'Mejl'})`} checked={docOn(c)} onChange={e=>setDoc(c,e.target.checked)}/><span aria-hidden="true" className={`toggle block peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-ring ${docOn(c)?'on':''}`}/></span></label>;
+ const docToggle=(c:AutoReplyChannel)=><label className={`kop ${docLocked?'':'cursor-pointer'}`}><span className="grow"><b>{docLabel}</b>{docLocked&&<span>{OWNER_ONLY_TEXT}</span>}</span><span className="relative"><input className="peer sr-only" type="checkbox" aria-label={`${docLabel} (${c==='whatsapp'?'WhatsApp':'Mejl'})`} checked={docOn(c)} disabled={docLocked} title={docLocked?OWNER_ONLY_TEXT:undefined} onChange={e=>setDoc(c,e.target.checked)}/><span aria-hidden="true" className={`toggle block peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-ring ${docOn(c)?'on':''} ${docLocked?'opacity-50':''}`}/></span></label>;
  const [name,setName]=useState(workspace.data?.profile?.display_name??'');
  const [moments,setMoments]=useState<(typeof electricianMoments[number]&{id?:string})[]>(onboarding?structuredClone(electricianMoments):(workspace.data?.moments??[]));
  const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
@@ -76,7 +81,7 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
    snapshotRef.current={name,values:JSON.stringify(values),moments:new Map(moments.filter(m=>m.id).map(m=>[m.id!,momentKey(m)]))};
   }
   await workspace.refresh();setMessage(SAVED_MESSAGE);
- }catch{setMessage('Kunde inte spara. Kontrollera uppgifterna och försök igen.');}finally{setBusy(false);}}
+ }catch(cause){setMessage(ownerRuleMessage(cause)??'Kunde inte spara. Kontrollera uppgifterna och försök igen.');}finally{setBusy(false);}}
  function changeMoment(index:number,key:string,value:string|boolean){setMoments(all=>all.map((m,i)=>i===index?{...m,[key]:typeof value==='boolean'?value:['hours_per_unit','material_per_unit_ex_vat'].includes(key)?Number(value):value}:m));}
  // Keep the same form submission and field state; only group real settings into prototype cards.
  const infoField=(id:string,label:string,info:string,control:ReactNode)=><div className="field"><div className="flex items-center gap-2"><label htmlFor={`${formId}-${id}`}>{label}</label><InfoNote align="start" label={`Mer om ${label.toLowerCase()}`}><p>{info}</p></InfoNote></div>{control}</div>;

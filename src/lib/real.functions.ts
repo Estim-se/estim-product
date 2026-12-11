@@ -232,8 +232,12 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
     }
     let result;
     switch (data.kind) {
-      case "whatsapp-auto":
+      case "whatsapp-auto": {
+        // Only an owner switches automatic replies; the role is read from the caller's own membership row.
+        const { assertOwner } = await import("./owner-ai-settings.server");
+        await assertOwner(db, context.userId, cid);
         return saveCompanyAutoReply(db, cid, data.enabled);
+      }
       case "request": {
         const r = data.request;
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -356,6 +360,12 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
         break;
       }
       case "thread": {
+        // Automatic replies per conversation are an owner's choice; checked before anything is written, so marking
+        // read or changing status in the same request is never saved alone. Read and status stay every member's.
+        if (data.autopilot !== undefined) {
+          const { assertOwner } = await import("./owner-ai-settings.server");
+          await assertOwner(db, context.userId, cid);
+        }
         // A channel the auto-reply module handles now goes through its owner rule; other channels keep the old update.
         const moduleAutopilot = data.autopilot !== undefined
           && await (await import('./channel-autoreply-flag.server')).threadUsesChannelAutoReply(db, data.id, cid);
@@ -376,6 +386,10 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
           })
           .eq("id", data.id)
           .eq("company_id", cid);
+        if (result.error && data.autopilot !== undefined) {
+          const { saveFailure } = await import("./owner-ai-settings.server");
+          throw saveFailure(result.error.code, true);
+        }
         break;
       }
       case "won": {
@@ -393,19 +407,11 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
           );
         return { id: data.id };
       }
-      case "company":
-        result = await db
-          .from("companies")
-          .update({
-            name: data.company.name,
-            signature: data.company.signature,
-            hourly_rate_ex_vat: data.company.hourly_rate_ex_vat,
-            travel_fee: data.company.travel_fee,
-            ...(data.company.settings ? { settings: data.company.settings } : {}),
-            reply_to_email: data.company.reply_to_email || null,
-          })
-          .eq("id", cid);
-        break;
+      case "company": {
+        // Every member saves company details and prices; a non-owner's save keeps the stored document switches.
+        const { saveCompanyDetails } = await import("./owner-ai-settings.server");
+        return saveCompanyDetails(db, context.userId, cid, data.company);
+      }
       case "moment": {
         const { id, ...moment } = data.moment;
         result = id

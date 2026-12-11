@@ -11,6 +11,8 @@ import { auditTimeline } from "./real-presentation";
 import { formatSwedishTimestamp } from "./format-time";
 import { waWindowOpen } from "./channel-rules";
 import { whatsappAutoReply } from "./whatsapp-auto";
+import { AUTO_REPLY_TEXTS } from "./channel-autoreply";
+import { isOwnerRole, OWNER_ONLY_SETTING_INDEXES, OWNER_ONLY_TEXT, ownerRuleMessage } from "./owner-ai-settings";
 import { toAttachmentItems } from "./mail-attachments";
 
 // AI steps are injected so the store stays testable without network access.
@@ -543,6 +545,11 @@ export function createRealStore() {
       }
     },
     toggleSetting(index: number) {
+      // The document switches (positions 3 and 7) are an owner's choice.
+      if ((OWNER_ONLY_SETTING_INDEXES as readonly number[]).includes(index) && !isOwnerRole(data?.role)) {
+        toast(OWNER_ONLY_TEXT);
+        return;
+      }
       update((s) => {
         s.settings[index] = !s.settings[index];
       });
@@ -566,6 +573,11 @@ export function createRealStore() {
     toggleAuto(id: string) {
       const t = state.threads.find((t) => t.id === id);
       if (!t || t.ch !== "wa") return;
+      // Only an owner switches automatic replies; the server and the database refuse everyone else too.
+      if (!isOwnerRole(data?.role)) {
+        toast(AUTO_REPLY_TEXTS.askOwner);
+        return;
+      }
       const previous = t.autopilot;
       const autopilot = !previous;
       // Optimistic flip (0 ms) with rollback if the server write fails.
@@ -574,7 +586,7 @@ export function createRealStore() {
         if (thread) thread.autopilot = autopilot;
       });
       holdThread(id, { autopilot });
-      void persist({ kind: "thread", id, autopilot })
+      void persist({ kind: "thread", id, autopilot }, false, true)
         .then(() => {
           settleThread(id, false, "autopilot");
           toast(
@@ -583,7 +595,8 @@ export function createRealStore() {
               : "AI skriver utkast, du skickar",
           );
         })
-        .catch(() => {
+        .catch((cause: unknown) => {
+          toast(ownerRuleMessage(cause) ?? "Ändringen kunde inte sparas. Försök igen.");
           if (optimistic.get(id)?.autopilot === autopilot) settleThread(id, true, "autopilot");
           update((s) => {
             const thread = s.threads.find((th) => th.id === id);

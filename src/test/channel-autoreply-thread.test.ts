@@ -37,18 +37,23 @@ describe('server-enforced conversation auto-reply permissions', () => {
     expect(f.filters).toContainEqual(['company_id', 'company']);
     expect(f.filters).toContainEqual(['user_id', 'user']);
   });
-  it('allows members to disable, including when the company is off', async () => {
-    const f = fake();
+  it('refuses a member disabling, without writing (no emergency stop for employees)', async () => {
+    const f = fake({ mode: 'always' });
+    await expect(saveThreadAutoReply(f.db, 'user', 'thread', false)).rejects.toThrow('Be ägaren');
+    expect(f.update).not.toHaveBeenCalled();
+  });
+  it('refuses a member enabling with the company deadline mode', async () => {
+    const f = fake({ mode: 'deadline' });
+    await expect(saveThreadAutoReply(f.db, 'user', 'thread', true)).rejects.toThrow('Be ägaren');
+    expect(f.update).not.toHaveBeenCalled();
+  });
+  it('allows an owner to disable', async () => {
+    const f = fake({ role: 'ägare', mode: 'always' });
     await saveThreadAutoReply(f.db, 'user', 'thread', false);
     expect(f.update).toHaveBeenCalledWith({ autopilot: false, whatsapp_auto_override: false });
   });
-  it('allows members to enable with the company deadline mode', async () => {
-    const f = fake({ mode: 'deadline' });
-    await saveThreadAutoReply(f.db, 'user', 'thread', true);
-    expect(f.update).toHaveBeenCalledTimes(1);
-  });
   it('email toggles never modify the WhatsApp override', async () => {
-    const f = fake({ mode: 'always', channel: 'email' });
+    const f = fake({ role: 'ägare', mode: 'always', channel: 'email' });
     await saveThreadAutoReply(f.db, 'user', 'thread', true);
     expect(f.update).toHaveBeenCalledWith({ autopilot: true });
   });
@@ -59,6 +64,6 @@ describe('server-enforced conversation auto-reply permissions', () => {
   });
   it('a denied or no-row save cannot report success', async () => {
     const f = fake({ role: 'ägare', failWrite: true });
-    await expect(saveThreadAutoReply(f.db, 'user', 'thread', true)).rejects.toThrow('kunde inte sparas');
+    await expect(saveThreadAutoReply(f.db, 'user', 'thread', true)).rejects.toThrow('Be ägaren');
   });
 });
