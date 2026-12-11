@@ -326,8 +326,8 @@ describe('price gap notice (PRICE_GAP_BOX)', () => {
       { name: 'Installation av vägguttag', quantity: 4, unit: 'st' }, { name: 'Dragning av kabel', quantity: 0, unit: 'm' },
     ] }));
     expect(subject).toBe('estim efterfrågar ett pris för att kunna svara Karin');
-    expect(card.heading).toBe('Lägg till pris för att slutföra genereringen av svaret');
-    expect(card.intro).toEqual(['estim har läst Karins förfrågan, men följande arbeten saknar pris i din prislista. Lägg till priserna i estim för att slutföra genereringen av svaret.']);
+    expect(card.heading).toBe('Lägg till pris så att estim kan skriva klart svaret');
+    expect(card.intro).toEqual(['estim har läst Karins förfrågan, men följande arbeten saknar pris i din prislista. Lägg till priserna i estim så att svaret kan skrivas klart.']);
     expect(card.sections.at(-1)).toEqual({ kind: 'lines', label: 'Pris saknas', lines: [['Installation av vägguttag', '4 st'], ['Dragning av kabel', '']] });
     expect(text).toContain('Kund: Karin Svensson');
     expect(text).toContain('Adress: Svartbäcksgatan 18');
@@ -341,7 +341,7 @@ describe('price gap notice (PRICE_GAP_BOX)', () => {
     const one = [{ name: 'Byte av elcentral', quantity: 1, unit: 'st' }];
     const anders = render(karin({ kind: 'price_gap', customerName: 'Anders Ek', missing: one }));
     expect(anders.subject).toBe('estim efterfrågar ett pris för att kunna svara Anders');
-    expect(anders.card.intro[0]).toBe('estim har läst Anders förfrågan, men följande arbete saknar pris i din prislista. Lägg till priset i estim för att slutföra genereringen av svaret.');
+    expect(anders.card.intro[0]).toBe('estim har läst Anders förfrågan, men följande arbete saknar pris i din prislista. Lägg till priset i estim så att svaret kan skrivas klart.');
     const nobody = render(karin({ kind: 'price_gap', customerName: null, missing: one }));
     expect(nobody.subject).toBe('estim efterfrågar ett pris för att kunna svara en kund');
     expect(nobody.card.intro[0]).toContain('estim har läst en förfrågan, men');

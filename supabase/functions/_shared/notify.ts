@@ -101,7 +101,7 @@ function draftCopy(kind: DraftNotifyKind, firm: string, appUrl: string, branded 
 function priceGapCopy(firm: string, threadUrl: string, appUrl: string, branded: boolean): { subject: string; html: string; text: string } {
   const subject = "estim efterfrågar ett pris för att kunna svara på en förfrågan";
   const what = "estim har läst en förfrågan till";
-  const rest = "men ett arbete saknar pris i prislistan. Lägg till priset i estim för att slutföra genereringen av svaret.";
+  const rest = "men ett arbete saknar pris i prislistan. Lägg till priset i estim så att svaret kan skrivas klart.";
   const note = "Inget svar skickas till kunden förrän du har lagt till priset och godkänt svaret.";
   const text = `${what} ${firm}, ${rest}\n\nLägg till pris: ${threadUrl}\n\n${note}`;
   if (branded) {
@@ -110,7 +110,7 @@ function priceGapCopy(firm: string, threadUrl: string, appUrl: string, branded: 
       html: cardMailHtml({
         preheader: "Ett arbete saknar pris i din prislista.",
         pill: { text: "Pris saknas", tone: "amber" },
-        heading: "Lägg till pris för att slutföra genereringen av svaret",
+        heading: "Lägg till pris så att estim kan skriva klart svaret",
         intro: [`${what} **${firm.replaceAll("*", "")}**, ${rest}`],
         sections: [],
         button: { label: "Lägg till pris", url: threadUrl },

@@ -274,10 +274,10 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
       card: {
         preheader: one ? 'Ett arbete saknar pris i din prislista.' : 'Några arbeten saknar pris i din prislista.',
         pill: { text: 'Pris saknas', tone: 'amber' },
-        heading: 'Lägg till pris för att slutföra genereringen av svaret',
+        heading: 'Lägg till pris så att estim kan skriva klart svaret',
         intro: [one
-          ? `estim har läst ${whose}, men följande arbete saknar pris i din prislista. Lägg till priset i estim för att slutföra genereringen av svaret.`
-          : `estim har läst ${whose}, men följande arbeten saknar pris i din prislista. Lägg till priserna i estim för att slutföra genereringen av svaret.`],
+          ? `estim har läst ${whose}, men följande arbete saknar pris i din prislista. Lägg till priset i estim så att svaret kan skrivas klart.`
+          : `estim har läst ${whose}, men följande arbeten saknar pris i din prislista. Lägg till priserna i estim så att svaret kan skrivas klart.`],
         // Same layout as the quote draft notice: request, customer rows, then the items in place of the price lines.
         sections: [...sections, { kind: 'lines', label: 'Pris saknas', lines: missing }],
         button: button('Lägg till pris'),
