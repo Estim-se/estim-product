@@ -1,5 +1,11 @@
 # Prototype rebuild
 
+## Price-gap email notices (2026-12-11)
+- [x] Read the uploaded brief and verified the channel parser and production notice-kind constraint.
+- [x] Explain the no-schema-change storage option and show proposed inbox/legacy email wording.
+- [ ] Agree email wording and storage compatibility approach before implementation; plan prepared, not approved.
+- [ ] After approval, implement the scoped notices and regression tests without changing pipelines, SQL, secrets or delivery settings; no deployment or publication authorized.
+
 ## Prisruta vid saknat pris (PRICE_GAP_BOX, 2026-12-11)
 - [x] Flagga till appen (priceGapChannels i loadWorkspace), rena regler (src/lib/price-gap.ts), rutan i Inkorg, Hem och mobil, sparning via estim_import_prices med source [{kind:"utkast",thread_id,date}] och därefter tolkning + svar.
 - [x] Tester för reglerna, butikens steg och Composer (12 st) plus berörda skärmtester: 293/293 lokalt via ersättningsstartare (inte CI-bevis); lint ren.
