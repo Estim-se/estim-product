@@ -1,5 +1,10 @@
 # Prototype rebuild
 
+## CI-regressioner och giltighetstid (2026-12-11)
+- [x] Rätta PDF-testets läsordning, företagsavaktiveringens ofullständiga mock, offertfältets etikett och lokala migrationsordning utan produktändringar.
+- [x] Lint godkänd för alla fyra regressionstestfiler, giltighetstidens kod och båda onboardingflödenas tester; diff-kontroll ren och automatisk kompilering OK. Lokala migrationsförutsättningens body_md5 matchar oförändrad pre-check exakt.
+- [ ] Isolerade regressionstester inklusive giltighetstid måste köras i CI: befintlig startare körd som vanlig användare men sandlådan nekar att aktivera loopback innan Vitest startar; ingen förbikoppling. Grön CI ännu inte verifierad. Ingen publicering eller levande dataändring.
+
 ## Nya offertutkast på Hem (2026-12-10)
 - [x] Visa även offerter som är bifogade svarsutkast i Hem-listan; samma urval som Offerter och sammanställningen, utan ändrad sparning eller sändning.
 - [x] Lägg till regression för bifogat offertutkast och öppning utan sändning; behåll kontrollen att skickade/vunna offerter inte listas som utkast.

@@ -9,6 +9,7 @@ const withoutPlatformExtensions=(sql:string)=>sql.replace(/^CREATE EXTENSION IF 
 // so the local schema follows production. The price guard migration changes functions the auto-reply module created.
 const APPLIED_OUTSIDE_MIGRATIONS: Record<string,string[]>={
  '20261209150535_18d88da5-dfdf-4e2e-bc7c-8537f564a7f6.sql':['docs/channels/channel-autoreply-runtime.sql','docs/channels/channel-autoreply-timing.sql'],
+ '20261210094631_473dbace-297c-493e-93f9-b9daad13a511.sql':['docs/access/manual-company-delete.sql'],
 };
 describe('A10 complete local schema compatibility',()=>{
  it('applies committed migrations once and preserves the shared quote function through Samtal integration',async()=>{

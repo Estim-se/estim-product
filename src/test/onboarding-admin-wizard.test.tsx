@@ -88,7 +88,7 @@ describe('admin onboarding wizard', () => {
     const view = openWizard();
     await goTo(view, 'Företagsuppgifter');
     fireEvent.change(await view.findByLabelText('Organisationsnummer'), { target: { value: '556123-4567' } });
-    fireEvent.change(view.getByLabelText('E-post på offerter'), { target: { value: 'offert@firma.se' } });
+    fireEvent.change(view.getByLabelText(/^E-post på offerter/), { target: { value: 'offert@firma.se' } });
     fireEvent.click(view.getByRole('button', { name: 'Spara och fortsätt' }));
     await waitFor(() => expect(fx.saveStep).toHaveBeenCalledWith({ data: { companyId: CID, step: 'company', values: { signature: '', reply_to_email: 'offert@firma.se', quote_profile: { org_nr: '556123-4567', phone: null, address: null, validity_days: 30, terms_text: null } } } }));
     expect(fx.phone).not.toHaveBeenCalled();

@@ -15,7 +15,7 @@ vi.mock('@tanstack/react-start/server', () => ({
 vi.mock('@/integrations/supabase/auth-middleware', () => ({ requireSupabaseAuth: {} }));
 const fx = vi.hoisted(() => ({ platform: true, notify: vi.fn(), disconnect: vi.fn(), update: vi.fn(), insert: vi.fn() }));
 vi.mock('@/lib/access.server', () => ({ requireManager: async () => ({ platform: fx.platform, membership: null }) }));
-vi.mock('@/lib/company-setup.server', () => ({ companyInviter: () => vi.fn() }));
+vi.mock('@/lib/company-setup.server', () => ({ companyInviter: () => vi.fn(), createCompanyRecord: vi.fn() }));
 vi.mock('@/lib/company-deactivation.server', () => ({ deactivateCompanyAndNotify: (...args: unknown[]) => fx.notify(...args) }));
 vi.mock('@/lib/deactivation-email.server', () => ({ disconnectAfterDeactivation: (...args: unknown[]) => fx.disconnect(...args) }));
 vi.mock('@/integrations/supabase/client.server', () => ({ supabaseAdmin: { from: () => {

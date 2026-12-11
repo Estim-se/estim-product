@@ -157,8 +157,12 @@ describe('sent quote box in Inbox', () => {
     otherMock.mockResolvedValue({ url: 'https://example.test/quote.pdf' });
     try {
       renderBox();
+      // Wait for the snapshot: the initial latest-version card is replaced when the read finishes.
+      // A button returned from that old card can be detached before fireEvent.click runs.
+      await screen.findByText(sentPrice);
       fireEvent.click(await screen.findByRole('button', { name: 'Öppna PDF' }));
       await waitFor(() => expect(tab.location.href).toBe('https://example.test/quote.pdf'));
+      expect(otherMock).toHaveBeenCalledWith({ data: { messageId: MID } });
       expect(screen.queryByText('Jordfelsbrytare · 2 st')).toBeNull();
       fireEvent.click(screen.getByText('Offert #1042'));
       fireEvent.click(screen.getByRole('button', { name: 'Öppna PDF' }));
