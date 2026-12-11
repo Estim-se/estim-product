@@ -1,6 +1,9 @@
 # Prototype rebuild
 
 ## Price-gap email notices (2026-12-11)
+- [x] Read-only genomgång av dubblettskydd: worker reserverar message_id före utskick, äldre väg avstår vid färsk heartbeat, no_draft för prisnotiser bevarar samma reservation. Befintliga tester täcker upprepad worker-körning och redan reserverat meddelande.
+- [ ] Slutkontroll av verkliga utskick och övergång mellan aviseringsvägarna kräver korrekt aktivering, godkända tester och driftsättning; inget utskickstest gjort.
+- [ ] Extra knapp upptill och fast datum visas i exempelbilderna men är ännu inte införda i mailmallen.
 - [x] Prisnotisens länk begär fokus på första prisfältet i rätt konversation; gäller samma flik efter inloggning i högst 30 minuter. Sparning och sändning är oförändrade.
 - [x] Webbläsarkontroll med riktig PriceGapBox och syntetiska uppgifter: första prisfältet fokuserat/synligt på dator och mobil, vanligt öppnande tar inte fokus, sidbyte bevarar fokusbegäran och senare redigering behåller fokus.
 - [ ] Ordinarie fokus-/notisregressioner blockerade av sandlådans nätverksisolering även som obehörig systemanvändare; verklig inloggning och maillänk återstår före driftsättning. Ingen publicering eller driftsättning.
