@@ -29,6 +29,9 @@ import { resumeOnboarding } from '@/lib/onboarding.functions';
 import { customerOnboardingOpen } from '@/lib/onboarding-customer';
 import { OnboardingHemCard } from './onboarding-hem-card';
 import { useCustomerOnboarding } from './use-customer-onboarding';
+import { canUseAiDraft } from '@/lib/can-use-ai-draft';
+import { priceGapVisible, withoutPriceGap } from '@/lib/price-gap';
+import { PriceGapBox } from '../price-gap-box';
 
 // Anbud cards are downloaded only when ANBUD_ENABLED is on and there are tenders to show.
 const HemTenderItem = lazy(() => import('./hem-tenders').then(m => ({ default: m.HemTenderItem })));
@@ -143,6 +146,9 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
   const workspace = useWorkspace();
   const d = state.drafts[t.id];
   const gate = canSendDraft(t, d, real);
+  // Price box (PRICE_GAP_BOX): empty with the flag off, so the review is unchanged.
+  const gap = real && canUseAiDraft(t.msgs) ? priceGapVisible(workspace.data?.priceGapChannels, t.ch, d) : [];
+  const warn = gap.length ? withoutPriceGap(d?.warn) : d?.warn ?? [];
   const quoteAttIndex = d?.att.findIndex(a => a.startsWith('Offert')) ?? -1;
   const withQuote = Boolean(t.q && quoteAttIndex >= 0);
   const otherAtts = (d?.att ?? []).map((label, index) => ({ label, index })).filter(({ index }) => !(withQuote && index === quoteAttIndex));
@@ -219,8 +225,8 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       </> : <>
       {editing && d ? <div className="v2-ib-reply v2-ib-reply-dark v2-hem-composer"><Composer thread={t} embedded footer={decision} /></div> : <>
       <p className="v2-hem-review-label">Meddelande som skickas</p>
-      {aiBusy && <p className="v2-hem-review-busy" role="status"><span className="spin" aria-hidden="true" /><span>AI uppdaterar svarsutkastet…</span></p>}
-      {(d?.text?.trim() || !aiBusy) && <p className={`v2-hem-review-text${aiBusy ? ' is-busy' : ''}`}>{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
+      {aiBusy && gap.length === 0 && <p className="v2-hem-review-busy" role="status"><span className="spin" aria-hidden="true" /><span>AI uppdaterar svarsutkastet…</span></p>}
+      {gap.length > 0 ? <PriceGapBox threadId={t.id} names={gap} busy={Boolean(d?.busy)} /> : (d?.text?.trim() || !aiBusy) && <p className={`v2-hem-review-text${aiBusy ? ' is-busy' : ''}`}>{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
       {withQuote && t.q && d && <AttachedQuoteCard label={d.att[quoteAttIndex]!} quote={t.q} onOpen={() => actions.openDrawer(t.id)} />}
       {(otherAtts.length > 0 || waDocs.length > 0) && <div className="v2-hem-review-atts">
         <p className="v2-hem-review-label">Bilagor</p>
@@ -236,7 +242,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
         </div>
       </div>}
       {real && d && <DraftAttachments threadId={t.id} channel={d.ch} look="hem" readOnly />}
-      {d?.warn?.length ? <ul className="v2-hem-review-warn">{d.warn.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
+      {warn.length ? <ul className="v2-hem-review-warn">{warn.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
       </>}
       </>}
       {!inEditor && <div className="v2-hem-review-foot">

@@ -505,6 +505,23 @@ export function createRealStore() {
       /* a failed refresh keeps the local state; the next reload catches up */
     }
   }
+  // Price box (PRICE_GAP_BOX): save the prices, read them back, then rerun interpretation and reply. A failed save
+  // rejects so the box keeps its values and shows the error; nothing is rerun and nothing is ever sent.
+  const resolvePriceGap = async (id: string, save: () => Promise<void>) => {
+    if (state.drafts[id]?.busy) return;
+    patchDraft(id, (x) => ({ ...x, busy: true }));
+    try {
+      await save();
+      try {
+        await reload?.();
+      } catch {
+        /* the rerun reads the price list on the server; the next reload catches up */
+      }
+      await actions_runRequest(id);
+    } finally {
+      patchDraft(id, (x) => (x.busy ? { ...x, busy: false } : x));
+    }
+  };
   // "Försök igen": rewrite the reply (a quoted thread) or rerun the request flow. Writes a draft, never sends.
   const retryAi = (id: string) => {
     const t = state.threads.find((t) => t.id === id);
@@ -926,6 +943,7 @@ export function createRealStore() {
     },
     // "Försök igen": rerun only the missing steps (a saved quote means interpretation already ran).
     retryAi,
+    resolvePriceGap,
     // New request flow: analys -> interpret -> code-built quote -> reply draft -> svar. Never sends.
     runRequest: actions_runRequest,
     connect(write: (input: RealMutation) => Promise<unknown>, read: () => Promise<void>) {

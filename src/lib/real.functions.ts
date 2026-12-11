@@ -4,6 +4,7 @@ import { parseMutation } from "./real.schemas";
 import { adminWithoutActiveCompany } from "./access-rules";
 import { saveCompanyAutoReply } from "./company-auto-reply";
 import { anbudEnabled } from "./anbud-flag.server";
+import { priceGapChannelList } from "./price-gap-flag.server";
 import { WORKSPACE_AUDIT_COLUMNS, WORKSPACE_THREAD_COLUMNS, slimAudit } from "./workspace-columns";
 import { lazyInboxEnabled, readLazyInboxRows } from "./lazy-inbox.server";
 import { quotePortalEnabled } from "./quote-portal-flag.server";
@@ -52,6 +53,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         audit: [],
         channels: [],
         anbudEnabled: anbudEnabled(),
+        priceGapChannels: priceGapChannelList(),
         lazy: false,
         quotePortal: false,
         sentQuotes: [],
@@ -146,6 +148,8 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       whatsAppSendingConnected: Boolean(process.env["N8N_WA_SEND_URL"]?.trim()),
       // Server flag ANBUD_ENABLED (off by default): every Anbud entry in the app is shown only when this is true.
       anbudEnabled: anbudEnabled(),
+      // Server flag PRICE_GAP_BOX (channel list, empty by default): the channels where the price box may show.
+      priceGapChannels: priceGapChannelList(),
       // True when messages, quotes and audit hold only what the lists show; the browser then reads a conversation's
       // history when it is opened (src/lib/thread-history.ts).
       lazy: Boolean(lazy),

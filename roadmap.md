@@ -1,5 +1,11 @@
 # Prototype rebuild
 
+## Prisruta vid saknat pris (PRICE_GAP_BOX, 2026-12-11)
+- [x] Flagga till appen (priceGapChannels i loadWorkspace), rena regler (src/lib/price-gap.ts), rutan i Inkorg, Hem och mobil, sparning via estim_import_prices med source [{kind:"utkast",thread_id,date}] och därefter tolkning + svar.
+- [x] Tester för reglerna, butikens steg och Composer (12 st) plus berörda skärmtester: 293/293 lokalt via ersättningsstartare (inte CI-bevis); lint ren.
+- [ ] Inte sett i inloggad vy: PRICE_GAP_BOX är inte satt och inloggning går mot levande data. Kvar efter godkänt utkast: sätt PRICE_GAP_BOX, publicera, testa med Borås Estim.
+- [x] Fråga om roll besvarad: vanligaste rollen bland aktiva moment, annars utelämnad (databasen sätter elektriker).
+
 ## Email reply trimming — approved milestone workflow
 - [x] Working agreement (2026-12-11): prepare and statically review code and regression tests without running tests or CI; report after each milestone and wait for explicit user approval before the next. Preserve isolation, test discovery and required checks; do not claim unexecuted tests pass.
 - [x] M0 static inventory: reviewed the required CI workflow, Vitest discovery, isolated launcher and existing mail tests. Default CI discovers `src/**/*.{test,spec}.{ts,tsx}` and `scripts/ci/**/*.test.ts`, not the Deno email suites under `supabase/functions/_shared/`. No test or CI run was started.
