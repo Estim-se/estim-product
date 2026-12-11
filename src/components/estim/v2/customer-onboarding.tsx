@@ -30,7 +30,7 @@ import { INVITEE_NAME_HINT } from '@/lib/invitee-name';
 import { OnboardingQuoteFields } from '../onboarding-quote-fields';
 import { Skeleton } from './scope';
 import { useOnboardingQuoteEnabled } from '../use-onboarding-quote-enabled';
-import { onboardingQuoteProfile, onboardingQuoteProfileSchema } from '@/lib/onboarding-quote-profile';
+import { onboardingQuoteProfile, parseOnboardingQuoteProfile } from '@/lib/onboarding-quote-profile';
 
 type Role = 'ägare' | 'användare';
 type Moment = { name: string; unit: string; hours_per_unit: number; material_per_unit_ex_vat: number; [k: string]: unknown };
@@ -263,7 +263,7 @@ function CompanyView({ onboarding, busy, register, saveStep, uploadFile, removeF
   register(async () => {
     const trimmed = reply.trim();
     if (trimmed && !validEmail(trimmed)) throw new Error('Ange en giltig e-postadress för offerter.');
-    await saveStep('company', { signature, reply_to_email: trimmed, ...(quoteEnabled ? { quote_profile: onboardingQuoteProfileSchema.parse(profile) } : d['quote_profile'] ? { quote_profile: d['quote_profile'] } : {}) });
+    await saveStep('company', { signature, reply_to_email: trimmed, ...(quoteEnabled ? { quote_profile: parseOnboardingQuoteProfile(profile) } : d['quote_profile'] ? { quote_profile: d['quote_profile'] } : {}) });
   });
   const logos = onboarding.files.filter(f => f.kind === 'logo');
   return <><Card><div className="v2-tiles">
