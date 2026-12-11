@@ -5024,6 +5024,10 @@ export type Database = {
       }
       estim_import_prices: { Args: { payload: Json }; Returns: number }
       estim_invitation_lookup: { Args: { hashed: string }; Returns: Json }
+      estim_is_company_owner: {
+        Args: { p_company_id: string }
+        Returns: boolean
+      }
       estim_job_quote: {
         Args: { cid: string; payload: Json; tid: string }
         Returns: number
