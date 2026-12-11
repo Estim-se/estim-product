@@ -17,7 +17,8 @@ export const GIVE_UP_MS = 4 * 60_000;
 /** The worker's heartbeat counts as running for this long; the email pipeline stays silent only meanwhile. */
 export const HEARTBEAT_FRESH_MS = 5 * 60_000;
 
-export type NoticeKind = 'draft' | 'no_draft' | 'unverified' | 'approve';
+/** 'price_gap' (flag PRICE_GAP_BOX): the AI finished, wrote no draft and asks for a price in the price box. */
+export type NoticeKind = 'draft' | 'no_draft' | 'unverified' | 'approve' | 'price_gap';
 /** What the worker records for a conversation: a notice to send, or a reason to send none. */
 export type ThreadOutcome = NoticeKind | 'covered' | 'answered';
 
@@ -35,6 +36,8 @@ export interface ThreadFacts {
   notifiedSince: boolean;
   /** Someone (a person or the auto-reply) already answered after newestAt. */
   answeredSince: boolean;
+  /** Item names the price box asks for; set only when PRICE_GAP_BOX covers the conversation's channel. */
+  priceGap?: readonly string[] | undefined;
 }
 
 /** The outcome for a conversation, or null while it should wait for its AI job. */
@@ -46,7 +49,17 @@ export function decideThread(f: ThreadFacts, now: number): ThreadOutcome | null 
   if (!ready) return null;
   if (f.review) return f.review;
   if (f.job?.state === 'done' && f.draftText.trim()) return 'draft';
+  // Only a finished job: by then write-reply has saved the empty draft the price box shows in.
+  if (f.job?.state === 'done' && f.priceGap?.length) return 'price_gap';
   return 'no_draft';
+}
+
+/**
+ * The kind stored in inbox_notices, whose check constraint does not know 'price_gap': it is stored as 'no_draft'.
+ * The row only claims the message (one notice per message); the audit event keeps the real kind.
+ */
+export function storedKind(o: ThreadOutcome): Exclude<ThreadOutcome, 'price_gap'> {
+  return o === 'price_gap' ? 'no_draft' : o;
 }
 
 export function isNoticeKind(o: ThreadOutcome): o is NoticeKind {
@@ -81,6 +94,8 @@ export interface NoticeContent {
   draftText: string;
   /** Something the AI was unsure about, shown as "Att kontrollera". */
   check: string | null;
+  /** price_gap only: the job items without a price; quantity 0 or less is left out of the mail. */
+  missing?: { name: string; quantity?: number | undefined; unit?: string | undefined }[];
 }
 
 const VIA: Record<string, string> = { email: 'e-post', wa: 'WhatsApp', form: 'webbformulär' };
@@ -244,6 +259,33 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
   if (address) rows.push(['Adress', address]);
   if (job) rows.push(['Uppdrag', job]);
   if (rows.length) sections.push({ kind: 'rows', rows });
+
+  if (c.kind === 'price_gap') {
+    const first = clean(c.customerName, 80).split(' ')[0] ?? '';
+    const whose = first ? `${/[sxz]$/i.test(first) ? first : `${first}s`} förfrågan` : 'en förfrågan';
+    const qty = (n: number) => n.toLocaleString('sv-SE').replace(/\s/g, ' ');
+    const missing: [string, string][] = (c.missing ?? []).map(m => [
+      clean(m.name, 80),
+      typeof m.quantity === 'number' && m.quantity > 0 ? `${qty(m.quantity)} ${clean(m.unit, 10)}`.trim() : '',
+    ]);
+    const one = missing.length === 1;
+    return {
+      subject: `estim efterfrågar ett pris för att kunna svara ${first || 'en kund'}`,
+      card: {
+        preheader: one ? 'Ett arbete saknar pris i din prislista.' : 'Några arbeten saknar pris i din prislista.',
+        pill: { text: 'Pris saknas', tone: 'amber' },
+        heading: 'Lägg till pris för att slutföra genereringen av svaret',
+        intro: [one
+          ? `estim har läst ${whose}, men följande arbete saknar pris i din prislista. Lägg till priset i estim för att slutföra genereringen av svaret.`
+          : `estim har läst ${whose}, men följande arbeten saknar pris i din prislista. Lägg till priserna i estim för att slutföra genereringen av svaret.`],
+        // Same layout as the quote draft notice: request, customer rows, then the items in place of the price lines.
+        sections: [...sections, { kind: 'lines', label: 'Pris saknas', lines: missing }],
+        button: button('Lägg till pris'),
+        buttonNote: 'Inget svar skickas till kunden förrän du har lagt till priset och godkänt svaret.',
+        footer,
+      },
+    };
+  }
 
   const subjectBase = c.firstContact
     ? `Ny offertförfrågan${job ? `: ${job}` : ''}${job && address ? `, ${address}` : ''}`

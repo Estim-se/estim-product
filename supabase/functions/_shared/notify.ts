@@ -20,6 +20,7 @@ import { errCode, optNumber } from "./nylas.ts";
 import { sendReply } from "./mail-provider.ts";
 import { escapeHtml } from "./mail-format.ts";
 import { cardMailHtml, cardMailText } from "./email-card.ts";
+import { priceGapChannels, priceGapNames, priceGapOn } from "./price-gap.ts";
 import { parseFromAddress, resendEnabled, resendFromAddress, sendResendEmail } from "./resend.ts";
 
 export type DraftNotifyKind = "draft" | "form_quarantine";
@@ -95,6 +96,39 @@ function draftCopy(kind: DraftNotifyKind, firm: string, appUrl: string, branded 
   };
 }
 
+// Price gap (PRICE_GAP_BOX covers email): the AI finished without a draft and the price box asks for a price. No
+// customer text and no item names; the button opens the conversation, where the box is.
+function priceGapCopy(firm: string, threadUrl: string, appUrl: string, branded: boolean): { subject: string; html: string; text: string } {
+  const subject = "estim efterfrågar ett pris för att kunna svara på en förfrågan";
+  const what = "estim har läst en förfrågan till";
+  const rest = "men ett arbete saknar pris i prislistan. Lägg till priset i estim för att slutföra genereringen av svaret.";
+  const note = "Inget svar skickas till kunden förrän du har lagt till priset och godkänt svaret.";
+  const text = `${what} ${firm}, ${rest}\n\nLägg till pris: ${threadUrl}\n\n${note}`;
+  if (branded) {
+    return {
+      subject,
+      html: cardMailHtml({
+        preheader: "Ett arbete saknar pris i din prislista.",
+        pill: { text: "Pris saknas", tone: "amber" },
+        heading: "Lägg till pris för att slutföra genereringen av svaret",
+        intro: [`${what} **${firm.replaceAll("*", "")}**, ${rest}`],
+        sections: [],
+        button: { label: "Lägg till pris", url: threadUrl },
+        buttonNote: note,
+        fallbackLink: true,
+        footer: [`Du får det här mejlet eftersom du är användare i ${firm} i estim.`, "estim · estim.se"],
+        appUrl,
+      }),
+      text,
+    };
+  }
+  return {
+    subject,
+    html: `<div style="font-family:Arial,sans-serif;font-size:15px"><p>${what} ${escapeHtml(firm)}, ${rest}</p><p><a href="${escapeHtml(threadUrl)}">Lägg till pris</a></p><p style="color:#666">${note}</p></div>`,
+    text,
+  };
+}
+
 /**
  * INBOX_NOTIFY=true and the inbox worker (src/lib/inbox-notify-worker.server.ts) ran in the last 5 minutes: it sends
  * one notice per conversation after the AI, so this pipeline sends none. Flag off: no database read at all. A missing
@@ -157,14 +191,21 @@ export async function notifyDraftReady(
     return;
   }
 
-  // Only when a real draft exists (write-reply filled it).
+  // Only when a real draft exists (write-reply filled it), or, with PRICE_GAP_BOX covering email, when the empty
+  // draft is the one write-reply saved for the price box. Flag unset: the read is exactly as before.
+  const gapOn = opts?.kind === undefined && priceGapOn(priceGapChannels(Deno.env.get("PRICE_GAP_BOX")), "email");
   const draft = await db
     .from("drafts")
-    .select("text")
+    .select(gapOn ? "text,warnings,edited" : "text")
     .eq("thread_id", threadId)
     .eq("company_id", companyId)
     .maybeSingle();
-  if (!draft.data?.text?.trim()) return;
+  const draftRow = draft.data as { text?: string | null; warnings?: unknown; edited?: boolean | null } | null;
+  let priceGap = false;
+  if (!draftRow?.text?.trim()) {
+    if (!gapOn || !draftRow || draftRow.edited || !Array.isArray(draftRow.warnings) || !priceGapNames(draftRow.warnings).length) return;
+    priceGap = true;
+  }
 
   const [company, members] = await Promise.all([
     db.from("companies").select("name").eq("id", companyId).maybeSingle(),
@@ -181,9 +222,11 @@ export async function notifyDraftReady(
   if (!emails.length) return;
 
   // Claim first (insert), so two parallel runs cannot both send.
-  const after = useResend
-    ? { thread_id: threadId, key, transport: "resend" }
-    : { thread_id: threadId, key };
+  const after = {
+    thread_id: threadId, key,
+    ...(useResend ? { transport: "resend" } : {}),
+    ...(priceGap ? { kind: "price_gap" } : {}),
+  };
   const claim = await db
     .from("audit_log")
     .insert({ company_id: companyId, event: "Notis skickad", after });
@@ -191,7 +234,9 @@ export async function notifyDraftReady(
 
   const firm = company.data?.name ?? "estim";
   const kind: DraftNotifyKind = useResend && opts?.kind === "form_quarantine" ? "form_quarantine" : "draft";
-  const copy = draftCopy(kind, firm, appUrl, useResend);
+  const copy = priceGap
+    ? priceGapCopy(firm, `${appUrl}/inkorg?konversation=${encodeURIComponent(threadId)}`, appUrl, useResend)
+    : draftCopy(kind, firm, appUrl, useResend);
 
   for (const [idx, to] of emails.entries()) {
     try {

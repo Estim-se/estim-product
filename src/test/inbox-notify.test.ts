@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GIVE_UP_MS, SETTLE_MS, decideThread, kr, noticeMail, reviewOf, whenText, withoutLinks,
+  GIVE_UP_MS, SETTLE_MS, decideThread, kr, noticeMail, reviewOf, storedKind, whenText, withoutLinks,
   type NoticeContent, type ThreadFacts,
 } from '@/lib/inbox-notify';
 import { inboxNotifyEnabled } from '@/lib/inbox-notify-flag.server';
@@ -289,5 +289,66 @@ describe('noticeMail', () => {
     }
     expect(render(karin({ kind: 'unverified' })).text).toContain('avsändaren kunde inte verifieras');
     expect(render(karin({ kind: 'approve' })).subject).toBe('Ny avsändare att godkänna i estim');
+  });
+});
+
+describe('price gap notice (PRICE_GAP_BOX)', () => {
+  const gap = (over: Partial<ThreadFacts> = {}) => facts({ draftText: '', priceGap: ['Installation av vägguttag'], ...over });
+
+  it('is chosen only when the AI job is done, the draft is empty and names are given', () => {
+    expect(decideThread(gap(), NOW)).toBe('price_gap');
+    expect(decideThread(gap({ priceGap: [] }), NOW)).toBe('no_draft');
+    expect(decideThread(gap({ priceGap: undefined }), NOW)).toBe('no_draft');
+    expect(decideThread(gap({ draftText: 'Hej!' }), NOW)).toBe('draft');
+    expect(decideThread(gap({ job: { state: 'failed', updatedAt: NOW - 2 * 60_000 } }), NOW)).toBe('no_draft');
+  });
+
+  it('waits for the AI: nothing while the job runs or has just finished, and no price notice when giving up', () => {
+    expect(decideThread(gap({ job: { state: 'running', updatedAt: NOW } }), NOW)).toBeNull();
+    expect(decideThread(gap({ job: { state: 'done', updatedAt: NOW - SETTLE_MS + 1 } }), NOW)).toBeNull();
+    expect(decideThread(gap({ newestAt: NOW - GIVE_UP_MS, job: { state: 'running', updatedAt: NOW } }), NOW)).toBe('no_draft');
+  });
+
+  it('keeps sender review, an earlier notice and an answer ahead of it', () => {
+    expect(decideThread(gap({ review: 'unverified' }), NOW)).toBe('unverified');
+    expect(decideThread(gap({ review: 'approve' }), NOW)).toBe('approve');
+    expect(decideThread(gap({ notifiedSince: true }), NOW)).toBe('covered');
+    expect(decideThread(gap({ answeredSince: true }), NOW)).toBe('answered');
+  });
+
+  it('is stored as no_draft, every other kind as itself', () => {
+    expect(storedKind('price_gap')).toBe('no_draft');
+    for (const k of ['draft', 'no_draft', 'unverified', 'approve', 'covered', 'answered'] as const) expect(storedKind(k)).toBe(k);
+  });
+
+  it('builds the mail in the quote template: request, customer, the items without price and the button', () => {
+    const { subject, text, card } = render(karin({ kind: 'price_gap', quote: null, draftText: '', missing: [
+      { name: 'Installation av vägguttag', quantity: 4, unit: 'st' }, { name: 'Dragning av kabel', quantity: 0, unit: 'm' },
+    ] }));
+    expect(subject).toBe('estim efterfrågar ett pris för att kunna svara Karin');
+    expect(card.heading).toBe('Lägg till pris för att slutföra genereringen av svaret');
+    expect(card.intro).toEqual(['estim har läst Karins förfrågan, men följande arbeten saknar pris i din prislista. Lägg till priserna i estim för att slutföra genereringen av svaret.']);
+    expect(card.sections.at(-1)).toEqual({ kind: 'lines', label: 'Pris saknas', lines: [['Installation av vägguttag', '4 st'], ['Dragning av kabel', '']] });
+    expect(text).toContain('Kund: Karin Svensson');
+    expect(text).toContain('Adress: Svartbäcksgatan 18');
+    expect(text).toContain('"Hej! Vi vill riva väggen');
+    expect(card.button).toEqual({ label: 'Lägg till pris', url: ctx.threadUrl });
+    expect(card.buttonNote).toBe('Inget svar skickas till kunden förrän du har lagt till priset och godkänt svaret.');
+    expect(text).not.toContain('Granska och skicka');
+  });
+
+  it('writes one item in the singular, a name ending in s without a second s, and "en kund" without a name', () => {
+    const one = [{ name: 'Byte av elcentral', quantity: 1, unit: 'st' }];
+    const anders = render(karin({ kind: 'price_gap', customerName: 'Anders Ek', missing: one }));
+    expect(anders.subject).toBe('estim efterfrågar ett pris för att kunna svara Anders');
+    expect(anders.card.intro[0]).toBe('estim har läst Anders förfrågan, men följande arbete saknar pris i din prislista. Lägg till priset i estim för att slutföra genereringen av svaret.');
+    const nobody = render(karin({ kind: 'price_gap', customerName: null, missing: one }));
+    expect(nobody.subject).toBe('estim efterfrågar ett pris för att kunna svara en kund');
+    expect(nobody.card.intro[0]).toContain('estim har läst en förfrågan, men');
+  });
+
+  it('removes links from item names', () => {
+    const { text } = render(karin({ kind: 'price_gap', missing: [{ name: 'Se www.evil.example/pris', quantity: 1, unit: 'st' }] }));
+    expect(text).toContain('Se [länk]');
   });
 });

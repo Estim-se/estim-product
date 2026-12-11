@@ -56,6 +56,17 @@ export function priceGapWarnings(items: readonly MissingPriceItem[]): string[] {
   return items.map(item => PRICE_GAP_PREFIX + item.name);
 }
 
+/** The item names in a draft's saved warnings, in order, each once. */
+export function priceGapNames(warnings: readonly unknown[] | undefined | null): string[] {
+  const out: string[] = [];
+  for (const w of warnings ?? []) {
+    if (typeof w !== 'string' || !w.startsWith(PRICE_GAP_PREFIX)) continue;
+    const name = w.slice(PRICE_GAP_PREFIX.length).trim();
+    if (name && !out.includes(name)) out.push(name);
+  }
+  return out;
+}
+
 const key = (name: unknown): string => typeof name === 'string' ? name.trim().toLowerCase().replace(/\s+/g, ' ') : '';
 
 /**

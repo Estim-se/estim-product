@@ -137,3 +137,47 @@ Deno.test("notify: silent while INBOX_NOTIFY=true and the inbox worker's heartbe
     assertEquals(bodies.length, expected, `${JSON.stringify(vars)} ${JSON.stringify(beat)}`);
   }
 });
+
+/* ---------- price gap (PRICE_GAP_BOX) ---------- */
+
+Deno.test("notify: price gap notice only when PRICE_GAP_BOX covers email and the empty draft is the price box", async () => {
+  const gapDraft = (over: Row = {}): Row[] => [{ thread_id: "t1", company_id: "c1", text: "", warnings: ["Pris saknas: Installation av vägguttag"], edited: false, ...over }];
+  const run = async (drafts: Row[], vars: Record<string, string>, opts?: { kind?: "form_quarantine" }) => {
+    const db = notifyDb({ drafts });
+    const bodies: string[] = [];
+    const names = ["PRICE_GAP_BOX"];
+    const before = Deno.env.get("PRICE_GAP_BOX");
+    Deno.env.delete("PRICE_GAP_BOX");
+    try {
+      await withFetch((_url, init) => { bodies.push(String(init?.body)); return Response.json({ data: { id: "s1" } }); },
+        () => notifyDraftReady(asClient(db), "c1", "t1", "j1", opts), vars);
+    } finally { for (const n of names) { if (before === undefined) Deno.env.delete(n); else Deno.env.set(n, before); } }
+    return { db, mails: bodies.map((b) => JSON.parse(b) as { subject: string; body: string }) };
+  };
+  const SUBJECT = "estim efterfrågar ett pris för att kunna svara på en förfrågan";
+
+  // Flag unset, off or WhatsApp only: an empty draft sends nothing and the draft read is the old one.
+  for (const vars of [{}, { PRICE_GAP_BOX: "off" }, { PRICE_GAP_BOX: "whatsapp" }] as Record<string, string>[]) {
+    const r = await run(gapDraft(), vars);
+    assertEquals(r.mails.length, 0, JSON.stringify(vars));
+    assert(r.db.calls.some((c) => c.startsWith("drafts.select(text)")), "old draft read");
+  }
+  // A real draft keeps today's notice with the flag on.
+  const ready = await run([{ thread_id: "t1", company_id: "c1", text: "Utkast", warnings: [], edited: false }], { PRICE_GAP_BOX: "email" });
+  assertEquals(ready.mails.map((m) => m.subject), ["Nytt svarsutkast väntar på dig"]);
+
+  for (const flag of ["email", "email,whatsapp"]) {
+    const r = await run(gapDraft(), { PRICE_GAP_BOX: flag });
+    assertEquals(r.mails.map((m) => m.subject), [SUBJECT], flag);
+    const html = r.mails[0]!.body;
+    assert(html.includes('href="https://app.example/inkorg?konversation=t1"'), "button opens the conversation");
+    assert(html.includes(">Lägg till pris<"), "button label");
+    assert(!html.includes("vägguttag"), "no item names or customer text in the legacy notice");
+    const event = r.db.tables["audit_log"]!.find((a) => a["event"] === "Notis skickad")!;
+    assertEquals((event["after"] as Row)["kind"], "price_gap");
+  }
+  // Not the price box: touched by a person, no saved name, or a sender held for approval.
+  assertEquals((await run(gapDraft({ edited: true }), { PRICE_GAP_BOX: "email" })).mails.length, 0);
+  assertEquals((await run(gapDraft({ warnings: ["Kontrollera adressen"] }), { PRICE_GAP_BOX: "email" })).mails.length, 0);
+  assertEquals((await run(gapDraft(), { PRICE_GAP_BOX: "email" }, { kind: "form_quarantine" })).mails.length, 0);
+});

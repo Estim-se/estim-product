@@ -226,3 +226,80 @@ describe('runInboxNotify', () => {
     expect(sent.length).toBeGreaterThan(0);
   });
 });
+
+describe('runInboxNotify price gap (PRICE_GAP_BOX)', () => {
+  const gapThread = (db: FakeDb, id: string, channel: string, over: Row = {}) => {
+    db.thread(id, { channel, draft: '' });
+    Object.assign(db.tables['drafts']!.find(d => d['thread_id'] === id)!, { warnings: ['Pris saknas: Installation av vägguttag'], edited: false, ...over });
+    db.tables['threads']!.find(t => t['id'] === id)!['interpretation'] = { items: [{ moment_id: null, moment_name: 'Installation av vägguttag', quantity: 4, unit: 'st' }] };
+  };
+  const run = async (flag: string | undefined, channel: string, over: Row = {}) => {
+    const { db, sent, deps } = setup();
+    gapThread(db, 't1', channel, over);
+    const selects: string[] = [];
+    const from = db.from;
+    db.from = (table: string) => {
+      const q = from(table) as { select: (c?: string, o?: never) => unknown };
+      const select = q.select;
+      q.select = (c?: string, o?: never) => { if (table === 'drafts') selects.push(String(c)); return select(c, o); };
+      return q as never;
+    };
+    await runInboxNotify({ ...deps, env: flag === undefined ? ENV : { ...ENV, PRICE_GAP_BOX: flag } });
+    return { db, sent, selects };
+  };
+  const PRICE = 'estim efterfrågar ett pris för att kunna svara Karin';
+
+  it.each([
+    [undefined, 'email', false], [undefined, 'wa', false], ['off', 'email', false], ['off', 'wa', false],
+    ['email', 'email', true], ['email', 'wa', false], ['whatsapp', 'wa', true], ['whatsapp', 'email', false],
+    ['email,whatsapp', 'email', true], ['email,whatsapp', 'wa', true], ['email,whatsapp', 'form', false],
+  ] as const)('flag %s, channel %s: price notice %s', async (flag, channel, expected) => {
+    const { sent } = await run(flag, channel);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.subject === PRICE).toBe(expected);
+    if (!expected) expect(sent[0]!.subject).toContain('inget utkast');
+  });
+
+  it('reads the draft exactly as before while the flag is unset or off', async () => {
+    expect((await run(undefined, 'email')).selects).toEqual(['thread_id,text']);
+    expect((await run('off', 'email')).selects).toEqual(['thread_id,text']);
+    expect((await run('email', 'email')).selects).toEqual(['thread_id,text,warnings,edited']);
+  });
+
+  it('stores the claim as no_draft, records price_gap in the event, and mails the items with quantity and the link', async () => {
+    const { db, sent } = await run('email', 'email');
+    expect(db.tables['inbox_notices']!.map(r => r['kind'])).toEqual(['no_draft']);
+    expect(db.tables['audit_log']!.map(r => (r['after'] as Row)['kind'])).toEqual(['price_gap']);
+    expect(sent[0]!.text).toContain('Installation av vägguttag: 4 st');
+    expect(sent[0]!.text).toContain('Kund: Karin Svensson');
+    expect(sent[0]!.text).toContain('Lägg till pris: [REDACTED]/inkorg?konversation=t1'.replace('[REDACTED]', ENV.APP_URL));
+  });
+
+  it('sends it once: a second run mails nothing', async () => {
+    const { db, sent, deps } = setup();
+    gapThread(db, 't1', 'email');
+    const env = { ...ENV, PRICE_GAP_BOX: 'email' };
+    await runInboxNotify({ ...deps, env });
+    await runInboxNotify({ ...deps, env });
+    expect(sent).toHaveLength(2);
+  });
+
+  it('gives the ordinary no-draft notice when a person touched the draft, no name is saved, or the AI failed', async () => {
+    expect((await run('email', 'email', { edited: true })).sent[0]!.subject).toContain('inget utkast');
+    expect((await run('email', 'email', { warnings: ['Kontrollera adressen'] })).sent[0]!.subject).toContain('inget utkast');
+    const { db, sent, deps } = setup();
+    gapThread(db, 't1', 'email');
+    db.tables['ai_jobs']![0]!['state'] = 'failed';
+    await runInboxNotify({ ...deps, env: { ...ENV, PRICE_GAP_BOX: 'email' } });
+    expect(sent[0]!.subject).toContain('inget utkast');
+  });
+
+  it('keeps the sender check first: an unverified sender gets no price notice', async () => {
+    const { db, sent, deps } = setup();
+    gapThread(db, 't1', 'email');
+    db.tables['threads']![0]!['pending_sender'] = { source: 'unverified' };
+    await runInboxNotify({ ...deps, env: { ...ENV, PRICE_GAP_BOX: 'email' } });
+    expect(sent[0]!.subject).toBe('Nytt meddelande att granska i estim');
+    expect(sent[0]!.text).not.toContain('vägguttag');
+  });
+});

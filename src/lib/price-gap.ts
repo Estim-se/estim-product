@@ -2,24 +2,13 @@
 // when a job item has no price; the box lets a person give X a price, saves it to the price list and reruns the
 // request. No network here: the box component saves, the store reruns.
 import {
-  PRICE_GAP_PREFIX, missingPriceItems, priceGapOn, type PriceGapChannel,
+  PRICE_GAP_PREFIX, missingPriceItems, priceGapNames, priceGapOn, type PriceGapChannel,
 } from '../../supabase/functions/_shared/price-gap';
 
-export { PRICE_GAP_PREFIX };
+export { PRICE_GAP_PREFIX, priceGapNames };
 
 export interface PriceGapRow { name: string; unit: string; hours: string; material: string; rot: boolean }
 export interface PriceGapSource { kind: 'utkast'; thread_id: string; date: string }
-
-/** The item names in a draft's saved warnings, in order, each once. */
-export function priceGapNames(warnings: readonly string[] | undefined | null): string[] {
-  const out: string[] = [];
-  for (const w of warnings ?? []) {
-    if (typeof w !== 'string' || !w.startsWith(PRICE_GAP_PREFIX)) continue;
-    const name = w.slice(PRICE_GAP_PREFIX.length).trim();
-    if (name && !out.includes(name)) out.push(name);
-  }
-  return out;
-}
 
 /** Warnings without the "Pris saknas" lines (the box shows those itself). */
 export function withoutPriceGap(warnings: readonly string[] | undefined | null): string[] {
