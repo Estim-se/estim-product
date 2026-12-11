@@ -280,7 +280,7 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
           : `estim har läst ${whose}, men följande arbeten saknar pris i din prislista. Lägg till priserna i estim så att svaret kan skrivas klart.`],
         // Same layout as the quote draft notice: request, customer rows, then the items in place of the price lines.
         sections: [...sections, { kind: 'lines', label: 'Pris saknas', lines: missing }],
-        button: button('Lägg till pris'),
+        button: { label: 'Lägg till pris', url: `${input.threadUrl}&pris=1` },
         buttonNote: 'Inget svar skickas till kunden förrän du har lagt till priset och godkänt svaret.',
         footer,
       },

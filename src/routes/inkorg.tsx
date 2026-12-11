@@ -4,9 +4,9 @@ import { conversationIdFrom, useConversationLink } from '@/components/estim/conv
 
 export const Route = createFileRoute('/inkorg')({
   // ?konversation=<id> (from the inbox notice mails) opens that conversation; anything else is dropped.
-  validateSearch: (search: Record<string, unknown>): { konversation?: string } => {
+  validateSearch: (search: Record<string, unknown>): { konversation?: string; pris?: string } => {
     const id = conversationIdFrom(search['konversation']);
-    return id ? { konversation: id } : {};
+    return id ? { konversation: id, ...(search['pris'] === '1' ? { pris: '1' } : {}) } : {};
   },
   head: () => ({ meta: [
     { title: 'estim · Inkorg' },
@@ -20,7 +20,7 @@ export const Route = createFileRoute('/inkorg')({
 });
 
 function InboxRoute() {
-  const { konversation } = Route.useSearch();
-  const ready = useConversationLink(konversation);
+  const { konversation, pris } = Route.useSearch();
+  const ready = useConversationLink(konversation, pris === '1');
   return ready ? <InboxScreen /> : <p role="status" className="muted" style={{ padding: 24 }}>Öppnar konversationen…</p>;
 }

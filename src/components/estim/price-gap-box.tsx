@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { kr } from '@/lib/quote';
 import { commonRole, fieldValue, inactiveMatch, priceGapPayload, priceGapReady, priceGapRows, reactivateMoment, unitPricePreview, type PriceGapOff, type PriceGapRow } from '@/lib/price-gap';
 import { Icon } from './icon';
+import { onPriceGapFocus, takePriceGapFocus } from './price-gap-focus';
 import { useWorkspace } from './workspace-provider';
 
 /**
@@ -42,6 +43,28 @@ export function PriceGapBox({ threadId, names, busy, compact = false }: { thread
   }, [threadId, namesKey]);
   const role = useMemo(() => commonRole(workspace.data?.moments), [workspace.data?.moments]);
   const locked = busy || saving;
+  const form = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (locked) return;
+    let frame = 0;
+    let nextFrame = 0;
+    // Run after the inbox's normal scroll-to-end so the first price field wins on mobile too.
+    const focus = () => {
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(nextFrame);
+      frame = requestAnimationFrame(() => {
+        nextFrame = requestAnimationFrame(() => {
+          const input = form.current?.querySelector<HTMLInputElement>('input[inputmode="decimal"]');
+          if (!input || window.location.pathname !== '/inkorg' || !takePriceGapFocus(threadId)) return;
+          input.scrollIntoView({ block: 'center' });
+          input.focus({ preventScroll: true });
+        });
+      });
+    };
+    const unsubscribe = onPriceGapFocus(focus);
+    focus();
+    return () => { unsubscribe(); cancelAnimationFrame(frame); cancelAnimationFrame(nextFrame); };
+  }, [threadId, namesKey, locked]);
   const change = (i: number, patch: Partial<PriceGapRow>) => setRows(all => all.map((r, n) => n === i ? { ...r, ...patch } : r));
 
   const reuse = (name: string) => (asNew[name] ? undefined : off.get(name));
@@ -70,7 +93,7 @@ export function PriceGapBox({ threadId, names, busy, compact = false }: { thread
     } finally { setSaving(false); }
   }
 
-  return <form className={`price-gap${compact ? ' price-gap-compact' : ''}`} aria-label="Pris saknas" aria-busy={locked} onSubmit={e => { e.preventDefault(); void save(); }}>
+  return <form ref={form} className={`price-gap${compact ? ' price-gap-compact' : ''}`} aria-label="Pris saknas" aria-busy={locked} onSubmit={e => { e.preventDefault(); void save(); }}>
     <div className="price-gap-head"><Icon name="warn" /><span><b>Pris saknas i prislistan</b><span className="xs muted">Ange pris så räknar AI:n offerten och skriver svaret. Priset sparas i prislistan.</span></span></div>
     {rows.map((r, i) => {
       const id = `pg-${threadId}-${i}`;

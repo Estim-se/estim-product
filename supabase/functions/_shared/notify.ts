@@ -235,7 +235,7 @@ export async function notifyDraftReady(
   const firm = company.data?.name ?? "estim";
   const kind: DraftNotifyKind = useResend && opts?.kind === "form_quarantine" ? "form_quarantine" : "draft";
   const copy = priceGap
-    ? priceGapCopy(firm, `${appUrl}/inkorg?konversation=${encodeURIComponent(threadId)}`, appUrl, useResend)
+    ? priceGapCopy(firm, `${appUrl}/inkorg?konversation=${encodeURIComponent(threadId)}&pris=1`, appUrl, useResend)
     : draftCopy(kind, firm, appUrl, useResend);
 
   for (const [idx, to] of emails.entries()) {

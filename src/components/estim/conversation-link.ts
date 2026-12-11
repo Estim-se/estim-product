@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
+import { requestPriceGapFocus } from './price-gap-focus';
 import { markOpenFromHem } from './v2/open-from-hem';
 
 const KEY = 'estim:open-conversation';
@@ -37,7 +38,7 @@ export function takeConversationLink(now = Date.now()): string | null {
  * Opens the linked conversation once the workspace has it, then removes the id from the address. Returns false while
  * waiting, so Inkorgen mounts with the conversation already open (on a phone too).
  */
-export function useConversationLink(id: string | undefined): boolean {
+export function useConversationLink(id: string | undefined, price = false): boolean {
   const { state, actions } = useEstim();
   const workspace = useWorkspace();
   const navigate = useNavigate();
@@ -50,12 +51,12 @@ export function useConversationLink(id: string | undefined): boolean {
 
   useEffect(() => {
     if (!id || done) return;
-    if (!workspace.loading && !workspace.signedIn) { rememberConversationLink(id); setDone(true); return; }
-    if (inStore) { actions.select(id); markOpenFromHem(); }
+    if (!workspace.loading && !workspace.signedIn) { if (price) requestPriceGapFocus(id); rememberConversationLink(id); setDone(true); return; }
+    if (inStore) { if (price) requestPriceGapFocus(id); actions.select(id); markOpenFromHem(); }
     else if (!giveUp && (!loaded || inData)) return; // the store has not caught up with the workspace yet
     setDone(true);
     void navigate({ to: '/inkorg', search: {}, replace: true });
-  }, [id, done, workspace.loading, workspace.signedIn, inStore, inData, loaded, giveUp, actions, navigate]);
+  }, [id, price, done, workspace.loading, workspace.signedIn, inStore, inData, loaded, giveUp, actions, navigate]);
 
   // Never keep Inkorgen hidden for long: after 8 seconds it opens without the conversation.
   useEffect(() => {

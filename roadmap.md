@@ -1,6 +1,9 @@
 # Prototype rebuild
 
 ## Price-gap email notices (2026-12-11)
+- [x] Prisnotisens länk begär fokus på första prisfältet i rätt konversation; gäller samma flik efter inloggning i högst 30 minuter. Sparning och sändning är oförändrade.
+- [x] Webbläsarkontroll med riktig PriceGapBox och syntetiska uppgifter: första prisfältet fokuserat/synligt på dator och mobil, vanligt öppnande tar inte fokus, sidbyte bevarar fokusbegäran och senare redigering behåller fokus.
+- [ ] Ordinarie fokus-/notisregressioner blockerade av sandlådans nätverksisolering även som obehörig systemanvändare; verklig inloggning och maillänk återstår före driftsättning. Ingen publicering eller driftsättning.
 - [x] Read the uploaded brief and verified the channel parser and production notice-kind constraint.
 - [x] Explain the no-schema-change storage option and show proposed inbox/legacy email wording.
 - [x] Wording and storage agreed by Dennis (2026-12-11): his subject/heading/intro, customer details added, the quote-draft card template reused; stored as `no_draft` in inbox_notices, `price_gap` in the audit event.

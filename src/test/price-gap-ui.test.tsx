@@ -33,8 +33,9 @@ vi.mock('@/integrations/supabase/client', () => ({
   },
 }));
 import { Composer } from '@/components/estim/composer';
+import { requestPriceGapFocus } from '@/components/estim/price-gap-focus';
 
-afterEach(() => { cleanup(); fx.rpc.mockReset(); fx.mutate.mockReset(); fx.data = null; fx.store = null; });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); sessionStorage.clear(); window.history.replaceState({}, '', '/'); fx.rpc.mockReset(); fx.mutate.mockReset(); fx.data = null; fx.store = null; });
 
 const gapDraft = { text: '', edited: false, warn: ['Pris saknas: Byte av elcentral'] };
 
@@ -193,6 +194,26 @@ describe('Composer price box', () => {
     render(<Live />);
     return { ai, id: t.id };
   }
+
+  it('focuses the first price input once from a price-notice link without saving or generating', () => {
+    const id = initialThreads()[0]!.id;
+    window.history.replaceState({}, '', '/inkorg');
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frames.push(callback); return frames.length; });
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    requestPriceGapFocus(id);
+    const { ai } = mount(['email'], [], ['Pris saknas: Byte av elcentral', 'Pris saknas: Dragning av kabel']);
+    act(() => { while (frames.length) frames.shift()!(0); });
+    const first = screen.getAllByLabelText(/Arbete/)[0]!;
+    expect(document.activeElement).toBe(first);
+    const other = screen.getAllByLabelText(/Material/)[1]!;
+    other.focus();
+    act(() => { while (frames.length) frames.shift()!(0); });
+    expect(document.activeElement).toBe(other);
+    expect(fx.rpc).not.toHaveBeenCalled();
+    expect(ai.interpret).not.toHaveBeenCalled();
+    expect(ai.write).not.toHaveBeenCalled();
+  });
 
   it('keeps the reply box, Försök igen and the warning when the flag is off', () => {
     mount(undefined);

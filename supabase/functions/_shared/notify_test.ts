@@ -170,7 +170,7 @@ Deno.test("notify: price gap notice only when PRICE_GAP_BOX covers email and the
     const r = await run(gapDraft(), { PRICE_GAP_BOX: flag });
     assertEquals(r.mails.map((m) => m.subject), [SUBJECT], flag);
     const html = r.mails[0]!.body;
-    assert(html.includes('href="https://app.example/inkorg?konversation=t1"'), "button opens the conversation");
+    assert(html.includes('href="https://app.example/inkorg?konversation=t1&amp;pris=1"'), "button opens the conversation");
     assert(html.includes(">Lägg till pris<"), "button label");
     assert(!html.includes("vägguttag"), "no item names or customer text in the legacy notice");
     const event = r.db.tables["audit_log"]!.find((a) => a["event"] === "Notis skickad")!;

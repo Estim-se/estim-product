@@ -332,7 +332,7 @@ describe('price gap notice (PRICE_GAP_BOX)', () => {
     expect(text).toContain('Kund: Karin Svensson');
     expect(text).toContain('Adress: Svartbäcksgatan 18');
     expect(text).toContain('"Hej! Vi vill riva väggen');
-    expect(card.button).toEqual({ label: 'Lägg till pris', url: ctx.threadUrl });
+    expect(card.button).toEqual({ label: 'Lägg till pris', url: `${ctx.threadUrl}&pris=1` });
     expect(card.buttonNote).toBe('Inget svar skickas till kunden förrän du har lagt till priset och godkänt svaret.');
     expect(text).not.toContain('Granska och skicka');
   });
