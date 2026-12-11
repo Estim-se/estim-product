@@ -19,6 +19,7 @@ import { scopeToActiveJob, stabiliseMoments, addressUpdate, type JobItem, type A
 import { normaliseInterpretation } from "../_shared/interpretation-shape.ts";
 import { startMessageJob } from '../_shared/message-job.ts';
 import { loadConversation, formatConversation } from '../_shared/conversation.ts';
+import { matchCatalogByName, priceGapChannels, priceGapOn } from '../_shared/price-gap.ts';
 
 interface Interpretation {
   job_title: string; place: string | null;
@@ -81,7 +82,8 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
     const r = await callClaudeTool<Interpretation>({
       system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: wa ? whatsappInterpretTool() : INTERPRET_TOOL, maxTokens: 3000,
     });
-    let out = validate(normaliseInterpretation(r.data as unknown as Record<string, unknown>) as unknown as Interpretation, new Set(body.catalog.map((m: { id: string }) => m.id)));
+    let out = validate(normaliseInterpretation(r.data as unknown as Record<string, unknown>) as unknown as Interpretation, new Set(body.catalog.map((m: { id: string }) => m.id)),
+      priceGapOn(priceGapChannels(Deno.env?.get?.("PRICE_GAP_BOX")), thread.data.channel) ? body.catalog : undefined);
 
     // Quote is built in code from the catalog, never by the AI.
     let quoteNr: string | null = null;
@@ -142,9 +144,11 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
 });
 
 /** Code-side rules: unknown moments are flagged, confidence follows the spec's table. */
-function validate(d: Interpretation, ids: Set<string>) {
+function validate(d: Interpretation, ids: Set<string>, catalog?: readonly { id: string; name: string }[]) {
   const warnings: string[] = [];
-  const items = d.items.map((i) => {
+  // PRICE_GAP_BOX: the catalog is passed only when the flag covers the thread's channel; an item the model left
+  // unlinked but named exactly as a price-list moment is linked to it. Without the catalog nothing changes.
+  const items = (catalog ? matchCatalogByName(d.items, catalog) : d.items).map((i) => {
     if (i.moment_id && !ids.has(i.moment_id)) {
       warnings.push(`Okänt moment-id ${i.moment_id} (${i.moment_name}), markerat som ej i prislista`);
       return { ...i, moment_id: null, not_in_price_list: true };

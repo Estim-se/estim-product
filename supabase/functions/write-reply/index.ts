@@ -30,6 +30,7 @@ import { mailboxChangeReplyEnabled } from '../_shared/mailbox-change-reply.ts';
 import { draftTextForMailboxChange } from '../_shared/mailbox-change-lookup.ts';
 import { REPLY_SAFETY_VERSION, verifiedReplyKind } from '../_shared/reply-safety.ts';
 import { normaliseReplyDashes } from '../_shared/reply-punctuation.ts';
+import { missingPriceItems, priceGapChannels, priceGapOn, priceGapWarnings } from '../_shared/price-gap.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
 
 // Saved on the thread by interpret-request (save_interpretation); only the fields this reply reads.
@@ -40,6 +41,7 @@ interface StoredInterpretation {
   assumptions?: string[];
   recommended_action?: string;
   unverified_items?: string[];
+  items?: unknown;
 }
 
 interface Reply { text: string; why: string; answered_questions: string[]; document_ids?: string[]; material_product_reference?: string | null; commitments?: unknown }
@@ -82,6 +84,30 @@ Deno.serve(async (req) => {
   const channel = body.channel ?? "email";
   const emailDocs = channel === "email" && parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes("email");
   const docChannel = channel === "wa" || emailDocs;
+  // PRICE_GAP_BOX (channel list, empty by default): a job item without a price gets no AI draft. The model is not
+  // called; the draft is left empty for a person, with one "Pris saknas: X" per item. An empty draft cannot be sent.
+  const missingPrices = priceGapOn(priceGapChannels(Deno.env?.get?.("PRICE_GAP_BOX")), channel) ? missingPriceItems(body.interpretation) : [];
+  if (missingPrices.length) {
+    const warnings = priceGapWarnings(missingPrices);
+    if (auth.jobId) {
+      const job = await db.from('ai_jobs').select('state').eq('id', auth.jobId).single();
+      if (job.data?.state !== 'running') return json({ error: "Kunde inte skriva svaret" }, 500);
+    }
+    // The empty draft must not keep the previous draft's library documents, so they are cleared where the normal
+    // path writes them.
+    const saved = await db.from("drafts").update({ text: "", variant: body.variant, channel,
+      edited: false, warnings, needs_review: true,
+      ...(docChannel ? { document_ids: [] } : {}) }).eq("thread_id", threadId);
+    await db.from("threads").update({ status: "svar" }).eq("id", threadId);
+    if (saved.error) {
+      await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
+        promptVersion: WRITE_REPLY_VERSION, input: body, error: "draft save failed: " + saved.error.message });
+      return json({ error: "Kunde inte skriva svaret" }, 500);
+    }
+    await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
+      promptVersion: WRITE_REPLY_VERSION, input: body, output: { price_gap: missingPrices.map(item => item.name) } });
+    return json({ text: "", warnings, needs_review: true, missing_prices: missingPrices });
+  }
   let library: LibraryDocument[] = [];
   const used: string[] = [];
   let latestDocumentGroup: string[] = [];
