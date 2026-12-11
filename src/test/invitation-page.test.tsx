@@ -88,7 +88,7 @@ describe('InvitationPage', () => {
     fx.acceptNew.mockResolvedValue({ ok: true, session });
     open();
     await screen.findByText(/Skapa konto för/);
-    type('Visningsnamn', 'Maja'); type(/Lösenord \(minst/, 'hemligt-lösen-1'); type('Bekräfta lösenord', 'hemligt-lösen-1');
+    type('Ditt namn (visas för kollegor)', 'Maja'); type(/Lösenord \(minst/, 'hemligt-lösen-1'); type('Bekräfta lösenord', 'hemligt-lösen-1');
     fireEvent.click(screen.getByRole('button', { name: 'Skapa konto och gå med' }));
     await waitFor(() => expect(fx.navigate).toHaveBeenCalledWith({ to: '/', replace: true }));
     expect(fx.acceptNew).toHaveBeenCalledWith({ data: { token: TOKEN, name: 'Maja', password: 'hemligt-lösen-1' } });
@@ -100,8 +100,8 @@ describe('InvitationPage', () => {
     fx.acceptNew.mockResolvedValue({ ok: true, session });
     open();
     await screen.findByText(/Skapa konto för/);
-    await waitFor(() => expect((screen.getByLabelText('Visningsnamn') as HTMLInputElement).value).toBe('Maja Svenson'));
-    type('Visningsnamn', 'Maja Svensson'); type(/Lösenord \(minst/, 'hemligt-lösen-1'); type('Bekräfta lösenord', 'hemligt-lösen-1');
+    await waitFor(() => expect((screen.getByLabelText('Ditt namn (visas för kollegor)') as HTMLInputElement).value).toBe('Maja Svenson'));
+    type('Ditt namn (visas för kollegor)', 'Maja Svensson'); type(/Lösenord \(minst/, 'hemligt-lösen-1'); type('Bekräfta lösenord', 'hemligt-lösen-1');
     fireEvent.click(screen.getByRole('button', { name: 'Skapa konto och gå med' }));
     await waitFor(() => expect(fx.acceptNew).toHaveBeenCalledWith({ data: { token: TOKEN, name: 'Maja Svensson', password: 'hemligt-lösen-1' } }));
   });
@@ -110,8 +110,8 @@ describe('InvitationPage', () => {
     fx.inspect.mockResolvedValue(pending({ inviteeName: null }));
     open();
     await screen.findByText(/Skapa konto för/);
-    expect((screen.getByLabelText('Visningsnamn') as HTMLInputElement).value).toBe('');
-    type('Visningsnamn', '   '); type(/Lösenord \(minst/, 'hemligt-lösen-1'); type('Bekräfta lösenord', 'hemligt-lösen-1');
+    expect((screen.getByLabelText('Ditt namn (visas för kollegor)') as HTMLInputElement).value).toBe('');
+    type('Ditt namn (visas för kollegor)', '   '); type(/Lösenord \(minst/, 'hemligt-lösen-1'); type('Bekräfta lösenord', 'hemligt-lösen-1');
     fireEvent.submit(screen.getByRole('button', { name: 'Skapa konto och gå med' }).closest('form')!);
     expect(await screen.findByText('Fyll i ditt namn.')).toBeTruthy();
     expect(fx.acceptNew).not.toHaveBeenCalled();
@@ -121,7 +121,7 @@ describe('InvitationPage', () => {
     fx.inspect.mockResolvedValue(pending());
     open();
     await screen.findByText(/Skapa konto för/);
-    type('Visningsnamn', 'Maja'); type(/Lösenord \(minst/, 'hemligt-lösen-1'); type('Bekräfta lösenord', 'hemligt-lösen-2');
+    type('Ditt namn (visas för kollegor)', 'Maja'); type(/Lösenord \(minst/, 'hemligt-lösen-1'); type('Bekräfta lösenord', 'hemligt-lösen-2');
     fireEvent.click(screen.getByRole('button', { name: 'Skapa konto och gå med' }));
     expect(await screen.findByText('Lösenorden måste vara lika och ha minst 10 tecken.')).toBeTruthy();
     expect(fx.acceptNew).not.toHaveBeenCalled();
@@ -135,7 +135,7 @@ describe('InvitationPage', () => {
       fx.acceptExisting.mockResolvedValue({ ok: true, session });
       open();
       await screen.findByLabelText('E-post');
-      expect(screen.queryByLabelText('Visningsnamn')).toBeNull();
+      expect(screen.queryByLabelText('Ditt namn (visas för kollegor)')).toBeNull();
       type('Lösenord', 'rätt-lösenord');
       fireEvent.click(screen.getByRole('button', { name: 'Gå med i Bygg AB' }));
       await waitFor(() => expect(fx.acceptExisting).toHaveBeenCalledWith({ data: { token: TOKEN, password: 'rätt-lösenord' } }));
@@ -148,8 +148,8 @@ describe('InvitationPage', () => {
     fx.inspect.mockResolvedValue(pending({ account: 'passwordless' }));
     fx.acceptSigned.mockResolvedValue({ ok: true, session });
     open();
-    await screen.findByText(/Välj visningsnamn och lösenord/);
-    type('Visningsnamn', 'Maja'); type(/Lösenord \(minst/, 'nytt-lösenord'); type('Bekräfta lösenord', 'nytt-lösenord');
+    await screen.findByText(/Ange ditt namn och välj lösenord/);
+    type('Ditt namn (visas för kollegor)', 'Maja'); type(/Lösenord \(minst/, 'nytt-lösenord'); type('Bekräfta lösenord', 'nytt-lösenord');
     fireEvent.click(screen.getByRole('button', { name: 'Gå med i Bygg AB' }));
     await waitFor(() => expect(fx.acceptSigned).toHaveBeenCalledWith({ data: { token: TOKEN, name: 'Maja', password: 'nytt-lösenord' } }));
   });

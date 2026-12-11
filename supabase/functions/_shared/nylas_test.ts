@@ -295,3 +295,26 @@ Deno.test(
     assertEquals(extractNylasRfcMessageId(null), null);
   },
 );
+
+Deno.test("Swedish attribution lines from Gmail, Apple Mail and Thunderbird are cut; customer sentences are kept", () => {
+  const quote = "> Hej Anna!\n> Vi kan komma på tisdag.";
+  assertEquals(
+    stripQuoted(`Vi tar tisdag.\n\nDen tors 10 dec. 2026 kl 13:39 skrev Bygg AB <info@bygg.example>:\n\n${quote}`),
+    "Vi tar tisdag.",
+  );
+  assertEquals(
+    stripQuoted(`Tack.\n\n10 dec. 2026 kl. 13:39 skrev Bygg AB <info@bygg.example>:\n\n${quote}`),
+    "Tack.",
+  );
+  assertEquals(stripQuoted(`Tack!\n\nDen 2026-12-10 kl. 13:39, skrev Bygg AB:\n${quote}`), "Tack!");
+  assertEquals(
+    mailText(`Ja tack.\n\nDen tors 10 dec. 2026 kl 13:39 skrev Bygg AB\n<info@bygg.example>:\n\n${quote}`, 8000),
+    "Ja tack.",
+  );
+  for (const kept of [
+    "Hej!\nPå mötet skrev ni att priset var 5 000 kr.\nStämmer det?",
+    "Hej!\nDen 10 dec skrev jag till er om offerten.\nMvh Anna",
+    "Den tors 10 dec. 2026 kl 13:39 skrev jag till er.\nSvara gärna i dag:\n070-000 00 00",
+  ])
+    assertEquals(stripQuoted(kept), kept);
+});

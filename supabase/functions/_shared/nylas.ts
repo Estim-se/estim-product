@@ -373,49 +373,9 @@ export function isNoReplySender(email: string, level = 0): boolean {
   return /^(no[-_]?reply|do[-_]?not[-_]?reply|wordpress|wix|forms?|webform|contact[-_]?form|mailer|squarespace|webflow|typeform|noreply-[^@]*)@/i.test(address);
 }
 
-/** Mail is stored as PLAIN TEXT only. React escapes it; no HTML from a customer is ever rendered. */
-export function htmlToText(input: string): string {
-  return input
-    .replace(/\0/g, "")
-    .replace(/<(script|style|head)[\s\S]*?<\/\1>/gi, "")
-    .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|tr|li|h[1-6]|blockquote)>/gi, "\n")
-    .replace(/<[^>]+>/g, "")
-    .replace(/&nbsp;/g, " ")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&")
-    .replace(/[ \t]+\n/g, "\n")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
-}
-
-/**
- * The text stored for a received mail: HTML to text, quoted history cut, at most `max` characters. When cutting leaves
- * nothing (a forwarded mail that starts with "Från:"), the whole text is kept instead of dropping the mail as empty.
- */
-export function mailText(raw: string, max: number): string {
-  const plain = htmlToText(raw);
-  return (stripQuoted(plain) || plain).slice(0, max);
-}
-
-/** Cuts the quoted history ("På … skrev", "On … wrote:", > lines) so only the new text is kept. */
-export function stripQuoted(text: string): string {
-  const out: string[] = [];
-  for (const line of text.split("\n")) {
-    if (/^\s*>/.test(line)) break;
-    if (
-      /^\s*(På .{5,120} skrev|On .{5,120} wrote:|-{2,}\s*(Original Message|Ursprungligt meddelande)|Från:|From:)/i.test(
-        line,
-      )
-    )
-      break;
-    out.push(line);
-  }
-  return out.join("\n").trim();
-}
+// Mail cleaning (HTML to text, quoted history) lives in mail-quote.ts so the app's tests share it; re-exported here
+// so every importer keeps its import.
+export { htmlToText, mailText, stripQuoted } from "./mail-quote.ts";
 
 /* ---------- Sending mail ---------- */
 

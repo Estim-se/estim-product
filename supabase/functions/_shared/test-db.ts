@@ -3,7 +3,7 @@
 // flag that is off changes nothing) and check rows after a scenario.
 //
 // Supported: from(table).select(cols, { count: "exact", head: true }) / insert / update / upsert({ onConflict }) /
-// delete, filters eq / neq / is / gt / gte / lt / in / ilike / not(col, "in", "(a,b)") / contains, limit, maybeSingle,
+// delete, filters eq / neq / is / gt / gte / lt / in / ilike / not(col, "in", "(a,b)") / contains, order, limit, maybeSingle,
 // a chained .select() after a write, rpc(name, args), storage.from(bucket).upload and auth.admin.getUserById.
 // Unique columns per table give a 23505 error like Postgres. fail() makes the next matching call return an error.
 
@@ -39,6 +39,7 @@ class Query implements PromiseLike<DbResult> {
   private returning = false;
   private single = false;
   private max: number | null = null;
+  private sort: { col: string; asc: boolean }[] = [];
   private filters: Filter[] = [];
 
   constructor(private db: FakeDb, private table: string) {}
@@ -73,6 +74,7 @@ class Query implements PromiseLike<DbResult> {
       return Boolean(v) && Object.entries(obj).every(([k, x]) => JSON.stringify(v![k]) === JSON.stringify(x));
     });
   }
+  order(col: string, opts?: { ascending?: boolean }): this { this.sort.push({ col, asc: opts?.ascending !== false }); return this; }
   limit(n: number): this { this.max = n; return this; }
   maybeSingle(): this { this.single = true; return this; }
 
@@ -82,7 +84,7 @@ class Query implements PromiseLike<DbResult> {
       ? `${this.table}.select(${this.cols}${this.countHead ? ",count" : ""})`
       : this.op === "delete" ? `${this.table}.delete()`
       : `${this.table}.${this.op}(${show(this.payload)}${this.onConflict && this.op === "upsert" ? `,onConflict=${this.onConflict}` : ""})`;
-    return head + this.filters.map((f) => f.text).join("") + (this.returning ? `.select(${this.cols})` : "") + (this.max != null ? `.limit(${this.max})` : "") + (this.single ? ".maybeSingle()" : "");
+    return head + this.filters.map((f) => f.text).join("") + (this.returning ? `.select(${this.cols})` : "") + this.sort.map((o) => `.order(${o.col},${o.asc ? "asc" : "desc"})`).join("") + (this.max != null ? `.limit(${this.max})` : "") + (this.single ? ".maybeSingle()" : "");
   }
 
   then<A = DbResult, B = never>(ok?: ((v: DbResult) => A | PromiseLike<A>) | null, err?: ((e: unknown) => B | PromiseLike<B>) | null): PromiseLike<A | B> {
@@ -91,6 +93,12 @@ class Query implements PromiseLike<DbResult> {
 
   private matches(): Row[] {
     const rows = (this.db.tables[this.table] ??= []).filter((r) => this.filters.every((f) => f.test(r)));
+    if (this.sort.length) {
+      rows.sort((a, b) => {
+        for (const o of this.sort) { const c = compare(a[o.col], b[o.col]); if (c) return o.asc ? c : -c; }
+        return 0;
+      });
+    }
     return this.max != null ? rows.slice(0, this.max) : rows;
   }
   private project(row: Row): Row {

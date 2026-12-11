@@ -43,6 +43,7 @@ import { notifyConnectionLost, notifyOpsAlert } from "../_shared/notify.ts";
 import { resendEnabled } from "../_shared/resend.ts";
 import { senderCheckEnabled, senderVerdict } from "../_shared/sender-auth.ts";
 import { inboundLevel, parseThreadHeaders } from "../_shared/mail-identity.ts";
+import { receivedMailText } from "../_shared/mail-quote-refs.ts";
 
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void } | undefined;
 
@@ -284,6 +285,17 @@ async function processInbound(
   const sender = msg.from[0]!;
   const cleaned = mailText(msg.body ?? msg.snippet ?? "", MAX_BODY_CHARS);
   if (!cleaned) return {};
+  // EMAIL_QUOTE_TRIM unset: `stored` is `cleaned` and nothing more is read.
+  const stored = await receivedMailText(db, {
+    companyId,
+    body: msg.body ?? "",
+    legacy: cleaned,
+    headers: msg.headers,
+    mailbox: typeof conn.data.email === "string" ? conn.data.email : null,
+    subject: msg.subject,
+    max: MAX_BODY_CHARS,
+    tag: source.tag,
+  });
 
   const level = inboundLevel();
   return await ingestMail(
@@ -295,7 +307,8 @@ async function processInbound(
       fromName: sender.name,
       mailboxEmail: typeof conn.data.email === "string" ? conn.data.email : null,
       subject: msg.subject ?? "",
-      text: cleaned,
+      text: stored,
+      ...(stored !== cleaned ? { triageText: cleaned } : {}),
       ts: msg.date,
       attachments: msg.attachments
         .filter((a) => !a.is_inline)

@@ -43,6 +43,7 @@ export interface InboundMail {
   fromName: string | null;
   subject: string;
   text: string; // text is already cleaned and cut
+  triageText?: string; // set only when EMAIL_QUOTE_TRIM stored another text: mail sorting keeps reading today's text
   ts: number | null;
   attachments: InboundAttachmentIn[];
   senderCheck?: SenderVerdict; // set with EMAIL_SENDER_CHECK or EMAIL_INBOUND_LEVEL >= 1
@@ -455,7 +456,7 @@ export async function ingestMail(
       const triage = await callAiFunction<Triage>(
         "triage-email",
         companyId,
-        { from: mail.fromEmail, subject: mail.subject, text: mail.text },
+        { from: mail.fromEmail, subject: mail.subject, text: mail.triageText ?? mail.text },
         60_000,
       );
       if (triage.category === "ovrigt") {

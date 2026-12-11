@@ -62,6 +62,7 @@ Configure these in your hosting environment and Supabase Edge Function secrets (
 
 ### Feature flags (all off by default)
 - `VITE_NEW_UI` — `off` (fallback), `preview`, `on` or `default` for the new look. In `preview` each person opts in; `default` starts with the new look and allows switching to the old look (choice stored per browser); `on` forces the new look for everyone. This project uses `default` (build-time variable, rebuild after changing).
+- `EMAIL_QUOTE_TRIM` — Edge Function secret read by `nylas-webhook`. Unset: received mail is cleaned exactly as before. `shadow`: the stored text is unchanged and the log gets one line per mail with the new rule's name and text lengths (never mail text). `true`: an email reply stores only the new text when the quoted history is confirmed word for word against a mail estim sent in that conversation; forwards and replies written inside or below the quote are stored whole; everything else, including any failed lookup, is cleaned as before. Applies to new mail only; not deployed or set anywhere yet
 - `INVITE_FLOW_V2` — `true` turns on the new invitation flow (needs the Resend settings above and `APP_URL`)
 - `INVITE_MAIL_CARD` — `true` sends invitation mails (flow v2) in the card layout with the estim icon and wordmark
 - `MEMBER_REMOVAL_V2` — `true` disconnects a removed person's own mailbox and sends them an information mail
