@@ -10,5 +10,6 @@ SELECT item, applied FROM (VALUES
   ('channels/manual-email-documents.sql',         EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'reserve_email_documents')),
   ('inbox/manual-attachments.sql',                to_regclass('public.message_attachments') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'estim_draft_attachment_cleanup')),
   ('inbox/inbox-notify.sql',                      to_regclass('public.inbox_notices') IS NOT NULL AND EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'inbox-notify-worker')),
-  ('access/account-retention.sql (daily cron, also cleans attachments)', EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'account-retention'))
+  ('access/account-retention.sql (daily cron, also cleans attachments)', EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'account-retention')),
+  ('access/test-companies.sql',                   to_regclass('public.test_companies') IS NOT NULL AND to_regprocedure('public.estim_create_test_company(uuid,text)') IS NOT NULL)
 ) AS t(item, applied);
