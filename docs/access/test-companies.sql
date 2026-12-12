@@ -10,6 +10,13 @@
 -- estim_create_test_company creates the company, its row here and the calling platform admin's membership as owner
 -- in one transaction, so a failed step can never leave the admin owner of an ordinary company. Only a platform admin
 -- without a company can run it; the standard moments are added by the app afterwards, as for other companies.
+--
+-- feature_tests holds the ticks on the admin page "Tester": a row means that implementation is on for every test
+-- company. It only matters for a flag whose secret is not `live` or `off`: `live` is set in Lovable → Secrets and
+-- is never written here, so nobody can make something visible to every customer from the page. The names, groups
+-- and dates the page sorts by live in code (FEATURE_FLAGS); the database stores only which names are ticked.
+-- Members of a test company read the rows (so their workspace knows what is on); others read nothing. Only
+-- estim_set_feature_test writes, for a platform admin, through the service role.
 -- One transaction; safe to run again. Undo: docs/access/test-companies-rollback.sql.
 
 BEGIN;
@@ -50,5 +57,36 @@ BEGIN
 END $$;
 REVOKE ALL ON FUNCTION public.estim_create_test_company(uuid, text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.estim_create_test_company(uuid, text) TO service_role;
+
+CREATE TABLE IF NOT EXISTS public.feature_tests (
+  flag text PRIMARY KEY CHECK (flag ~ '^[A-Z][A-Z0-9_]{0,63}$'),
+  enabled_by uuid NOT NULL,
+  enabled_at timestamptz NOT NULL DEFAULT now()
+);
+
+REVOKE ALL ON public.feature_tests FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.feature_tests TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.feature_tests TO service_role;
+ALTER TABLE public.feature_tests ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS feature_tests_test_company ON public.feature_tests;
+-- The subquery reads test_companies under the member's own policy, so it sees only their company's row.
+CREATE POLICY feature_tests_test_company ON public.feature_tests FOR SELECT TO authenticated
+  USING (EXISTS (SELECT 1 FROM public.test_companies t WHERE t.company_id = public.my_company()));
+
+-- Ticks (enabled = true) or unticks one name; answers whether anything changed. The name list is checked in code.
+CREATE OR REPLACE FUNCTION public.estim_set_feature_test(actor uuid, feature text, enabled boolean) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.platform_admins WHERE user_id = actor) THEN RAISE EXCEPTION 'Not allowed'; END IF;
+  IF feature IS NULL OR feature !~ '^[A-Z][A-Z0-9_]{0,63}$' OR enabled IS NULL THEN RAISE EXCEPTION 'Invalid feature'; END IF;
+  IF enabled THEN
+    INSERT INTO public.feature_tests (flag, enabled_by) VALUES (feature, actor) ON CONFLICT (flag) DO NOTHING;
+  ELSE
+    DELETE FROM public.feature_tests WHERE flag = feature;
+  END IF;
+  RETURN FOUND;
+END $$;
+REVOKE ALL ON FUNCTION public.estim_set_feature_test(uuid, text, boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.estim_set_feature_test(uuid, text, boolean) TO service_role;
 
 COMMIT;
