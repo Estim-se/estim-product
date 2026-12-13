@@ -16,6 +16,8 @@ import { newUiMode, saveNewUiChoice, useNewUi } from '@/lib/new-ui';
 import { AppShellV2 } from './v2/app-shell-v2';
 import { useShowAfter } from './thread-history-hook';
 import { anbudVisible } from '@/lib/anbud-flag';
+import { isTestCompany } from '@/lib/feature-flag';
+import { TestCompanyChip } from './test-company-chip';
 import { takeConversationLink } from './conversation-link';
 
 // Route-aware links preserve native navigation and the shared prototype state.
@@ -84,7 +86,7 @@ export function AppShell({ children, waiting, onReset }: {
   const shell = newUi ? <AppShellV2 waiting={waiting} onReset={onReset}>{children}</AppShellV2> : <div className={`app real-app${(path === '/' || path === '/inkorg') ? ' inbox-app' : ''}`}>
     <aside className="side" aria-label="Huvudnavigation">
       <div className="side-logo"><Logo /></div>
-      <div className="ws"><div className="ws-badge">{real ? company.split(' ').map(n=>n[0]).slice(0,2).join('') : demo.company.initials}</div><div><b>{company}</b><span>{real ? workspace.data?.profile?.display_name ?? '' : demo.company.users}</span></div></div>
+      <div className="ws"><div className="ws-badge">{real ? company.split(' ').map(n=>n[0]).slice(0,2).join('') : demo.company.initials}</div><div><b>{company}</b>{real && isTestCompany(workspace) && <TestCompanyChip />}<span>{real ? workspace.data?.profile?.display_name ?? '' : demo.company.users}</span></div></div>
       <div className="eyebrow">Kommunikation</div>
       <Button asChild variant="prototype" className="nav"><Link to="/" activeOptions={{ exact: true }} activeProps={{ className: 'active' }} className={path === '/inkorg' ? 'active' : undefined} title="Inkorg"><Icon name="inbox" /><span>Inkorg</span>{waiting > 0 && <span className="count">{waiting}</span>}</Link></Button>
       <Button asChild variant="prototype" className="nav"><Link to="/offerter" activeProps={{ className: 'active' }} title="Offerter"><Icon name="offert" /><span>Offerter</span></Link></Button>
