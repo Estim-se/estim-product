@@ -11,5 +11,5 @@ SELECT item, applied FROM (VALUES
   ('inbox/manual-attachments.sql',                to_regclass('public.message_attachments') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'estim_draft_attachment_cleanup')),
   ('inbox/inbox-notify.sql',                      to_regclass('public.inbox_notices') IS NOT NULL AND EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'inbox-notify-worker')),
   ('access/account-retention.sql (daily cron, also cleans attachments)', EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'account-retention')),
-  ('access/test-companies.sql',                   to_regclass('public.test_companies') IS NOT NULL AND to_regclass('public.feature_tests') IS NOT NULL AND to_regprocedure('public.estim_set_feature_test(uuid,text,boolean)') IS NOT NULL)
+  ('access/test-companies.sql',                   to_regclass('public.test_companies') IS NOT NULL AND to_regclass('public.feature_tests') IS NOT NULL AND to_regprocedure('public.estim_set_feature_test(uuid,uuid,text,boolean)') IS NOT NULL AND to_regclass('public.feature_test_events') IS NOT NULL)
 ) AS t(item, applied);

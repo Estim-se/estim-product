@@ -11,15 +11,16 @@
 -- in one transaction, so a failed step can never leave the admin owner of an ordinary company. Only a platform admin
 -- without a company can run it; the standard moments are added by the app afterwards, as for other companies.
 --
--- feature_tests holds the ticks on the admin page "Tester": a row means that implementation is on for that one test
--- company, the company of the platform admin who ticked it; other test companies and every customer company are
+-- feature_tests holds the ticks on the admin page "Tester": a row means that implementation is on for that one
+-- company: the platform admin's own test company, or a pilot company the admin chose. Every other company is
 -- unaffected. It only matters for a flag whose secret is not set: `live` and `off` are set in Lovable → Secrets and
 -- never written here, so nobody can make something visible to every customer from the page. The names, groups and
--- dates the page sorts by live in code (FEATURE_FLAGS); the database stores only which names are ticked where.
--- A tick refers to its test company's mark, so removing the mark (or the company) removes its ticks. Members read
--- their own active company's ticks (so their workspace knows what is on); others read nothing. Only
--- estim_set_feature_test writes, for a platform admin and only in their own active test company, through the
--- service role.
+-- dates the page sorts by live in code (FEATURE_FLAGS); the database stores only which names are on where.
+-- Pilots are invisible to the company: nothing is written to its audit log. Who turned what on or off, and when, goes
+-- to feature_test_events, which only the service role reads (the admin page). Members read their own active
+-- company's ticks (so their workspace knows what is on); others read nothing. Only estim_set_feature_test writes,
+-- for a platform admin, through the service role. Removing a test company's mark removes its ticks, so it does not
+-- silently become a pilot; deleting a company removes its ticks and events.
 -- One transaction; safe to run again. Undo: docs/access/test-companies-rollback.sql.
 
 BEGIN;
@@ -62,7 +63,7 @@ REVOKE ALL ON FUNCTION public.estim_create_test_company(uuid, text) FROM PUBLIC,
 GRANT EXECUTE ON FUNCTION public.estim_create_test_company(uuid, text) TO service_role;
 
 CREATE TABLE IF NOT EXISTS public.feature_tests (
-  company_id uuid NOT NULL REFERENCES public.test_companies(company_id) ON DELETE CASCADE,
+  company_id uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
   flag text NOT NULL CHECK (flag ~ '^[A-Z][A-Z0-9_]{0,63}$'),
   enabled_by uuid NOT NULL,
   enabled_at timestamptz NOT NULL DEFAULT now(),
@@ -77,27 +78,53 @@ DROP POLICY IF EXISTS feature_tests_test_company ON public.feature_tests;
 CREATE POLICY feature_tests_test_company ON public.feature_tests FOR SELECT TO authenticated
   USING (company_id = public.my_company());
 
--- Ticks (enabled = true) or unticks one name in the calling admin's own active test company; answers whether anything
--- changed. The company comes from the admin's membership, never from input; the name list is checked in code.
-CREATE OR REPLACE FUNCTION public.estim_set_feature_test(actor uuid, feature text, enabled boolean) RETURNS boolean
+CREATE TABLE IF NOT EXISTS public.feature_test_events (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  company_id uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+  flag text NOT NULL,
+  enabled boolean NOT NULL,
+  actor uuid NOT NULL,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+-- Admin history only: RLS on and no policy, so signed-in users (the pilot company included) read nothing.
+REVOKE ALL ON public.feature_test_events FROM PUBLIC, anon, authenticated;
+GRANT SELECT, INSERT ON public.feature_test_events TO service_role;
+ALTER TABLE public.feature_test_events ENABLE ROW LEVEL SECURITY;
+CREATE INDEX IF NOT EXISTS feature_test_events_recent ON public.feature_test_events (created_at DESC);
+
+-- Turns one name on (enabled = true) or off for one company and records the change; answers whether anything
+-- changed. Only a platform admin; turning on needs an active company, turning off works for any company. The name
+-- list is checked in code.
+CREATE OR REPLACE FUNCTION public.estim_set_feature_test(actor uuid, target uuid, feature text, enabled boolean) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE cid uuid;
+DECLARE changed boolean;
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.platform_admins WHERE user_id = actor) THEN RAISE EXCEPTION 'Not allowed'; END IF;
-  IF feature IS NULL OR feature !~ '^[A-Z][A-Z0-9_]{0,63}$' OR enabled IS NULL THEN RAISE EXCEPTION 'Invalid feature'; END IF;
-  SELECT m.company_id INTO cid FROM public.company_members m
-    JOIN public.test_companies t ON t.company_id = m.company_id
-    JOIN public.companies c ON c.id = m.company_id AND c.active
-    WHERE m.user_id = actor;
-  IF cid IS NULL THEN RAISE EXCEPTION 'No test company'; END IF;
+  IF feature IS NULL OR feature !~ '^[A-Z][A-Z0-9_]{0,63}$' OR enabled IS NULL OR target IS NULL THEN RAISE EXCEPTION 'Invalid feature'; END IF;
   IF enabled THEN
-    INSERT INTO public.feature_tests (company_id, flag, enabled_by) VALUES (cid, feature, actor) ON CONFLICT (company_id, flag) DO NOTHING;
+    IF NOT EXISTS (SELECT 1 FROM public.companies WHERE id = target AND active) THEN RAISE EXCEPTION 'No company'; END IF;
+    INSERT INTO public.feature_tests (company_id, flag, enabled_by) VALUES (target, feature, actor) ON CONFLICT (company_id, flag) DO NOTHING;
   ELSE
-    DELETE FROM public.feature_tests WHERE company_id = cid AND flag = feature;
+    DELETE FROM public.feature_tests WHERE company_id = target AND flag = feature;
   END IF;
-  RETURN FOUND;
+  changed := FOUND;
+  IF changed THEN
+    INSERT INTO public.feature_test_events (company_id, flag, enabled, actor) VALUES (target, feature, enabled, actor);
+  END IF;
+  RETURN changed;
 END $$;
-REVOKE ALL ON FUNCTION public.estim_set_feature_test(uuid, text, boolean) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.estim_set_feature_test(uuid, text, boolean) TO service_role;
+REVOKE ALL ON FUNCTION public.estim_set_feature_test(uuid, uuid, text, boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.estim_set_feature_test(uuid, uuid, text, boolean) TO service_role;
+
+-- A test company whose mark is removed loses its ticks, so it never silently stays on as a pilot.
+CREATE OR REPLACE FUNCTION public.estim_test_company_unmarked() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  DELETE FROM public.feature_tests WHERE company_id = OLD.company_id;
+  RETURN OLD;
+END $$;
+REVOKE ALL ON FUNCTION public.estim_test_company_unmarked() FROM PUBLIC, anon, authenticated;
+DROP TRIGGER IF EXISTS test_company_unmarked ON public.test_companies;
+CREATE TRIGGER test_company_unmarked AFTER DELETE ON public.test_companies FOR EACH ROW EXECUTE FUNCTION public.estim_test_company_unmarked();
 
 COMMIT;
