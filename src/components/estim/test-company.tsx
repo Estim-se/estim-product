@@ -6,7 +6,7 @@ import { useServerFn } from '@tanstack/react-start';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { createTestCompany, loadFeatureTests, setFeatureTest, type FeatureTestsPanel } from '@/lib/test-company.functions';
-import { FEATURE_SORTS, FEATURE_STATE_TEXT, LIVE_INFO, NO_TEST_COMPANY_MESSAGE, featureEventText, featureSections, type FeatureSort } from '@/lib/test-company-rules';
+import { FEATURE_SORTS, FEATURE_STATE_TEXT, LIVE_INFO, NO_TEST_COMPANY_MESSAGE, featureEventText, featureSections, type FeatureSort, type FeatureTestRow } from '@/lib/test-company-rules';
 import { useWorkspace } from './workspace-provider';
 import { Icon } from './icon';
 import { Loading } from './v2/scope';
@@ -86,62 +86,70 @@ export function FeatureTestsPage() {
   const panel = query.data;
   const ticked = rows.filter(r => r.state === 'ticked').length;
   const blocked = change.isPending || panel.sqlMissing;
-  return <section className="feature-tests" aria-labelledby="feature-tests-heading">
-    <h1 id="feature-tests-heading">Tester</h1>
-    {panel.company
-      ? <p className="muted">Bockarna gäller ditt testföretag <b>{panel.company.name}</b>: {ticked === 1 ? '1 funktion är på' : `${ticked} funktioner är på`} där. Pilotföretag lägger du till per funktion.</p>
-      : !panel.sqlMissing && <p className="flag" role="note">{NO_TEST_COMPANY_MESSAGE}</p>}
-    <p className="ft-info" role="note">{LIVE_INFO}</p>
+  // The same layout as the dashboard: headings on the page, the rows in white cards. Flags without a group that follow
+  // each other in the chosen order share one card.
+  const blocks: { key: string; title: string; rows: FeatureTestRow[] }[] = [];
+  for (const section of sections) {
+    const last = blocks[blocks.length - 1];
+    if (!section.group && last?.key.startsWith('other:')) last.rows.push(...section.rows);
+    else blocks.push(section.group ? { key: `g:${section.group}`, title: section.group, rows: section.rows } : { key: `other:${section.rows[0]!.name}`, title: 'Övriga funktioner', rows: [...section.rows] });
+  }
+  return <div className="admin-dashboard feature-tests">
+    <header className="admin-dash-head">
+      <h1 id="feature-tests-heading">Tester</h1>
+      {panel.company && <p className="small muted">Bockarna gäller ditt testföretag <b>{panel.company.name}</b>: {ticked === 1 ? '1 funktion är på' : `${ticked} funktioner är på`} där. Pilotföretag lägger du till per funktion.</p>}
+      <p className="small muted">{LIVE_INFO}</p>
+    </header>
+    {!panel.company && !panel.sqlMissing && <p className="flag" role="note">{NO_TEST_COMPANY_MESSAGE}</p>}
     {panel.sqlMissing && <p className="flag" role="alert">Tabellen för bockarna finns inte i databasen ännu (docs/access/test-companies.sql). Inget kan väljas förrän den är tillämpad.</p>}
-    <div className="ft-tools">
+    {error && <p className="flag" role="alert">{error}</p>}
+    {rows.length > 0 && <div className="ft-tools">
       <label className="admin-search"><Icon name="search" /><span className="sr-only">Sök test</span><input className="input" type="search" placeholder="Sök namn, beskrivning, grupp eller företag" value={term} onChange={e => setTerm(e.target.value)} /></label>
       <label className="field">Sortera<select className="input sm" value={sort} onChange={e => setSort(e.target.value as FeatureSort)}>{FEATURE_SORTS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
-    </div>
-    {error && <p className="flag" role="alert">{error}</p>}
+    </div>}
     {!rows.length && <p className="muted">Inga funktioner har testläge ännu. En ny implementation läggs i FEATURE_FLAGS (supabase/functions/_shared/feature-flag.ts) och syns då här.</p>}
     {rows.length > 0 && !sections.length && <p className="muted">Inga tester matchar sökningen.</p>}
-    <div className="ft-list">
-      {sections.map(section => {
-        const list = <ul className="ft-rows">{section.rows.map(row => {
-          const locked = row.state === 'live' || row.state === 'off';
-          const addable = panel.companies.filter(c => !row.pilots.some(p => p.id === c.id));
-          return <li className="ft-row" key={row.name}>
-            <label className="ft-main">
-              <input type="checkbox" checked={row.state === 'live' || row.state === 'ticked'} disabled={locked || blocked || !panel.company}
-                onChange={e => panel.company && change.mutate({ name: row.name, on: e.target.checked, companyId: panel.company.id })} />
-              <span className="ft-text"><b>{row.label}</b><span className="muted small"><code>{row.name}</code> · tillagd {row.added}</span></span>
-            </label>
-            <span className={`chip ft-state ${row.state === 'live' ? 'chip-sage' : row.state === 'ticked' ? 'chip-ink' : 'chip-line'}`}>{FEATURE_STATE_TEXT[row.state]}</span>
-            <div className="ft-pilots" aria-label={`Pilotföretag för ${row.label}`}>
-              <span className="muted">Pilotföretag:</span>
-              {!row.pilots.length && <span className="muted">inga</span>}
-              {row.pilots.map(pilot => <span key={pilot.id} className="chip chip-lime ft-pilot" title={`Sedan ${pilot.since.slice(0, 10)}`}>
-                {pilot.name}
-                <button type="button" aria-label={`Stäng av ${row.label} för ${pilot.name}`} disabled={blocked}
-                  onClick={() => change.mutate({ name: row.name, on: false, companyId: pilot.id })}>×</button>
-              </span>)}
-              {!locked && addable.length > 0 && <label><span className="sr-only">Lägg till pilotföretag för {row.label}</span>
-                <select className="input sm ft-add" value="" disabled={blocked} onChange={e => { if (e.target.value) change.mutate({ name: row.name, on: true, companyId: e.target.value }); }}>
-                  <option value="">Lägg till pilotföretag…</option>
-                  {addable.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-                </select></label>}
-            </div>
-          </li>;
-        })}</ul>;
-        if (!section.group) return <div key={section.rows[0]!.name}>{list}</div>;
-        return <details key={`g:${section.group}`} open className="ft-group">
-          <summary><b>{section.group}</b> <span className="muted small">{section.rows.length === 1 ? '1 flagga' : `${section.rows.length} flaggor`}</span></summary>
-          {list}
-        </details>;
-      })}
-    </div>
-    {panel.events.length > 0 && <section className="ft-history" aria-labelledby="feature-tests-history">
-      <h2 id="feature-tests-history">Senaste ändringar</h2>
-      <p className="muted small">Bara plattformsadmin ser historiken. Företagen ser inget av den.</p>
-      <ol className="admin-events">{panel.events.map((event, i) => <li key={`${event.at}-${i}`}>
-        <time dateTime={event.at}>{new Date(event.at).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' })}</time>
-        <span>{featureEventText(event)}</span>
-      </li>)}</ol>
+    {blocks.map(block => <section key={block.key} className="admin-dash-section" aria-label={block.title}>
+      <div className="admin-wa-head">
+        <h2>{block.title}</h2>
+        <span className="admin-tab-n">{block.rows.length}</span>
+      </div>
+      <ul className="card mt12 admin-dash-stack ft-rows">{block.rows.map(row => {
+        const locked = row.state === 'live' || row.state === 'off';
+        const addable = panel.companies.filter(c => !row.pilots.some(p => p.id === c.id));
+        return <li className="ft-row" key={row.name}>
+          <label className="ft-main">
+            <input type="checkbox" checked={row.state === 'live' || row.state === 'ticked'} disabled={locked || blocked || !panel.company}
+              onChange={e => panel.company && change.mutate({ name: row.name, on: e.target.checked, companyId: panel.company.id })} />
+            <span className="ft-text"><b>{row.label}</b><span className="muted small"><code>{row.name}</code> · tillagd {row.added}</span></span>
+          </label>
+          <span className={`chip ft-state ${row.state === 'live' ? 'chip-sage' : row.state === 'ticked' ? 'chip-ink' : 'chip-line'}`}>{FEATURE_STATE_TEXT[row.state]}</span>
+          <div className="ft-pilots" aria-label={`Pilotföretag för ${row.label}`}>
+            <span className="muted">Pilotföretag:</span>
+            {!row.pilots.length && <span className="muted">inga</span>}
+            {row.pilots.map(pilot => <span key={pilot.id} className="chip chip-lime ft-pilot" title={`Sedan ${pilot.since.slice(0, 10)}`}>
+              {pilot.name}
+              <button type="button" aria-label={`Stäng av ${row.label} för ${pilot.name}`} disabled={blocked}
+                onClick={() => change.mutate({ name: row.name, on: false, companyId: pilot.id })}>×</button>
+            </span>)}
+            {!locked && addable.length > 0 && <label><span className="sr-only">Lägg till pilotföretag för {row.label}</span>
+              <select className="input sm ft-add" value="" disabled={blocked} onChange={e => { if (e.target.value) change.mutate({ name: row.name, on: true, companyId: e.target.value }); }}>
+                <option value="">Lägg till pilotföretag…</option>
+                {addable.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select></label>}
+          </div>
+        </li>;
+      })}</ul>
+    </section>)}
+    {panel.events.length > 0 && <section className="admin-dash-section" aria-labelledby="feature-tests-history">
+      <div className="admin-wa-head"><h2 id="feature-tests-history">Senaste ändringar</h2></div>
+      <p className="small muted mt8">Bara plattformsadmin ser historiken. Företagen ser inget av den.</p>
+      <div className="card mt12 admin-dash-stack">
+        <ol className="admin-events">{panel.events.map((event, i) => <li key={`${event.at}-${i}`}>
+          <time dateTime={event.at}>{new Date(event.at).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' })}</time>
+          <span>{featureEventText(event)}</span>
+        </li>)}</ol>
+      </div>
     </section>}
-  </section>;
+  </div>;
 }
