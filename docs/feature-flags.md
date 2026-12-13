@@ -29,41 +29,86 @@ Live is only ever set in the secrets; the page cannot make anything visible to e
 stay saved while a flag is `live` or `off`, and apply again once the secret is set back to `test` (or removed). A row disappears from the page
 only when its flag is removed from `FEATURE_FLAGS` in the code.
 
-## Flags with channels (email, WhatsApp, …)
+## Flags with parts (channels, steps, kinds, …)
 
-A flag that a feature reads per channel (today `PRICE_GAP_BOX` and `QUOTE_KEEP_EDITS`) lists its channels in
-`FEATURE_FLAGS` (`channels: ['email', 'whatsapp']`). Its secret is read per channel, so every combination works, and the
-page "Tester" shows one box per channel (e.g. "Prisrutan … · E-post" and "… · WhatsApp") for your test company and
-for each pilot company. Each choice is saved as the flag's name plus the channel (`PRICE_GAP_BOX_EMAIL`).
+A flag can be split into parts that are switched one by one: `parts: ['email', 'whatsapp']` for something that works
+per channel (today `PRICE_GAP_BOX` and `QUOTE_KEEP_EDITS`), or any names the implementation needs
+(`parts: ['offert', 'faktura']`). Part names are lower case (a-z, 0-9, _). The page "Tester" shows one box per part
+(e.g. "Prisrutan … · E-post" and "… · WhatsApp") for your test company and for each pilot company; each choice is saved
+as the flag's name plus the part (`PRICE_GAP_BOX_EMAIL`). Nothing else has to be registered: adding a part to the list
+is enough. A nicer name on the page can be added in `PART_LABELS` (otherwise "offert" is shown as "Offert").
+
+The secret names the live parts, so every combination works:
 
 | Secret | Email | WhatsApp |
 |---|---|---|
 | `test` (or not set / empty) | on the page | on the page |
 | `email,test` | live for every company | on the page |
 | `whatsapp,test` | on the page | live for every company |
-| `email,whatsapp` (or `live`) | live | live |
+| `live` (or `email,whatsapp`) | live | live |
 | `email` | live | off |
 | `whatsapp` | off | live |
 | `off` (or `0`, `false`) | off | off |
 
-Unknown words are ignored, so a typo turns nothing on, and the values
-these lists had before mean what they always meant for every company not chosen on the page. To test only email,
-tick only the email box; add WhatsApp later.
+`live` turns every part on at once, however many there are. Unknown words are ignored, so a typo turns nothing on,
+and the values the channel lists had before mean what they always meant for every company not chosen on the page. To
+test only email, tick only the email box; add WhatsApp later.
 
-The secret is read by the app server (Lovable → Secrets) and by the Edge Functions (their own secrets), so set the same
-value in both, and set `TEST_COMPANY=true` for the Edge Functions too when testing there.
+A secret read by the app server (Lovable → Secrets) and by the Edge Functions (their own secrets) needs the same value
+in both, and `TEST_COMPANY=true` for the Edge Functions too when testing there.
 
-**A new channel (e.g. SMS):** add it to `CHANNELS` in `supabase/functions/_shared/feature-flag.ts` once a feature
-handles it, and to the feature's `channels`; the page then offers a box for it. The feature's own code must handle
-threads of that channel.
+**Channels:** a flag whose parts are conversation channels is read with the channel helpers, which also map a thread's
+stored channel (`wa` is WhatsApp). A new channel such as SMS goes into `CHANNELS` in
+`supabase/functions/_shared/feature-flag.ts` once a feature handles it, and into the feature's `parts`.
 
-**In code**, a channel flag is read as a list of channels for one company, never with `requireFeature`:
+## Example: two small implementations
+
+**A. An on/off flag: notes on the customer card.**
 
 ```ts
-// Edge Functions (and jobs): the live channels, plus those chosen for this company
-const channels = new Set(await featureChannelsForCompany(name => Deno.env.get(name), db, companyId, 'PRICE_GAP_BOX'));
-// loadWorkspace: viewChannels(features, 'PRICE_GAP_BOX'); a worker over many companies: featureChannelsPerCompany(...)
+// 1. supabase/functions/_shared/feature-flag.ts: the only list
+KUNDNOTERING: { label: 'Anteckningar på kundkortet', added: '2026-12-14' },
+
+// 2. src/lib/customer-notes.functions.ts: every server function starts with the check
+export const saveCustomerNote = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator(parseCustomerNote)
+  .handler(async ({ context, data }) => {
+    await requireFeature(context.supabase, 'KUNDNOTERING');
+    // ... save the note
+  });
+
+// 3. The customer card
+{featureVisible(workspace, 'KUNDNOTERING') && <CustomerNotes customerId={id} />}
 ```
+
+Secret `KUNDNOTERING=test`: tick it on the page for your test company (and pilots). Secret `KUNDNOTERING=live`: on for
+every company; the page shows it locked as live.
+
+**B. A flag with parts: automatic reminders for quotes and invoices.**
+
+```ts
+// 1. The only list
+PAMINNELSE: { label: 'Automatiska påminnelser', added: '2026-12-14', parts: ['offert', 'faktura'] },
+
+// 2. Server functions of one part
+await requireFeaturePart(context.supabase, 'PAMINNELSE', 'offert');
+
+// 3. The browser, per part
+{featurePartVisible(workspace, 'PAMINNELSE', 'faktura') && <InvoiceReminders />}
+
+// 4. A daily job with the service role, per company
+const parts = await featurePartsForCompany(supabaseAdmin, companyId, 'PAMINNELSE'); // e.g. ['offert']
+if (parts.includes('offert')) await remindQuotes(companyId);
+
+// 5. An Edge Function
+const parts = await featurePartsForCompany(name => Deno.env.get(name), db, companyId, 'PAMINNELSE'); // from ../_shared/feature-flag.ts
+```
+
+Secret `PAMINNELSE=offert,test`: quote reminders live for everyone, invoice reminders only where ticked. `PAMINNELSE=live`:
+both live. A misspelt part (`'fakture'`) does not compile, because the parts come from the list.
+
+**Tests for either:** stub the secrets with `vi.stubEnv`, and check that off refuses before the database, that a
+company chosen on the page gets it (and only the chosen part), and that `live` gives it to everyone.
 
 ## Turning it on (once)
 
@@ -88,7 +133,7 @@ Administration → Tester lists every flag in `FEATURE_FLAGS`, sortable newest f
 
 ## Adding a flag with a test mode
 
-Do every step, or none: a listed flag whose server functions lack `requireFeature` stays reachable while it is off.
+Do every step, or none: a listed flag whose server functions lack `requireFeature` (or `requireFeaturePart`) stays reachable while it is off. The steps below are for an on/off flag; a flag with parts uses the part helpers shown in the example above.
 
 **1. List the flag** in `FEATURE_FLAGS` (`supabase/functions/_shared/feature-flag.ts`). The name is also the secret's
 name. `added` is the day it was listed and sorts the page; `group` puts the flags of one implementation under one
@@ -164,7 +209,7 @@ To stop a test: untick it or remove the pilot companies. To stop it everywhere a
   `featureForCompany`. Removing a test mark removes that company's rows; deleting a company removes everything.
 - `feature_test_events` records every change (who, what, which company, when). Only the service role reads it; it
   feeds the history on the page and is never written to a company's audit log.
-- `loadWorkspace` adds `features` (`on`, `testCompany`, `testCompanies`) only while `TEST_COMPANY` is on or a listed
+- `loadWorkspace` adds `features` (`on`, `parts`, `testCompany`, `testCompanies`) only while `TEST_COMPANY` is on or a listed
   flag is live; otherwise there is no extra read.
 - Every server function of the module refuses while `TEST_COMPANY` is off and checks the platform role on the caller's
   own client before the service-role client is loaded.

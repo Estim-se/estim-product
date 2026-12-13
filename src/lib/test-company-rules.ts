@@ -1,6 +1,6 @@
 // Pure rules and Swedish texts for test companies and the admin page "Tester" (main switch TEST_COMPANY).
 // Browser-safe: no server imports.
-import { FEATURE_NAME, channelLabel, channelSecretStates, channelTickName, secretState, type FeatureInfo, type SecretState } from '../../supabase/functions/_shared/feature-flag';
+import { FEATURE_NAME, partLabel, partSecretStates, partTickName, secretState, type FeatureInfo, type SecretState } from '../../supabase/functions/_shared/feature-flag';
 
 export const FEATURE_OFF_MESSAGE = 'Funktionen är inte på för ditt företag.';
 export const TEST_COMPANY_OFF_MESSAGE = 'Testföretag är inte påslaget i den här miljön.';
@@ -33,22 +33,22 @@ export function parseTestMark(input: unknown): { companyId: string; test: boolea
   return { companyId: data['companyId'], test: data['test'] };
 }
 
-/** One row on the page: an on/off flag, or one channel of a channel-list flag (saved as e.g. PRICE_GAP_BOX_EMAIL). */
+/** One row on the page: an on/off flag, or one part of a flag with parts (saved as e.g. PRICE_GAP_BOX_EMAIL). */
 export interface PageEntry { name: string; label: string; group: string | null; added: string; state: (env: Record<string, string | undefined>) => SecretState }
 
 export function pageEntries(listed: Record<string, FeatureInfo>): PageEntry[] {
   return Object.entries(listed).flatMap(([flag, info]): PageEntry[] => {
     const group = info.group?.trim() || null;
-    if (!info.channels?.length) return [{ name: flag, label: info.label, group, added: info.added, state: env => secretState(env[flag]) }];
-    return info.channels.map(channel => ({
-      name: channelTickName(flag, channel), label: `${info.label} · ${channelLabel(channel)}`, group: group ?? info.label, added: info.added,
-      state: env => channelSecretStates(env[flag], info.channels!)[channel],
+    if (!info.parts?.length) return [{ name: flag, label: info.label, group, added: info.added, state: env => secretState(env[flag]) }];
+    return info.parts.map(part => ({
+      name: partTickName(flag, part), label: `${info.label} · ${partLabel(part)}`, group: group ?? info.label, added: info.added,
+      state: env => partSecretStates(env[flag], info.parts!)[part] ?? 'off',
     }));
   });
 }
 
-/** One listed flag (or one channel of a channel-list flag) on or off for one company: the admin's own test company or
- * a pilot company. */
+/** One listed flag (or one part of a flag with parts) on or off for one company: the admin's own test company or a
+ * pilot company. */
 export function parseFeatureTick(input: unknown, listed: Record<string, FeatureInfo>): { name: string; on: boolean; companyId: string } {
   const data = record(input);
   const name = data['name'];

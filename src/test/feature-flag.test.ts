@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FEATURE_FLAGS, channelSecretStates, channelTickName, featureChannelsByCompany, featureChannelsForCompany, featureForCompany, featureInfoProblems, flagOn,
+  FEATURE_FLAGS, featureChannelsByCompany, featureChannelsForCompany, featureForCompany, featureInfoProblems, featurePartsForCompany, flagOn, partLabel, partSecretStates, partTickName,
   registryProblems, secretState, testCompaniesOn, threadChannel, type FeatureFlag, type FeatureInfo, type TableReader,
 } from '../../supabase/functions/_shared/feature-flag';
-import { featureVisible, isTestCompany, testCompaniesVisible } from '@/lib/feature-flag';
+import { featurePartVisible, featureVisible, isTestCompany, testCompaniesVisible } from '@/lib/feature-flag';
 
 // Flags with a test mode (main switch TEST_COMPANY): one set of rules for the app server, the browser and the Edge
 // Functions. No network and no database: reads go to a fake that records them.
@@ -50,21 +50,21 @@ describe('the registry', () => {
     for (const added of ['2026-13-01', '2026-02-30', '13/12/2026', '2026-1-1', '']) expect(featureInfoProblems('X', { label: 'x', added })).toHaveLength(1);
   });
 
-  it('checks the channels of a channel-list flag and that their saved names are free', () => {
-    expect(featureInfoProblems('X', { label: 'x', added: '2026-12-13', channels: ['email', 'whatsapp'] })).toEqual([]);
-    for (const channels of [[], ['email', 'email'], ['sms']]) expect(featureInfoProblems('X', { label: 'x', added: '2026-12-13', channels: channels as never })).toHaveLength(1);
-    expect(featureInfoProblems(`X${'A'.repeat(58)}`, { label: 'x', added: '2026-12-13', channels: ['whatsapp'] })).toHaveLength(1);
-    expect(registryProblems({ X: { label: 'x', added: '2026-12-13', channels: ['email'] }, X_EMAIL: { label: 'y', added: '2026-12-13' } })).toEqual(['X_EMAIL is both a flag and X\'s email choice']);
+  it('checks the parts of a flag with parts and that their saved names are free', () => {
+    for (const parts of [['email', 'whatsapp'], ['offert', 'faktura'], ['sms'], ['steg_2']]) expect(featureInfoProblems('X', { label: 'x', added: '2026-12-13', parts })).toEqual([]);
+    for (const parts of [[], ['email', 'email'], ['Email'], ['test'], ['live'], ['off'], ['2steg'], ['a-b']]) expect(featureInfoProblems('X', { label: 'x', added: '2026-12-13', parts })).not.toEqual([]);
+    expect(featureInfoProblems(`X${'A'.repeat(58)}`, { label: 'x', added: '2026-12-13', parts: ['whatsapp'] })).toHaveLength(1);
+    expect(registryProblems({ X: { label: 'x', added: '2026-12-13', parts: ['email'] }, X_EMAIL: { label: 'y', added: '2026-12-13' } })).toEqual(['X_EMAIL is both a flag and X\'s email choice']);
   });
 
-  it('lists PRICE_GAP_BOX and QUOTE_KEEP_EDITS per channel', () => {
-    for (const name of ['PRICE_GAP_BOX', 'QUOTE_KEEP_EDITS'] as const) expect(FEATURE_FLAGS[name].channels).toEqual(['email', 'whatsapp']);
+  it('lists PRICE_GAP_BOX and QUOTE_KEEP_EDITS with email and WhatsApp as parts', () => {
+    for (const name of ['PRICE_GAP_BOX', 'QUOTE_KEEP_EDITS'] as const) expect(FEATURE_FLAGS[name].parts).toEqual(['email', 'whatsapp']);
   });
 });
 
-describe('channel-list secrets', () => {
+describe('secrets of a flag with parts', () => {
   const both = ['email', 'whatsapp'] as const;
-  const read = (value: string | undefined) => channelSecretStates(value, both);
+  const read = (value: string | undefined) => partSecretStates(value, both);
 
   it('gives every combination of live, page and off per channel', () => {
     expect(read('test')).toEqual({ email: 'page', whatsapp: 'page' });
@@ -84,8 +84,16 @@ describe('channel-list secrets', () => {
     expect(read('emial,whatsapp')).toEqual({ email: 'off', whatsapp: 'live' });
   });
 
-  it('names each channel\'s choice and maps the stored thread channel', () => {
-    expect(channelTickName('PRICE_GAP_BOX', 'whatsapp')).toBe('PRICE_GAP_BOX_WHATSAPP');
+  it('works the same for any parts: live turns every part on', () => {
+    const parts = ['offert', 'faktura', 'paminnelse_2'];
+    expect(partSecretStates('live', parts)).toEqual({ offert: 'live', faktura: 'live', paminnelse_2: 'live' });
+    expect(partSecretStates('faktura,test', parts)).toEqual({ offert: 'page', faktura: 'live', paminnelse_2: 'page' });
+    expect(partSecretStates('offert', parts)).toEqual({ offert: 'live', faktura: 'off', paminnelse_2: 'off' });
+  });
+
+  it('names each part\'s choice and label, and maps the stored thread channel', () => {
+    expect(partTickName('PRICE_GAP_BOX', 'whatsapp')).toBe('PRICE_GAP_BOX_WHATSAPP');
+    expect([partLabel('email'), partLabel('whatsapp'), partLabel('offert'), partLabel('steg_2')]).toEqual(['E-post', 'WhatsApp', 'Offert', 'Steg 2']);
     expect([threadChannel('wa'), threadChannel('whatsapp'), threadChannel('email'), threadChannel('sms'), threadChannel(null)]).toEqual(['whatsapp', 'whatsapp', 'email', null, null]);
   });
 });
@@ -109,6 +117,11 @@ describe('featureChannelsForCompany (Edge Functions, jobs and workers)', () => {
     expect(Object.fromEntries(byCompany)).toEqual({ [C]: ['email'], [D]: ['whatsapp'], other: [] });
     expect(reads).toEqual(['feature_tests']);
     expect(await featureChannelsForCompany(env({ PRICE_GAP_BOX: 'whatsapp,test', TEST_COMPANY: '1' }), fakeDb({ feature_tests: ticks }).db, C, 'PRICE_GAP_BOX')).toEqual(['email', 'whatsapp']);
+  });
+
+  it('reads any parts the same way (featurePartsForCompany)', async () => {
+    const { db } = fakeDb({ feature_tests: { data: [{ company_id: C, flag: 'PAMINNELSE_FAKTURA' }], error: null } });
+    expect(await featurePartsForCompany(env({ PAMINNELSE: 'offert,test', TEST_COMPANY: '1' }), db, C, 'PAMINNELSE', ['offert', 'faktura'])).toEqual(['offert', 'faktura']);
   });
 
   it('leaves only the live channels on a failed read or missing SQL', async () => {
@@ -168,6 +181,15 @@ describe('featureForCompany (Edge Functions and jobs)', () => {
     const { db, reads } = fakeDb({});
     expect(await featureForCompany(env({ TEST_COMPANY: '1' }), db, C, 'not-a-flag')).toBe(false);
     expect(reads).toEqual([]);
+  });
+});
+
+describe('featurePartVisible', () => {
+  it('shows a part only when the server said it is on', () => {
+    const workspace = { data: { features: { on: [], parts: { PRICE_GAP_BOX: ['email'] }, testCompany: true, testCompanies: true } } };
+    expect(featurePartVisible(workspace, 'PRICE_GAP_BOX', 'email')).toBe(true);
+    expect(featurePartVisible(workspace, 'PRICE_GAP_BOX', 'whatsapp')).toBe(false);
+    expect(featurePartVisible({ data: null }, 'PRICE_GAP_BOX', 'email')).toBe(false);
   });
 });
 
