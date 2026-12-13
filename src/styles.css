@@ -1198,6 +1198,7 @@ code,kbd,.mono{font-family:'Geist Mono',ui-monospace,monospace}
 .admin-search svg{position:absolute;left:10px;top:50%;width:15px;height:15px;transform:translateY(-50%);color:var(--muted);pointer-events:none}
 .admin-search .input{height:32px;padding-left:32px}
 .admin-list-tools .prototype-control.btn-sm{height:32px;flex:none}
+.admin-list-tools-more{padding-top:0}
 .admin-filter{display:flex;gap:4px;padding:0 16px 12px;border-bottom:1px solid var(--line)}
 .admin-filter-n{margin-left:2px;color:var(--muted);font-variant-numeric:tabular-nums}
 .admin-companies{flex:1;overflow:auto;margin:0;padding:6px 8px}
@@ -1290,6 +1291,35 @@ a.admin-kpi:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .admin-empty h2{font-size:18px;color:var(--ink)}
 .admin-empty p{font-size:13.5px}
 .admin-create{display:flex;flex-direction:column;gap:16px;max-width:480px}
+/* Admin page "Tester" (TEST_COMPANY): one row per flag or part, its state, and its pilot companies below it. */
+.feature-tests{display:flex;flex-direction:column;gap:14px;max-width:860px}
+.feature-tests h1{font-size:24px;letter-spacing:-.02em}
+.feature-tests h2{font-size:16px}
+.feature-tests>p{margin:0}
+.ft-info{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 12px;font-size:12.5px;line-height:1.45;color:var(--ink2)}
+.ft-tools{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px}
+.ft-tools .admin-search{flex:1 1 260px}
+.ft-tools .field{flex:none}
+.ft-tools .field select{width:auto;min-width:140px}
+.ft-list{display:flex;flex-direction:column;gap:8px}
+.ft-group{border-top:1px solid var(--line);padding-top:6px}
+.ft-group>summary{display:flex;align-items:baseline;gap:8px;padding:8px 0;cursor:pointer;font-size:14px}
+.ft-rows{list-style:none;margin:0;padding:0}
+.ft-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;align-items:start;padding:12px 0;border-top:1px solid var(--line)}
+.ft-rows .ft-row:first-child{border-top:0}
+.ft-main{display:flex;align-items:flex-start;gap:10px;min-width:0;cursor:pointer}
+.ft-main input{flex:none;margin-top:3px;width:16px;height:16px}
+.ft-text{display:flex;flex-direction:column;gap:2px;min-width:0;overflow-wrap:anywhere}
+.ft-text b{font-weight:500}
+.ft-text code{font-size:11.5px}
+.ft-state{justify-self:end}
+.ft-pilots{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding-left:26px;font-size:12.5px}
+.ft-pilot{gap:4px;padding-right:4px}
+.ft-pilot button{display:inline-grid;place-items:center;width:18px;height:18px;border:0;border-radius:999px;background:transparent;color:inherit;font-size:14px;line-height:1;cursor:pointer}
+.ft-pilot button:hover{background:rgba(0,0,0,.08)}
+.ft-add{width:auto;min-width:200px;height:28px;padding-right:28px;font-size:12.5px}
+.ft-history{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+@media (max-width:640px){.ft-row{grid-template-columns:minmax(0,1fr)}.ft-state{justify-self:start;margin-left:26px}}
 .admin-retention{max-width:640px}
 .admin-retention fieldset{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:var(--panel)}
 .admin-retention legend{padding:0 6px}

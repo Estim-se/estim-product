@@ -91,37 +91,37 @@ export function FeatureTestsPage() {
     {panel.company
       ? <p className="muted">Bockarna gäller ditt testföretag <b>{panel.company.name}</b>: {ticked === 1 ? '1 funktion är på' : `${ticked} funktioner är på`} där. Pilotföretag lägger du till per funktion.</p>
       : !panel.sqlMissing && <p className="flag" role="note">{NO_TEST_COMPANY_MESSAGE}</p>}
-    <p className="price-warn small mt12" role="note">{LIVE_INFO}</p>
-    {panel.sqlMissing && <p className="flag mt12" role="alert">Tabellen för bockarna finns inte i databasen ännu (docs/access/test-companies.sql). Inget kan väljas förrän den är tillämpad.</p>}
-    <div className="row wrap mt16">
+    <p className="ft-info" role="note">{LIVE_INFO}</p>
+    {panel.sqlMissing && <p className="flag" role="alert">Tabellen för bockarna finns inte i databasen ännu (docs/access/test-companies.sql). Inget kan väljas förrän den är tillämpad.</p>}
+    <div className="ft-tools">
       <label className="admin-search"><Icon name="search" /><span className="sr-only">Sök test</span><input className="input" type="search" placeholder="Sök namn, beskrivning, grupp eller företag" value={term} onChange={e => setTerm(e.target.value)} /></label>
       <label className="field">Sortera<select className="input sm" value={sort} onChange={e => setSort(e.target.value as FeatureSort)}>{FEATURE_SORTS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
     </div>
-    {error && <p className="flag mt12" role="alert">{error}</p>}
-    {!rows.length && <p className="muted mt16">Inga funktioner har testläge ännu. En ny implementation läggs i FEATURE_FLAGS (supabase/functions/_shared/feature-flag.ts) och syns då här.</p>}
-    {rows.length > 0 && !sections.length && <p className="muted mt16">Inga tester matchar sökningen.</p>}
-    <div className="feature-test-list mt16">
+    {error && <p className="flag" role="alert">{error}</p>}
+    {!rows.length && <p className="muted">Inga funktioner har testläge ännu. En ny implementation läggs i FEATURE_FLAGS (supabase/functions/_shared/feature-flag.ts) och syns då här.</p>}
+    {rows.length > 0 && !sections.length && <p className="muted">Inga tester matchar sökningen.</p>}
+    <div className="ft-list">
       {sections.map(section => {
-        const list = <ul className="team-list">{section.rows.map(row => {
+        const list = <ul className="ft-rows">{section.rows.map(row => {
           const locked = row.state === 'live' || row.state === 'off';
           const addable = panel.companies.filter(c => !row.pilots.some(p => p.id === c.id));
-          return <li className="team-row feature-test-row" key={row.name}>
-            <label className="row wrap min-w-0">
+          return <li className="ft-row" key={row.name}>
+            <label className="ft-main">
               <input type="checkbox" checked={row.state === 'live' || row.state === 'ticked'} disabled={locked || blocked || !panel.company}
                 onChange={e => panel.company && change.mutate({ name: row.name, on: e.target.checked, companyId: panel.company.id })} />
-              <span className="team-who"><b>{row.label}</b><span className="muted small"><code>{row.name}</code> · tillagd {row.added}</span></span>
+              <span className="ft-text"><b>{row.label}</b><span className="muted small"><code>{row.name}</code> · tillagd {row.added}</span></span>
             </label>
-            <span className={`chip ${row.state === 'live' ? 'chip-sage' : row.state === 'ticked' ? 'chip-ink' : 'chip-line'}`}>{FEATURE_STATE_TEXT[row.state]}</span>
-            <div className="row wrap small feature-test-pilots" aria-label={`Pilotföretag för ${row.label}`}>
+            <span className={`chip ft-state ${row.state === 'live' ? 'chip-sage' : row.state === 'ticked' ? 'chip-ink' : 'chip-line'}`}>{FEATURE_STATE_TEXT[row.state]}</span>
+            <div className="ft-pilots" aria-label={`Pilotföretag för ${row.label}`}>
               <span className="muted">Pilotföretag:</span>
               {!row.pilots.length && <span className="muted">inga</span>}
-              {row.pilots.map(pilot => <span key={pilot.id} className="chip chip-lime" title={`Sedan ${pilot.since.slice(0, 10)}`}>
+              {row.pilots.map(pilot => <span key={pilot.id} className="chip chip-lime ft-pilot" title={`Sedan ${pilot.since.slice(0, 10)}`}>
                 {pilot.name}
-                <button type="button" className="xbtn" aria-label={`Stäng av ${row.label} för ${pilot.name}`} disabled={blocked}
+                <button type="button" aria-label={`Stäng av ${row.label} för ${pilot.name}`} disabled={blocked}
                   onClick={() => change.mutate({ name: row.name, on: false, companyId: pilot.id })}>×</button>
               </span>)}
               {!locked && addable.length > 0 && <label><span className="sr-only">Lägg till pilotföretag för {row.label}</span>
-                <select className="input sm" value="" disabled={blocked} onChange={e => { if (e.target.value) change.mutate({ name: row.name, on: true, companyId: e.target.value }); }}>
+                <select className="input sm ft-add" value="" disabled={blocked} onChange={e => { if (e.target.value) change.mutate({ name: row.name, on: true, companyId: e.target.value }); }}>
                   <option value="">Lägg till pilotföretag…</option>
                   {addable.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </select></label>}
@@ -129,13 +129,13 @@ export function FeatureTestsPage() {
           </li>;
         })}</ul>;
         if (!section.group) return <div key={section.rows[0]!.name}>{list}</div>;
-        return <details key={`g:${section.group}`} open className="feature-test-group">
+        return <details key={`g:${section.group}`} open className="ft-group">
           <summary><b>{section.group}</b> <span className="muted small">{section.rows.length === 1 ? '1 flagga' : `${section.rows.length} flaggor`}</span></summary>
           {list}
         </details>;
       })}
     </div>
-    {panel.events.length > 0 && <section className="mt24" aria-labelledby="feature-tests-history">
+    {panel.events.length > 0 && <section className="ft-history" aria-labelledby="feature-tests-history">
       <h2 id="feature-tests-history">Senaste ändringar</h2>
       <p className="muted small">Bara plattformsadmin ser historiken. Företagen ser inget av den.</p>
       <ol className="admin-events">{panel.events.map((event, i) => <li key={`${event.at}-${i}`}>
