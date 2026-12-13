@@ -29,6 +29,42 @@ Live is only ever set in the secrets; the page cannot make anything visible to e
 stay saved while a flag is `live` or `off`, and apply again once the secret is set back to `test` (or removed). A row disappears from the page
 only when its flag is removed from `FEATURE_FLAGS` in the code.
 
+## Flags with channels (email, WhatsApp, …)
+
+A flag that a feature reads per channel (today `PRICE_GAP_BOX` and `QUOTE_KEEP_EDITS`) lists its channels in
+`FEATURE_FLAGS` (`channels: ['email', 'whatsapp']`). Its secret is read per channel, so every combination works, and the
+page "Tester" shows one box per channel (e.g. "Prisrutan … · E-post" and "… · WhatsApp") for your test company and
+for each pilot company. Each choice is saved as the flag's name plus the channel (`PRICE_GAP_BOX_EMAIL`).
+
+| Secret | Email | WhatsApp |
+|---|---|---|
+| `test` (or not set / empty) | on the page | on the page |
+| `email,test` | live for every company | on the page |
+| `whatsapp,test` | on the page | live for every company |
+| `email,whatsapp` (or `live`) | live | live |
+| `email` | live | off |
+| `whatsapp` | off | live |
+| `off` (or `0`, `false`) | off | off |
+
+Unknown words are ignored, so a typo turns nothing on, and the values
+these lists had before mean what they always meant for every company not chosen on the page. To test only email,
+tick only the email box; add WhatsApp later.
+
+The secret is read by the app server (Lovable → Secrets) and by the Edge Functions (their own secrets), so set the same
+value in both, and set `TEST_COMPANY=true` for the Edge Functions too when testing there.
+
+**A new channel (e.g. SMS):** add it to `CHANNELS` in `supabase/functions/_shared/feature-flag.ts` once a feature
+handles it, and to the feature's `channels`; the page then offers a box for it. The feature's own code must handle
+threads of that channel.
+
+**In code**, a channel flag is read as a list of channels for one company, never with `requireFeature`:
+
+```ts
+// Edge Functions (and jobs): the live channels, plus those chosen for this company
+const channels = new Set(await featureChannelsForCompany(name => Deno.env.get(name), db, companyId, 'PRICE_GAP_BOX'));
+// loadWorkspace: viewChannels(features, 'PRICE_GAP_BOX'); a worker over many companies: featureChannelsPerCompany(...)
+```
+
 ## Turning it on (once)
 
 1. Ask Lovable to apply `docs/access/test-companies.sql` (`docs/inbox/check-applied-sql.sql` shows whether it is applied).

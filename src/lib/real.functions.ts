@@ -4,14 +4,12 @@ import { parseMutation } from "./real.schemas";
 import { adminWithoutActiveCompany } from "./access-rules";
 import { saveCompanyAutoReply } from "./company-auto-reply";
 import { anbudEnabled } from "./anbud-flag.server";
-import { priceGapChannelList } from "./price-gap-flag.server";
-import { quoteKeepEditsChannelList } from "./quote-keep-edits-flag.server";
 import { WORKSPACE_AUDIT_COLUMNS, WORKSPACE_THREAD_COLUMNS, slimAudit } from "./workspace-columns";
 import { lazyInboxEnabled, readLazyInboxRows } from "./lazy-inbox.server";
 import { quotePortalEnabled } from "./quote-portal-flag.server";
 import { latestSentQuotes } from "./sent-quote";
 import { readSentQuoteRows, type SentQuoteRead } from "./sent-quote.server";
-import { featuresView } from "./test-company.server";
+import { featuresView, viewChannels } from "./test-company.server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -57,9 +55,9 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         audit: [],
         channels: [],
         anbudEnabled: anbudEnabled(),
-        priceGapChannels: priceGapChannelList(),
+        priceGapChannels: viewChannels(features, "PRICE_GAP_BOX"),
         // Server flag QUOTE_KEEP_EDITS (channel list, empty by default): where the price choice box and "Ersätt" may show.
-        quoteKeepEditsChannels: quoteKeepEditsChannelList(),
+        quoteKeepEditsChannels: viewChannels(features, "QUOTE_KEEP_EDITS"),
         lazy: false,
         quotePortal: false,
         sentQuotes: [],
@@ -160,10 +158,11 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       whatsAppSendingConnected: Boolean(process.env["N8N_WA_SEND_URL"]?.trim()),
       // Server flag ANBUD_ENABLED (off by default): every Anbud entry in the app is shown only when this is true.
       anbudEnabled: anbudEnabled(),
-      // Server flag PRICE_GAP_BOX (channel list, empty by default): the channels where the price box may show.
-      priceGapChannels: priceGapChannelList(),
+      // Server flag PRICE_GAP_BOX (channel list, empty by default): the channels where the price box may show; the live
+      // channels plus, in a company chosen on the page "Tester", the channels ticked there (docs/feature-flags.md).
+      priceGapChannels: viewChannels(features, "PRICE_GAP_BOX"),
       // Server flag QUOTE_KEEP_EDITS (channel list, empty by default): where the price choice box and "Ersätt" may show.
-      quoteKeepEditsChannels: quoteKeepEditsChannelList(),
+      quoteKeepEditsChannels: viewChannels(features, "QUOTE_KEEP_EDITS"),
       // True when messages, quotes and audit hold only what the lists show; the browser then reads a conversation's
       // history when it is opened (src/lib/thread-history.ts).
       lazy: Boolean(lazy),

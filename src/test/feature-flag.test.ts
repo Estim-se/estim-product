@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  FEATURE_FLAGS, featureForCompany, featureInfoProblems, flagOn, secretState, testCompaniesOn, type FeatureFlag, type FeatureInfo, type TableReader,
+  FEATURE_FLAGS, channelSecretStates, channelTickName, featureChannelsByCompany, featureChannelsForCompany, featureForCompany, featureInfoProblems, flagOn,
+  registryProblems, secretState, testCompaniesOn, threadChannel, type FeatureFlag, type FeatureInfo, type TableReader,
 } from '../../supabase/functions/_shared/feature-flag';
 import { featureVisible, isTestCompany, testCompaniesVisible } from '@/lib/feature-flag';
 
@@ -37,7 +38,7 @@ describe('flagOn', () => {
 
 describe('the registry', () => {
   it('lists only well-formed flags with a real date', () => {
-    expect(Object.entries(FEATURE_FLAGS as Record<string, FeatureInfo>).flatMap(([name, info]) => featureInfoProblems(name, info))).toEqual([]);
+    expect(registryProblems(FEATURE_FLAGS as Record<string, FeatureInfo>)).toEqual([]);
   });
 
   it('finds every kind of mistake in an entry', () => {
@@ -47,6 +48,73 @@ describe('the registry', () => {
     expect(featureInfoProblems('X', { label: ' ', added: '2026-12-13' })).toEqual(['X: label is empty']);
     expect(featureInfoProblems('X', { label: 'x', group: '', added: '2026-12-13' })).toEqual(['X: group is empty']);
     for (const added of ['2026-13-01', '2026-02-30', '13/12/2026', '2026-1-1', '']) expect(featureInfoProblems('X', { label: 'x', added })).toHaveLength(1);
+  });
+
+  it('checks the channels of a channel-list flag and that their saved names are free', () => {
+    expect(featureInfoProblems('X', { label: 'x', added: '2026-12-13', channels: ['email', 'whatsapp'] })).toEqual([]);
+    for (const channels of [[], ['email', 'email'], ['sms']]) expect(featureInfoProblems('X', { label: 'x', added: '2026-12-13', channels: channels as never })).toHaveLength(1);
+    expect(featureInfoProblems(`X${'A'.repeat(58)}`, { label: 'x', added: '2026-12-13', channels: ['whatsapp'] })).toHaveLength(1);
+    expect(registryProblems({ X: { label: 'x', added: '2026-12-13', channels: ['email'] }, X_EMAIL: { label: 'y', added: '2026-12-13' } })).toEqual(['X_EMAIL is both a flag and X\'s email choice']);
+  });
+
+  it('lists PRICE_GAP_BOX and QUOTE_KEEP_EDITS per channel', () => {
+    for (const name of ['PRICE_GAP_BOX', 'QUOTE_KEEP_EDITS'] as const) expect(FEATURE_FLAGS[name].channels).toEqual(['email', 'whatsapp']);
+  });
+});
+
+describe('channel-list secrets', () => {
+  const both = ['email', 'whatsapp'] as const;
+  const read = (value: string | undefined) => channelSecretStates(value, both);
+
+  it('gives every combination of live, page and off per channel', () => {
+    expect(read('test')).toEqual({ email: 'page', whatsapp: 'page' });
+    expect(read(undefined)).toEqual({ email: 'page', whatsapp: 'page' });
+    expect(read('')).toEqual({ email: 'page', whatsapp: 'page' });
+    expect(read('email,test')).toEqual({ email: 'live', whatsapp: 'page' });
+    expect(read(' WhatsApp , Test ')).toEqual({ email: 'page', whatsapp: 'live' });
+    expect(read('email,whatsapp')).toEqual({ email: 'live', whatsapp: 'live' });
+    expect(read('live')).toEqual({ email: 'live', whatsapp: 'live' });
+    expect(read('email')).toEqual({ email: 'live', whatsapp: 'off' });
+    expect(read('whatsapp')).toEqual({ email: 'off', whatsapp: 'live' });
+    for (const value of ['off', '0', 'false', 'email,off', 'test,0']) expect(read(value)).toEqual({ email: 'off', whatsapp: 'off' });
+  });
+
+  it('keeps the values these lists had before: a typo or "1" turns nothing on', () => {
+    for (const value of ['1', 'true', 'on', 'emial', 'sms']) expect(read(value)).toEqual({ email: 'off', whatsapp: 'off' });
+    expect(read('emial,whatsapp')).toEqual({ email: 'off', whatsapp: 'live' });
+  });
+
+  it('names each channel\'s choice and maps the stored thread channel', () => {
+    expect(channelTickName('PRICE_GAP_BOX', 'whatsapp')).toBe('PRICE_GAP_BOX_WHATSAPP');
+    expect([threadChannel('wa'), threadChannel('whatsapp'), threadChannel('email'), threadChannel('sms'), threadChannel(null)]).toEqual(['whatsapp', 'whatsapp', 'email', null, null]);
+  });
+});
+
+describe('featureChannelsForCompany (Edge Functions, jobs and workers)', () => {
+  const C = '11111111-1111-4111-8111-111111111111', D = '22222222-2222-4222-8222-222222222222';
+  const env = (values: Record<string, string>) => (name: string) => values[name];
+  const ticks = { data: [{ company_id: C, flag: 'PRICE_GAP_BOX_EMAIL' }, { company_id: D, flag: 'PRICE_GAP_BOX_WHATSAPP' }], error: null };
+
+  it('answers the live channels without a read while TEST_COMPANY is off or nothing is left to the page', async () => {
+    for (const [values, expected] of [[{ PRICE_GAP_BOX: 'email' }, ['email']], [{ PRICE_GAP_BOX: 'test' }, []], [{ PRICE_GAP_BOX: 'email,whatsapp', TEST_COMPANY: '1' }, ['email', 'whatsapp']], [{ PRICE_GAP_BOX: 'off', TEST_COMPANY: '1' }, []]] as const) {
+      const { db, reads } = fakeDb({});
+      expect(await featureChannelsForCompany(env(values), db, C, 'PRICE_GAP_BOX')).toEqual(expected);
+      expect(reads).toEqual([]);
+    }
+  });
+
+  it('adds the channels chosen for this company, one read for several companies', async () => {
+    const { db, reads } = fakeDb({ feature_tests: ticks });
+    const byCompany = await featureChannelsByCompany(env({ PRICE_GAP_BOX: 'test', TEST_COMPANY: '1' }), db, [C, D, 'other'], 'PRICE_GAP_BOX');
+    expect(Object.fromEntries(byCompany)).toEqual({ [C]: ['email'], [D]: ['whatsapp'], other: [] });
+    expect(reads).toEqual(['feature_tests']);
+    expect(await featureChannelsForCompany(env({ PRICE_GAP_BOX: 'whatsapp,test', TEST_COMPANY: '1' }), fakeDb({ feature_tests: ticks }).db, C, 'PRICE_GAP_BOX')).toEqual(['email', 'whatsapp']);
+  });
+
+  it('leaves only the live channels on a failed read or missing SQL', async () => {
+    for (const answer of [{ data: null, error: { code: '42P01' } }, new Error('network')]) {
+      expect(await featureChannelsForCompany(env({ PRICE_GAP_BOX: 'email,test', TEST_COMPANY: '1' }), fakeDb({ feature_tests: answer }).db, C, 'PRICE_GAP_BOX')).toEqual(['email']);
+    }
   });
 });
 
@@ -59,8 +127,9 @@ function fakeDb(answers: Record<string, { data: unknown; error: { code?: string 
       const answer = answers[table] ?? { data: null, error: null };
       const query = {
         eq: (column: string, value: string) => { filters.push([column, value]); return query; },
+        in: () => query,
         maybeSingle: () => answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer),
-        then: (ok: (v: unknown) => unknown) => Promise.resolve(answer).then(ok),
+        then: (ok: (v: unknown) => unknown, bad?: (e: unknown) => unknown) => (answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer)).then(ok, bad),
       };
       return { select: () => query as never };
     },

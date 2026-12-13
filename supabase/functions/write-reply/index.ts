@@ -30,8 +30,9 @@ import { mailboxChangeReplyEnabled } from '../_shared/mailbox-change-reply.ts';
 import { draftTextForMailboxChange } from '../_shared/mailbox-change-lookup.ts';
 import { REPLY_SAFETY_VERSION, verifiedReplyKind } from '../_shared/reply-safety.ts';
 import { normaliseReplyDashes } from '../_shared/reply-punctuation.ts';
-import { missingPriceItems, priceGapChannels, priceGapOn, priceGapWarnings } from '../_shared/price-gap.ts';
-import { priceChoiceWarnings, priceConflicts, quoteKeepEditsChannels, quoteKeepEditsOn } from '../_shared/quote-merge.ts';
+import { missingPriceItems, priceGapOn, priceGapWarnings } from '../_shared/price-gap.ts';
+import { featureChannelsForCompany } from '../_shared/feature-flag.ts';
+import { priceChoiceWarnings, priceConflicts, quoteKeepEditsOn } from '../_shared/quote-merge.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
 
 // Saved on the thread by interpret-request (save_interpretation); only the fields this reply reads.
@@ -87,11 +88,18 @@ Deno.serve(async (req) => {
   const docChannel = channel === "wa" || emailDocs;
   // PRICE_GAP_BOX (channel list, empty by default): a job item without a price gets no AI draft. The model is not
   // called; the draft is left empty for a person, with one "Pris saknas: X" per item. An empty draft cannot be sent.
-  const missingPrices = priceGapOn(priceGapChannels(Deno.env?.get?.("PRICE_GAP_BOX")), channel) ? missingPriceItems(body.interpretation) : [];
+  // Per company: the live channels, plus those ticked on the page "Tester" (docs/feature-flags.md; no read while
+  // TEST_COMPANY is off).
+  const flagEnv = (name: string) => Deno.env?.get?.(name);
+  const [priceGapList, keepEditsChannels] = await Promise.all([
+    featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
+    featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
+  ]);
+  const missingPrices = priceGapOn(new Set(priceGapList), channel) ? missingPriceItems(body.interpretation) : [];
   // QUOTE_KEEP_EDITS (channel list, empty by default): an item priced by hand in the quote that the price list now has
   // too waits for a person's choice ("Välj pris: X"), the same way: no model call and an empty draft. A missing price
   // comes first; the choice is asked for on the run after it.
-  const priceChoice = !missingPrices.length && quoteKeepEditsOn(quoteKeepEditsChannels(Deno.env?.get?.("QUOTE_KEEP_EDITS")), channel) ? priceConflicts(body.interpretation) : [];
+  const priceChoice = !missingPrices.length && quoteKeepEditsOn(new Set(keepEditsChannels), channel) ? priceConflicts(body.interpretation) : [];
   if (missingPrices.length || priceChoice.length) {
     const warnings = missingPrices.length ? priceGapWarnings(missingPrices) : priceChoiceWarnings(priceChoice);
     if (auth.jobId) {

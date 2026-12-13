@@ -7,7 +7,7 @@ import { FEATURE_FLAGS } from '../../supabase/functions/_shared/feature-flag';
 import { assertBoundedInput } from './input-limits';
 import {
   ALREADY_IN_COMPANY_MESSAGE, MOMENTS_FAILED_MESSAGE, OWN_COMPANY_ONLY_MESSAGE, TEST_COMPANY_OFF_MESSAGE, TEST_SQL_MISSING_MESSAGE,
-  featureTestRows, parseFeatureTick, parseTestCompanyName, parseTestMark, testCompanySqlMessage, type FeatureEvent, type FeatureTestRow, type FeatureTick,
+  featureTestRows, pageEntries, parseFeatureTick, parseTestCompanyName, parseTestMark, testCompanySqlMessage, type FeatureEvent, type FeatureTestRow, type FeatureTick,
 } from './test-company-rules';
 
 type Context = { supabase: Parameters<typeof import('./access.server').requireManager>[0]; userId: string };
@@ -106,7 +106,7 @@ export const loadFeatureTests = createServerFn({ method: 'POST' }).middleware([r
     const actorIds = [...new Set(eventRows.map(e => e.actor))];
     const people = actorIds.length ? await db.from('profiles').select('id,display_name').in('id', actorIds) : { data: [], error: null };
     const actors = new Map(((people.data ?? []) as { id: string; display_name: string }[]).map(p => [p.id, p.display_name]));
-    const labels = new Map(Object.entries(FEATURE_FLAGS as Record<string, { label: string }>).map(([name, info]) => [name, info.label]));
+    const labels = new Map(pageEntries(FEATURE_FLAGS).map(entry => [entry.name, entry.label]));
     return {
       enabled: true,
       sqlMissing,
