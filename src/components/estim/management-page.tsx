@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useQuery } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
@@ -23,6 +23,14 @@ import { AdminDashboard } from './admin-dashboard';
 import { Loading } from './v2/scope';
 import { useInviteeNames } from './use-invitee-names';
 import { INVITEE_NAME_HINT } from '@/lib/invitee-name';
+import { testCompaniesVisible } from '@/lib/feature-flag';
+import { convertConfirmText } from '@/lib/test-company-rules';
+import { TestCompanyChip } from './test-company-chip';
+
+// TEST_COMPANY (off by default): the form and the page "Tester" load only when shown, so with the switch off this page
+// imports exactly what it did before.
+const CreateTestCompany = lazy(() => import('./test-company').then(m => ({ default: m.CreateTestCompany })));
+const FeatureTestsPage = lazy(() => import('./test-company').then(m => ({ default: m.FeatureTestsPage })));
 
 type ManagedCompany = Awaited<ReturnType<typeof loadManagement>>[number];
 type Member = ManagedCompany['members'][number];
@@ -186,6 +194,8 @@ export function ManagementPage() {
   const wa = useWhatsAppAdmin(waCompanyIds, query.isSuccess);
   const onboarding = useOnboardingAdmin(query.isSuccess);
   const health = useAdminDashboardHealth(query.isSuccess && !(onboarding.active && search.visa === 'nytt'));
+  // TEST_COMPANY (off by default): the workspace says whether the switch is on; with it off none of this is shown.
+  const tests = testCompaniesVisible(workspace);
   if (!workspace.signedIn) return <main className="onboarding-page"><h1>Logga in</h1><Link to="/auth" className="link mt16">Till inloggningen</Link></main>;
   if (workspace.mode !== 'real') return <main className="onboarding-page"><h1>Administration</h1><Button variant="prototype" className="btn btn-primary mt16" onClick={() => workspace.setMode('real')}>Verkligt läge</Button></main>;
   if (query.isPending) return <Loading label="Läser uppgifter…" className="mt24" />;
@@ -214,6 +224,19 @@ export function ManagementPage() {
     health: health.data,
   });
   const openOnboardings = new Set([...onboarding.open, ...dashboard.onboardings.map(o => o.companyId)]);
+  // A platform admin without a company may create a test company; one with a company may mark only their own.
+  const canCreateTest = tests && workspace.data?.platform === true && !workspace.data.role;
+  const ownCompanyId = tests && workspace.data?.platform === true ? workspace.data.company?.id ?? null : null;
+  async function setTestMark(company: ManagedCompany, test: boolean) {
+    if (test && !window.confirm(convertConfirmText(company))) return;
+    if (!test && !window.confirm(`Ta bort testmarkeringen för ${company.name}? Funktioner som bara testas slutar synas där direkt. Inget annat ändras.`)) return;
+    try {
+      const { setOwnTestCompany } = await import('@/lib/test-company.functions');
+      await setOwnTestCompany({ data: { companyId: company.id, test } });
+      setMessage(test ? `${company.name} är nu ett testföretag.` : `${company.name} är inte längre ett testföretag.`);
+    } catch (error) { setMessage(error instanceof Error ? error.message : 'Testmarkeringen kunde inte ändras.'); }
+    await Promise.all([query.refetch(), workspace.refresh()]);
+  }
 
   function renderCompany(company: ManagedCompany) {
     const openCases = dashboard.openCasesByCompany.get(company.id) ?? 0;
@@ -221,7 +244,8 @@ export function ManagementPage() {
     return <li key={company.id}><Link to="/admin" search={{ foretag: company.id }} className="admin-company-link" aria-current={selected?.id === company.id ? 'page' : undefined}>
       <span className={`admin-co-badge${company.active ? '' : ' is-off'}`} aria-hidden="true">{initials(company.name)}</span>
       <span className="admin-co-text"><b>{company.name}</b><small>{count(company.members.length, 'medlem', 'medlemmar')}, {count(company.requests, 'förfrågan', 'förfrågningar')}</small></span>
-      {(openCases > 0 || hasOnboarding || !company.active) && <span className="admin-co-badges">
+      {(openCases > 0 || hasOnboarding || !company.active || (tests && company.testCompany)) && <span className="admin-co-badges">
+        {tests && company.testCompany && <TestCompanyChip />}
         {openCases > 0 && <span className="chip admin-case-chip"><span className="dot amber" aria-hidden="true" />{count(openCases, 'ärende', 'ärenden')}</span>}
         {hasOnboarding && <span className="chip chip-sage">Onboarding</span>}
         {!company.active && <span className="chip chip-pink">Avaktiverat</span>}
@@ -247,6 +271,7 @@ export function ManagementPage() {
         <div className="admin-list-tools">
           <label className="admin-search"><Icon name="search" /><span className="sr-only">Sök företag eller person</span><input className="input" type="search" placeholder="Sök företag eller person" value={term} onChange={e => setTerm(e.target.value)} /></label>
           <Button asChild variant="prototype" className="btn btn-primary btn-sm"><Link to="/admin" search={{ visa: 'nytt' }}><Icon name="plus" />Nytt företag</Link></Button>
+          {canCreateTest && <Button asChild variant="prototype" className="btn btn-ghost btn-sm"><Link to="/admin" search={{ visa: 'testforetag' }}><Icon name="plus" />Nytt testföretag</Link></Button>}
         </div>
         <div className="admin-filter" role="group" aria-label="Visa företag">{([['alla', 'Alla'], ['aktiva', 'Aktiva'], ['avaktiverade', 'Avaktiverade']] as const).map(([key, label]) => <Button key={key} type="button" variant="prototype" className={`fchip${filter === key ? ' on' : ''}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}<span className="admin-filter-n">{totals[key]}</span></Button>)}</div>
         <div className="admin-companies">
@@ -260,13 +285,16 @@ export function ManagementPage() {
             <ul className="admin-company-list">{deactivatedShown.map(renderCompany)}</ul>
           </section>}
         </div>
+        {tests && <Link to="/admin" search={{ visa: 'tester' }} className="admin-foot-link" aria-current={search.visa === 'tester' ? 'page' : undefined}><Icon name="check" />Tester</Link>}
         <Link to="/admin" search={{ visa: 'radering' }} className="admin-foot-link" aria-current={search.visa === 'radering' ? 'page' : undefined}><Icon name="tid" />Radering av konton och företag</Link>
       </aside>
       <section className="admin-detail" aria-live="polite">
         {hasDetail && <Link to="/admin" search={{}} className="admin-back"><Icon name="back" />Dashboard</Link>}
         {search.visa === 'nytt' ? <CreateCompany busy={busy} message={message} act={act} />
+          : search.visa === 'testforetag' || search.visa === 'tester' ? (!tests ? <div className="admin-empty"><h2>{search.visa === 'tester' ? 'Tester' : 'Nytt testföretag'}</h2><p>Testföretag är inte påslaget i den här miljön.</p></div>
+            : <Suspense fallback={<Loading label="Läser…" className="mt24" />}>{search.visa === 'tester' ? <FeatureTestsPage /> : canCreateTest ? <CreateTestCompany /> : <div className="admin-empty"><h2>Nytt testföretag</h2><p>Ditt konto tillhör redan ett företag. Gör om ditt eget företag till testföretag under Åtgärder i stället.</p></div>}</Suspense>)
           : search.visa === 'radering' ? <RetentionSettingsCard fallback={<div className="admin-empty"><h2>Radering av konton och företag</h2><p>Inställningarna för radering är inte påslagna i den här miljön, eller kunde inte läsas.</p></div>} />
-          : selected ? <>{onboarding.active && onboarding.open.has(selected.id) && <Button asChild variant="prototype" className="btn btn-primary btn-sm mt12"><Link to="/admin" search={{ visa: 'nytt', foretag: selected.id }}>Fortsätt onboarding</Link></Button>}<CompanyDetail key={selected.id} company={selected} busy={busy} message={bannerMessage} failed={failed} deleteError={deleteError} inviteMessage={inviteMessage} act={act} remove={remove} wa={wa} /></>
+          : selected ? <>{onboarding.active && onboarding.open.has(selected.id) && <Button asChild variant="prototype" className="btn btn-primary btn-sm mt12"><Link to="/admin" search={{ visa: 'nytt', foretag: selected.id }}>Fortsätt onboarding</Link></Button>}<CompanyDetail key={selected.id} company={selected} busy={busy} message={bannerMessage} failed={failed} deleteError={deleteError} inviteMessage={inviteMessage} act={act} remove={remove} wa={wa} testLabel={tests && selected.testCompany === true} onTestMark={ownCompanyId === selected.id ? test => void setTestMark(selected, test) : undefined} /></>
           : <AdminDashboard totals={totals} wa={wa} dashboard={dashboard} onboardingActive={onboarding.active} busy={busy} message={bannerMessage} act={act} />}
       </section>
     </div>
@@ -288,7 +316,7 @@ function CreateCompany({ busy, message, act }: { busy: boolean; message: string;
 type Tab = 'arenden' | 'medlemmar' | 'inbjudningar' | 'kopplingar' | 'handelser';
 const DELETE_NOTICE_MS = 12_000;
 
-function CompanyDetail({ company, busy, message, failed, deleteError, inviteMessage, act, remove, wa }: { company: ManagedCompany; busy: boolean; message: string; failed: boolean; deleteError: string; inviteMessage: string; act: Act; remove: (companyId: string, member: Member) => Promise<void>; wa: ReturnType<typeof useWhatsAppAdmin> }) {
+function CompanyDetail({ company, busy, message, failed, deleteError, inviteMessage, act, remove, wa, testLabel = false, onTestMark }: { company: ManagedCompany; busy: boolean; message: string; failed: boolean; deleteError: string; inviteMessage: string; act: Act; remove: (companyId: string, member: Member) => Promise<void>; wa: ReturnType<typeof useWhatsAppAdmin>; testLabel?: boolean; onTestMark?: ((test: boolean) => void) | undefined }) {
   const [tab, setTab] = useState<Tab>('arenden');
   const [deleteOpen, setDeleteOpen] = useState(false), [confirmName, setConfirmName] = useState('');
   // The refusal pops up for a while; the same text stays in the message line below, so nothing is lost when it goes.
@@ -322,12 +350,13 @@ function CompanyDetail({ company, busy, message, failed, deleteError, inviteMess
     <div className="admin-company-head">
       <div className="min-w-0">
         <h1>{company.name}</h1>
-        <p className="admin-meta"><span className={`chip ${company.active ? 'chip-sage' : 'chip-pink'}`}>{company.active ? 'Aktivt' : 'Avaktiverat'}</span><span>{count(company.requests, 'förfrågan', 'förfrågningar')}</span><span>Senast aktiv {day(company.activity)}</span></p>
+        <p className="admin-meta"><span className={`chip ${company.active ? 'chip-sage' : 'chip-pink'}`}>{company.active ? 'Aktivt' : 'Avaktiverat'}</span><span>{count(company.requests, 'förfrågan', 'förfrågningar')}</span><span>Senast aktiv {day(company.activity)}</span>{testLabel && <TestCompanyChip />}</p>
       </div>
       <DropdownMenu><DropdownMenuTrigger asChild><Button type="button" variant="prototype" className="btn btn-ghost btn-sm" disabled={busy}><Icon name="more" />Åtgärder</Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={toggleActive}>{company.active ? 'Avaktivera företaget' : 'Aktivera företaget'}</DropdownMenuItem>
           {!company.active && mailboxConnected && <DropdownMenuItem onSelect={disconnect}>Koppla från e-post</DropdownMenuItem>}
+          {onTestMark && <DropdownMenuItem onSelect={() => onTestMark(!testLabel)}>{testLabel ? 'Ta bort testmarkering' : 'Gör till testföretag'}</DropdownMenuItem>}
           {!company.active && <DropdownMenuItem className="text-destructive focus:text-destructive" onSelect={() => { setConfirmName(''); setDeleteOpen(true); }}>Radera företag permanent</DropdownMenuItem>}
         </DropdownMenuContent>
       </DropdownMenu>

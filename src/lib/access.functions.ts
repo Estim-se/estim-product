@@ -24,6 +24,13 @@ export const loadManagement = createServerFn({ method: 'POST' }).middleware([req
   if (data.companyId) query = query.eq('id', data.companyId);
   const companies = await query;
   if (companies.error) throw new Error('Kunde inte läsa företagen.');
+  // TEST_COMPANY (off by default): which companies are test companies, in the platform view only; no read while it is
+  // off, and a missing table (SQL not applied) or a failed read marks none.
+  const { testCompaniesEnabled } = await import('./test-company.server');
+  const marks = testCompaniesEnabled() && !data.companyId
+    ? await (db as unknown as import('@supabase/supabase-js').SupabaseClient).from('test_companies').select('company_id').then(r => r, () => ({ data: null, error: true }))
+    : null;
+  const testIds = new Set(((marks && !marks.error ? marks.data : null) ?? []).map(row => (row as { company_id: string }).company_id));
   const result = await Promise.all((companies.data ?? []).map(async company => {
     const [members, invitations, requests, audit, email] = await Promise.all([
       db.from('company_members').select('user_id,role').eq('company_id', company.id),
@@ -53,7 +60,7 @@ export const loadManagement = createServerFn({ method: 'POST' }).middleware([req
       const { adminCompanyStatus } = await import('./retention.server');
       retention = await adminCompanyStatus(db, company.id);
     }
-    return { ...company, members: people, invitations: invitations.data ?? [], requests: requests.count ?? 0, activity: audit.data?.[0]?.created_at ?? company.updated_at, audit: audit.data ?? [], emailConnections: email.error ? null : email.data, ...retention };
+    return { ...company, members: people, invitations: invitations.data ?? [], requests: requests.count ?? 0, activity: audit.data?.[0]?.created_at ?? company.updated_at, audit: audit.data ?? [], emailConnections: email.error ? null : email.data, ...retention, ...(marks ? { testCompany: testIds.has(company.id) } : {}) };
   }));
   return result;
 });

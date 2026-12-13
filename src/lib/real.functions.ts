@@ -11,6 +11,7 @@ import { lazyInboxEnabled, readLazyInboxRows } from "./lazy-inbox.server";
 import { quotePortalEnabled } from "./quote-portal-flag.server";
 import { latestSentQuotes } from "./sent-quote";
 import { readSentQuoteRows, type SentQuoteRead } from "./sent-quote.server";
+import { featuresView } from "./test-company.server";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -39,7 +40,9 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     // falls through to the ordinary read and its error.
     const activeCompany = isPlatform && membership.data ? await db.rpc("my_company") : null;
     const adminOnly = Boolean(activeCompany && !activeCompany.error && adminWithoutActiveCompany(isPlatform, activeCompany.data));
-    if (!membership.data || adminOnly)
+    if (!membership.data || adminOnly) {
+      // TEST_COMPANY (off by default): undefined and no read while it is off and no listed flag is live.
+      const features = await featuresView(db, false).catch(() => null);
       return {
         platform: isPlatform,
         role: null,
@@ -60,7 +63,9 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         lazy: false,
         quotePortal: false,
         sentQuotes: [],
+        features: features ?? undefined,
       };
+    }
     const cid = membership.data.company_id;
     // LAZY_INBOX (off by default): only the rows the lists and cards show (docs/inbox/lazy-inbox.sql); an opened
     // conversation reads the rest through thread-history.functions.ts. Falls back to the full read without the SQL.
@@ -72,6 +77,9 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         )
       : null;
     const portal = quotePortalEnabled();
+    // TEST_COMPANY (off by default): which listed flags are on here and whether this is a test company, read beside
+    // wave 2. Undefined and no read while it is off and no listed flag is live; a failure leaves the test features off.
+    const featuresRead = featuresView(db, true).catch(() => null);
     // Wave 2: load all company-scoped tables in a single parallel RTT (RLS enforces my_company()).
     const [
       company,
@@ -133,6 +141,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     if (settled?.error) throw settled.error;
     const lazy = settled?.rows ?? null;
     const full = lazyRows && !lazy ? await readFullHistory(db, cid) : null;
+    const features = await featuresRead;
     return {
       platform: isPlatform,
       role: membership.data.role,
@@ -162,6 +171,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       quotePortal: portal,
       // Per conversation the latest sent quote version (latest created_at); empty with the flag off.
       sentQuotes: latestSentQuotes(sentQuotes.data ?? []),
+      features: features ?? undefined,
     };
   });
 

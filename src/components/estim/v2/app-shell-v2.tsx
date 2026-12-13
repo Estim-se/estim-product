@@ -10,6 +10,8 @@ import { Btn, initials } from './controls';
 import { Sheet } from './sheet';
 import { SearchDialog, useSearchShortcut } from './search';
 import { anbudVisible } from '@/lib/anbud-flag';
+import { isTestCompany } from '@/lib/feature-flag';
+import { TestCompanyChip } from '../test-company-chip';
 import { calc, kr } from '@/lib/quote';
 import { filterQuotes, tabCounts } from '@/lib/quotes-overview';
 import { useEstim } from '../store-provider';
@@ -69,7 +71,7 @@ export function AppShellV2({ children, waiting, onReset }: { children: ReactNode
     <aside className="v2-side v2-scroll" aria-label="Huvudnavigation">
       <div className="v2-side-brand">
         <span className="v2-side-mark" aria-hidden="true">{badge}</span>
-        <span className="min-w-0"><b className="truncate">{company}</b><span className="v2-side-brand-sub">Företagskonto · estim</span></span>
+        <span className="min-w-0"><b className="truncate">{company}</b>{real && isTestCompany(workspace) && <TestCompanyChip />}<span className="v2-side-brand-sub">Företagskonto · estim</span></span>
       </div>
       <button type="button" className="v2-side-item v2-side-search" onClick={() => setSearchOpen(true)} aria-keyshortcuts="Meta+K Control+K">
         <Icon name="search" /><span>Sök</span><kbd aria-hidden="true">⌘K</kbd>

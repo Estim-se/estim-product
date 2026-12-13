@@ -1,0 +1,114 @@
+// Pure rules and Swedish texts for test companies and the admin page "Tester" (main switch TEST_COMPANY).
+// Browser-safe: no server imports.
+import { FEATURE_NAME, secretState, type FeatureInfo, type SecretState } from '../../supabase/functions/_shared/feature-flag';
+
+export const FEATURE_OFF_MESSAGE = 'Funktionen är inte på för ditt företag.';
+export const TEST_COMPANY_OFF_MESSAGE = 'Testföretag är inte påslaget i den här miljön.';
+export const TEST_SQL_MISSING_MESSAGE = 'Testföretag är inte förberett i databasen ännu (docs/access/test-companies.sql).';
+export const ALREADY_IN_COMPANY_MESSAGE = 'Ditt konto tillhör redan ett företag, även om det är avaktiverat. Gör om ditt eget företag till testföretag under Åtgärder i stället.';
+export const OWN_COMPANY_ONLY_MESSAGE = 'Bara ditt eget företag kan göras till testföretag.';
+export const UNKNOWN_FEATURE_MESSAGE = 'Funktionen finns inte i listan.';
+export const MOMENTS_FAILED_MESSAGE = 'Testföretaget skapades, men arbetsmomenten kunde inte läggas in. Lägg in priser under Inställningar.';
+export const LIVE_INFO = 'Live för alla kunder sätts bara i Lovable → Secrets (värdet live). Bockarna här gäller bara testföretag. En flagga som är satt till off i Secrets är avstängd för alla, vad bocken än säger.';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function record(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Ogiltig begäran.');
+  return input as Record<string, unknown>;
+}
+
+export function parseTestCompanyName(input: unknown): { name: string } {
+  const name = record(input)['name'];
+  if (typeof name !== 'string' || !name.trim() || name.length > 200) throw new Error('Skriv ett företagsnamn (högst 200 tecken).');
+  return { name: name.trim() };
+}
+
+export function parseTestMark(input: unknown): { companyId: string; test: boolean } {
+  const data = record(input);
+  if (typeof data['companyId'] !== 'string' || !UUID.test(data['companyId'])) throw new Error('Ogiltigt företag.');
+  if (typeof data['test'] !== 'boolean') throw new Error('Ogiltig begäran.');
+  return { companyId: data['companyId'], test: data['test'] };
+}
+
+export function parseFeatureTick(input: unknown, listed: Record<string, FeatureInfo>): { name: string; on: boolean } {
+  const data = record(input);
+  const name = data['name'];
+  if (typeof name !== 'string' || !FEATURE_NAME.test(name) || !Object.hasOwn(listed, name)) throw new Error(UNKNOWN_FEATURE_MESSAGE);
+  if (typeof data['on'] !== 'boolean') throw new Error('Ogiltig begäran.');
+  return { name, on: data['on'] };
+}
+
+/** Maps a database refusal from the test company SQL to a message; null for anything else. */
+export function testCompanySqlMessage(error: { code?: string; message?: string } | null | undefined): string | null {
+  if (!error) return null;
+  if (['42P01', 'PGRST205', 'PGRST202', '42883'].includes(error.code ?? '')) return TEST_SQL_MISSING_MESSAGE;
+  if (error.message?.includes('Already a member')) return ALREADY_IN_COMPANY_MESSAGE;
+  if (error.message?.includes('Not allowed')) return 'Du saknar behörighet.';
+  if (error.message?.includes('Invalid name')) return 'Skriv ett företagsnamn (högst 200 tecken).';
+  return null;
+}
+
+/** The confirmation before marking one's own company, listing what stays exactly as it is. */
+export function convertConfirmText(company: { name: string; members: unknown[]; emailConnections?: { email: string }[] | null }): string {
+  const people = company.members.length === 1 ? '1 medlem' : `${company.members.length} medlemmar`;
+  const mail = company.emailConnections?.length ? `E-posten ${company.emailConnections.map(c => c.email).join(', ')} är ansluten och fortsätter att ta emot och skicka mejl.` : 'Ingen e-post är ansluten.';
+  return `Gör ${company.name} till testföretag? Inget raderas, flyttas eller kopplas från: ${people}, kunder, offerter, priser, inställningar, WhatsApp och e-post blir kvar. ${mail} Funktioner som testas syns för alla medlemmar här. Du kan ta bort markeringen när som helst.`;
+}
+
+export type FeatureState = 'live' | 'off' | 'ticked' | 'unticked';
+export interface FeatureTestRow { name: string; label: string; group: string | null; added: string; state: FeatureState; enabledAt: string | null }
+
+export function featureTestRows(listed: Record<string, FeatureInfo>, env: Record<string, string | undefined>, ticks: { flag: string; enabled_at: string }[]): FeatureTestRow[] {
+  const ticked = new Map(ticks.map(t => [t.flag, t.enabled_at]));
+  return Object.entries(listed).map(([name, info]) => {
+    const secret: SecretState = secretState(env[name]);
+    const state: FeatureState = secret === 'live' ? 'live' : secret === 'off' ? 'off' : ticked.has(name) ? 'ticked' : 'unticked';
+    return { name, label: info.label, group: info.group?.trim() || null, added: info.added, state, enabledAt: ticked.get(name) ?? null };
+  });
+}
+
+export type FeatureSort = 'nyast' | 'aldst' | 'namn';
+export const FEATURE_SORTS: [FeatureSort, string][] = [['nyast', 'Nyast först'], ['aldst', 'Äldst först'], ['namn', 'A–Ö']];
+
+const byName = (a: string, b: string) => a.localeCompare(b, 'sv', { sensitivity: 'base' });
+function compare(sort: FeatureSort, a: { added: string; title: string }, b: { added: string; title: string }): number {
+  if (sort === 'namn') return byName(a.title, b.title) || a.added.localeCompare(b.added);
+  const byDay = sort === 'nyast' ? b.added.localeCompare(a.added) : a.added.localeCompare(b.added);
+  return byDay || byName(a.title, b.title);
+}
+
+export interface FeatureSection { group: string | null; added: string; rows: FeatureTestRow[] }
+
+/**
+ * The page's list: rows matching the search, flags of one group under one heading, and everything in the chosen
+ * order. A group sorts by its newest flag (oldest when "Äldst först") or by its name; a flag without a group is its
+ * own section.
+ */
+export function featureSections(rows: FeatureTestRow[], sort: FeatureSort, search = ''): FeatureSection[] {
+  const needle = search.trim().toLowerCase();
+  const shown = needle ? rows.filter(r => [r.name, r.label, r.group ?? ''].some(text => text.toLowerCase().includes(needle))) : rows;
+  const groups = new Map<string, FeatureTestRow[]>();
+  const sections: FeatureSection[] = [];
+  for (const row of shown) {
+    if (!row.group) { sections.push({ group: null, added: row.added, rows: [row] }); continue; }
+    const key = row.group.toLowerCase();
+    const list = groups.get(key) ?? [];
+    if (!list.length) groups.set(key, list);
+    list.push(row);
+  }
+  for (const list of groups.values()) {
+    const days = list.map(r => r.added).sort();
+    sections.push({ group: list[0]!.group, added: (sort === 'aldst' ? days[0] : days[days.length - 1])!, rows: list });
+  }
+  for (const section of sections) section.rows.sort((a, b) => compare(sort, { added: a.added, title: a.label }, { added: b.added, title: b.label }));
+  const title = (s: FeatureSection) => s.group ?? s.rows[0]!.label;
+  return sections.sort((a, b) => compare(sort, { added: a.added, title: title(a) }, { added: b.added, title: title(b) }));
+}
+
+export const FEATURE_STATE_TEXT: Record<FeatureState, string> = {
+  live: 'Live för alla (Secrets)',
+  off: 'Avstängd i Secrets',
+  ticked: 'På för testföretag',
+  unticked: 'Av',
+};
