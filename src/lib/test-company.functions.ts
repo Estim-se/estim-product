@@ -61,23 +61,41 @@ export const setOwnTestCompany = createServerFn({ method: 'POST' }).middleware([
     return { test: data.test };
   });
 
-export type FeatureTestsPanel = { enabled: false } | { enabled: true; rows: FeatureTestRow[]; sqlMissing: boolean };
+export type FeatureTestsPanel = { enabled: false }
+  | { enabled: true; rows: FeatureTestRow[]; sqlMissing: boolean; company: { id: string; name: string } | null };
 
-/** The admin page "Tester": every listed flag with its state; nothing is read while TEST_COMPANY is off. */
+/**
+ * The admin page "Tester": every listed flag with its state in the admin's own test company (the ticks belong to that
+ * one company; company null when the admin has no active test company). Nothing is read while TEST_COMPANY is off.
+ */
 export const loadFeatureTests = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<FeatureTestsPanel> => {
     const { testCompaniesEnabled } = await import('./test-company.server');
     if (!testCompaniesEnabled()) return { enabled: false };
-    await platformAdmin(context);
-    const db = await serviceClient();
-    const ticks = await db.from('feature_tests').select('flag,enabled_at');
-    const sqlMissing = Boolean(ticks.error && testCompanySqlMessage(ticks.error) === TEST_SQL_MISSING_MESSAGE);
-    if (ticks.error && !sqlMissing) throw new Error('Testerna kunde inte läsas.');
-    const rows = featureTestRows(FEATURE_FLAGS, process.env, sqlMissing ? [] : (ticks.data ?? []) as { flag: string; enabled_at: string }[]);
-    return { enabled: true, rows, sqlMissing };
+    const access = await platformAdmin(context);
+    const cid = access.membership?.company_id ?? null;
+    let company: { id: string; name: string } | null = null;
+    let ticks: { flag: string; enabled_at: string }[] = [];
+    let sqlMissing = false;
+    if (cid) {
+      const db = await serviceClient();
+      const [mark, own, rows] = await Promise.all([
+        db.from('test_companies').select('company_id').eq('company_id', cid).maybeSingle(),
+        db.from('companies').select('name,active').eq('id', cid).maybeSingle(),
+        db.from('feature_tests').select('flag,enabled_at').eq('company_id', cid),
+      ]);
+      sqlMissing = [mark.error, rows.error].some(error => error && testCompanySqlMessage(error) === TEST_SQL_MISSING_MESSAGE);
+      if (!sqlMissing && (mark.error || own.error || rows.error)) throw new Error('Testerna kunde inte läsas.');
+      const named = own.data as { name: string; active: boolean } | null;
+      if (!sqlMissing && mark.data && named?.active) {
+        company = { id: cid, name: named.name };
+        ticks = (rows.data ?? []) as { flag: string; enabled_at: string }[];
+      }
+    }
+    return { enabled: true, rows: featureTestRows(FEATURE_FLAGS, process.env, ticks), sqlMissing, company };
   });
 
-/** Ticks or unticks one listed flag for every test company; live and off stay in the secrets. */
+/** Ticks or unticks one listed flag in the admin's own test company; live and off stay in the secrets. */
 export const setFeatureTest = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
   .inputValidator((input: { name: string; on: boolean }) => { assertBoundedInput(input); return parseFeatureTick(input, FEATURE_FLAGS); })
   .handler(async ({ context, data }): Promise<{ name: string; on: boolean }> => {

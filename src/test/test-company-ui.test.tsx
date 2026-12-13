@@ -145,13 +145,15 @@ describe('the page "Tester"', () => {
     AVTAL: { label: 'Avtalsmallar', added: '2026-12-12' },
     BILDER: { label: 'Bilder i offerten', added: '2026-12-01' },
   };
-  const panel = (env: Record<string, string> = {}, ticks: { flag: string; enabled_at: string }[] = []) => ({ enabled: true, sqlMissing: false, rows: featureTestRows(listed, env, ticks) });
+  const company = { id: OWN, name: 'Prov AB' };
+  const panel = (env: Record<string, string> = {}, ticks: { flag: string; enabled_at: string }[] = [], own: typeof company | null = company) => ({ enabled: true, sqlMissing: false, company: own, rows: featureTestRows(listed, env, ticks) });
   const labels = (view: ReturnType<typeof show>) => view.getAllByRole('checkbox').map(box => box.closest('li')?.querySelector('b')?.textContent);
 
   it('says Live is set in the secrets, groups flags and sorts newest first, oldest first or A–Ö', async () => {
     fx.tests.mockResolvedValue(panel({ AVTAL: 'live', BILDER: 'off' }));
     const view = show(<FeatureTestsPage />);
     expect(await view.findByText(/Live för alla kunder sätts bara i Lovable → Secrets/)).toBeDefined();
+    expect(view.getByText('Prov AB').closest('p')?.textContent).toContain('Bockarna gäller ditt testföretag Prov AB');
     expect(view.getByText('Samtal').closest('details')).not.toBeNull();
     expect(labels(view)).toEqual(['Offert från samtal', 'Uppdrag från samtal', 'Avtalsmallar', 'Bilder i offerten']);
     fireEvent.change(view.getByLabelText('Sortera'), { target: { value: 'aldst' } });
@@ -183,8 +185,15 @@ describe('the page "Tester"', () => {
     await waitFor(async () => expect((await box('Offert från samtal')).checked).toBe(false));
   });
 
+  it('locks every box and says how to get a test company when the admin has none', async () => {
+    fx.tests.mockResolvedValue(panel({}, [], null));
+    const view = show(<FeatureTestsPage />);
+    expect(await view.findByText(/Du har inget aktivt testföretag/)).toBeDefined();
+    expect(view.getAllByRole('checkbox').every(box => (box as HTMLInputElement).disabled)).toBe(true);
+  });
+
   it('says so when nothing is listed yet, and when the switch is off', async () => {
-    fx.tests.mockResolvedValue({ enabled: true, sqlMissing: false, rows: [] });
+    fx.tests.mockResolvedValue({ enabled: true, sqlMissing: false, company, rows: [] });
     const empty = show(<FeatureTestsPage />);
     expect(await empty.findByText(/Inga funktioner har testläge ännu/)).toBeDefined();
     cleanup();

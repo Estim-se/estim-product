@@ -56,10 +56,17 @@ describe('featuresView (loadWorkspace)', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     for (const answers of [
       { test_companies: { data: null, error: { code: 'PGRST205' } }, feature_tests: { data: null, error: { code: 'PGRST205' } } },
-      { test_companies: { data: null, error: { code: 'XX000' } }, feature_tests: { data: [{ flag: 'X' }], error: null } },
+      { test_companies: { data: [{ company_id: 'c' }], error: null }, feature_tests: { data: null, error: { code: 'XX000' } } },
     ]) {
-      expect(await featuresView(fakeDb(answers).db, true, { TEST_COMPANY: '1' }, ['X'])).toEqual({ on: [], testCompany: false, testCompanies: true });
+      expect((await featuresView(fakeDb(answers).db, true, { TEST_COMPANY: '1' }, ['X']))?.on).toEqual([]);
     }
+    expect(console.error).not.toHaveBeenCalled();
+  });
+
+  it('takes the ticks as they are: a tick exists only in a test company, so an unreadable mark only hides the label', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { db } = fakeDb({ test_companies: { data: null, error: { code: 'XX000' } }, feature_tests: { data: [{ flag: 'X' }], error: null } });
+    expect(await featuresView(db, true, { TEST_COMPANY: '1' }, ['X'])).toEqual({ on: ['X'], testCompany: false, testCompanies: true });
     expect(console.error).toHaveBeenCalledTimes(1);
   });
 });
@@ -95,11 +102,11 @@ describe('requireFeature (first line of a server function)', () => {
 });
 
 describe('featureForCompany (jobs with the service role)', () => {
-  it('uses the shared rule: no read when off or live, the mark and the tick otherwise', async () => {
+  it('uses the shared rule: no read when off or live, this company\'s tick otherwise', async () => {
     expect(await featureForCompany(untouchable, 'c', X, {})).toBe(false);
     expect(await featureForCompany(untouchable, 'c', X, { X: 'live' })).toBe(true);
-    const { db, reads } = fakeDb({ test_companies: { data: { company_id: 'c' }, error: null }, feature_tests: { data: { flag: 'X' }, error: null } });
+    const { db, reads } = fakeDb({ feature_tests: { data: { flag: 'X' }, error: null } });
     expect(await featureForCompany(db, 'c', X, { TEST_COMPANY: '1' })).toBe(true);
-    expect(reads.sort()).toEqual(['feature_tests', 'test_companies']);
+    expect(reads).toEqual(['feature_tests']);
   });
 });

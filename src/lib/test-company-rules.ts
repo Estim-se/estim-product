@@ -9,7 +9,8 @@ export const ALREADY_IN_COMPANY_MESSAGE = 'Ditt konto tillhör redan ett företa
 export const OWN_COMPANY_ONLY_MESSAGE = 'Bara ditt eget företag kan göras till testföretag.';
 export const UNKNOWN_FEATURE_MESSAGE = 'Funktionen finns inte i listan.';
 export const MOMENTS_FAILED_MESSAGE = 'Testföretaget skapades, men arbetsmomenten kunde inte läggas in. Lägg in priser under Inställningar.';
-export const LIVE_INFO = 'Live för alla kunder sätts bara i Lovable → Secrets (värdet live). Bockarna här gäller bara testföretag. En flagga som är satt till off i Secrets är avstängd för alla, vad bocken än säger.';
+export const LIVE_INFO = 'Live för alla kunder sätts bara i Lovable → Secrets (värdet live). Bockarna här gäller bara ditt eget testföretag, inga andra företag. En flagga som är satt till off i Secrets är avstängd för alla, vad bocken än säger.';
+export const NO_TEST_COMPANY_MESSAGE = 'Du har inget aktivt testföretag. Skapa ett med Nytt testföretag, eller gör ditt eget företag till testföretag under Åtgärder, så kan du bocka i här.';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -44,6 +45,7 @@ export function testCompanySqlMessage(error: { code?: string; message?: string }
   if (!error) return null;
   if (['42P01', 'PGRST205', 'PGRST202', '42883'].includes(error.code ?? '')) return TEST_SQL_MISSING_MESSAGE;
   if (error.message?.includes('Already a member')) return ALREADY_IN_COMPANY_MESSAGE;
+  if (error.message?.includes('No test company')) return NO_TEST_COMPANY_MESSAGE;
   if (error.message?.includes('Not allowed')) return 'Du saknar behörighet.';
   if (error.message?.includes('Invalid name')) return 'Skriv ett företagsnamn (högst 200 tecken).';
   return null;
@@ -109,6 +111,6 @@ export function featureSections(rows: FeatureTestRow[], sort: FeatureSort, searc
 export const FEATURE_STATE_TEXT: Record<FeatureState, string> = {
   live: 'Live för alla (Secrets)',
   off: 'Avstängd i Secrets',
-  ticked: 'På för testföretag',
+  ticked: 'På i ditt testföretag',
   unticked: 'Av',
 };

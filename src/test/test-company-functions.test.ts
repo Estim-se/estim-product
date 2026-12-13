@@ -160,20 +160,42 @@ describe('setOwnTestCompany', () => {
 });
 
 describe('loadFeatureTests', () => {
-  it('lists every flag with its state from the secrets and the ticks', async () => {
+  const ownTestCompany = () => {
+    fx.access = { platform: true, membership: { company_id: OWN, role: 'ägare' } };
+    fx.answers['test_companies'] = { data: { company_id: OWN }, error: null };
+    fx.answers['companies'] = { data: { name: 'Prov AB', active: true }, error: null };
+  };
+
+  it('lists every flag with its state in the admin\'s own test company', async () => {
+    ownTestCompany();
     vi.stubEnv('BILDER', 'live');
     fx.answers['feature_tests'] = { data: [{ flag: 'AVTAL', enabled_at: '2026-12-13T08:00:00Z' }], error: null };
-    await expect(loadFeatureTests({ context })).resolves.toEqual({ enabled: true, sqlMissing: false, rows: [
+    await expect(loadFeatureTests({ context })).resolves.toEqual({ enabled: true, sqlMissing: false, company: { id: OWN, name: 'Prov AB' }, rows: [
       { name: 'AVTAL', label: 'Avtalsmallar', group: null, added: '2026-12-12', state: 'ticked', enabledAt: '2026-12-13T08:00:00Z' },
       { name: 'BILDER', label: 'Bilder', group: 'Offert', added: '2026-12-01', state: 'live', enabledAt: null },
     ] });
+    expect(fx.calls.filter(c => c.includes('.eq'))).toEqual([`test_companies.eq"company_id"=${OWN}`, `companies.eq"id"=${OWN}`, `feature_tests.eq"company_id"=${OWN}`]);
   });
 
-  it('reads the ticks with the service role and reports a missing table instead of failing', async () => {
-    await expect(loadFeatureTests({ context })).resolves.toMatchObject({ enabled: true, sqlMissing: false });
-    expect(fx.calls).toEqual(['from:feature_tests', 'feature_tests.select']);
+  it('has no company and reads nothing for an admin without a company', async () => {
+    await expect(loadFeatureTests({ context })).resolves.toMatchObject({ enabled: true, sqlMissing: false, company: null, rows: [{ state: 'unticked' }, { state: 'unticked' }] });
+    expect(fx.adminLoaded).not.toHaveBeenCalled();
+  });
+
+  it('has no company, and shows no ticks, when the admin\'s company is not an active test company', async () => {
+    fx.access = { platform: true, membership: { company_id: OWN, role: 'ägare' } };
+    fx.answers['companies'] = { data: { name: 'Volt El', active: true }, error: null };
+    await expect(loadFeatureTests({ context })).resolves.toMatchObject({ company: null });
+    ownTestCompany();
+    fx.answers['companies'] = { data: { name: 'Prov AB', active: false }, error: null };
+    fx.answers['feature_tests'] = { data: [{ flag: 'AVTAL', enabled_at: '2026-12-13T08:00:00Z' }], error: null };
+    await expect(loadFeatureTests({ context })).resolves.toMatchObject({ company: null, rows: [{ state: 'unticked' }, { state: 'unticked' }] });
+  });
+
+  it('reports a missing table instead of failing, and fails on any other error', async () => {
+    ownTestCompany();
     fx.answers['feature_tests'] = { data: null, error: { code: '42P01' } };
-    await expect(loadFeatureTests({ context })).resolves.toMatchObject({ enabled: true, sqlMissing: true, rows: [{ state: 'unticked' }, { state: 'unticked' }] });
+    await expect(loadFeatureTests({ context })).resolves.toMatchObject({ enabled: true, sqlMissing: true, company: null });
     fx.answers['feature_tests'] = { data: null, error: { code: 'XX000' } };
     await expect(loadFeatureTests({ context })).rejects.toThrow('Testerna kunde inte läsas.');
   });
@@ -201,6 +223,8 @@ describe('setFeatureTest', () => {
   it('says when the database refuses', async () => {
     fx.answers['rpc:estim_set_feature_test'] = { data: null, error: { code: 'P0001', message: 'Not allowed' } };
     await expect(setFeatureTest({ data: { name: 'AVTAL', on: true }, context })).rejects.toThrow('Du saknar behörighet.');
+    fx.answers['rpc:estim_set_feature_test'] = { data: null, error: { code: 'P0001', message: 'No test company' } };
+    await expect(setFeatureTest({ data: { name: 'AVTAL', on: true }, context })).rejects.toThrow('Du har inget aktivt testföretag.');
     fx.answers['rpc:estim_set_feature_test'] = { data: null, error: { code: 'PGRST202' } };
     await expect(setFeatureTest({ data: { name: 'AVTAL', on: true }, context })).rejects.toThrow('inte förberett i databasen');
   });

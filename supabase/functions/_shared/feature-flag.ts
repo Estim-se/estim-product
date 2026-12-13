@@ -6,8 +6,9 @@
 //
 //   "live" (also "1", "true", "on")  -> on for every company. Set in Lovable → Secrets; the admin page never does it.
 //   "off"  (also "0", "false")       -> off for every company, whatever the admin page says (an emergency stop).
-//   not set or ""                    -> the admin page "Tester" decides: on for test companies when ticked there,
-//                                       off for everyone else. Off for everyone while TEST_COMPANY is off.
+//   not set or ""                    -> the admin page "Tester" decides: on in a test company where its platform
+//                                       admin ticked it, off everywhere else (other test companies included).
+//                                       Off for everyone while TEST_COMPANY is off.
 //   anything else                    -> off, so a typo never turns something on.
 //
 // An implementation that does not want a test mode keeps today's plain on/off secret and is not listed here.
@@ -44,10 +45,11 @@ export function testCompaniesOn(value: string | undefined | null): boolean {
   return secretState(value) === 'live';
 }
 
-/** The one rule: live is on for all, off for none, and otherwise a ticked flag is on for test companies only. */
-export function flagOn(secret: SecretState, place: { testCompaniesOn: boolean; testCompany: boolean; ticked: boolean }): boolean {
+/** The one rule: live is on for all, off for none, and otherwise on only where the flag is ticked. A tick exists
+ * only in a test company (it refers to the company's mark), so `ticked` means "ticked in this test company". */
+export function flagOn(secret: SecretState, place: { testCompaniesOn: boolean; ticked: boolean }): boolean {
   if (secret !== 'page') return secret === 'live';
-  return place.testCompaniesOn && place.testCompany && place.ticked;
+  return place.testCompaniesOn && place.ticked;
 }
 
 /** Problems with a registry entry (empty when it is fine); a test checks every listed flag. */
@@ -70,19 +72,16 @@ export type EnvRead = (name: string) => string | undefined;
 /**
  * Whether a flag is on for one company, for code that runs with the service role (Edge Functions, jobs, workers):
  * `featureForCompany(name => Deno.env.get(name), db, companyId, 'X')`. Live and off answer without a read, and so does
- * everything while TEST_COMPANY is off. A failed read or missing SQL counts as off.
+ * everything while TEST_COMPANY is off; otherwise one read of this company's tick. A failed read or missing SQL
+ * counts as off.
  */
 export async function featureForCompany(env: EnvRead, db: TableReader, companyId: string, name: string): Promise<boolean> {
   const secret = secretState(env(name));
   if (secret !== 'page') return secret === 'live';
   if (!testCompaniesOn(env('TEST_COMPANY')) || !FEATURE_NAME.test(name)) return false;
   try {
-    const [mark, tick] = await Promise.all([
-      db.from('test_companies').select('company_id').eq('company_id', companyId).maybeSingle(),
-      db.from('feature_tests').select('flag').eq('flag', name).maybeSingle(),
-    ]);
-    if (mark.error || tick.error) return false;
-    return flagOn(secret, { testCompaniesOn: true, testCompany: Boolean(mark.data), ticked: Boolean(tick.data) });
+    const tick = await db.from('feature_tests').select('flag').eq('company_id', companyId).eq('flag', name).maybeSingle();
+    return !tick.error && flagOn(secret, { testCompaniesOn: true, ticked: Boolean(tick.data) });
   } catch {
     return false;
   }

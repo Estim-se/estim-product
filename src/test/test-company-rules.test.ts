@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ALREADY_IN_COMPANY_MESSAGE, TEST_SQL_MISSING_MESSAGE, UNKNOWN_FEATURE_MESSAGE, convertConfirmText, featureSections, featureTestRows,
+  ALREADY_IN_COMPANY_MESSAGE, NO_TEST_COMPANY_MESSAGE, TEST_SQL_MISSING_MESSAGE, UNKNOWN_FEATURE_MESSAGE, convertConfirmText, featureSections, featureTestRows,
   parseFeatureTick, parseTestCompanyName, parseTestMark, testCompanySqlMessage, type FeatureTestRow,
 } from '@/lib/test-company-rules';
 
@@ -86,6 +86,7 @@ describe('messages', () => {
     for (const code of ['42P01', 'PGRST205', 'PGRST202', '42883']) expect(testCompanySqlMessage({ code })).toBe(TEST_SQL_MISSING_MESSAGE);
     expect(testCompanySqlMessage({ code: 'P0001', message: 'Already a member' })).toBe(ALREADY_IN_COMPANY_MESSAGE);
     expect(testCompanySqlMessage({ code: 'P0001', message: 'Not allowed' })).toBe('Du saknar behörighet.');
+    expect(testCompanySqlMessage({ code: 'P0001', message: 'No test company' })).toBe(NO_TEST_COMPANY_MESSAGE);
     expect(testCompanySqlMessage({ code: 'XX000', message: 'boom' })).toBeNull();
     expect(testCompanySqlMessage(null)).toBeNull();
   });

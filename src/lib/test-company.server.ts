@@ -1,7 +1,8 @@
 // Server side of test companies and flags with a test mode (main switch TEST_COMPANY, off by default; rules in
 // supabase/functions/_shared/feature-flag.ts, SQL in docs/access/test-companies.sql).
-// The user's own client reads under RLS: feature_tests answers only for members of an active test company, so one
-// read says both "is a test company" and "is ticked". A missing table (SQL not applied) counts as not a test company.
+// The user's own client reads under RLS: feature_tests shows only the ticks of the caller's own active company, and a
+// tick exists only in a test company (where that company's platform admin set it), so one read answers "is it on here".
+// A missing table (SQL not applied) counts as not a test company.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   FEATURE_FLAGS,
@@ -42,14 +43,14 @@ export async function featuresView(db: unknown, hasCompany: boolean, env: Env = 
     if (mark.error && !MISSING.has(mark.error.code ?? '')) console.error('[test-company] mark read failed', mark.error.code ?? 'unknown');
     if (!ticked.error) ticks = new Set((ticked.data ?? []).map(row => (row as { flag: string }).flag));
   }
-  const on = states.filter(([name, state]) => flagOn(state, { testCompaniesOn: main, testCompany, ticked: ticks.has(name) })).map(([name]) => name);
+  const on = states.filter(([name, state]) => flagOn(state, { testCompaniesOn: main, ticked: ticks.has(name) })).map(([name]) => name);
   return { on, testCompany, testCompanies: main };
 }
 
 /**
  * First line of a server function that belongs to a listed implementation: `await requireFeature(context.supabase, 'X')`.
- * Off refuses before any read; live passes without a read; otherwise one RLS read of the tick, which a member of an
- * active test company only sees while it is ticked.
+ * Off refuses before any read; live passes without a read; otherwise one RLS read of the tick, which a member sees only
+ * while it is ticked in their own active test company.
  */
 export async function requireFeature(db: unknown, name: FeatureFlag, env: Env = process.env): Promise<void> {
   if (!(await featureOnForCaller(db, name, env))) throw new Error(FEATURE_OFF_MESSAGE);

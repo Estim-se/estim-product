@@ -21,7 +21,7 @@ describe('secret values', () => {
 });
 
 describe('flagOn', () => {
-  const all = [false, true].flatMap(testCompaniesOn => [false, true].flatMap(testCompany => [false, true].map(ticked => ({ testCompaniesOn, testCompany, ticked }))));
+  const all = [false, true].flatMap(testCompaniesOn => [false, true].map(ticked => ({ testCompaniesOn, ticked })));
 
   it('live is on and off is off for every company, whatever the page says', () => {
     for (const place of all) {
@@ -30,8 +30,8 @@ describe('flagOn', () => {
     }
   });
 
-  it('otherwise is on only for a test company, with the main switch on and the flag ticked', () => {
-    for (const place of all) expect(flagOn('page', place)).toBe(place.testCompaniesOn && place.testCompany && place.ticked);
+  it('otherwise is on only where the flag is ticked (a tick exists only in a test company), with the main switch on', () => {
+    for (const place of all) expect(flagOn('page', place)).toBe(place.testCompaniesOn && place.ticked);
   });
 });
 
@@ -52,19 +52,20 @@ describe('the registry', () => {
 
 function fakeDb(answers: Record<string, { data: unknown; error: { code?: string } | null } | Error>) {
   const reads: string[] = [];
+  const filters: [string, string][] = [];
   const db: TableReader = {
     from(table: string) {
       reads.push(table);
       const answer = answers[table] ?? { data: null, error: null };
       const query = {
-        eq: () => query,
+        eq: (column: string, value: string) => { filters.push([column, value]); return query; },
         maybeSingle: () => answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer),
         then: (ok: (v: unknown) => unknown) => Promise.resolve(answer).then(ok),
       };
       return { select: () => query as never };
     },
   };
-  return { db, reads };
+  return { db, reads, filters };
 }
 
 describe('featureForCompany (Edge Functions and jobs)', () => {
@@ -79,18 +80,17 @@ describe('featureForCompany (Edge Functions and jobs)', () => {
     }
   });
 
-  it('reads the mark and the tick, and is on only with both', async () => {
-    const mark = { data: { company_id: C }, error: null }, tick = { data: { flag: 'X' }, error: null }, none = { data: null, error: null };
-    for (const [answers, expected] of [[{ test_companies: mark, feature_tests: tick }, true], [{ test_companies: none, feature_tests: tick }, false], [{ test_companies: mark, feature_tests: none }, false]] as const) {
-      const { db, reads } = fakeDb(answers);
+  it('reads only this company\'s tick, and is on only when it is there', async () => {
+    for (const [tick, expected] of [[{ data: { flag: 'X' }, error: null }, true], [{ data: null, error: null }, false]] as const) {
+      const { db, reads, filters } = fakeDb({ feature_tests: tick });
       expect(await featureForCompany(env({ TEST_COMPANY: '1' }), db, C, 'X')).toBe(expected);
-      expect(reads.sort()).toEqual(['feature_tests', 'test_companies']);
+      expect(reads).toEqual(['feature_tests']);
+      expect(filters).toEqual([['company_id', C], ['flag', 'X']]);
     }
   });
 
   it('counts a failed read, missing SQL or a thrown error as off', async () => {
-    const mark = { data: { company_id: C }, error: null }, tick = { data: { flag: 'X' }, error: null };
-    for (const answers of [{ test_companies: { data: null, error: { code: '42P01' } }, feature_tests: tick }, { test_companies: mark, feature_tests: { data: null, error: { code: 'XX000' } } }, { test_companies: mark, feature_tests: new Error('network') }]) {
+    for (const answers of [{ feature_tests: { data: null, error: { code: '42P01' } } }, { feature_tests: { data: { flag: 'X' }, error: { code: 'XX000' } } }, { feature_tests: new Error('network') }]) {
       expect(await featureForCompany(env({ TEST_COMPANY: '1' }), fakeDb(answers).db, C, 'X')).toBe(false);
     }
   });

@@ -6,7 +6,7 @@ import { useServerFn } from '@tanstack/react-start';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { createTestCompany, loadFeatureTests, setFeatureTest, type FeatureTestsPanel } from '@/lib/test-company.functions';
-import { FEATURE_SORTS, FEATURE_STATE_TEXT, LIVE_INFO, featureSections, type FeatureSort } from '@/lib/test-company-rules';
+import { FEATURE_SORTS, FEATURE_STATE_TEXT, LIVE_INFO, NO_TEST_COMPANY_MESSAGE, featureSections, type FeatureSort } from '@/lib/test-company-rules';
 import { useWorkspace } from './workspace-provider';
 import { Icon } from './icon';
 import { Loading } from './v2/scope';
@@ -43,7 +43,7 @@ export function CreateTestCompany() {
   </form>;
 }
 
-/** The admin page "Tester": tick which listed implementations are on for test companies. */
+/** The admin page "Tester": tick which listed implementations are on in the admin's own test company. */
 export function FeatureTestsPage() {
   const read = useServerFn(loadFeatureTests), write = useServerFn(setFeatureTest);
   const client = useQueryClient();
@@ -74,7 +74,9 @@ export function FeatureTestsPage() {
   const ticked = rows.filter(r => r.state === 'ticked').length;
   return <section className="feature-tests" aria-labelledby="feature-tests-heading">
     <h1 id="feature-tests-heading">Tester</h1>
-    <p className="muted">{ticked === 1 ? '1 funktion är på' : `${ticked} funktioner är på`} för testföretagen. Bocka i det som ska testas just nu.</p>
+    {panel.company
+      ? <p className="muted">Bockarna gäller ditt testföretag <b>{panel.company.name}</b>: {ticked === 1 ? '1 funktion är på' : `${ticked} funktioner är på`} där. Bocka i det som ska testas just nu.</p>
+      : !panel.sqlMissing && <p className="flag" role="note">{NO_TEST_COMPANY_MESSAGE}</p>}
     <p className="price-warn small mt12" role="note">{LIVE_INFO}</p>
     {panel.sqlMissing && <p className="flag mt12" role="alert">Tabellen för bockarna finns inte i databasen ännu (docs/access/test-companies.sql). Inget kan bockas i förrän den är tillämpad.</p>}
     <div className="row wrap mt16">
@@ -90,7 +92,7 @@ export function FeatureTestsPage() {
           const locked = row.state === 'live' || row.state === 'off';
           return <li className="team-row" key={row.name}>
             <label className="row wrap min-w-0">
-              <input type="checkbox" checked={row.state === 'live' || row.state === 'ticked'} disabled={locked || tick.isPending || panel.sqlMissing}
+              <input type="checkbox" checked={row.state === 'live' || row.state === 'ticked'} disabled={locked || tick.isPending || panel.sqlMissing || !panel.company}
                 onChange={e => tick.mutate({ name: row.name, on: e.target.checked })} />
               <span className="team-who"><b>{row.label}</b><span className="muted small"><code>{row.name}</code> · tillagd {row.added}</span></span>
             </label>
