@@ -7,7 +7,7 @@ import { FEATURE_FLAGS } from '../../supabase/functions/_shared/feature-flag';
 import { assertBoundedInput } from './input-limits';
 import {
   ALREADY_IN_COMPANY_MESSAGE, MOMENTS_FAILED_MESSAGE, OWN_COMPANY_ONLY_MESSAGE, TEST_COMPANY_OFF_MESSAGE, TEST_SQL_MISSING_MESSAGE,
-  featureTestRows, parseFeatureTick, parseTestCompanyName, parseTestMark, testCompanySqlMessage, type FeatureTestRow,
+  featureTestRows, parseFeatureTick, parseTestCompanyName, parseTestMark, testCompanySqlMessage, type FeatureEvent, type FeatureTestRow, type FeatureTick,
 } from './test-company-rules';
 
 type Context = { supabase: Parameters<typeof import('./access.server').requireManager>[0]; userId: string };
@@ -61,47 +61,70 @@ export const setOwnTestCompany = createServerFn({ method: 'POST' }).middleware([
     return { test: data.test };
   });
 
-export type FeatureTestsPanel = { enabled: false }
-  | { enabled: true; rows: FeatureTestRow[]; sqlMissing: boolean; company: { id: string; name: string } | null };
+export type FeatureTestsPanel = { enabled: false } | {
+  enabled: true;
+  rows: FeatureTestRow[];
+  sqlMissing: boolean;
+  /** The admin's own active test company; null without one (pilots can still be chosen). */
+  company: { id: string; name: string } | null;
+  /** Active ordinary companies that can be chosen as pilots (test companies are not pilots). */
+  companies: { id: string; name: string }[];
+  /** The latest changes, newest first; only platform admins ever see them. */
+  events: FeatureEvent[];
+};
+
+const EVENT_LIMIT = 20;
+type Row = Record<string, unknown>;
 
 /**
- * The admin page "Tester": every listed flag with its state in the admin's own test company (the ticks belong to that
- * one company; company null when the admin has no active test company). Nothing is read while TEST_COMPANY is off.
+ * The admin page "Tester": every listed flag with its state in the admin's own test company and the pilot companies
+ * it is on for, the companies that can be added and the latest changes. Nothing is read while TEST_COMPANY is off.
  */
 export const loadFeatureTests = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<FeatureTestsPanel> => {
     const { testCompaniesEnabled } = await import('./test-company.server');
     if (!testCompaniesEnabled()) return { enabled: false };
     const access = await platformAdmin(context);
+    const db = await serviceClient();
+    const [ticks, marks, companies, events] = await Promise.all([
+      db.from('feature_tests').select('company_id,flag,enabled_at'),
+      db.from('test_companies').select('company_id'),
+      db.from('companies').select('id,name,active'),
+      db.from('feature_test_events').select('company_id,flag,enabled,actor,created_at').order('created_at', { ascending: false }).limit(EVENT_LIMIT),
+    ]);
+    const sqlMissing = [ticks.error, marks.error, events.error].some(error => error && testCompanySqlMessage(error) === TEST_SQL_MISSING_MESSAGE);
+    if (companies.error || (!sqlMissing && (ticks.error || marks.error || events.error))) throw new Error('Testerna kunde inte läsas.');
+    const all = (companies.data ?? []) as { id: string; name: string; active: boolean }[];
+    const names = new Map(all.map(c => [c.id, c.name]));
+    const tests = new Set(sqlMissing ? [] : ((marks.data ?? []) as Row[]).map(r => String(r['company_id'])));
     const cid = access.membership?.company_id ?? null;
-    let company: { id: string; name: string } | null = null;
-    let ticks: { flag: string; enabled_at: string }[] = [];
-    let sqlMissing = false;
-    if (cid) {
-      const db = await serviceClient();
-      const [mark, own, rows] = await Promise.all([
-        db.from('test_companies').select('company_id').eq('company_id', cid).maybeSingle(),
-        db.from('companies').select('name,active').eq('id', cid).maybeSingle(),
-        db.from('feature_tests').select('flag,enabled_at').eq('company_id', cid),
-      ]);
-      sqlMissing = [mark.error, rows.error].some(error => error && testCompanySqlMessage(error) === TEST_SQL_MISSING_MESSAGE);
-      if (!sqlMissing && (mark.error || own.error || rows.error)) throw new Error('Testerna kunde inte läsas.');
-      const named = own.data as { name: string; active: boolean } | null;
-      if (!sqlMissing && mark.data && named?.active) {
-        company = { id: cid, name: named.name };
-        ticks = (rows.data ?? []) as { flag: string; enabled_at: string }[];
-      }
-    }
-    return { enabled: true, rows: featureTestRows(FEATURE_FLAGS, process.env, ticks), sqlMissing, company };
+    const own = all.find(c => c.id === cid && c.active && tests.has(c.id));
+    const company = own ? { id: own.id, name: own.name } : null;
+    const tickRows = sqlMissing ? [] : (ticks.data ?? []) as FeatureTick[];
+    const eventRows = sqlMissing ? [] : (events.data ?? []) as { company_id: string; flag: string; enabled: boolean; actor: string; created_at: string }[];
+    // The names of whoever made the latest changes (platform admins), read once.
+    const actorIds = [...new Set(eventRows.map(e => e.actor))];
+    const people = actorIds.length ? await db.from('profiles').select('id,display_name').in('id', actorIds) : { data: [], error: null };
+    const actors = new Map(((people.data ?? []) as { id: string; display_name: string }[]).map(p => [p.id, p.display_name]));
+    const labels = new Map(Object.entries(FEATURE_FLAGS as Record<string, { label: string }>).map(([name, info]) => [name, info.label]));
+    return {
+      enabled: true,
+      sqlMissing,
+      company,
+      rows: featureTestRows(FEATURE_FLAGS, process.env, tickRows, company?.id ?? null, names),
+      companies: all.filter(c => c.active && !tests.has(c.id)).map(c => ({ id: c.id, name: c.name })).sort((a, b) => a.name.localeCompare(b.name, 'sv')),
+      events: eventRows.map(e => ({ at: e.created_at, flag: e.flag, label: labels.get(e.flag) ?? e.flag, company: names.get(e.company_id) ?? 'Raderat företag', enabled: e.enabled, actor: actors.get(e.actor) ?? '' })),
+    };
   });
 
-/** Ticks or unticks one listed flag in the admin's own test company; live and off stay in the secrets. */
+/** Turns one listed flag on or off for one company (the admin's own test company or a pilot); live and off stay in
+ * the secrets. Nothing is written to the company's own audit log, so a pilot never sees it. */
 export const setFeatureTest = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
-  .inputValidator((input: { name: string; on: boolean }) => { assertBoundedInput(input); return parseFeatureTick(input, FEATURE_FLAGS); })
-  .handler(async ({ context, data }): Promise<{ name: string; on: boolean }> => {
+  .inputValidator((input: { name: string; on: boolean; companyId: string }) => { assertBoundedInput(input); return parseFeatureTick(input, FEATURE_FLAGS); })
+  .handler(async ({ context, data }): Promise<{ name: string; on: boolean; companyId: string }> => {
     await platformAdmin(context);
     const db = await serviceClient();
-    const saved = await db.rpc('estim_set_feature_test', { actor: context.userId, feature: data.name, enabled: data.on });
-    if (saved.error) throw new Error(testCompanySqlMessage(saved.error) ?? 'Bocken kunde inte sparas.');
+    const saved = await db.rpc('estim_set_feature_test', { actor: context.userId, target: data.companyId, feature: data.name, enabled: data.on });
+    if (saved.error) throw new Error(testCompanySqlMessage(saved.error) ?? 'Valet kunde inte sparas.');
     return data;
   });

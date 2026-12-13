@@ -86,7 +86,7 @@ describe('the platform role comes first', () => {
   it('refuses bad input before anything else', async () => {
     await expect(createTestCompany({ data: { name: ' ' }, context })).rejects.toThrow('Skriv ett företagsnamn');
     await expect(setOwnTestCompany({ data: { companyId: 'x', test: true }, context })).rejects.toThrow('Ogiltigt företag.');
-    await expect(setFeatureTest({ data: { name: 'NOT_LISTED', on: true }, context })).rejects.toThrow('Funktionen finns inte i listan.');
+    await expect(setFeatureTest({ data: { name: 'NOT_LISTED', on: true, companyId: OWN }, context })).rejects.toThrow('Funktionen finns inte i listan.');
     expect(fx.requireManager).not.toHaveBeenCalled();
   });
 });
@@ -160,72 +160,77 @@ describe('setOwnTestCompany', () => {
 });
 
 describe('loadFeatureTests', () => {
-  const ownTestCompany = () => {
+  const PILOT = '33333333-3333-4333-8333-333333333333';
+  const base = () => {
     fx.access = { platform: true, membership: { company_id: OWN, role: 'ägare' } };
-    fx.answers['test_companies'] = { data: { company_id: OWN }, error: null };
-    fx.answers['companies'] = { data: { name: 'Prov AB', active: true }, error: null };
+    fx.answers['test_companies'] = { data: [{ company_id: OWN }], error: null };
+    fx.answers['companies'] = { data: [
+      { id: OWN, name: 'Prov AB', active: true }, { id: PILOT, name: 'Volt El', active: true }, { id: OTHER, name: 'Ampere AB', active: false },
+    ], error: null };
   };
 
-  it('lists every flag with its state in the admin\'s own test company', async () => {
-    ownTestCompany();
+  it('lists every flag with its own state and pilots, the companies to choose from and the admin-only history', async () => {
+    base();
     vi.stubEnv('BILDER', 'live');
-    fx.answers['feature_tests'] = { data: [{ flag: 'AVTAL', enabled_at: '2026-12-13T08:00:00Z' }], error: null };
-    await expect(loadFeatureTests({ context })).resolves.toEqual({ enabled: true, sqlMissing: false, company: { id: OWN, name: 'Prov AB' }, rows: [
-      { name: 'AVTAL', label: 'Avtalsmallar', group: null, added: '2026-12-12', state: 'ticked', enabledAt: '2026-12-13T08:00:00Z' },
-      { name: 'BILDER', label: 'Bilder', group: 'Offert', added: '2026-12-01', state: 'live', enabledAt: null },
-    ] });
-    expect(fx.calls.filter(c => c.includes('.eq'))).toEqual([`test_companies.eq"company_id"=${OWN}`, `companies.eq"id"=${OWN}`, `feature_tests.eq"company_id"=${OWN}`]);
+    fx.answers['feature_tests'] = { data: [
+      { company_id: OWN, flag: 'AVTAL', enabled_at: '2026-12-13T08:00:00Z' }, { company_id: PILOT, flag: 'AVTAL', enabled_at: '2026-12-13T09:00:00Z' },
+    ], error: null };
+    fx.answers['feature_test_events'] = { data: [{ company_id: PILOT, flag: 'AVTAL', enabled: true, actor: 'admin-1', created_at: '2026-12-13T09:00:00Z' }], error: null };
+    fx.answers['profiles'] = { data: [{ id: 'admin-1', display_name: 'Dennis' }], error: null };
+    await expect(loadFeatureTests({ context })).resolves.toEqual({
+      enabled: true, sqlMissing: false, company: { id: OWN, name: 'Prov AB' },
+      companies: [{ id: PILOT, name: 'Volt El' }],
+      rows: [
+        { name: 'AVTAL', label: 'Avtalsmallar', group: null, added: '2026-12-12', state: 'ticked', enabledAt: '2026-12-13T08:00:00Z', pilots: [{ id: PILOT, name: 'Volt El', since: '2026-12-13T09:00:00Z' }] },
+        { name: 'BILDER', label: 'Bilder', group: 'Offert', added: '2026-12-01', state: 'live', enabledAt: null, pilots: [] },
+      ],
+      events: [{ at: '2026-12-13T09:00:00Z', flag: 'AVTAL', label: 'Avtalsmallar', company: 'Volt El', enabled: true, actor: 'Dennis' }],
+    });
   });
 
-  it('has no company and reads nothing for an admin without a company', async () => {
-    await expect(loadFeatureTests({ context })).resolves.toMatchObject({ enabled: true, sqlMissing: false, company: null, rows: [{ state: 'unticked' }, { state: 'unticked' }] });
-    expect(fx.adminLoaded).not.toHaveBeenCalled();
-  });
-
-  it('has no company, and shows no ticks, when the admin\'s company is not an active test company', async () => {
-    fx.access = { platform: true, membership: { company_id: OWN, role: 'ägare' } };
-    fx.answers['companies'] = { data: { name: 'Volt El', active: true }, error: null };
+  it('has no own company for an admin without an active test company, and still lists pilots', async () => {
+    base();
+    fx.access = { platform: true, membership: null };
+    fx.answers['feature_tests'] = { data: [{ company_id: PILOT, flag: 'AVTAL', enabled_at: '2026-12-13T09:00:00Z' }], error: null };
+    await expect(loadFeatureTests({ context })).resolves.toMatchObject({ company: null, rows: [{ state: 'unticked', pilots: [{ name: 'Volt El' }] }, { state: 'unticked' }] });
+    fx.access = { platform: true, membership: { company_id: PILOT, role: 'ägare' } };
     await expect(loadFeatureTests({ context })).resolves.toMatchObject({ company: null });
-    ownTestCompany();
-    fx.answers['companies'] = { data: { name: 'Prov AB', active: false }, error: null };
-    fx.answers['feature_tests'] = { data: [{ flag: 'AVTAL', enabled_at: '2026-12-13T08:00:00Z' }], error: null };
-    await expect(loadFeatureTests({ context })).resolves.toMatchObject({ company: null, rows: [{ state: 'unticked' }, { state: 'unticked' }] });
   });
 
   it('reports a missing table instead of failing, and fails on any other error', async () => {
-    ownTestCompany();
+    base();
     fx.answers['feature_tests'] = { data: null, error: { code: '42P01' } };
-    await expect(loadFeatureTests({ context })).resolves.toMatchObject({ enabled: true, sqlMissing: true, company: null });
+    await expect(loadFeatureTests({ context })).resolves.toMatchObject({ enabled: true, sqlMissing: true, company: null, events: [] });
     fx.answers['feature_tests'] = { data: null, error: { code: 'XX000' } };
     await expect(loadFeatureTests({ context })).rejects.toThrow('Testerna kunde inte läsas.');
   });
 });
 
 describe('setFeatureTest', () => {
-  it('ticks and unticks a listed flag through the admin-checked database function', async () => {
-    await expect(setFeatureTest({ data: { name: 'AVTAL', on: true }, context })).resolves.toEqual({ name: 'AVTAL', on: true });
-    await expect(setFeatureTest({ data: { name: 'AVTAL', on: false }, context })).resolves.toEqual({ name: 'AVTAL', on: false });
+  it('turns a listed flag on and off for one company through the admin-checked database function, with no audit log row', async () => {
+    await expect(setFeatureTest({ data: { name: 'AVTAL', on: true, companyId: OTHER }, context })).resolves.toEqual({ name: 'AVTAL', on: true, companyId: OTHER });
+    await expect(setFeatureTest({ data: { name: 'AVTAL', on: false, companyId: OTHER }, context })).resolves.toEqual({ name: 'AVTAL', on: false, companyId: OTHER });
     expect(fx.calls).toEqual([
-      'rpc:estim_set_feature_test:{"actor":"admin-1","feature":"AVTAL","enabled":true}',
-      'rpc:estim_set_feature_test:{"actor":"admin-1","feature":"AVTAL","enabled":false}',
+      `rpc:estim_set_feature_test:{"actor":"admin-1","target":"${OTHER}","feature":"AVTAL","enabled":true}`,
+      `rpc:estim_set_feature_test:{"actor":"admin-1","target":"${OTHER}","feature":"AVTAL","enabled":false}`,
     ]);
   });
 
   it('refuses with the switch off or without the platform role, before the service-role client', async () => {
     vi.stubEnv('TEST_COMPANY', '');
-    await expect(setFeatureTest({ data: { name: 'AVTAL', on: true }, context })).rejects.toThrow('Testföretag är inte påslaget');
+    await expect(setFeatureTest({ data: { name: 'AVTAL', on: true, companyId: OTHER }, context })).rejects.toThrow('Testföretag är inte påslaget');
     vi.stubEnv('TEST_COMPANY', '1');
     fx.access = { platform: false, membership: null };
-    await expect(setFeatureTest({ data: { name: 'AVTAL', on: true }, context })).rejects.toThrow('Du saknar behörighet.');
+    await expect(setFeatureTest({ data: { name: 'AVTAL', on: true, companyId: OTHER }, context })).rejects.toThrow('Du saknar behörighet.');
     expect(fx.adminLoaded).not.toHaveBeenCalled();
   });
 
   it('says when the database refuses', async () => {
     fx.answers['rpc:estim_set_feature_test'] = { data: null, error: { code: 'P0001', message: 'Not allowed' } };
-    await expect(setFeatureTest({ data: { name: 'AVTAL', on: true }, context })).rejects.toThrow('Du saknar behörighet.');
-    fx.answers['rpc:estim_set_feature_test'] = { data: null, error: { code: 'P0001', message: 'No test company' } };
-    await expect(setFeatureTest({ data: { name: 'AVTAL', on: true }, context })).rejects.toThrow('Du har inget aktivt testföretag.');
+    await expect(setFeatureTest({ data: { name: 'AVTAL', on: true, companyId: OTHER }, context })).rejects.toThrow('Du saknar behörighet.');
+    fx.answers['rpc:estim_set_feature_test'] = { data: null, error: { code: 'P0001', message: 'No company' } };
+    await expect(setFeatureTest({ data: { name: 'AVTAL', on: true, companyId: OTHER }, context })).rejects.toThrow('Företaget är avaktiverat eller finns inte längre.');
     fx.answers['rpc:estim_set_feature_test'] = { data: null, error: { code: 'PGRST202' } };
-    await expect(setFeatureTest({ data: { name: 'AVTAL', on: true }, context })).rejects.toThrow('inte förberett i databasen');
+    await expect(setFeatureTest({ data: { name: 'AVTAL', on: true, companyId: OTHER }, context })).rejects.toThrow('inte förberett i databasen');
   });
 });

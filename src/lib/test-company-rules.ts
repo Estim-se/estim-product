@@ -9,8 +9,9 @@ export const ALREADY_IN_COMPANY_MESSAGE = 'Ditt konto tillhör redan ett företa
 export const OWN_COMPANY_ONLY_MESSAGE = 'Bara ditt eget företag kan göras till testföretag.';
 export const UNKNOWN_FEATURE_MESSAGE = 'Funktionen finns inte i listan.';
 export const MOMENTS_FAILED_MESSAGE = 'Testföretaget skapades, men arbetsmomenten kunde inte läggas in. Lägg in priser under Inställningar.';
-export const LIVE_INFO = 'Live för alla kunder sätts bara i Lovable → Secrets (värdet live). Bockarna här gäller bara ditt eget testföretag, inga andra företag. En flagga som är satt till off i Secrets är avstängd för alla, vad bocken än säger.';
-export const NO_TEST_COMPANY_MESSAGE = 'Du har inget aktivt testföretag. Skapa ett med Nytt testföretag, eller gör ditt eget företag till testföretag under Åtgärder, så kan du bocka i här.';
+export const LIVE_INFO = 'Live för alla kunder sätts bara i Lovable → Secrets (värdet live). Det du väljer här gäller bara ditt eget testföretag och de pilotföretag du lägger till. Pilotföretagen ser ingen markering och ingen händelse om det, bara själva funktionen. En flagga som är satt till off i Secrets är avstängd för alla, vad som än är valt här.';
+export const NO_TEST_COMPANY_MESSAGE = 'Du har inget aktivt testföretag. Skapa ett med Nytt testföretag, eller gör ditt eget företag till testföretag under Åtgärder, så kan du bocka i här. Pilotföretag kan du lägga till ändå.';
+export const NO_COMPANY_MESSAGE = 'Företaget är avaktiverat eller finns inte längre.';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -32,12 +33,14 @@ export function parseTestMark(input: unknown): { companyId: string; test: boolea
   return { companyId: data['companyId'], test: data['test'] };
 }
 
-export function parseFeatureTick(input: unknown, listed: Record<string, FeatureInfo>): { name: string; on: boolean } {
+/** One listed flag on or off for one company: the admin's own test company or a pilot company. */
+export function parseFeatureTick(input: unknown, listed: Record<string, FeatureInfo>): { name: string; on: boolean; companyId: string } {
   const data = record(input);
   const name = data['name'];
   if (typeof name !== 'string' || !FEATURE_NAME.test(name) || !Object.hasOwn(listed, name)) throw new Error(UNKNOWN_FEATURE_MESSAGE);
   if (typeof data['on'] !== 'boolean') throw new Error('Ogiltig begäran.');
-  return { name, on: data['on'] };
+  if (typeof data['companyId'] !== 'string' || !UUID.test(data['companyId'])) throw new Error('Ogiltigt företag.');
+  return { name, on: data['on'], companyId: data['companyId'] };
 }
 
 /** Maps a database refusal from the test company SQL to a message; null for anything else. */
@@ -45,7 +48,7 @@ export function testCompanySqlMessage(error: { code?: string; message?: string }
   if (!error) return null;
   if (['42P01', 'PGRST205', 'PGRST202', '42883'].includes(error.code ?? '')) return TEST_SQL_MISSING_MESSAGE;
   if (error.message?.includes('Already a member')) return ALREADY_IN_COMPANY_MESSAGE;
-  if (error.message?.includes('No test company')) return NO_TEST_COMPANY_MESSAGE;
+  if (error.message?.includes('No company')) return NO_COMPANY_MESSAGE;
   if (error.message?.includes('Not allowed')) return 'Du saknar behörighet.';
   if (error.message?.includes('Invalid name')) return 'Skriv ett företagsnamn (högst 200 tecken).';
   return null;
@@ -59,15 +62,31 @@ export function convertConfirmText(company: { name: string; members: unknown[]; 
 }
 
 export type FeatureState = 'live' | 'off' | 'ticked' | 'unticked';
-export interface FeatureTestRow { name: string; label: string; group: string | null; added: string; state: FeatureState; enabledAt: string | null }
+export interface PilotCompany { id: string; name: string; since: string }
+/** `state` is the flag in the admin's own test company (or the secret's live/off); `pilots` are the other companies
+ * it is on for. */
+export interface FeatureTestRow { name: string; label: string; group: string | null; added: string; state: FeatureState; enabledAt: string | null; pilots: PilotCompany[] }
+export interface FeatureTick { company_id: string; flag: string; enabled_at: string }
 
-export function featureTestRows(listed: Record<string, FeatureInfo>, env: Record<string, string | undefined>, ticks: { flag: string; enabled_at: string }[]): FeatureTestRow[] {
-  const ticked = new Map(ticks.map(t => [t.flag, t.enabled_at]));
+export function featureTestRows(
+  listed: Record<string, FeatureInfo>, env: Record<string, string | undefined>, ticks: FeatureTick[],
+  ownCompanyId: string | null = null, names: ReadonlyMap<string, string> = new Map(),
+): FeatureTestRow[] {
+  const own = new Map(ticks.filter(t => t.company_id === ownCompanyId).map(t => [t.flag, t.enabled_at]));
   return Object.entries(listed).map(([name, info]) => {
     const secret: SecretState = secretState(env[name]);
-    const state: FeatureState = secret === 'live' ? 'live' : secret === 'off' ? 'off' : ticked.has(name) ? 'ticked' : 'unticked';
-    return { name, label: info.label, group: info.group?.trim() || null, added: info.added, state, enabledAt: ticked.get(name) ?? null };
+    const state: FeatureState = secret === 'live' ? 'live' : secret === 'off' ? 'off' : own.has(name) ? 'ticked' : 'unticked';
+    const pilots = ticks.filter(t => t.flag === name && t.company_id !== ownCompanyId)
+      .map(t => ({ id: t.company_id, name: names.get(t.company_id) ?? 'Okänt företag', since: t.enabled_at }))
+      .sort((a, b) => byName(a.name, b.name));
+    return { name, label: info.label, group: info.group?.trim() || null, added: info.added, state, enabledAt: own.get(name) ?? null, pilots };
   });
+}
+
+export interface FeatureEvent { at: string; flag: string; label: string; company: string; enabled: boolean; actor: string }
+/** One line of the admin-only history on the page "Tester". */
+export function featureEventText(event: FeatureEvent): string {
+  return `${event.enabled ? 'På' : 'Av'}: ${event.label} för ${event.company}${event.actor ? `, av ${event.actor}` : ''}`;
 }
 
 export type FeatureSort = 'nyast' | 'aldst' | 'namn';
@@ -83,13 +102,13 @@ function compare(sort: FeatureSort, a: { added: string; title: string }, b: { ad
 export interface FeatureSection { group: string | null; added: string; rows: FeatureTestRow[] }
 
 /**
- * The page's list: rows matching the search, flags of one group under one heading, and everything in the chosen
+ * The page's list: rows matching the search (name, description, group or pilot company), flags of one group under one heading, and everything in the chosen
  * order. A group sorts by its newest flag (oldest when "Äldst först") or by its name; a flag without a group is its
  * own section.
  */
 export function featureSections(rows: FeatureTestRow[], sort: FeatureSort, search = ''): FeatureSection[] {
   const needle = search.trim().toLowerCase();
-  const shown = needle ? rows.filter(r => [r.name, r.label, r.group ?? ''].some(text => text.toLowerCase().includes(needle))) : rows;
+  const shown = needle ? rows.filter(r => [r.name, r.label, r.group ?? '', ...r.pilots.map(p => p.name)].some(text => text.toLowerCase().includes(needle))) : rows;
   const groups = new Map<string, FeatureTestRow[]>();
   const sections: FeatureSection[] = [];
   for (const row of shown) {

@@ -244,8 +244,9 @@ export function ManagementPage() {
     return <li key={company.id}><Link to="/admin" search={{ foretag: company.id }} className="admin-company-link" aria-current={selected?.id === company.id ? 'page' : undefined}>
       <span className={`admin-co-badge${company.active ? '' : ' is-off'}`} aria-hidden="true">{initials(company.name)}</span>
       <span className="admin-co-text"><b>{company.name}</b><small>{count(company.members.length, 'medlem', 'medlemmar')}, {count(company.requests, 'förfrågan', 'förfrågningar')}</small></span>
-      {(openCases > 0 || hasOnboarding || !company.active || (tests && company.testCompany)) && <span className="admin-co-badges">
+      {(openCases > 0 || hasOnboarding || !company.active || (tests && (company.testCompany || company.pilot))) && <span className="admin-co-badges">
         {tests && company.testCompany && <TestCompanyChip />}
+        {tests && company.pilot && <span className="chip chip-lime" title="En eller flera funktioner är påslagna här som pilot (syns bara för plattformsadmin)">Pilot</span>}
         {openCases > 0 && <span className="chip admin-case-chip"><span className="dot amber" aria-hidden="true" />{count(openCases, 'ärende', 'ärenden')}</span>}
         {hasOnboarding && <span className="chip chip-sage">Onboarding</span>}
         {!company.active && <span className="chip chip-pink">Avaktiverat</span>}

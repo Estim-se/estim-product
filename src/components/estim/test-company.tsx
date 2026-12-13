@@ -6,7 +6,7 @@ import { useServerFn } from '@tanstack/react-start';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { createTestCompany, loadFeatureTests, setFeatureTest, type FeatureTestsPanel } from '@/lib/test-company.functions';
-import { FEATURE_SORTS, FEATURE_STATE_TEXT, LIVE_INFO, NO_TEST_COMPANY_MESSAGE, featureSections, type FeatureSort } from '@/lib/test-company-rules';
+import { FEATURE_SORTS, FEATURE_STATE_TEXT, LIVE_INFO, NO_TEST_COMPANY_MESSAGE, featureEventText, featureSections, type FeatureSort } from '@/lib/test-company-rules';
 import { useWorkspace } from './workspace-provider';
 import { Icon } from './icon';
 import { Loading } from './v2/scope';
@@ -43,26 +43,39 @@ export function CreateTestCompany() {
   </form>;
 }
 
-/** The admin page "Tester": tick which listed implementations are on in the admin's own test company. */
+type Change = { name: string; on: boolean; companyId: string };
+
+/** The panel as it looks right after a change, so a box or pilot changes at once and goes back if the save fails. */
+function applyChange(panel: Extract<FeatureTestsPanel, { enabled: true }>, change: Change): FeatureTestsPanel {
+  const own = change.companyId === panel.company?.id;
+  const name = panel.companies.find(c => c.id === change.companyId)?.name ?? 'Företaget';
+  return { ...panel, rows: panel.rows.map(row => {
+    if (row.name !== change.name) return row;
+    if (own) return row.state === 'live' || row.state === 'off' ? row : { ...row, state: change.on ? 'ticked' : 'unticked' };
+    const pilots = row.pilots.filter(p => p.id !== change.companyId);
+    return { ...row, pilots: change.on ? [...pilots, { id: change.companyId, name, since: new Date().toISOString() }] : pilots };
+  }) };
+}
+
+/**
+ * The admin page "Tester": per listed implementation, a box for the admin's own test company and the pilot companies
+ * it is on for. Pilots see nothing about it but the feature itself; the history at the bottom is for admins only.
+ */
 export function FeatureTestsPage() {
   const read = useServerFn(loadFeatureTests), write = useServerFn(setFeatureTest);
   const client = useQueryClient();
   const query = useQuery({ queryKey: ['feature-tests'], queryFn: () => read(), staleTime: 30_000, retry: false });
   const [sort, setSort] = useState<FeatureSort>('nyast'), [term, setTerm] = useState(''), [error, setError] = useState('');
-  const tick = useMutation({
-    mutationFn: (input: { name: string; on: boolean }) => write({ data: input }),
-    // Optimistic: the box changes at once and goes back if the save fails.
+  const change = useMutation({
+    mutationFn: (input: Change) => write({ data: input }),
     onMutate: async input => {
       setError('');
       await client.cancelQueries({ queryKey: ['feature-tests'] });
       const before = client.getQueryData<FeatureTestsPanel>(['feature-tests']);
-      if (before?.enabled) {
-        const next: FeatureTestsPanel = { ...before, rows: before.rows.map(r => r.name === input.name ? { ...r, state: input.on ? 'ticked' : 'unticked' } : r) };
-        client.setQueryData(['feature-tests'], next);
-      }
+      if (before?.enabled) client.setQueryData(['feature-tests'], applyChange(before, input));
       return { before };
     },
-    onError: (e, _input, ctx) => { if (ctx?.before) client.setQueryData(['feature-tests'], ctx.before); setError(e instanceof Error ? e.message : 'Bocken kunde inte sparas.'); },
+    onError: (e, _input, ctx) => { if (ctx?.before) client.setQueryData(['feature-tests'], ctx.before); setError(e instanceof Error ? e.message : 'Valet kunde inte sparas.'); },
     onSettled: () => void client.invalidateQueries({ queryKey: ['feature-tests'] }),
   });
   const rows = useMemo(() => query.data?.enabled ? query.data.rows : [], [query.data]);
@@ -72,15 +85,16 @@ export function FeatureTestsPage() {
   if (!query.data?.enabled) return <div className="admin-empty"><h2>Tester</h2><p>Testföretag är inte påslaget i den här miljön.</p></div>;
   const panel = query.data;
   const ticked = rows.filter(r => r.state === 'ticked').length;
+  const blocked = change.isPending || panel.sqlMissing;
   return <section className="feature-tests" aria-labelledby="feature-tests-heading">
     <h1 id="feature-tests-heading">Tester</h1>
     {panel.company
-      ? <p className="muted">Bockarna gäller ditt testföretag <b>{panel.company.name}</b>: {ticked === 1 ? '1 funktion är på' : `${ticked} funktioner är på`} där. Bocka i det som ska testas just nu.</p>
+      ? <p className="muted">Bockarna gäller ditt testföretag <b>{panel.company.name}</b>: {ticked === 1 ? '1 funktion är på' : `${ticked} funktioner är på`} där. Pilotföretag lägger du till per funktion.</p>
       : !panel.sqlMissing && <p className="flag" role="note">{NO_TEST_COMPANY_MESSAGE}</p>}
     <p className="price-warn small mt12" role="note">{LIVE_INFO}</p>
-    {panel.sqlMissing && <p className="flag mt12" role="alert">Tabellen för bockarna finns inte i databasen ännu (docs/access/test-companies.sql). Inget kan bockas i förrän den är tillämpad.</p>}
+    {panel.sqlMissing && <p className="flag mt12" role="alert">Tabellen för bockarna finns inte i databasen ännu (docs/access/test-companies.sql). Inget kan väljas förrän den är tillämpad.</p>}
     <div className="row wrap mt16">
-      <label className="admin-search"><Icon name="search" /><span className="sr-only">Sök test</span><input className="input" type="search" placeholder="Sök namn, beskrivning eller grupp" value={term} onChange={e => setTerm(e.target.value)} /></label>
+      <label className="admin-search"><Icon name="search" /><span className="sr-only">Sök test</span><input className="input" type="search" placeholder="Sök namn, beskrivning, grupp eller företag" value={term} onChange={e => setTerm(e.target.value)} /></label>
       <label className="field">Sortera<select className="input sm" value={sort} onChange={e => setSort(e.target.value as FeatureSort)}>{FEATURE_SORTS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
     </div>
     {error && <p className="flag mt12" role="alert">{error}</p>}
@@ -90,13 +104,28 @@ export function FeatureTestsPage() {
       {sections.map(section => {
         const list = <ul className="team-list">{section.rows.map(row => {
           const locked = row.state === 'live' || row.state === 'off';
-          return <li className="team-row" key={row.name}>
+          const addable = panel.companies.filter(c => !row.pilots.some(p => p.id === c.id));
+          return <li className="team-row feature-test-row" key={row.name}>
             <label className="row wrap min-w-0">
-              <input type="checkbox" checked={row.state === 'live' || row.state === 'ticked'} disabled={locked || tick.isPending || panel.sqlMissing || !panel.company}
-                onChange={e => tick.mutate({ name: row.name, on: e.target.checked })} />
+              <input type="checkbox" checked={row.state === 'live' || row.state === 'ticked'} disabled={locked || blocked || !panel.company}
+                onChange={e => panel.company && change.mutate({ name: row.name, on: e.target.checked, companyId: panel.company.id })} />
               <span className="team-who"><b>{row.label}</b><span className="muted small"><code>{row.name}</code> · tillagd {row.added}</span></span>
             </label>
             <span className={`chip ${row.state === 'live' ? 'chip-sage' : row.state === 'ticked' ? 'chip-ink' : 'chip-line'}`}>{FEATURE_STATE_TEXT[row.state]}</span>
+            <div className="row wrap small feature-test-pilots" aria-label={`Pilotföretag för ${row.label}`}>
+              <span className="muted">Pilotföretag:</span>
+              {!row.pilots.length && <span className="muted">inga</span>}
+              {row.pilots.map(pilot => <span key={pilot.id} className="chip chip-lime" title={`Sedan ${pilot.since.slice(0, 10)}`}>
+                {pilot.name}
+                <button type="button" className="xbtn" aria-label={`Stäng av ${row.label} för ${pilot.name}`} disabled={blocked}
+                  onClick={() => change.mutate({ name: row.name, on: false, companyId: pilot.id })}>×</button>
+              </span>)}
+              {!locked && addable.length > 0 && <label><span className="sr-only">Lägg till pilotföretag för {row.label}</span>
+                <select className="input sm" value="" disabled={blocked} onChange={e => { if (e.target.value) change.mutate({ name: row.name, on: true, companyId: e.target.value }); }}>
+                  <option value="">Lägg till pilotföretag…</option>
+                  {addable.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                </select></label>}
+            </div>
           </li>;
         })}</ul>;
         if (!section.group) return <div key={section.rows[0]!.name}>{list}</div>;
@@ -106,5 +135,13 @@ export function FeatureTestsPage() {
         </details>;
       })}
     </div>
+    {panel.events.length > 0 && <section className="mt24" aria-labelledby="feature-tests-history">
+      <h2 id="feature-tests-history">Senaste ändringar</h2>
+      <p className="muted small">Bara plattformsadmin ser historiken. Företagen ser inget av den.</p>
+      <ol className="admin-events">{panel.events.map((event, i) => <li key={`${event.at}-${i}`}>
+        <time dateTime={event.at}>{new Date(event.at).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' })}</time>
+        <span>{featureEventText(event)}</span>
+      </li>)}</ol>
+    </section>}
   </section>;
 }

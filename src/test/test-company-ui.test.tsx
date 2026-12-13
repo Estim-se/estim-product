@@ -47,12 +47,13 @@ afterEach(() => { cleanup(); vi.clearAllMocks(); fx.search = {}; fx.data = null;
 describe('with TEST_COMPANY off', () => {
   it('shows no button, label, page link or menu item, even for a marked company', async () => {
     fx.data = { platform: true, role: null, company: null };
-    fx.load.mockResolvedValue([company({ testCompany: true })]);
+    fx.load.mockResolvedValue([company({ testCompany: true, pilot: true })]);
     const view = show();
     await view.findByText('Volt El');
     expect(view.queryByText('Nytt testföretag')).toBeNull();
     expect(view.queryByText('Tester')).toBeNull();
     expect(view.queryByText('Testföretag')).toBeNull();
+    expect(view.queryByText('Pilot')).toBeNull();
   });
 
   it('answers the new views with "not on" instead of a form', async () => {
@@ -67,11 +68,12 @@ describe('with TEST_COMPANY off', () => {
 describe('with TEST_COMPANY on', () => {
   it('offers "Nytt testföretag" to an admin without a company and labels test companies in the list', async () => {
     fx.data = on({ role: null, company: null });
-    fx.load.mockResolvedValue([company({ testCompany: true })]);
+    fx.load.mockResolvedValue([company({ testCompany: true }), company({ id: '66666666-6666-4666-8666-666666666666', name: 'Ampere AB', testCompany: false, pilot: true })]);
     const view = show();
     const link = await view.findByRole('link', { name: /Nytt testföretag/ });
     expect(link.getAttribute('href')).toContain('visa=testforetag');
     expect(within(view.getByRole('link', { name: /Volt El/ })).getByText('Testföretag')).toBeDefined();
+    expect(within(view.getByRole('link', { name: /Ampere AB/ })).getByText('Pilot')).toBeDefined();
     expect(view.getByRole('link', { name: /Tester/ }).getAttribute('href')).toContain('visa=tester');
   });
 
@@ -146,7 +148,11 @@ describe('the page "Tester"', () => {
     BILDER: { label: 'Bilder i offerten', added: '2026-12-01' },
   };
   const company = { id: OWN, name: 'Prov AB' };
-  const panel = (env: Record<string, string> = {}, ticks: { flag: string; enabled_at: string }[] = [], own: typeof company | null = company) => ({ enabled: true, sqlMissing: false, company: own, rows: featureTestRows(listed, env, ticks) });
+  const VOLT = '44444444-4444-4444-8444-444444444444', AMP = '55555555-5555-4555-8555-555555555555';
+  const companies = [{ id: AMP, name: 'Ampere AB' }, { id: VOLT, name: 'Volt El' }];
+  const names = new Map([[OWN, 'Prov AB'], [VOLT, 'Volt El'], [AMP, 'Ampere AB']]);
+  const panel = (env: Record<string, string> = {}, ticks: { company_id: string; flag: string; enabled_at: string }[] = [], own: typeof company | null = company, events: unknown[] = []) =>
+    ({ enabled: true, sqlMissing: false, company: own, companies, events, rows: featureTestRows(listed, env, ticks, own?.id ?? null, names) });
   const labels = (view: ReturnType<typeof show>) => view.getAllByRole('checkbox').map(box => box.closest('li')?.querySelector('b')?.textContent);
 
   it('says Live is set in the secrets, groups flags and sorts newest first, oldest first or A–Ö', async () => {
@@ -160,7 +166,7 @@ describe('the page "Tester"', () => {
     expect(labels(view)).toEqual(['Bilder i offerten', 'Uppdrag från samtal', 'Offert från samtal', 'Avtalsmallar']);
     fireEvent.change(view.getByLabelText('Sortera'), { target: { value: 'namn' } });
     expect(labels(view)).toEqual(['Avtalsmallar', 'Bilder i offerten', 'Offert från samtal', 'Uppdrag från samtal']);
-    fireEvent.change(view.getByPlaceholderText('Sök namn, beskrivning eller grupp'), { target: { value: 'samtal' } });
+    fireEvent.change(view.getByPlaceholderText('Sök namn, beskrivning, grupp eller företag'), { target: { value: 'samtal' } });
     expect(labels(view)).toEqual(['Offert från samtal', 'Uppdrag från samtal']);
   });
 
@@ -179,10 +185,37 @@ describe('the page "Tester"', () => {
     fx.tick.mockImplementation(() => new Promise((_ok, bad) => { fail = bad; }));
     fireEvent.click(await box('Offert från samtal'));
     await waitFor(async () => expect((await box('Offert från samtal')).checked).toBe(true));
-    expect(fx.tick).toHaveBeenCalledWith({ data: { name: 'SAMTAL_OFFERT', on: true } });
+    expect(fx.tick).toHaveBeenCalledWith({ data: { name: 'SAMTAL_OFFERT', on: true, companyId: OWN } });
     fail(new Error('Bocken kunde inte sparas.'));
     expect(await view.findByText('Bocken kunde inte sparas.')).toBeDefined();
     await waitFor(async () => expect((await box('Offert från samtal')).checked).toBe(false));
+  });
+
+  it('adds and removes pilot companies per flag, and shows the admin-only history', async () => {
+    fx.tests.mockResolvedValue(panel({}, [{ company_id: VOLT, flag: 'AVTAL', enabled_at: '2026-12-13T09:00:00Z' }], company,
+      [{ at: '2026-12-13T09:00:00Z', flag: 'AVTAL', label: 'Avtalsmallar', company: 'Volt El', enabled: true, actor: 'Dennis' }]));
+    fx.tick.mockResolvedValue({});
+    const view = show(<FeatureTestsPage />);
+    const row = within((await view.findByText('Avtalsmallar', { selector: 'b' })).closest('li')!);
+    expect(row.getByText('Volt El')).toBeDefined();
+    fireEvent.click(row.getByRole('button', { name: 'Stäng av Avtalsmallar för Volt El' }));
+    await waitFor(() => expect(fx.tick).toHaveBeenCalledWith({ data: { name: 'AVTAL', on: false, companyId: VOLT } }));
+    // The choices are locked while a save is running; the list is read again afterwards.
+    await waitFor(() => expect((row.getByLabelText('Lägg till pilotföretag för Avtalsmallar') as HTMLSelectElement).disabled).toBe(false));
+    fireEvent.change(row.getByLabelText('Lägg till pilotföretag för Avtalsmallar'), { target: { value: AMP } });
+    await waitFor(() => expect(fx.tick).toHaveBeenCalledWith({ data: { name: 'AVTAL', on: true, companyId: AMP } }));
+    expect(view.getByRole('heading', { name: 'Senaste ändringar' })).toBeDefined();
+    expect(view.getByText('På: Avtalsmallar för Volt El, av Dennis')).toBeDefined();
+    expect(view.getByText(/Bara plattformsadmin ser historiken/)).toBeDefined();
+  });
+
+  it('finds a flag by its pilot company and offers no pilots for a flag set to live or off', async () => {
+    fx.tests.mockResolvedValue(panel({ BILDER: 'off' }, [{ company_id: VOLT, flag: 'SAMTAL_UPPDRAG', enabled_at: '2026-12-13T09:00:00Z' }]));
+    const view = show(<FeatureTestsPage />);
+    await view.findByText('Bilder i offerten');
+    expect(view.queryByLabelText('Lägg till pilotföretag för Bilder i offerten')).toBeNull();
+    fireEvent.change(view.getByPlaceholderText('Sök namn, beskrivning, grupp eller företag'), { target: { value: 'volt' } });
+    expect(labels(view)).toEqual(['Uppdrag från samtal']);
   });
 
   it('locks every box and says how to get a test company when the admin has none', async () => {
@@ -193,7 +226,7 @@ describe('the page "Tester"', () => {
   });
 
   it('says so when nothing is listed yet, and when the switch is off', async () => {
-    fx.tests.mockResolvedValue({ enabled: true, sqlMissing: false, company, rows: [] });
+    fx.tests.mockResolvedValue({ enabled: true, sqlMissing: false, company, companies, events: [], rows: [] });
     const empty = show(<FeatureTestsPage />);
     expect(await empty.findByText(/Inga funktioner har testläge ännu/)).toBeDefined();
     cleanup();
