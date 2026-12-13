@@ -20,13 +20,13 @@ must be set there too, and so must `TEST_COMPANY` when the flag is tested there.
 |---|---|---|
 | `TEST_COMPANY` | `true` (also `1`, `on`, `live`) | Main switch. Turns on test companies, pilot companies, the label "Testföretag" and the admin page "Tester". |
 | `TEST_COMPANY` | not set, or anything else | Everything below is off: nothing shows, nothing extra is read, flags left to the page are off for everyone. |
-| a listed flag, e.g. `NY_GREJ` | not set or empty | The page "Tester" decides: on in the companies chosen there, off everywhere else. |
+| a listed flag, e.g. `NY_GREJ` | `test` (or not set / empty) | The page "Tester" decides: on in the companies chosen there, off everywhere else. `test` says so explicitly; an empty or missing secret means the same. |
 | a listed flag | `live` (also `1`, `true`, `on`) | On for every company. The page shows the row locked as "Live för alla (Secrets)". |
 | a listed flag | `off` (also `0`, `false`) | Off for every company, chosen companies included (an emergency stop). The page shows it locked as "Avstängd i Secrets". |
 | a listed flag | anything else (a typo) | Off, so a mistake never turns something on. |
 
 Live is only ever set in the secrets; the page cannot make anything visible to every customer. The choices on the page
-stay saved while a flag is `live` or `off`, and apply again once the secret is removed. A row disappears from the page
+stay saved while a flag is `live` or `off`, and apply again once the secret is set back to `test` (or removed). A row disappears from the page
 only when its flag is removed from `FEATURE_FLAGS` in the code.
 
 ## Turning it on (once)

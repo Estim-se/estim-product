@@ -9,9 +9,9 @@ import { featureVisible, isTestCompany, testCompaniesVisible } from '@/lib/featu
 
 describe('secret values', () => {
   it('reads live, off and "the page decides", and treats anything unknown as off', () => {
-    for (const value of [undefined, null, '', '  ']) expect(secretState(value)).toBe('page');
+    for (const value of [undefined, null, '', '  ', 'test', ' TEST ']) expect(secretState(value)).toBe('page');
     for (const value of ['live', 'LIVE', ' 1 ', 'true', 'on']) expect(secretState(value)).toBe('live');
-    for (const value of ['off', '0', 'false', 'test', 'yes', 'lvie', '2']) expect(secretState(value)).toBe('off');
+    for (const value of ['off', '0', 'false', 'testing', 'yes', 'lvie', '2']) expect(secretState(value)).toBe('off');
   });
 
   it('keeps the main switch off unless TEST_COMPANY is on', () => {

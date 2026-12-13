@@ -158,7 +158,7 @@ describe('the page "Tester"', () => {
   it('says Live is set in the secrets, groups flags and sorts newest first, oldest first or A–Ö', async () => {
     fx.tests.mockResolvedValue(panel({ AVTAL: 'live', BILDER: 'off' }));
     const view = show(<FeatureTestsPage />);
-    expect(await view.findByText(/Live för alla kunder sätts bara i Lovable → Secrets/)).toBeDefined();
+    expect(await view.findByText(/Värdet test i Lovable → Secrets .*låter den här sidan styra. Live för alla kunder sätts bara i Secrets/)).toBeDefined();
     expect(view.getByText('Prov AB').closest('p')?.textContent).toContain('Bockarna gäller ditt testföretag Prov AB');
     expect(view.getByText('Samtal').closest('details')).not.toBeNull();
     expect(labels(view)).toEqual(['Offert från samtal', 'Uppdrag från samtal', 'Avtalsmallar', 'Bilder i offerten']);

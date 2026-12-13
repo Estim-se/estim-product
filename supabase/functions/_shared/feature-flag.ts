@@ -6,7 +6,7 @@
 //
 //   "live" (also "1", "true", "on")  -> on for every company. Set in Lovable → Secrets; the admin page never does it.
 //   "off"  (also "0", "false")       -> off for every company, whatever the admin page says (an emergency stop).
-//   not set or ""                    -> the admin page "Tester" decides: on in a test company where its platform
+//   "test", or not set / ""          -> the admin page "Tester" decides: on in a test company where its platform
 //                                       admin ticked it, off everywhere else (other test companies included).
 //                                       Off for everyone while TEST_COMPANY is off.
 //   anything else                    -> off, so a typo never turns something on.
@@ -35,7 +35,7 @@ const RESERVED = new Set(['TEST_COMPANY']);
 
 export function secretState(value: string | undefined | null): SecretState {
   const raw = (value ?? '').trim().toLowerCase();
-  if (raw === '') return 'page';
+  if (raw === '' || raw === 'test') return 'page';
   if (raw === 'live' || raw === '1' || raw === 'true' || raw === 'on') return 'live';
   return 'off';
 }
