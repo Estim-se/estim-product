@@ -1,7 +1,7 @@
 // Real PostgreSQL (PGlite) checks of the proposed test company SQL on a minimal copy of the access schema: a member
 // reads only their own company's row, only the service role writes and runs the function, and the function creates
 // the company, its mark and the admin's membership together or not at all; the admin page's ticks (feature_tests)
-// are written only for a platform admin and read only by members of an active test company.
+// belong to one test company: written only by a platform admin in their own, read only by its members.
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
@@ -183,51 +183,86 @@ describe('estim_create_test_company', () => {
   });
 });
 
-describe('feature_tests (the ticks on the admin page)', () => {
+describe('feature_tests (the ticks on the admin page, per test company)', () => {
   const set = (actor: string, feature: string | null, enabled: boolean | null) =>
     one('SELECT public.estim_set_feature_test($1, $2, $3) AS changed', [actor, feature, enabled]).then(r => r?.changed);
+  const mark = (cid: string) => db.query(`INSERT INTO public.test_companies (company_id, created_by) VALUES ('${cid}','${ADMIN}')`);
+  const ticks = async () => (await db.query<{ company_id: string; flag: string }>('SELECT company_id, flag FROM public.feature_tests ORDER BY company_id, flag')).rows;
 
-  it('ticks and unticks a name for a platform admin, and answers whether anything changed', async () => {
-    expect(await set(ADMIN, 'NY_GREJ', true)).toBe(true);
+  it('ticks and unticks only in the admin\'s own test company, and answers whether anything changed', async () => {
+    await mark(C3);
+    expect(await set(ADMIN_OWNER, 'NY_GREJ', true)).toBe(true);
     expect(await set(ADMIN_OWNER, 'NY_GREJ', true)).toBe(false);
-    expect((await db.query('SELECT flag, enabled_by FROM public.feature_tests')).rows).toEqual([{ flag: 'NY_GREJ', enabled_by: ADMIN }]);
-    expect(await set(ADMIN, 'NY_GREJ', false)).toBe(true);
-    expect(await set(ADMIN, 'NY_GREJ', false)).toBe(false);
+    expect((await db.query('SELECT company_id, flag, enabled_by FROM public.feature_tests')).rows).toEqual([{ company_id: C3, flag: 'NY_GREJ', enabled_by: ADMIN_OWNER }]);
+    expect(await set(ADMIN_OWNER, 'NY_GREJ', false)).toBe(true);
+    expect(await set(ADMIN_OWNER, 'NY_GREJ', false)).toBe(false);
     expect(await count('public.feature_tests')).toBe(0);
   });
 
-  it('refuses someone who is not a platform admin, and names that are not flag names', async () => {
-    for (const actor of [OWNER, PLAIN]) await expect(set(actor, 'NY_GREJ', true)).rejects.toThrow('Not allowed');
-    for (const name of ['', 'ny_grej', '1X', 'X-Y', `X${'A'.repeat(64)}`, null]) await expect(set(ADMIN, name, true)).rejects.toThrow('Invalid feature');
-    await expect(set(ADMIN, 'NY_GREJ', null)).rejects.toThrow('Invalid feature');
+  it('keeps two admins\' test companies apart', async () => {
+    await mark(C3);
+    const own = (await one(`SELECT public.estim_create_test_company('${ADMIN}','Testföretag AB') AS id`))?.id as string;
+    await set(ADMIN, 'NY_GREJ', true);
+    await set(ADMIN_OWNER, 'ANNAN', true);
+    const both = await ticks();
+    expect(both).toHaveLength(2);
+    expect(both).toEqual(expect.arrayContaining([{ company_id: C3, flag: 'ANNAN' }, { company_id: own, flag: 'NY_GREJ' }]));
+    expect(await as(ADMIN, 'SELECT flag FROM public.feature_tests')).toEqual([{ flag: 'NY_GREJ' }]);
+    expect(await as(ADMIN_OWNER, 'SELECT flag FROM public.feature_tests')).toEqual([{ flag: 'ANNAN' }]);
+    await set(ADMIN, 'NY_GREJ', false);
+    expect(await ticks()).toEqual([{ company_id: C3, flag: 'ANNAN' }]);
+  });
+
+  it('refuses an admin without an active test company, and someone who is not a platform admin', async () => {
+    await expect(set(ADMIN, 'NY_GREJ', true)).rejects.toThrow('No test company');
+    await expect(set(ADMIN_OWNER, 'NY_GREJ', true)).rejects.toThrow('No test company');
+    await mark(C3);
+    await db.query(`UPDATE public.companies SET active = false WHERE id = '${C3}'`);
+    await expect(set(ADMIN_OWNER, 'NY_GREJ', true)).rejects.toThrow('No test company');
+    await mark(C1);
+    for (const actor of [OWNER, MEMBER, PLAIN]) await expect(set(actor, 'NY_GREJ', true)).rejects.toThrow('Not allowed');
     expect(await count('public.feature_tests')).toBe(0);
   });
 
-  it('cannot be written by anon or signed-in users, or run by them', async () => {
+  it('refuses names that are not flag names', async () => {
+    await mark(C3);
+    for (const name of ['', 'ny_grej', '1X', 'X-Y', `X${'A'.repeat(64)}`, null]) await expect(set(ADMIN_OWNER, name, true)).rejects.toThrow('Invalid feature');
+    await expect(set(ADMIN_OWNER, 'NY_GREJ', null)).rejects.toThrow('Invalid feature');
+    expect(await count('public.feature_tests')).toBe(0);
+  });
+
+  it('cannot be written by anon or signed-in users, or run by them, and cannot point at a company that is not a test company', async () => {
     await expect(db.exec(`SET ROLE anon; SELECT * FROM public.feature_tests`)).rejects.toThrow(/permission denied/);
     await db.exec('RESET ROLE');
-    await expect(as(ADMIN, `INSERT INTO public.feature_tests (flag, enabled_by) VALUES ('NY_GREJ','${ADMIN}')`)).rejects.toThrow(/permission denied/);
-    await expect(as(ADMIN, `SELECT public.estim_set_feature_test('${ADMIN}','NY_GREJ',true)`)).rejects.toThrow(/permission denied/);
-    await set(ADMIN, 'NY_GREJ', true);
-    await expect(as(OWNER, 'DELETE FROM public.feature_tests')).rejects.toThrow(/permission denied/);
-    await expect(as(OWNER, `UPDATE public.feature_tests SET enabled_by = '${OWNER}'`)).rejects.toThrow(/permission denied/);
+    await mark(C3);
+    await expect(as(ADMIN_OWNER, `INSERT INTO public.feature_tests (company_id, flag, enabled_by) VALUES ('${C3}','NY_GREJ','${ADMIN_OWNER}')`)).rejects.toThrow(/permission denied/);
+    await expect(as(ADMIN_OWNER, `SELECT public.estim_set_feature_test('${ADMIN_OWNER}','NY_GREJ',true)`)).rejects.toThrow(/permission denied/);
+    await set(ADMIN_OWNER, 'NY_GREJ', true);
+    await expect(as(ADMIN_OWNER, 'DELETE FROM public.feature_tests')).rejects.toThrow(/permission denied/);
+    await expect(as(ADMIN_OWNER, `UPDATE public.feature_tests SET enabled_by = '${OWNER}'`)).rejects.toThrow(/permission denied/);
+    await expect(db.query(`INSERT INTO public.feature_tests (company_id, flag, enabled_by) VALUES ('${C2}','NY_GREJ','${ADMIN}')`)).rejects.toThrow(/foreign key/);
   });
 
-  it('is read only by members of an active test company', async () => {
-    await set(ADMIN, 'NY_GREJ', true);
-    await set(ADMIN, 'ANNAN', true);
-    for (const uid of [OWNER, MEMBER, OTHER, ADMIN_OWNER, PLAIN, null]) expect(await as(uid, 'SELECT flag FROM public.feature_tests')).toEqual([]);
-    await db.query(`INSERT INTO public.test_companies (company_id, created_by) VALUES ('${C1}','${ADMIN}')`);
+  it('is read only by members of that active test company', async () => {
+    await mark(C1);
+    await db.query(`INSERT INTO public.feature_tests (company_id, flag, enabled_by) VALUES ('${C1}','NY_GREJ','${ADMIN}'),('${C1}','ANNAN','${ADMIN}')`);
     for (const uid of [OWNER, MEMBER]) expect(await as(uid, 'SELECT flag FROM public.feature_tests ORDER BY flag')).toEqual([{ flag: 'ANNAN' }, { flag: 'NY_GREJ' }]);
-    for (const uid of [OTHER, ADMIN_OWNER, PLAIN]) expect(await as(uid, 'SELECT flag FROM public.feature_tests')).toEqual([]);
+    for (const uid of [OTHER, ADMIN_OWNER, ADMIN, PLAIN, null]) expect(await as(uid, 'SELECT flag FROM public.feature_tests')).toEqual([]);
     await db.query(`UPDATE public.companies SET active = false WHERE id = '${C1}'`);
     expect(await as(OWNER, 'SELECT flag FROM public.feature_tests')).toEqual([]);
   });
 
-  it('lets a new test company read the ticks through its admin owner', async () => {
-    await set(ADMIN, 'NY_GREJ', true);
-    await one(`SELECT public.estim_create_test_company('${ADMIN}','Testföretag AB')`);
-    expect(await as(ADMIN, 'SELECT flag FROM public.feature_tests')).toEqual([{ flag: 'NY_GREJ' }]);
+  it('goes with the mark and with the company', async () => {
+    await mark(C3);
+    await set(ADMIN_OWNER, 'NY_GREJ', true);
+    await db.query(`DELETE FROM public.test_companies WHERE company_id = '${C3}'`);
+    expect(await count('public.feature_tests')).toBe(0);
+    await mark(C1);
+    await db.query(`INSERT INTO public.feature_tests (company_id, flag, enabled_by) VALUES ('${C1}','NY_GREJ','${ADMIN}')`);
+    await db.query(`DELETE FROM public.company_members WHERE company_id = '${C1}'`);
+    await db.query(`UPDATE public.profiles SET company_id = NULL WHERE company_id = '${C1}'`);
+    await db.query(`DELETE FROM public.companies WHERE id = '${C1}'`);
+    expect(await count('public.feature_tests')).toBe(0);
   });
 });
 
