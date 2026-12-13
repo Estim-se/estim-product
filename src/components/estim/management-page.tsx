@@ -269,11 +269,14 @@ export function ManagementPage() {
             {dashboard.openCasesTotal > 0 && <span className="admin-dash-count" aria-label={count(dashboard.openCasesTotal, 'inkommet ärende', 'inkomna ärenden')}>{dashboard.openCasesTotal}</span>}
           </Link>
         </div>
+        {/* The search box on its own row, the buttons below it (Nytt testföretag first, only while TEST_COMPANY is on). */}
         <div className="admin-list-tools">
           <label className="admin-search"><Icon name="search" /><span className="sr-only">Sök företag eller person</span><input className="input" type="search" placeholder="Sök företag eller person" value={term} onChange={e => setTerm(e.target.value)} /></label>
+        </div>
+        <div className="admin-list-tools admin-list-tools-more">
+          {canCreateTest && <Button asChild variant="prototype" className="btn btn-ghost btn-sm"><Link to="/admin" search={{ visa: 'testforetag' }}><Icon name="plus" />Nytt testföretag</Link></Button>}
           <Button asChild variant="prototype" className="btn btn-primary btn-sm"><Link to="/admin" search={{ visa: 'nytt' }}><Icon name="plus" />Nytt företag</Link></Button>
         </div>
-        {canCreateTest && <div className="admin-list-tools admin-list-tools-more"><Button asChild variant="prototype" className="btn btn-ghost btn-sm"><Link to="/admin" search={{ visa: 'testforetag' }}><Icon name="plus" />Nytt testföretag</Link></Button></div>}
         <div className="admin-filter" role="group" aria-label="Visa företag">{([['alla', 'Alla'], ['aktiva', 'Aktiva'], ['avaktiverade', 'Avaktiverade']] as const).map(([key, label]) => <Button key={key} type="button" variant="prototype" className={`fchip${filter === key ? ' on' : ''}`} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}<span className="admin-filter-n">{totals[key]}</span></Button>)}</div>
         <div className="admin-companies">
           {!shown.length && <p className="admin-none small muted">{companies.length ? 'Inga företag matchar sökningen.' : 'Inga företag ännu. Skapa det första med Nytt företag.'}</p>}
