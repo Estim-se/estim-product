@@ -9,7 +9,16 @@ export const ALREADY_IN_COMPANY_MESSAGE = 'Ditt konto tillhör redan ett företa
 export const OWN_COMPANY_ONLY_MESSAGE = 'Bara ditt eget företag kan göras till testföretag.';
 export const UNKNOWN_FEATURE_MESSAGE = 'Funktionen finns inte i listan.';
 export const MOMENTS_FAILED_MESSAGE = 'Testföretaget skapades, men arbetsmomenten kunde inte läggas in. Lägg in priser under Inställningar.';
-export const LIVE_INFO = 'Värdet test i Lovable → Secrets (eller inget värde) låter den här sidan styra. Live för alla kunder sätts bara i Secrets (värdet live). Det du väljer här gäller bara ditt eget testföretag och de pilotföretag du lägger till. Pilotföretagen ser ingen markering och ingen händelse om det, bara själva funktionen. En flagga som är satt till off i Secrets är avstängd för alla, vad som än är valt här.';
+/** The help on the page "Tester": what the secret's values do, then what a pilot company sees. */
+export const SECRET_HELP = {
+  intro: 'Hemligheten i Lovable → Secrets bestämmer:',
+  values: [
+    ['test', 'du väljer här vilka företag som får funktionen, alltså ditt testföretag och pilotföretag.'],
+    ['live', 'på för alla kunder.'],
+    ['off', 'av för alla, vad som än är valt här.'],
+  ] as const,
+  pilots: 'Pilotföretagen märker inte att de är piloter, de ser bara funktionen.',
+};
 export const NO_TEST_COMPANY_MESSAGE = 'Du har inget aktivt testföretag. Skapa ett med Nytt testföretag, eller gör ditt eget företag till testföretag under Åtgärder, så kan du bocka i här. Pilotföretag kan du lägga till ändå.';
 export const NO_COMPANY_MESSAGE = 'Företaget är avaktiverat eller finns inte längre.';
 

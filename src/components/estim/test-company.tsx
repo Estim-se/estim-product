@@ -6,7 +6,7 @@ import { useServerFn } from '@tanstack/react-start';
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { createTestCompany, loadFeatureTests, setFeatureTest, type FeatureTestsPanel } from '@/lib/test-company.functions';
-import { FEATURE_SORTS, FEATURE_STATE_TEXT, LIVE_INFO, NO_TEST_COMPANY_MESSAGE, featureEventText, featureSections, type FeatureSort, type FeatureTestRow } from '@/lib/test-company-rules';
+import { FEATURE_SORTS, FEATURE_STATE_TEXT, NO_TEST_COMPANY_MESSAGE, SECRET_HELP, featureEventText, featureSections, type FeatureSort, type FeatureTestRow } from '@/lib/test-company-rules';
 import { useWorkspace } from './workspace-provider';
 import { Icon } from './icon';
 import { Loading } from './v2/scope';
@@ -98,7 +98,11 @@ export function FeatureTestsPage() {
     <header className="admin-dash-head">
       <h1 id="feature-tests-heading">Tester</h1>
       {panel.company && <p className="small muted">Bockarna gäller ditt testföretag <b>{panel.company.name}</b>: {ticked === 1 ? '1 funktion är på' : `${ticked} funktioner är på`} där. Pilotföretag lägger du till per funktion.</p>}
-      <p className="small muted">{LIVE_INFO}</p>
+      <div className="small muted ft-help">
+        <p>{SECRET_HELP.intro}</p>
+        <ul>{SECRET_HELP.values.map(([value, text]) => <li key={value}><b>{value}</b>: {text}</li>)}</ul>
+        <p>{SECRET_HELP.pilots}</p>
+      </div>
     </header>
     {!panel.company && !panel.sqlMissing && <p className="flag" role="note">{NO_TEST_COMPANY_MESSAGE}</p>}
     {panel.sqlMissing && <p className="flag" role="alert">Tabellen för bockarna finns inte i databasen ännu (docs/access/test-companies.sql). Inget kan väljas förrän den är tillämpad.</p>}

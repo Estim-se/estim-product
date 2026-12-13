@@ -1295,6 +1295,9 @@ a.admin-kpi:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 /* Admin page "Tester" (TEST_COMPANY): the dashboard's layout (headings on the page, rows in white cards); one row per
    flag or part, its state, and its pilot companies below it. */
 .feature-tests{max-width:860px}
+.ft-help{display:flex;flex-direction:column;gap:4px;margin-top:4px}
+.ft-help ul{list-style:disc;margin:0;padding-left:18px}
+.ft-help b{color:var(--ink);font-weight:600}
 .ft-tools{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px}
 .ft-tools .admin-search{flex:1 1 260px}
 .ft-tools .field{flex:none}
