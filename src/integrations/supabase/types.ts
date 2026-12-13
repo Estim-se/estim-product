@@ -1354,6 +1354,72 @@ export type Database = {
           },
         ]
       }
+      feature_test_events: {
+        Row: {
+          actor: string
+          company_id: string
+          created_at: string
+          enabled: boolean
+          flag: string
+          id: number
+        }
+        ComputedFields: never
+        Insert: {
+          actor: string
+          company_id: string
+          created_at?: string
+          enabled: boolean
+          flag: string
+          id?: never
+        }
+        Update: {
+          actor?: string
+          company_id?: string
+          created_at?: string
+          enabled?: boolean
+          flag?: string
+          id?: never
+        }
+        Relationships: [
+          {
+            foreignKeyName: "feature_test_events_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      feature_tests: {
+        Row: {
+          company_id: string
+          enabled_at: string
+          enabled_by: string
+          flag: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          enabled_at?: string
+          enabled_by: string
+          flag: string
+        }
+        Update: {
+          company_id?: string
+          enabled_at?: string
+          enabled_by?: string
+          flag?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "feature_tests_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       inbox_notices: {
         Row: {
           company_id: string
@@ -4523,6 +4589,33 @@ export type Database = {
           },
         ]
       }
+      test_companies: {
+        Row: {
+          company_id: string
+          created_at: string
+          created_by: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          created_by: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          created_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "test_companies_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: true
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       threads: {
         Row: {
           asks: NonNullable<Json>
@@ -4937,6 +5030,10 @@ export type Database = {
         Args: { files: Json; tid: string }
         Returns: undefined
       }
+      estim_create_test_company: {
+        Args: { actor: string; company_name: string }
+        Returns: string
+      }
       estim_dismiss_onboarding: {
         Args: Record<PropertyKey, never>
         Returns: {
@@ -5298,6 +5395,15 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      estim_set_feature_test: {
+        Args: {
+          actor: string
+          enabled: boolean
+          feature: string
+          target: string
+        }
+        Returns: boolean
       }
       estim_set_thread_autoreply: {
         Args: { p_enabled: boolean; p_thread_id: string }
