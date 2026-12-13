@@ -158,7 +158,12 @@ describe('the page "Tester"', () => {
   it('says Live is set in the secrets, groups flags and sorts newest first, oldest first or A–Ö', async () => {
     fx.tests.mockResolvedValue(panel({ AVTAL: 'live', BILDER: 'off' }));
     const view = show(<FeatureTestsPage />);
-    expect(await view.findByText(/Värdet test i Lovable → Secrets .*låter den här sidan styra. Live för alla kunder sätts bara i Secrets/)).toBeDefined();
+    expect(await view.findByText('Hemligheten i Lovable → Secrets bestämmer:')).toBeDefined();
+    expect(view.getAllByRole('listitem').map(item => item.textContent)).toEqual(expect.arrayContaining([
+      'test: du väljer här vilka företag som får funktionen, alltså ditt testföretag och pilotföretag.',
+      'live: på för alla kunder.', 'off: av för alla, vad som än är valt här.',
+    ]));
+    expect(view.getByText('Pilotföretagen märker inte att de är piloter, de ser bara funktionen.')).toBeDefined();
     expect(view.getByText('Prov AB').closest('p')?.textContent).toContain('Bockarna gäller ditt testföretag Prov AB');
     expect(view.getByRole('heading', { level: 2, name: 'Samtal' })).toBeDefined();
     expect(view.getByRole('heading', { level: 2, name: 'Övriga funktioner' })).toBeDefined();
