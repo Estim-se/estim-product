@@ -18,8 +18,9 @@ import {
   type QuoteLine,
   type ThreadOutcome,
 } from './inbox-notify';
-import { missingPriceItems, priceGapChannels, priceGapNames, priceGapOn } from '../../supabase/functions/_shared/price-gap';
-import { priceChoiceNames, quoteKeepEditsChannels, quoteKeepEditsOn } from '../../supabase/functions/_shared/quote-merge';
+import { missingPriceItems, priceGapNames, priceGapOn } from '../../supabase/functions/_shared/price-gap';
+import { priceChoiceNames, quoteKeepEditsOn } from '../../supabase/functions/_shared/quote-merge';
+import { featureChannelsPerCompany } from './test-company.server';
 import { priceChoiceRows } from './price-choice';
 import { isResendEnabled, parseResendFromAddress, sendResendSystemEmail, type SystemEmailInput } from './resend.server';
 
@@ -137,13 +138,17 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
   const companyIds = [...new Set(candidates.map(m => m.company_id))];
 
   // PRICE_GAP_BOX (channel list, empty by default): only then are the draft's warnings read, to tell a price box from
-  // an ordinary empty draft. Unset: the reads below are exactly as before.
-  const gapChannels = priceGapChannels(env['PRICE_GAP_BOX']);
-  // QUOTE_KEEP_EDITS (channel list, empty by default): the same, to tell a price choice box from an ordinary empty draft.
-  const choiceChannels = quoteKeepEditsChannels(env['QUOTE_KEEP_EDITS']);
+  // an ordinary empty draft. QUOTE_KEEP_EDITS: the same, to tell a price choice box from an ordinary empty draft. Per
+  // company: the live channels, plus those ticked on the page "Tester" for a chosen company (one read, only while
+  // TEST_COMPANY is on and a channel is left to the page). Unset: the reads below are exactly as before.
+  const [gapByCompany, choiceByCompany] = await Promise.all([
+    featureChannelsPerCompany(db, companyIds, 'PRICE_GAP_BOX', env),
+    featureChannelsPerCompany(db, companyIds, 'QUOTE_KEEP_EDITS', env),
+  ]);
+  const anyBox = [...gapByCompany.values(), ...choiceByCompany.values()].some(list => list.length > 0);
   const [threads, drafts, jobs, replies, audits] = await Promise.all([
     db.from('threads').select('id,company_id,customer_id,job,place,pending_sender,interpretation').in('id', threadIds),
-    db.from('drafts').select(gapChannels.size || choiceChannels.size ? 'thread_id,text,warnings,edited' : 'thread_id,text').in('thread_id', threadIds),
+    db.from('drafts').select(anyBox ? 'thread_id,text,warnings,edited' : 'thread_id,text').in('thread_id', threadIds),
     db.from('ai_jobs').select('incoming_message_id,state,updated_at').in('incoming_message_id', [...newest.values()].map(m => m.id)),
     db.from('messages').select('thread_id,created_at').in('thread_id', threadIds).in('from', ['vv', 'ai']).gte('created_at', oldestIso),
     db.from('audit_log').select('company_id,event,created_at,after').in('company_id', companyIds)
@@ -180,8 +185,8 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
       review: reviewOf(thread.pending_sender, threadAudits.some(a => a.event === UNVERIFIED_EVENT && providerIds.has(a.after?.['provider_message_id'] as string))),
       notifiedSince: threadAudits.some(a => a.event === NOTICE_EVENT && a.after?.['source'] !== 'inbox_notify' && ms(a.created_at) >= oldestAt),
       answeredSince: replyList.some(r => r.thread_id === threadId && ms(r.created_at) > newestAt),
-      priceGap: priceGapOn(gapChannels, newestMsg.channel) ? gapNames.get(threadId) ?? [] : [],
-      priceChoice: quoteKeepEditsOn(choiceChannels, newestMsg.channel) ? choiceNames.get(threadId) ?? [] : [],
+      priceGap: priceGapOn(new Set(gapByCompany.get(thread.company_id) ?? []), newestMsg.channel) ? gapNames.get(threadId) ?? [] : [],
+      priceChoice: quoteKeepEditsOn(new Set(choiceByCompany.get(thread.company_id) ?? []), newestMsg.channel) ? choiceNames.get(threadId) ?? [] : [],
     }, now);
     if (outcome) decided.push({ thread, outcome, messages: list });
   }

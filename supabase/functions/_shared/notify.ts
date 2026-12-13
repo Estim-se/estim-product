@@ -20,8 +20,9 @@ import { errCode, optNumber } from "./nylas.ts";
 import { sendReply } from "./mail-provider.ts";
 import { escapeHtml } from "./mail-format.ts";
 import { cardMailHtml, cardMailText } from "./email-card.ts";
-import { priceGapChannels, priceGapNames, priceGapOn } from "./price-gap.ts";
-import { handPriceText, listPriceText, priceChoiceNames, priceChoiceSums, priceConflicts, priceSum, quoteKeepEditsChannels, quoteKeepEditsOn,
+import { priceGapNames, priceGapOn } from "./price-gap.ts";
+import { featureChannelsForCompany } from "./feature-flag.ts";
+import { handPriceText, listPriceText, priceChoiceNames, priceChoiceSums, priceConflicts, priceSum, quoteKeepEditsOn,
   type PriceChoiceSums } from "./quote-merge.ts";
 import { parseFromAddress, resendEnabled, resendFromAddress, sendResendEmail } from "./resend.ts";
 
@@ -235,9 +236,12 @@ export async function notifyDraftReady(
 
   // Only when a real draft exists (write-reply filled it), or, with PRICE_GAP_BOX covering email, when the empty
   // draft is the one write-reply saved for the price box. Flag unset: the read is exactly as before.
-  const gapOn = opts?.kind === undefined && priceGapOn(priceGapChannels(Deno.env.get("PRICE_GAP_BOX")), "email");
+  // Per company: the live channels, plus those ticked on the page "Tester" (docs/feature-flags.md; no read while
+  // TEST_COMPANY is off).
+  const flagEnv = (name: string) => Deno.env.get(name);
+  const gapOn = opts?.kind === undefined && priceGapOn(new Set(await featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX")), "email");
   // QUOTE_KEEP_EDITS covering email: the same for the empty draft saved for the price choice box.
-  const choiceOn = opts?.kind === undefined && quoteKeepEditsOn(quoteKeepEditsChannels(Deno.env.get("QUOTE_KEEP_EDITS")), "email");
+  const choiceOn = opts?.kind === undefined && quoteKeepEditsOn(new Set(await featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS")), "email");
   const draft = await db
     .from("drafts")
     .select(gapOn || choiceOn ? "text,warnings,edited" : "text")

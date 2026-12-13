@@ -1,6 +1,6 @@
 // Pure rules and Swedish texts for test companies and the admin page "Tester" (main switch TEST_COMPANY).
 // Browser-safe: no server imports.
-import { FEATURE_NAME, secretState, type FeatureInfo, type SecretState } from '../../supabase/functions/_shared/feature-flag';
+import { FEATURE_NAME, partLabel, partSecretStates, partTickName, secretState, type FeatureInfo, type SecretState } from '../../supabase/functions/_shared/feature-flag';
 
 export const FEATURE_OFF_MESSAGE = 'Funktionen är inte på för ditt företag.';
 export const TEST_COMPANY_OFF_MESSAGE = 'Testföretag är inte påslaget i den här miljön.';
@@ -33,11 +33,26 @@ export function parseTestMark(input: unknown): { companyId: string; test: boolea
   return { companyId: data['companyId'], test: data['test'] };
 }
 
-/** One listed flag on or off for one company: the admin's own test company or a pilot company. */
+/** One row on the page: an on/off flag, or one part of a flag with parts (saved as e.g. PRICE_GAP_BOX_EMAIL). */
+export interface PageEntry { name: string; label: string; group: string | null; added: string; state: (env: Record<string, string | undefined>) => SecretState }
+
+export function pageEntries(listed: Record<string, FeatureInfo>): PageEntry[] {
+  return Object.entries(listed).flatMap(([flag, info]): PageEntry[] => {
+    const group = info.group?.trim() || null;
+    if (!info.parts?.length) return [{ name: flag, label: info.label, group, added: info.added, state: env => secretState(env[flag]) }];
+    return info.parts.map(part => ({
+      name: partTickName(flag, part), label: `${info.label} · ${partLabel(part)}`, group: group ?? info.label, added: info.added,
+      state: env => partSecretStates(env[flag], info.parts!)[part] ?? 'off',
+    }));
+  });
+}
+
+/** One listed flag (or one part of a flag with parts) on or off for one company: the admin's own test company or a
+ * pilot company. */
 export function parseFeatureTick(input: unknown, listed: Record<string, FeatureInfo>): { name: string; on: boolean; companyId: string } {
   const data = record(input);
   const name = data['name'];
-  if (typeof name !== 'string' || !FEATURE_NAME.test(name) || !Object.hasOwn(listed, name)) throw new Error(UNKNOWN_FEATURE_MESSAGE);
+  if (typeof name !== 'string' || !FEATURE_NAME.test(name) || !pageEntries(listed).some(entry => entry.name === name)) throw new Error(UNKNOWN_FEATURE_MESSAGE);
   if (typeof data['on'] !== 'boolean') throw new Error('Ogiltig begäran.');
   if (typeof data['companyId'] !== 'string' || !UUID.test(data['companyId'])) throw new Error('Ogiltigt företag.');
   return { name, on: data['on'], companyId: data['companyId'] };
@@ -73,13 +88,13 @@ export function featureTestRows(
   ownCompanyId: string | null = null, names: ReadonlyMap<string, string> = new Map(),
 ): FeatureTestRow[] {
   const own = new Map(ticks.filter(t => t.company_id === ownCompanyId).map(t => [t.flag, t.enabled_at]));
-  return Object.entries(listed).map(([name, info]) => {
-    const secret: SecretState = secretState(env[name]);
+  return pageEntries(listed).map(({ name, label, group, added, state: secretOf }) => {
+    const secret: SecretState = secretOf(env);
     const state: FeatureState = secret === 'live' ? 'live' : secret === 'off' ? 'off' : own.has(name) ? 'ticked' : 'unticked';
     const pilots = ticks.filter(t => t.flag === name && t.company_id !== ownCompanyId)
       .map(t => ({ id: t.company_id, name: names.get(t.company_id) ?? 'Okänt företag', since: t.enabled_at }))
       .sort((a, b) => byName(a.name, b.name));
-    return { name, label: info.label, group: info.group?.trim() || null, added: info.added, state, enabledAt: own.get(name) ?? null, pilots };
+    return { name, label, group, added, state, enabledAt: own.get(name) ?? null, pilots };
   });
 }
 

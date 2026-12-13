@@ -20,8 +20,9 @@ import { scopeToActiveJob, stabiliseMoments, addressUpdate, type JobItem, type A
 import { normaliseInterpretation } from "../_shared/interpretation-shape.ts";
 import { startMessageJob } from '../_shared/message-job.ts';
 import { loadConversation, formatConversation } from '../_shared/conversation.ts';
-import { matchCatalogByName, priceGapChannels, priceGapOn } from '../_shared/price-gap.ts';
-import { aiQuoteLines, mergeQuoteLines, parsePriceChoice, priceChoices, priceConflicts, priceKept, quoteKeepEditsChannels, quoteKeepEditsOn, WON_QUOTE_FACT,
+import { matchCatalogByName, priceGapOn } from '../_shared/price-gap.ts';
+import { featureChannelsForCompany } from '../_shared/feature-flag.ts';
+import { aiQuoteLines, mergeQuoteLines, parsePriceChoice, priceChoices, priceConflicts, priceKept, quoteKeepEditsOn, WON_QUOTE_FACT,
   type MergeLine, type PriceConflict } from '../_shared/quote-merge.ts';
 
 interface Interpretation {
@@ -55,8 +56,15 @@ Deno.serve(async (req) => {
     loadConversation(db, threadId, companyId).then(data => ({ data, error: null })).catch(() => ({ data: null, error: true })),
   ]);
   if (company.error || moments.error || msgs.error || !msgs.data?.length) return json({ error: "Kunde inte läsa tråden" }, 400);
-  // QUOTE_KEEP_EDITS (channel list, empty by default): the status is read here because the next line overwrites it.
-  const keepEdits = quoteKeepEditsOn(quoteKeepEditsChannels(Deno.env?.get?.("QUOTE_KEEP_EDITS")), thread.data.channel);
+  // QUOTE_KEEP_EDITS and PRICE_GAP_BOX (channel lists, empty by default): the live channels, plus those ticked on the
+  // page "Tester" for this company (docs/feature-flags.md; no read while TEST_COMPANY is off). The status is read here
+  // because the next line overwrites it.
+  const flagEnv = (name: string) => Deno.env?.get?.(name);
+  const [keepEditsChannels, priceGapList] = await Promise.all([
+    featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
+    featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
+  ]);
+  const keepEdits = quoteKeepEditsOn(new Set(keepEditsChannels), thread.data.channel);
   // A person's price choice is checked before anything is changed: only for an item this conversation holds a choice
   // for, only with the flag on for the channel, and never from a job (its body is not a person's).
   const previous = thread.data.interpretation;
@@ -99,7 +107,7 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
       system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: wa ? whatsappInterpretTool() : INTERPRET_TOOL, maxTokens: 3000,
     });
     let out = validate(normaliseInterpretation(r.data as unknown as Record<string, unknown>) as unknown as Interpretation, new Set(body.catalog.map((m: { id: string }) => m.id)),
-      priceGapOn(priceGapChannels(Deno.env?.get?.("PRICE_GAP_BOX")), thread.data.channel) ? body.catalog : undefined);
+      priceGapOn(new Set(priceGapList), thread.data.channel) ? body.catalog : undefined);
 
     // Quote is built in code from the catalog, never by the AI.
     let quoteNr: string | null = null;

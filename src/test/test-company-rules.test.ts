@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ALREADY_IN_COMPANY_MESSAGE, NO_COMPANY_MESSAGE, TEST_SQL_MISSING_MESSAGE, UNKNOWN_FEATURE_MESSAGE, convertConfirmText, featureEventText, featureSections, featureTestRows,
+  ALREADY_IN_COMPANY_MESSAGE, NO_COMPANY_MESSAGE, TEST_SQL_MISSING_MESSAGE, UNKNOWN_FEATURE_MESSAGE, convertConfirmText, featureEventText, featureSections, featureTestRows, pageEntries,
   parseFeatureTick, parseTestCompanyName, parseTestMark, testCompanySqlMessage, type FeatureTestRow,
 } from '@/lib/test-company-rules';
 
@@ -45,6 +45,25 @@ describe('featureTestRows', () => {
   it('treats every tick as a pilot when the admin has no test company', () => {
     const rows = featureTestRows(listed, {}, [{ company_id: VOLT, flag: 'AVTAL', enabled_at: '2026-12-11T09:00:00Z' }], null, names);
     expect(rows.find(r => r.name === 'AVTAL')).toMatchObject({ state: 'unticked', pilots: [{ id: VOLT, name: 'Volt El' }] });
+  });
+});
+
+describe('pageEntries', () => {
+  it('gives a flag with parts one row per part under its group, with the state per part', () => {
+    const rows = featureTestRows({ PRICE_GAP_BOX: { label: 'Prisrutan', group: 'Priser i AI-utkast', added: '2026-12-11', parts: ['email', 'whatsapp'] } },
+      { PRICE_GAP_BOX: 'email,test' }, [{ company_id: OWN, flag: 'PRICE_GAP_BOX_WHATSAPP', enabled_at: '2026-12-13T09:00:00Z' }], OWN, names);
+    expect(rows.map(r => [r.name, r.label, r.group, r.state])).toEqual([
+      ['PRICE_GAP_BOX_EMAIL', 'Prisrutan · E-post', 'Priser i AI-utkast', 'live'],
+      ['PRICE_GAP_BOX_WHATSAPP', 'Prisrutan · WhatsApp', 'Priser i AI-utkast', 'ticked'],
+    ]);
+    expect(pageEntries({ X: { label: 'Utan grupp', added: '2026-12-11', parts: ['email'] } })[0]).toMatchObject({ name: 'X_EMAIL', group: 'Utan grupp' });
+  });
+
+  it('accepts a part\'s saved name as a choice, and not the flag\'s own name', () => {
+    const channelled = { PRICE_GAP_BOX: { label: 'Prisrutan', added: '2026-12-11', parts: ['email', 'whatsapp'] as const } };
+    const companyId = '11111111-1111-4111-8111-111111111111';
+    expect(parseFeatureTick({ name: 'PRICE_GAP_BOX_WHATSAPP', on: true, companyId }, channelled)).toEqual({ name: 'PRICE_GAP_BOX_WHATSAPP', on: true, companyId });
+    expect(() => parseFeatureTick({ name: 'PRICE_GAP_BOX', on: true, companyId }, channelled)).toThrow(UNKNOWN_FEATURE_MESSAGE);
   });
 });
 
