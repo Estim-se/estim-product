@@ -160,7 +160,8 @@ describe('the page "Tester"', () => {
     const view = show(<FeatureTestsPage />);
     expect(await view.findByText(/Värdet test i Lovable → Secrets .*låter den här sidan styra. Live för alla kunder sätts bara i Secrets/)).toBeDefined();
     expect(view.getByText('Prov AB').closest('p')?.textContent).toContain('Bockarna gäller ditt testföretag Prov AB');
-    expect(view.getByText('Samtal').closest('details')).not.toBeNull();
+    expect(view.getByRole('heading', { level: 2, name: 'Samtal' })).toBeDefined();
+    expect(view.getByRole('heading', { level: 2, name: 'Övriga funktioner' })).toBeDefined();
     expect(labels(view)).toEqual(['Offert från samtal', 'Uppdrag från samtal', 'Avtalsmallar', 'Bilder i offerten']);
     fireEvent.change(view.getByLabelText('Sortera'), { target: { value: 'aldst' } });
     expect(labels(view)).toEqual(['Bilder i offerten', 'Uppdrag från samtal', 'Offert från samtal', 'Avtalsmallar']);
