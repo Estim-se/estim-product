@@ -58,7 +58,7 @@ async function as<T>(uid: string | null, sql: string, params: unknown[] = []): P
   }
 }
 const one = async (sql: string, params: unknown[] = []) => (await db.query<Record<string, unknown>>(sql, params)).rows[0];
-const count = (table: string) => one(`SELECT count(*)::int AS n FROM ${table}`).then(r => r?.n);
+const count = (table: string) => one(`SELECT count(*)::int AS n FROM ${table}`).then(r => r?.['n']);
 
 // A new database per test; closing it afterwards frees its memory for the rest of the suite.
 beforeEach(async () => {
@@ -155,7 +155,7 @@ describe('estim_create_test_company', () => {
   });
 
   it('creates the company, its mark and the admin as owner together', async () => {
-    const id = (await create())?.id as string;
+    const id = (await create())?.['id'] as string;
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     expect(await count('public.companies')).toBe(4);
     expect(await one('SELECT id, name, inbound_address, created_by, active, settings FROM public.companies WHERE id = $1', [id])).toEqual({
@@ -171,7 +171,7 @@ describe('estim_create_test_company', () => {
   });
 
   it('makes the new company the admin own active, marked company', async () => {
-    const id = (await create())?.id as string;
+    const id = (await create())?.['id'] as string;
     expect(await as(ADMIN, 'SELECT public.my_company() AS cid')).toEqual([{ cid: id }]);
     expect(await as(ADMIN, 'SELECT company_id FROM public.test_companies')).toEqual([{ company_id: id }]);
   });
@@ -186,7 +186,7 @@ describe('estim_create_test_company', () => {
 
 describe('feature_tests (the ticks on the admin page: test companies and pilot companies)', () => {
   const set = (actor: string, target: string | null, feature: string | null, enabled: boolean | null) =>
-    one('SELECT public.estim_set_feature_test($1, $2, $3, $4) AS changed', [actor, target, feature, enabled]).then(r => r?.changed);
+    one('SELECT public.estim_set_feature_test($1, $2, $3, $4) AS changed', [actor, target, feature, enabled]).then(r => r?.['changed']);
   const mark = (cid: string) => db.query(`INSERT INTO public.test_companies (company_id, created_by) VALUES ('${cid}','${ADMIN}')`);
   const ticks = async () => (await db.query<{ company_id: string; flag: string }>('SELECT company_id, flag FROM public.feature_tests ORDER BY flag, company_id')).rows;
   const events = async () => (await db.query<{ company_id: string; flag: string; enabled: boolean; actor: string }>('SELECT company_id, flag, enabled, actor FROM public.feature_test_events ORDER BY id')).rows;
@@ -279,7 +279,7 @@ describe('the mark follows its company', () => {
   });
 
   it('survives the rollback as an ordinary company, and the SQL can be applied again', async () => {
-    const id = (await one(`SELECT public.estim_create_test_company('${ADMIN}','Testföretag AB') AS id`))?.id as string;
+    const id = (await one(`SELECT public.estim_create_test_company('${ADMIN}','Testföretag AB') AS id`))?.['id'] as string;
     await one(`SELECT public.estim_set_feature_test('${ADMIN}','${id}','NY_GREJ',true)`);
     await one(`SELECT public.estim_set_feature_test('${ADMIN}','${C1}','PILOT',true)`);
     await db.exec(rollback);
