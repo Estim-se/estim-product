@@ -20,6 +20,14 @@ export function whatsappPriceRelevant(latest: string): boolean {
   return !(/\?/.test(latest) || /^(?:har ni|är ni|kan jag|vilken|vilket|vilka|vem|var|när|hur|finns|skicka|visa)\b/i.test(latest));
 }
 
+/** True when two questions ask the same thing (same text, or mostly the same words). Shared with the question list. */
+export function sameQuestion(question: string, previous: string): boolean {
+  const words = questionWords(question);
+  const oldWords = questionWords(previous);
+  const common = [...words].filter(word => oldWords.has(word)).length;
+  return words.size > 0 && (question.trim().toLowerCase() === previous.trim().toLowerCase() || common >= 2 && common / Math.min(words.size, oldWords.size) >= 0.75);
+}
+
 function questionWords(text: string): Set<string> {
   return new Set((text.toLocaleLowerCase('sv').match(/[\p{L}\d]+/gu) ?? [])
     .map(word => word === 'byta' ? 'byte' : word)
@@ -115,12 +123,7 @@ export function whatsappContentProblems(text: string, messages: ReplyMessage[], 
   const problems: string[] = [];
   const { previousQuestions } = whatsappReplyFocus(messages);
   for (const question of requestSentences(text)) {
-    const words = questionWords(question);
-    if (previousQuestions.some(previous => {
-      const oldWords = questionWords(previous);
-      const common = [...words].filter(word => oldWords.has(word)).length;
-      return words.size > 0 && (question.trim().toLowerCase() === previous.trim().toLowerCase() || common >= 2 && common / Math.min(words.size, oldWords.size) >= 0.75);
-    })) problems.push('Samtalsregel: upprepa inte en fråga som firman redan ställt; låt den ligga');
+    if (previousQuestions.some(previous => sameQuestion(question, previous))) problems.push('Samtalsregel: upprepa inte en fråga som firman redan ställt; låt den ligga');
   }
   const reference = typeof materialProductReference === 'string' ? materialProductReference.trim() : '';
   const exactProduct = reference.length >= 5 && /https?:\/\/\S+|(?=.*\p{L})(?=.*\d).{5,}/u.test(reference) &&
