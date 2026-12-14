@@ -44,6 +44,9 @@ export const FEATURE_FLAGS = {
   // write-reply, _shared/notify.ts, loadWorkspace and the inbox notice worker.
   PRICE_GAP_BOX: { label: 'Prisrutan: inget AI-utkast när ett pris saknas', group: 'Priser i AI-utkast', added: '2026-12-11', parts: ['email', 'whatsapp'] },
   QUOTE_KEEP_EDITS: { label: 'Prisval: handpriser i offerten behålls', group: 'Priser i AI-utkast', added: '2026-12-11', parts: ['email', 'whatsapp'] },
+  // interpret-request (email threads): the name the customer signs with replaces the mail header's sender name while
+  // the customer is untouched (_shared/signature-name.ts).
+  CUSTOMER_NAME_SIGNATURE: { label: 'Kundnamn från signaturen i mejlet', group: 'Inkorgen', added: '2026-12-14', parts: ['email'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
