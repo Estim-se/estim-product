@@ -52,8 +52,8 @@ export function readQuestionList(value: unknown): QuestionList {
     const q = r as Record<string, unknown>;
     if (typeof q['id'] !== 'string' || typeof q['text'] !== 'string' || !q['text'].trim()) continue;
     items.push({
-      id: q.id.slice(0, 20),
-      text: q.text.slice(0, MAX_TEXT),
+      id: q['id'].slice(0, 20),
+      text: q['text'].slice(0, MAX_TEXT),
       status: statuses.includes(q['status'] as QuestionStatus) ? q['status'] as QuestionStatus : 'oppen',
       asked: typeof q['asked'] === 'number' && q['asked'] >= 0 ? Math.floor(q['asked']) : 0,
       asked_at: typeof q['asked_at'] === 'string' ? q['asked_at'] : null,
