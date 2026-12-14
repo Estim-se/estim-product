@@ -1195,6 +1195,7 @@ export type Database = {
           held_at: string
           person_text: string
           thread_id: string
+          warnings: NonNullable<Json>
         }
         ComputedFields: never
         Insert: {
@@ -1206,6 +1207,7 @@ export type Database = {
           held_at?: string
           person_text: string
           thread_id: string
+          warnings?: NonNullable<Json>
         }
         Update: {
           ai_at?: string | null
@@ -1216,6 +1218,7 @@ export type Database = {
           held_at?: string
           person_text?: string
           thread_id?: string
+          warnings?: NonNullable<Json>
         }
         Relationships: [
           {
