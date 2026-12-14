@@ -69,6 +69,9 @@ export const FEATURE_FLAGS = {
   // write-reply → reply safety (_shared/reply-safety.ts): "we will come back" without a time, day, booking or amount counts
   // as an acknowledgement, so it may go out automatically; the option is passed in, never a channel argument.
   REPLY_DEFER_OK: { label: 'Återkommer räknas som kvittens (utan tid eller belopp)', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // interpret-request and write-reply: a saved list of price-deciding questions (open, asked, answered, does not know,
+  // unanswered); asks what is open, reminds once, never asks again, tells the craftsman (_shared/question-list.ts).
+  QUESTION_LIST: { label: 'Frågelista: AI:n håller reda på ställda och besvarade frågor', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */

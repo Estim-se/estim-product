@@ -10,6 +10,9 @@
 /** At most this many company replies are spent on questions before the price is given anyway. */
 export const QUESTION_ROUNDS = 2;
 
+/** With the question list: after this many company replies a person takes over even if questions remain. */
+export const QUESTION_SAFETY_ROUNDS = 4;
+
 type Msg = { from: string; text: string };
 
 /** Company replies (a person or the AI) after the customer's first message. */
@@ -23,15 +26,19 @@ export function companyReplies(messages: Msg[]): number {
  * True when this reply should only ask: the flag is on for the channel, the interpretation lists price-deciding
  * follow-up questions (or recommends questions), and fewer than QUESTION_ROUNDS company replies have been sent.
  */
-export function questionsFirst(input: { on: boolean; followUps: number; recommended?: string | null; messages: Msg[] }): boolean {
+export function questionsFirst(input: { on: boolean; followUps: number; recommended?: string | null; messages: Msg[]; listDone?: boolean | null }): boolean {
   if (!input.on) return false;
+  // With the question list (QUESTION_LIST on for the channel): ask until every listed question is answered, unknown or
+  // settled as unanswered, with QUESTION_SAFETY_ROUNDS as the last stop; a person then takes over.
+  if (input.listDone === true) return false;
+  if (input.listDone === false) return companyReplies(input.messages) < QUESTION_SAFETY_ROUNDS;
   if (input.followUps <= 0 && input.recommended !== 'fragor') return false;
   return companyReplies(input.messages) < QUESTION_ROUNDS;
 }
 
 /** The price line in write-reply's context while only questions are asked. */
 export const QUESTIONS_FIRST_PRICE_LINE = 'FRÅGA FÖRST: Ge inga belopp, ingen prisuppskattning och nämn ingen offert i det här svaret. '
-  + 'Ställ bara de prisavgörande följdfrågor som fortfarande är obesvarade (högst två), kort och vänligt. '
+  + 'Ställ bara de prisavgörande följdfrågor som fortfarande är obesvarade (högst två; finns FRÅGELISTA gäller den), kort och vänligt. '
   + 'Frågar kunden om pris: säg att priset beror på svaren och att det kommer när de är klara. '
   + 'Nämn inga tider, inget platsbesök och lova inget.';
 
