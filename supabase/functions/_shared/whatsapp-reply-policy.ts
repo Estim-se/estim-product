@@ -1,17 +1,97 @@
 // WhatsApp-only content guards; calculation and channel delivery remain separate.
 export type ReplyMessage = { from: string; text: string };
 
-// A request is a question or a sentence asking the customer for something ("Skicka gärna modellnamnet."), with or
-// without a question mark.
-const REQUEST = /(?:^|[^\p{L}])(?:skicka gärna|skicka|berätta|meddela|ange|uppge|bifoga|ta (?:en )?bild|fota|kontrollera|kolla|jag behöver (?:veta|få)|vi behöver (?:veta|få)|hör av dig med|vill du|kan du|har du|vet du)(?![\p{L}])/iu;
+// Sentences are classified by what they do, not by a keyword anywhere in them:
+//   question:  ends with "?";
+//   request:   asks the customer for something without a question mark: an imperative first ("Skicka gärna
+//              modellnamnet."), addressed to the customer ("Har du en bild kan du skicka den."), or "jag/vi behöver
+//              veta/få ...";
+//   statement: everything else, including the firm's own promises ("Jag kan kolla det", "Vi kontrollerar och
+//              återkommer"): these are never requests and never count as asked questions.
+export type SentenceKind = 'question' | 'request' | 'statement';
+const sentencesOf = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(Boolean);
+const GREETING = /^(?:hej|hejsan|hallå|tjena)(?:\s+[^\s,!.]+)?[,!]\s*/iu;
+const IMPERATIVE = /^(?:(?:då|så|annars|gärna|och)\s+)?(?:skicka|berätta|meddela|ange|uppge|bifoga|fota|ta (?:en )?bild|kontrollera|kolla|mät|titta|hör av dig med)(?![\p{L}])/iu;
+const ASKS_CUSTOMER = /(?:^|[^\p{L}])(?:kan|vill|skulle|får|har|vet|hinner) (?:du|ni)(?![\p{L}])/iu;
+const NEEDS_INFO = /(?:^|[^\p{L}])(?:jag|vi) behöver (?:veta|få)(?![\p{L}])/iu;
+const FIRM_SPEAKS = /^(?:(?:då|så|och|men)\s+)?(?:jag|vi)(?![\p{L}])/iu;
+export function classifySentence(sentence: string): SentenceKind {
+  const s = sentence.trim().replace(GREETING, '');
+  if (!s) return 'statement';
+  if (s.endsWith('?')) return 'question';
+  if (NEEDS_INFO.test(s) || IMPERATIVE.test(s)) return 'request';
+  if (ASKS_CUSTOMER.test(s) && !FIRM_SPEAKS.test(s)) return 'request';
+  return 'statement';
+}
 export function requestSentences(text: string): string[] {
-  return text.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(s => s && (s.endsWith('?') || REQUEST.test(s)));
+  return sentencesOf(text).filter(s => classifySentence(s) !== 'statement');
+}
+
+// Whether the customer answered a question. Conservative: only clear evidence counts, and anything unclear stays
+// unanswered (a reminder is then the most that is allowed, never more).
+//   quantity question ("hur många/stor/lång ...", "antal", "mått"): a later customer number next to a unit or to the
+//     question's own subject ("4 uttag", "ca 12 meter"), or a first reply that is only a number with at most a unit
+//     ("Fyra stycken"). Times, dates, phone numbers and other numbers do not count.
+//   yes/no question (starts with a verb: "Gäller det ...", "Har du ..."): the first customer reply starts with ja/nej.
+//   request for a model, picture or link: a later customer message with a link or a model-like code.
+//   any question: a later customer message that shares at least two of its content words. One shared word is not enough.
+const NUMBER_WORD = /^(?:två|tre|fyra|fem|sex|sju|åtta|nio|tio|elva|tolv|tretton|fjorton|femton|sexton|sjutton|arton|nitton|tjugo|trettio|fyrtio|femtio|hundra)$/;
+// Measurement units only: words such as "rum" or "år" are things in their own right ("Vi har 3 rum", "12 år gammalt"),
+// not the unit of the question.
+const UNIT = /^(?:st|styck|stycken|stk|meter|m|m2|kvm|kvadrat|kvadratmeter|cm|mm|centimeter|millimeter)$/;
+const APPROX = /^(?:ca|cirka|ungefär|typ|runt|kring|omkring|exakt|bara|nog|tror|jag|det|är|blir|har|vi)$/;
+const QUANTITY = /(?:hur (?:många|mycket|stor|stort|stora|lång|långt|långa|bred|brett|hög|högt|djup)|antal|mått|storlek|kvadrat)/i;
+const YES_NO = /^(?:gäller|är|har|ska|vill|finns|kan|behöver|blir|går|passar|stämmer|menar|önskar|bor|äger|hyr)(?![\p{L}])/iu;
+const YES_NO_ANSWER = /^(?:ja|japp|jo|jajamän|nej|nä|näe|nope|absolut|precis|stämmer|exakt|korrekt|det gör|det är|det stämmer)(?![\p{L}])/iu;
+const ARTIFACT = /(?:skick|bifog|foto|fota|bild|länk|modell|märke|artikelnummer|typnummer)/i;
+const tokens = (text: string) => text.toLocaleLowerCase('sv').match(/[\p{L}\d][\p{L}\d:./-]*/gu) ?? [];
+const isNumber = (t: string) => (/^\d{1,4}(?:[.,]\d+)?$/.test(t) && !/^\d{1,2}[:.]\d{2}$/.test(t)) || NUMBER_WORD.test(t);
+
+// A quantity is a number followed by a unit or by the question's own subject ("4 uttag", "fyra stycken", "12 meter"):
+// a number after the subject ("Köket är 12 år gammalt") or next to something else is not an answer.
+function quantityAnswer(reply: string, subject: Set<string>, shortcut: boolean): boolean {
+  const t = tokens(reply).map(x => x.replace(/[.,!?]+$/, ''));
+  if (t.some(x => /^\+?\d{6,}$/.test(x.replace(/[\s-]/g, '')))) return false; // a phone number is never a quantity
+  const nums = t.map((x, i) => isNumber(x) ? i : -1).filter(i => i >= 0);
+  const counted = nums.some(i => t.slice(i + 1, i + 3).some(x => UNIT.test(x) || [...subject].some(s => stemMatch(s, stem(x)))));
+  if (counted) return true;
+  return shortcut && nums.length === 1 && t.length <= 5 && t.every((x, i) => i === nums[0] || UNIT.test(x) || APPROX.test(x));
+}
+
+// Only the customer's reply turn counts as an answer: the customer messages after the question and before the firm's
+// next message. A bare "ja"/"nej" or a bare number is used only when the firm asked a single question in that message,
+// so it cannot answer several questions at once.
+function answered(request: string, index: number, messages: ReplyMessage[], single: boolean): boolean {
+  const reply: string[] = [];
+  for (const m of messages.slice(index + 1)) { if (m.from !== 'kund') break; reply.push(m.text); }
+  const first = reply[0];
+  if (first === undefined) return false;
+  const subject = stems(request);
+  const plain = request.trim().replace(GREETING, '');
+  if (QUANTITY.test(plain) && reply.some((text, i) => quantityAnswer(text, subject, single && i === 0))) return true;
+  if (single && YES_NO.test(plain) && YES_NO_ANSWER.test(first.trim())) return true;
+  if (ARTIFACT.test(plain) && reply.some(text => /https?:\/\/\S+/.test(text) || /(?<![\p{L}\d])(?=[\p{L}\d-]*\p{L})(?=[\p{L}\d-]*\d)[\p{L}\d-]{5,}(?![\p{L}\d])/u.test(text))) return true;
+  return reply.some(text => overlap(subject, stems(text)) >= 2);
+}
+
+export type FirmRequest = { text: string; answered: boolean; reminder: boolean };
+export function firmRequests(messages: ReplyMessage[]): FirmRequest[] {
+  return messages.flatMap((m, i) => {
+    if (m.from === 'kund') return [];
+    const asked = requestSentences(m.text);
+    return asked.map(text => ({ text, answered: answered(text, i, messages, asked.length === 1), reminder: REMINDER.test(text) }));
+  });
 }
 
 export function whatsappReplyFocus(messages: ReplyMessage[]) {
   const latest = messages.filter(message => message.from === 'kund').at(-1)?.text.trim() ?? '';
-  const pending = messages.filter(message => message.from !== 'kund').flatMap(message => requestSentences(message.text));
-  return { latest, previousQuestions: [...new Set(pending)] };
+  const requests = firmRequests(messages);
+  return {
+    latest,
+    previousQuestions: [...new Set(requests.map(r => r.text))],
+    answeredQuestions: [...new Set(requests.filter(r => r.answered).map(r => r.text))],
+    openQuestions: [...new Set(requests.filter(r => !r.answered).map(r => r.text))],
+  };
 }
 
 export function whatsappPriceRelevant(latest: string): boolean {
@@ -20,11 +100,42 @@ export function whatsappPriceRelevant(latest: string): boolean {
   return !(/\?/.test(latest) || /^(?:har ni|är ni|kan jag|vilken|vilket|vilka|vem|var|när|hur|finns|skicka|visa)\b/i.test(latest));
 }
 
-function questionWords(text: string): Set<string> {
+// Content words, reduced to a 5-letter stem so inflections match ("uttag"/"uttagen", "badrum"/"badrummet").
+const FILLER = new Set(['kan', 'det', 'den', 'ska', 'som', 'och', 'att', 'har', 'hur', 'vilka', 'vilken', 'vilket', 'vill', 'alla', 'ett', 'med',
+  'för', 'gäller', 'finns', 'många', 'mycket', 'vad', 'var', 'när', 'också', 'gärna', 'skulle', 'behöver', 'veta', 'får', 'era', 'ert', 'din',
+  'ditt', 'dina', 'eller', 'nog', 'bara', 'här', 'där', 'sedan', 'efter', 'inte', 'redan', 'tidigare', 'frågade', 'påminner', 'påminnelse',
+  'fortfarande', 'hann', 'hunnit', 'igen', 'jag', 'vi', 'ni', 'du', 'blir', 'bli', 'vara', 'totalt', 'ungefär', 'typ', 'sig', 'om']);
+const stem = (word: string) => (word === 'byta' ? 'byte' : word).slice(0, 5);
+// Two stems are the same word when equal, or when one (at least 4 letters) begins the other ("färg"/"färgen").
+const stemMatch = (a: string, b: string) => a === b || (a.length >= 4 && b.length >= 4 && (a.startsWith(b) || b.startsWith(a)));
+function stems(text: string): Set<string> {
   return new Set((text.toLocaleLowerCase('sv').match(/[\p{L}\d]+/gu) ?? [])
-    .map(word => word === 'byta' ? 'byte' : word)
-    .filter(word => (word.length > 2 || /^\d+$/.test(word)) && !['kan', 'det', 'den', 'ska', 'som', 'och', 'att', 'har', 'hur', 'vilka', 'vilken', 'vill', 'alla', 'ett', 'med', 'för'].includes(word)));
+    .filter(word => (word.length > 2 || /^\d+$/.test(word)) && !FILLER.has(word)).map(stem));
 }
+// How many of a's content words appear in b.
+const overlap = (a: Set<string>, b: Set<string>) => [...a].filter(x => [...b].some(y => stemMatch(x, y))).length;
+
+// The same question: identical text, the same content words, or at least two shared content words making up at least
+// 75% of the LONGER question. A short old question is no longer "the same" as every longer one that contains it
+// ("Hur stort är badrummet?" vs "Hur stort ska fönstret i badrummet vara?").
+function sameQuestion(a: string, b: string): boolean {
+  if (a.trim().toLowerCase() === b.trim().toLowerCase()) return true;
+  const x = stems(a), y = stems(b);
+  if (!x.size || !y.size) return false;
+  if (overlap(x, y) === x.size && overlap(y, x) === y.size) return true;
+  const common = overlap(x, y);
+  return common >= 2 && common / Math.max(x.size, y.size) >= 0.75;
+}
+// Every content word of the earlier question appears in the new sentence.
+function covers(sentence: string, earlier: string): boolean {
+  const old = stems(earlier);
+  return old.size > 0 && overlap(old, stems(sentence)) === old.size;
+}
+
+// A reminder says it is one, and is allowed only when the customer's latest message needs the answer to go on
+// (price, offer, booking, getting started).
+const REMINDER = /(?:som jag frågade|jag frågade tidigare|påminn|hann du|har du hunnit|för att kunna (?:ge|räkna|lämna|boka)|behöver (?:fortfarande|bara) veta)/i;
+const NEEDS_ANSWER_TO_PROCEED = /(?:pris|kost(?:ar|nad)|offert|hur mycket|vad blir|boka|beställ|när kan ni|komma igång|gå vidare|sätta igång|vad behöver ni)/i;
 
 // After the retry, any WhatsApp rule still broken needs a person: the draft is flagged for review, which also stops
 // automatic sending (estim_prepare_auto_send refuses a draft that needs review and has warnings).
@@ -113,14 +224,26 @@ export function whatsappCommitmentProblems(text: string, messages: ReplyMessage[
 
 export function whatsappContentProblems(text: string, messages: ReplyMessage[], materialProductReference: unknown): string[] {
   const problems: string[] = [];
-  const { previousQuestions } = whatsappReplyFocus(messages);
+  // Repeated questions: an answered question is never asked again; an unanswered one is left alone, except for one
+  // explicit reminder per reply, once per question, when the customer's latest message needs the answer to go on.
+  const previous = firmRequests(messages);
+  const latest = messages.filter(message => message.from === 'kund').at(-1)?.text ?? '';
+  let reminders = 0;
   for (const question of requestSentences(text)) {
-    const words = questionWords(question);
-    if (previousQuestions.some(previous => {
-      const oldWords = questionWords(previous);
-      const common = [...words].filter(word => oldWords.has(word)).length;
-      return words.size > 0 && (question.trim().toLowerCase() === previous.trim().toLowerCase() || common >= 2 && common / Math.min(words.size, oldWords.size) >= 0.75);
-    })) problems.push('Samtalsregel: upprepa inte en fråga som firman redan ställt; låt den ligga');
+    const isReminder = REMINDER.test(question);
+    // A reminder is matched by containment as well: it may add words ("Hann du kolla hur många uttag det blir?") but
+    // must still be about exactly one earlier question, so a reworded second reminder or a reminder that bundles two
+    // questions is caught.
+    const same = previous.filter(p => sameQuestion(question, p.text) || (isReminder && covers(question, p.text)));
+    if (same.some(p => p.answered)) { problems.push('Samtalsregel: kunden har redan svarat på frågan; fråga inte igen'); continue; }
+    if (!isReminder && !same.length) continue;
+    const questions = new Set(same.filter(p => !p.reminder).map(p => p.text));
+    const reminderAllowed = isReminder && questions.size === 1 && NEEDS_ANSWER_TO_PROCEED.test(latest) && !same.some(p => p.reminder) && reminders === 0;
+    if (reminderAllowed) { reminders++; continue; }
+    if (isReminder && !same.length && previous.length === 0) continue; // nothing was asked before: not a reminder of anything
+    problems.push(isReminder
+      ? 'Samtalsregel: påminn om högst en obesvarad fråga, en gång, och bara när svaret behövs för att gå vidare'
+      : 'Samtalsregel: upprepa inte en fråga som firman redan ställt; låt den ligga');
   }
   const reference = typeof materialProductReference === 'string' ? materialProductReference.trim() : '';
   const exactProduct = reference.length >= 5 && /https?:\/\/\S+|(?=.*\p{L})(?=.*\d).{5,}/u.test(reference) &&
