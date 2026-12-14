@@ -65,17 +65,18 @@ Deno.serve(async (req) => {
   // page "Tester" for this company (docs/feature-flags.md; no read while TEST_COMPANY is off). The status is read here
   // because the next line overwrites it.
   const flagEnv = (name: string) => Deno.env?.get?.(name);
-  const [keepEditsChannels, priceGapList, signatureParts, declineList, jobScopeList, questionListChannels] = await Promise.all([
+  const [keepEditsChannels, priceGapList, signatureParts, declineList, jobScopeList, questionListChannels, thanksList] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
     featurePartsForCompany(flagEnv, db, companyId, "CUSTOMER_NAME_SIGNATURE"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_DECLINE"),
     featureChannelsForCompany(flagEnv, db, companyId, "JOB_SCOPE"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUESTION_LIST"),
+    featureChannelsForCompany(flagEnv, db, companyId, "THANKS_NO_REPLY"),
   ]);
   // THANKS_NO_REPLY (test mode, per channel; _shared/thanks-only.ts): also ask whether the latest message needs a reply.
   // Off: no read while TEST_COMPANY is off, and the prompt and tool are unchanged.
-  const thanksOn = priceGapOn(new Set(await featureChannelsForCompany(flagEnv, db, companyId, "THANKS_NO_REPLY")), thread.data.channel);
+  const thanksOn = priceGapOn(new Set(thanksList), thread.data.channel);
   // CUSTOMER_NAME_SIGNATURE (test mode, part email): ask for the name the customer signs with; code decides below.
   const signatureOn = thread.data.channel === "email" && signatureParts.includes("email");
   const keepEdits = quoteKeepEditsOn(new Set(keepEditsChannels), thread.data.channel);

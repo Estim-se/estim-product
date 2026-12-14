@@ -1,13 +1,15 @@
 // A customer who only thanks or confirms (flag THANKS_NO_REPLY, parts email and whatsapp; docs/feature-flags.md).
-// "Tack!", "Toppen, tack!", "Okej, låter bra" need no new reply: write-reply then calls no model and keeps the draft
-// that was waiting (_shared/person-draft.ts). Two layers must both say so, and either one being unsure means today's
-// normal flow:
+// "Tack!", "Toppen, tack!", "Okej, låter bra" need no new reply: when a draft was waiting, write-reply then calls no
+// model and puts it back (_shared/person-draft.ts), with nothing shown to the craftsman about it. Two layers must both
+// say so, and either one being unsure means today's normal flow:
 //
 // 1. interpret-request asks the model (only with the flag on for the thread's channel) for reply_needed, with the
 //    customer's own words as evidence; code keeps the answer only when the evidence is written in the latest message.
 // 2. thanksOnly below, code only: the latest customer message, without quoted text, greeting, sign-off, the customer's
 //    own name, emoji and punctuation, consists only of thanks or confirmation words, has no question mark, no digits,
 //    no request sentence and at most 30 words, and the company wrote the message before it without asking anything.
+//    What follows a sign-off must look like a signature and may carry no digit, request or blocked word either, so a
+//    time, a date or an errand after "Mvh" is a normal message.
 //
 // The words are an allowlist: any word not listed ("när", "kan", "men", "också", "ändra", "boka", a name of a job...)
 // makes it a normal message. A missed question costs more than an unneeded draft, so the lists only grow with care.
@@ -15,8 +17,6 @@
 import { requestSentences } from './whatsapp-reply-policy.ts';
 import { stripQuoted } from './mail-quote.ts';
 
-/** The warning write-reply saves on the kept draft; the composer shows it as a notice. */
-export const THANKS_WARNING = 'Kunden tackade – inget nytt svar behövs';
 export const REPLY_NEEDED_FIELD = 'reply_needed';
 export type ThanksReason = 'tack' | 'bekraftelse';
 /** What interpret-request stores in the interpretation, bound to the customer message it judged. */
@@ -42,7 +42,7 @@ export function withReplyNeeded<T extends { input_schema: Record<string, unknown
           description: 'Om kundens senaste meddelande behöver ett nytt svar från firman.',
           properties: {
             needed: { type: 'boolean', description: 'false bara för ett rent tack eller en ren bekräftelse; true annars och vid osäkerhet.' },
-            reason: { type: ['string', 'null'], enum: ['tack', 'bekraftelse', null], description: 'tack eller bekraftelse när needed är false, annars null.' },
+            reason: { type: ['string', 'null'], enum: ['tack', 'bekraftelse', null], description: 'tack eller bekräftelse när needed är false, annars null.' },
             evidence: { type: 'string', description: 'Kundens egna ord ordagrant ur det senaste meddelandet.' },
           },
           required: ['needed', 'reason', 'evidence'],
@@ -130,17 +130,46 @@ function wordOrderOk(words: readonly string[]): boolean {
   });
 }
 
-// A sign-off ends the message text; what follows is the signature block (name, phone, address).
+// A sign-off ends the message text; what follows is the signature block (name, company, address).
 const CLOSING = /(?:^|[\s,.!])(?:mvh|m\.v\.h\.?|med vänliga hälsningar|med vänlig hälsning|vänliga hälsningar|vänlig hälsning|bästa hälsningar|varma hälsningar|hälsningar|kram|skickat från min|sent from my)(?![\p{L}])/iu;
 const SLASH_NAME = /(?:^|\s)\/{1,2}\s*\p{L}[\p{L}\s.-]{0,40}$/u;
 const GREETING = /^(?:hej hej|hejsan|hallå|god morgon|godmorgon|god kväll|tjena|hej)(?:\s+\p{Lu}[\p{L}-]*)?\s*[,!.:\n]+\s*/u;
 const WELL_WISHES = /(?<![\p{L}])ha (?:det|en) (?:så )?(?:bra|gott|fin|fint|trevlig|skön|härlig)(?: (?:dag|kväll|helg|vecka|jul|sommar))?(?![\p{L}])/giu;
+// The mail program's own line under a signature is not the customer's words.
+const SENT_FROM = /^[ \t]*(?:skickat från min|sent from my)[^\n]*$/gim;
+/** A signature line holds capitalised words (a name, a title, a company), a few lower-case company words, symbols, or
+ * an e-mail or web address. Nothing else: a sentence after the sign-off is a normal message. */
+const SIGNATURE_LOWERCASE = new Set(['ab', 'hb', 'kb', 'as', 'aps', 'och', 'av', 'för', 'i', 'på', 'via']);
+const SIGNATURE_ADDRESS = /^\S+@\S+$|^(?:www\.|https?:\/\/)\S+$/i;
+const signatureLine = (line: string) => line.split(/\s+/).every((w) => SIGNATURE_ADDRESS.test(w)
+  || SIGNATURE_LOWERCASE.has(w.toLocaleLowerCase('sv')) || !/\p{L}/u.test(w) || w.charAt(0) === w.charAt(0).toLocaleUpperCase('sv'));
+/** The customer's own name is not counted, here or in the message. */
+const withoutName = (text: string, customerName: string | null | undefined) => {
+  let out = text;
+  for (const part of (customerName ?? '').split(/\s+/).filter((p) => p.length >= 2)) {
+    out = out.replace(new RegExp(`(?<![\\p{L}])${part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}])`, 'giu'), ' ');
+  }
+  return out;
+};
 // The company's own invitation to get in touch is not a question the customer must answer.
 const INVITATION = /(?:(?:har|om) (?:du|ni) (?:några |fler |andra |ytterligare )?(?:frågor|funderingar))|(?:hör (?:gärna )?av (?:dig|er))|(?:tveka inte)/iu;
 
 /** True when the company's message asks the customer something (a question or a request), not counting invitations. */
 export function companyAsked(text: string): boolean {
   return requestSentences(text).some((s) => !INVITATION.test(s));
+}
+
+/**
+ * What follows a sign-off must be a signature: at most six short lines that look like one (see signatureLine), with no
+ * digit, request sentence or blocked word. A phone number or an address has digits, so a signature with them makes a
+ * normal message; that is the price of never taking a time or a date for a signature.
+ */
+function signatureOnly(tail: string, customerName: string | null | undefined): boolean {
+  if (/\d/u.test(tail) || requestSentences(tail).length) return false;
+  if ((plain(tail).match(/\p{L}+/gu) ?? []).some((w) => BLOCKED.has(w))) return false;
+  const body = withoutName(tail.replace(CLOSING, ' ').replace(SENT_FROM, ' ').replace(WELL_WISHES, ' '), customerName);
+  const lines = body.split('\n').map((l) => l.trim()).filter(Boolean);
+  return lines.length <= 6 && lines.every((l) => l.split(/\s+/).length <= 8 && signatureLine(l));
 }
 
 /**
@@ -157,21 +186,12 @@ export function thanksOnly(messages: readonly Msg[], customerName?: string | nul
 
   // Message and signature block.
   const cut = text.search(CLOSING);
-  let main = cut >= 0 ? text.slice(0, cut) : text;
-  const tail = cut >= 0 ? text.slice(cut) : '';
-  if (tail) {
-    const lines = tail.split('\n').map((l) => l.trim()).filter(Boolean);
-    if (lines.length > 6 || lines.some((l) => l.split(/\s+/).length > 8) || requestSentences(tail).length) return false;
-    if ((plain(tail).match(/\p{L}+/gu) ?? []).some((w) => BLOCKED.has(w))) return false;
-  }
-  main = main.trim().replace(SLASH_NAME, '').replace(GREETING, '').replace(WELL_WISHES, ' ');
-  for (const part of (customerName ?? '').split(/\s+/).filter((p) => p.length >= 2)) {
-    main = main.replace(new RegExp(`(?<![\\p{L}])${part.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}])`, 'giu'), ' ');
-  }
-  main = main.replace(EMOJI, ' ').replace(EMOTICON, ' ');
-  if (/\d/.test(main) || requestSentences(main).length) return false;
+  const main = (cut >= 0 ? text.slice(0, cut) : text).trim().replace(SLASH_NAME, '').replace(GREETING, '').replace(WELL_WISHES, ' ');
+  if (cut >= 0 && !signatureOnly(text.slice(cut), customerName)) return false;
+  const body = withoutName(main.replace(EMOJI, ' ').replace(EMOTICON, ' '), customerName);
+  if (/\d/u.test(body) || requestSentences(body).length) return false;
 
-  const words = main.toLocaleLowerCase('sv').match(/\p{L}+/gu) ?? [];
+  const words = body.toLocaleLowerCase('sv').match(/\p{L}+/gu) ?? [];
   if (!words.length || words.length > MAX_WORDS) return false;
   if (words.some((w) => BLOCKED.has(w) || !(THANKS.has(w) || CONFIRM.has(w) || FILLER.has(w)))) return false;
   return wordOrderOk(words) && words.some((w) => THANKS.has(w) || CONFIRM.has(w));

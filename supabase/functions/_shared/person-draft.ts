@@ -7,24 +7,41 @@
 // customer message came after the company's last message; a hold a person made before "Försök igen" (another time)
 // never does.
 //
-// - THANKS_NO_REPLY (both layers of _shared/thanks-only.ts agree): no model; the held draft (the AI's or a person's)
-//   is put back, or an empty draft when there is none, with THANKS_WARNING. It is marked edited and needs_review, so
-//   no automatic send takes it (estim_prepare_auto_send and the channel auto-reply skip an edited draft and a
-//   reviewed one with warnings) while a person can still send it as it is (estim_prepare_send accepts an edited one).
+// - THANKS_NO_REPLY (both layers of _shared/thanks-only.ts agree) and a hold for this customer message: no model; the
+//   held draft (the AI's waiting one or a person's text) is put back with the warnings it was held with (the column
+//   draft_person_holds.warnings; none until that SQL exists), and nothing is shown to the craftsman about the thanks.
+//   Nothing can then go out automatically. An AI draft that comes back with warnings is the AI's own (not edited,
+//   needs_review): the send SQL refuses a reviewed draft that has a warning. Without warnings it is saved edited,
+//   like a person's text always is: `edited` is the only other thing estim_prepare_auto_send,
+//   estim_channel_autoreply_prepare_send and the channel auto-reply snapshot refuse (needs_review alone lets a draft
+//   through). So such a restored AI draft counts as a person's text from then on: it is sent only by a person, and at
+//   the next customer message PERSON_DRAFT_KEEP keeps it and offers the AI's new reply as a suggestion.
+// - THANKS_NO_REPLY without a hold: when a quote already reached the customer nothing is written and the thread goes
+//   back to "skickad", so it does not wait for the craftsman. Otherwise there is nothing to keep and write-reply runs
+//   as today.
 // - PERSON_DRAFT_KEEP: a person's held text goes back into the draft (edited) and the AI's new text becomes the
-//   suggestion in the hold (ai_text, ai_warnings, ai_at), which the composer offers.
+//   suggestion in the hold (ai_text, ai_warnings, ai_at), which the composer offers. When no reply could be written
+//   (a price is missing or waits for a choice) the warnings wait in the hold too (ai_warnings, no ai_text) and never
+//   on the person's draft: the price box and the price choice act only on an empty draft.
 //
-// Missing table, failed reads or flags off: nothing is kept and write-reply runs as today.
-import { featureChannelsForCompany, threadChannel, type EnvRead } from './feature-flag.ts';
-import { THANKS_WARNING, thanksAgreed } from './thanks-only.ts';
+// Missing table, missing column, failed reads or flags off: nothing is kept and write-reply runs as today.
+import { threadChannel, type FeatureChannel } from './feature-flag.ts';
+import { thanksAgreed } from './thanks-only.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Edge client and the tests' fakes share this module
 type Db = any;
-export interface DraftHold { person_text: string; by_person: boolean; held_at: string; ai_text: string | null }
-export interface KeepPlan { thanks: boolean; hold: DraftHold | null; person: string | null }
+export interface DraftHold { person_text: string; by_person: boolean; held_at: string; ai_text: string | null; warnings: string[] }
+export interface KeepPlan {
+  /** Both layers agree and a hold for this customer message exists: it is put back. */
+  thanks: boolean;
+  /** Both layers agree, with or without a hold. */
+  agreed: boolean;
+  hold: DraftHold | null;
+  person: string | null;
+}
 type Msg = { id?: string; from: string; text: string; created_at?: string };
 
-export const NO_KEEP: KeepPlan = { thanks: false, hold: null, person: null };
+export const NO_KEEP: KeepPlan = { thanks: false, agreed: false, hold: null, person: null };
 
 /** Milliseconds of a Postgres timestamp; extra fraction digits are dropped so both sides parse alike. */
 const ms = (value: unknown) => typeof value === 'string' ? Date.parse(value.replace(/(\.\d{3})\d+/, '$1')) : NaN;
@@ -37,70 +54,114 @@ export function holdApplies(hold: Pick<DraftHold, 'held_at'>, messages: readonly
   return at > lastCompany && messages.some((m) => m.from === 'kund' && ms(m.created_at) === at);
 }
 
+const HOLD_COLUMNS = 'person_text,by_person,held_at,ai_text';
+/** A stored list of warnings; anything that is not a list of strings reads as none. */
+const warningsOf = (value: unknown): string[] => (Array.isArray(value) ? value.filter((w): w is string => typeof w === 'string') : []);
+
 /** The hold for this run, or null (none, not for this run, missing table or a failed read). */
 export async function readHold(db: Db, companyId: string, threadId: string, messages: readonly Msg[]): Promise<DraftHold | null> {
   try {
-    const res = await db.from('draft_person_holds').select('person_text,by_person,held_at,ai_text')
-      .eq('thread_id', threadId).eq('company_id', companyId).maybeSingle();
-    const row = res?.data as DraftHold | null | undefined;
+    // The warnings column comes with a later SQL (draft_person_holds.warnings); without it the hold has none.
+    const query = (columns: string) => db.from('draft_person_holds').select(columns).eq('thread_id', threadId).eq('company_id', companyId).maybeSingle();
+    let res = await query(`${HOLD_COLUMNS},warnings`);
+    if (res?.error?.code === '42703') res = await query(HOLD_COLUMNS);
+    const row = res?.data as (Omit<DraftHold, 'warnings'> & { warnings?: unknown }) | null | undefined;
     if (res?.error || !row || typeof row.person_text !== 'string' || !row.person_text.trim()) return null;
-    return holdApplies(row, messages) ? { ...row, by_person: row.by_person === true } : null;
+    const hold: DraftHold = { person_text: row.person_text, by_person: row.by_person === true, held_at: row.held_at, ai_text: row.ai_text ?? null, warnings: warningsOf(row.warnings) };
+    return holdApplies(hold, messages) ? hold : null;
   } catch {
     return null;
   }
 }
 
 export interface PlanInput {
-  env: EnvRead; db: Db; companyId: string; threadId: string;
+  /** The parts THANKS_NO_REPLY and PERSON_DRAFT_KEEP are on for here: write-reply's own flag reads, made for an AI job only. */
+  thanksChannels: readonly FeatureChannel[]; keepChannels: readonly FeatureChannel[];
+  db: Db; companyId: string; threadId: string;
   /** The draft's channel as write-reply reads it ('email', 'wa', 'sms'). */
   channel: unknown;
   messages: readonly Msg[]; interpretation: unknown; customerName?: string | null;
 }
 
-/** What write-reply does with the waiting draft. Flags off for the channel: NO_KEEP without any extra read. */
+/**
+ * What write-reply does with the waiting draft. Flags off for the channel: NO_KEEP without any extra read. Thanks
+ * count as "put back" only with a hold for this customer message; without one (also when the table is missing, which
+ * readHold reports as no hold) write-reply decides between a sent quote and today's flow.
+ */
 export async function draftKeepPlan(input: PlanInput): Promise<KeepPlan> {
   const part = threadChannel(input.channel);
   if (!part) return NO_KEEP;
-  const [thanksList, keepList] = await Promise.all([
-    featureChannelsForCompany(input.env, input.db, input.companyId, 'THANKS_NO_REPLY'),
-    featureChannelsForCompany(input.env, input.db, input.companyId, 'PERSON_DRAFT_KEEP'),
-  ]);
-  const thanksOn = thanksList.includes(part), keepOn = keepList.includes(part);
+  const thanksOn = input.thanksChannels.includes(part), keepOn = input.keepChannels.includes(part);
   if (!thanksOn && !keepOn) return NO_KEEP;
-  const thanks = thanksOn && thanksAgreed(input.interpretation, input.messages, input.customerName);
-  if (!thanks && !keepOn) return NO_KEEP;
+  const agreed = thanksOn && thanksAgreed(input.interpretation, input.messages, input.customerName);
+  if (!agreed && !keepOn) return NO_KEEP;
   const hold = await readHold(input.db, input.companyId, input.threadId, input.messages);
-  return { thanks, hold, person: keepOn && hold?.by_person ? hold.person_text : null };
+  return { thanks: agreed && hold !== null, agreed, hold, person: keepOn && hold?.by_person ? hold.person_text : null };
 }
 
-export interface ThanksResult { ok: boolean; text: string; warnings: string[]; needs_review: true; thanks_no_reply: true; restored: boolean }
+export interface ThanksResult { ok: boolean; text: string; edited: boolean; warnings: string[]; needs_review: true; thanks_no_reply: true }
 
 /**
- * THANKS_NO_REPLY: puts the held draft back (or leaves an empty draft) with the warning; no model, nothing sent.
+ * THANKS_NO_REPLY: puts the held draft back; no model, nothing sent and nothing shown about the thanks. The draft is
+ * saved for review with the warnings it was held with. A person's text, and an AI draft without warnings, is saved
+ * edited: that is what keeps every automatic send from taking it later. An AI draft with its warnings is the AI's own.
  * `ok` is false when the job is no longer running or the draft could not be saved.
  */
-export async function restoreForThanks(db: Db, args: { companyId: string; threadId: string; jobId?: string | undefined; hold: DraftHold | null; variant: string; channel: string }): Promise<ThanksResult> {
-  const text = args.hold?.person_text ?? '';
-  const result: ThanksResult = { ok: false, text, warnings: [THANKS_WARNING], needs_review: true, thanks_no_reply: true, restored: Boolean(text) };
+export async function restoreForThanks(db: Db, args: { companyId: string; threadId: string; jobId?: string | undefined; hold: DraftHold; variant: string; channel: string }): Promise<ThanksResult> {
+  const warnings = args.hold.warnings;
+  const edited = args.hold.by_person || warnings.length === 0;
+  const result: ThanksResult = { ok: false, text: args.hold.person_text, edited, warnings, needs_review: true, thanks_no_reply: true };
   if (args.jobId) {
     const job = await db.from('ai_jobs').select('state').eq('id', args.jobId).single();
     if (job.data?.state !== 'running') return result;
   }
-  const saved = await db.from('drafts').update({ text, variant: args.variant, channel: args.channel, edited: Boolean(text),
-    warnings: result.warnings, needs_review: true }).eq('thread_id', args.threadId).eq('company_id', args.companyId);
+  const saved = await db.from('drafts').update({ text: result.text, variant: args.variant, channel: args.channel, edited,
+    warnings, needs_review: true }).eq('thread_id', args.threadId).eq('company_id', args.companyId);
   if (saved.error) return result;
   // The hold has done its job; a failed delete leaves a row that the next customer message replaces.
-  if (args.hold) await db.from('draft_person_holds').delete().eq('thread_id', args.threadId).eq('company_id', args.companyId);
+  await db.from('draft_person_holds').delete().eq('thread_id', args.threadId).eq('company_id', args.companyId);
   await db.from('threads').update({ status: 'svar' }).eq('id', args.threadId).eq('company_id', args.companyId);
   return { ...result, ok: true };
 }
 
 /**
- * PERSON_DRAFT_KEEP: the AI's text becomes the suggestion in the hold and the person's text stays in the draft. The
- * person's text is put back even when the suggestion cannot be stored; the returned error is the draft save's.
+ * True when a company or AI message that reached the customer carried the quote, i.e. has an "Offert…" attachment: the
+ * app's own rule for a sent quote (quoteState in src/lib/ui-status.ts). A failed read is never taken for a sent quote.
  */
-export async function keepPersonDraft(db: Db, args: { companyId: string; threadId: string; person: string; suggestion: string; warnings: string[]; variant: string; channel: string }): Promise<{ error: { message: string } | null; suggestionSaved: boolean }> {
-  const held = await db.from('draft_person_holds').update({ ai_text: args.suggestion.slice(0, 20000), ai_warnings: args.warnings, ai_at: new Date().toISOString() })
+export async function quoteSentToCustomer(db: Db, companyId: string, threadId: string): Promise<boolean> {
+  try {
+    const res = await db.from('messages').select('attachments').eq('company_id', companyId).eq('thread_id', threadId)
+      .eq('delivery_status', 'sent').in('from', ['vv', 'ai']);
+    if (res?.error || !Array.isArray(res?.data)) return false;
+    return res.data.some((m: { attachments?: unknown } | null) => Array.isArray(m?.attachments) && m.attachments.some((a: unknown) => typeof a === 'string' && a.startsWith('Offert')));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * THANKS_NO_REPLY without a hold, a quote already sent: nothing is written. The thread goes back to "skickad", the
+ * status estim_finish_send gives it when the company's reply is delivered, so it does not wait for the craftsman; the
+ * customer's message stays as stored. False when the job is no longer running or the status could not be saved.
+ */
+export async function leaveAsSent(db: Db, args: { companyId: string; threadId: string; jobId?: string | undefined }): Promise<boolean> {
+  if (args.jobId) {
+    const job = await db.from('ai_jobs').select('state').eq('id', args.jobId).single();
+    if (job.data?.state !== 'running') return false;
+  }
+  const saved = await db.from('threads').update({ status: 'skickad' }).eq('id', args.threadId).eq('company_id', args.companyId);
+  return !saved.error;
+}
+
+/**
+ * PERSON_DRAFT_KEEP: the person's held text goes back into the draft and the AI's text becomes the suggestion in the
+ * hold. With `suggestion` null no reply was written (the price box or the price choice waited): only the warnings are
+ * stored, so they are shown with the hold and never on a draft the boxes cannot act on. The person's text is put back
+ * even when the suggestion cannot be stored; the returned error is the draft save's.
+ */
+export async function keepPersonDraft(db: Db, args: { companyId: string; threadId: string; person: string; suggestion: string | null; warnings: string[]; variant: string; channel: string }): Promise<{ error: { message: string } | null; suggestionSaved: boolean }> {
+  const held = await db.from('draft_person_holds').update({ ai_warnings: args.warnings, ai_at: new Date().toISOString(),
+    ...(args.suggestion === null ? {} : { ai_text: args.suggestion.slice(0, 20000) }) })
     .eq('thread_id', args.threadId).eq('company_id', args.companyId);
   const saved = await db.from('drafts').update({ text: args.person, variant: args.variant, channel: args.channel, edited: true,
     warnings: [], needs_review: true }).eq('thread_id', args.threadId).eq('company_id', args.companyId);

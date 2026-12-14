@@ -32,7 +32,7 @@ import { REPLY_SAFETY_VERSION, verifiedReplyKind } from '../_shared/reply-safety
 import { normaliseReplyDashes } from '../_shared/reply-punctuation.ts';
 import { missingPriceItems, priceGapOn, priceGapWarnings } from '../_shared/price-gap.ts';
 import { featureChannelsForCompany } from '../_shared/feature-flag.ts';
-import { NO_KEEP, draftKeepPlan, keepPersonDraft, restoreForThanks } from '../_shared/person-draft.ts';
+import { NO_KEEP, draftKeepPlan, keepPersonDraft, leaveAsSent, quoteSentToCustomer, restoreForThanks } from '../_shared/person-draft.ts';
 import { DECLINE_ALL_FACTS, DECLINE_ALL_LINE, declinedItemsLine, declinedState } from '../_shared/price-decline.ts';
 import { craftsmanNotices, questionListBlock, questionsDone, reminderProblems, repeatedQuestionProblems, updateQuestionList } from '../_shared/question-list.ts';
 import { jobRulesOn } from '../_shared/job-scope.ts';
@@ -100,28 +100,42 @@ Deno.serve(async (req) => {
   // Per company: the live channels, plus those ticked on the page "Tester" (docs/feature-flags.md; no read while
   // TEST_COMPANY is off).
   const flagEnv = (name: string) => Deno.env?.get?.(name);
-  const [priceGapList, keepEditsChannels, questionsFirstList, declineList, jobScopeList, questionListChannels] = await Promise.all([
+  const [priceGapList, keepEditsChannels, questionsFirstList, declineList, jobScopeList, questionListChannels, draftFlags] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUESTIONS_FIRST"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_DECLINE"),
     featureChannelsForCompany(flagEnv, db, companyId, "JOB_SCOPE"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUESTION_LIST"),
+    // THANKS_NO_REPLY and PERSON_DRAFT_KEEP (test mode, per channel; _shared/person-draft.ts), job mode only: a message
+    // that only thanks keeps the waiting draft without a model call, and a person's held text is never replaced. Read
+    // for an AI job only; off for the channel, or a person's own call: today's flow.
+    auth.jobId ? Promise.all([
+      featureChannelsForCompany(flagEnv, db, companyId, "THANKS_NO_REPLY"),
+      featureChannelsForCompany(flagEnv, db, companyId, "PERSON_DRAFT_KEEP"),
+    ]) : null,
   ]);
   // JOB_SCOPE for email (test mode, part email; _shared/job-scope.ts): WhatsApp's reply checks for times and
   // commitments, claims, material and repeated requests, with the same rules in the prompt. Not the 80-word limit or
   // the first-name rule. WhatsApp itself is unchanged.
   const emailScope = channel === 'email' && jobRulesOn('email', jobScopeList);
-  // THANKS_NO_REPLY and PERSON_DRAFT_KEEP (test mode, per channel; _shared/person-draft.ts), job mode only: a message
-  // that only thanks keeps the waiting draft without a model call, and a person's held text is never replaced. Off for
-  // the channel: no extra read and today's flow.
-  const keep = auth.jobId ? await draftKeepPlan({ env: flagEnv, db, companyId, threadId, channel, messages: msgs.data,
-    interpretation: threadRow.data.interpretation, customerName: customer.data?.name }) : NO_KEEP;
-  if (keep.thanks) {
+  const keep = draftFlags
+    ? await draftKeepPlan({ thanksChannels: draftFlags[0], keepChannels: draftFlags[1], db, companyId, threadId, channel, messages: msgs.data,
+      interpretation: threadRow.data.interpretation, customerName: customer.data?.name })
+    : NO_KEEP;
+  if (keep.thanks && keep.hold) {
     const kept = await restoreForThanks(db, { companyId, threadId, jobId: auth.jobId, hold: keep.hold, variant: body.variant, channel });
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply", promptVersion: WRITE_REPLY_VERSION,
-      input: body, ...(kept.ok ? { output: { thanks_no_reply: true, restored: kept.restored } } : { error: "thanks draft save failed" }) });
+      input: body, ...(kept.ok ? { output: { thanks_no_reply: true } } : { error: "thanks draft save failed" }) });
     return kept.ok ? json(kept) : json({ error: "Kunde inte skriva svaret" }, 500);
+  }
+  // THANKS_NO_REPLY without a hold: when a quote already reached the customer, nothing is written and the thread does
+  // not wait for the craftsman. Otherwise (no quote sent yet, or a failed read) today's flow writes the reply.
+  if (keep.agreed && await quoteSentToCustomer(db, companyId, threadId)
+    && await leaveAsSent(db, { companyId, threadId, jobId: auth.jobId })) {
+    await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply", promptVersion: WRITE_REPLY_VERSION,
+      input: body, output: { thanks_no_reply: true, nothing_written: true } });
+    return json({ thanks_no_reply: true, nothing_written: true });
   }
   // PRICE_GAP_DECLINE (test mode, per channel; _shared/price-decline.ts): work a person declined in the price box. A
   // declined request gets a short no without amount or quote; declined items are named as not included.
@@ -151,19 +165,24 @@ Deno.serve(async (req) => {
     }
     // The empty draft must not keep the previous draft's library documents, so they are cleared where the normal
     // path writes them.
-    // PERSON_DRAFT_KEEP: a person's held text is put back instead of the empty draft.
-    const saved = await db.from("drafts").update({ text: keep.person ?? "", variant: body.variant, channel,
-      edited: keep.person !== null, warnings, needs_review: true,
-      ...(docChannel && keep.person === null ? { document_ids: [] } : {}) }).eq("thread_id", threadId);
+    // PERSON_DRAFT_KEEP: a person's held text stays in the draft. The price box and the price choice act only on an
+    // empty draft, so these warnings wait in the hold (ai_warnings) instead of on a text they could not be acted on.
+    const saved = keep.person !== null
+      ? await keepPersonDraft(db, { companyId, threadId, person: keep.person, suggestion: null, warnings, variant: body.variant, channel })
+      : await db.from("drafts").update({ text: "", variant: body.variant, channel,
+      edited: false, warnings, needs_review: true,
+      ...(docChannel ? { document_ids: [] } : {}) }).eq("thread_id", threadId);
     await db.from("threads").update({ status: "svar" }).eq("id", threadId);
     if (saved.error) {
       await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
         promptVersion: WRITE_REPLY_VERSION, input: body, error: "draft save failed: " + saved.error.message });
       return json({ error: "Kunde inte skriva svaret" }, 500);
     }
+    // The answer says so when the person's draft was kept instead.
+    const kept = keep.person !== null ? { kept_person_draft: true } : {};
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
-      promptVersion: WRITE_REPLY_VERSION, input: body, output: missingPrices.length ? { price_gap: missingPrices.map(item => item.name) } : { price_choice: priceChoice.map(item => item.name) } });
-    return json({ text: "", warnings, needs_review: true, ...(missingPrices.length ? { missing_prices: missingPrices } : { price_choices: priceChoice.map(item => item.name) }) });
+      promptVersion: WRITE_REPLY_VERSION, input: body, output: { ...(missingPrices.length ? { price_gap: missingPrices.map(item => item.name) } : { price_choice: priceChoice.map(item => item.name) }), ...kept } });
+    return json({ text: "", warnings, needs_review: true, ...(missingPrices.length ? { missing_prices: missingPrices } : { price_choices: priceChoice.map(item => item.name) }), ...kept });
   }
   let library: LibraryDocument[] = [];
   const used: string[] = [];
