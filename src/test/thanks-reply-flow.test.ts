@@ -37,11 +37,11 @@ const state = vi.hoisted(() => ({
 vi.mock('../../supabase/functions/_shared/auth.ts', () => ({ requireCompany: async () => ({ companyId: 'test-company', jobId: state.job, db: {
   from: (table: string) => {
     const b = {
-      columns: '', filters: [] as string[], op: 'select' as 'select' | 'update' | 'delete', data: null as Record<string, unknown> | null,
+      columns: '', filters: [] as string[], match: [] as ((row: Record<string, unknown>) => boolean)[], op: 'select' as 'select' | 'update' | 'delete', data: null as Record<string, unknown> | null,
       select: (columns?: string) => { b.columns = columns ?? '*'; return b; },
-      eq: (column: string, value: unknown) => { b.filters.push(`${column}=${String(value)}`); return b; },
+      eq: (column: string, value: unknown) => { b.filters.push(`${column}=${String(value)}`); b.match.push(row => !(column in row) || row[column] === value); return b; },
       neq: (column: string, value: unknown) => { b.filters.push(`${column}!=${String(value)}`); return b; },
-      in: (column: string, values: readonly unknown[]) => { b.filters.push(`${column} in [${values.join(',')}]`); return b; },
+      in: (column: string, values: readonly unknown[]) => { b.filters.push(`${column} in [${values.join(',')}]`); b.match.push(row => !(column in row) || values.includes(row[column])); return b; },
       order: () => b, limit: () => b, range: () => b,
       update: (data: Record<string, unknown>) => { b.op = 'update'; b.data = data; return b; },
       delete: () => { b.op = 'delete'; return b; },
@@ -65,7 +65,9 @@ vi.mock('../../supabase/functions/_shared/auth.ts', () => ({ requireCompany: asy
           companies: { name: 'Testfirma', signature: 'Testfirma AB', settings: [] },
           customers: { name: 'Anna Lind' }, quotes: null,
           drafts: { channel: state.channel, variant: 'std', attachments: [] },
-          ai_jobs: { state: state.jobState }, messages: state.messages,
+          ai_jobs: { state: state.jobState },
+          // The filters of the read are applied to the rows, so a customer's or an undelivered message is not taken.
+          messages: state.messages.filter(row => b.match.every(keep => keep(row))),
         };
         return { data: rows[table] ?? null, error: null };
       },
@@ -85,8 +87,8 @@ vi.mock('../../supabase/functions/_shared/anthropic.ts', () => ({
   AiError: class extends Error {},
   callClaudeTool: async () => {
     state.modelCalls++;
-    const data = state.replies.shift();
-    if (!data) throw new Error('Missing test reply');
+    // The queued answers first, then today's plain reply for every further call (counted in modelCalls).
+    const data = state.replies.shift() ?? reply();
     return { data, model: 'test', durationMs: 1, inputTokens: 1, outputTokens: 1 };
   },
 }));
@@ -136,11 +138,13 @@ async function call() {
   state.writes = []; state.rpc = []; state.modelCalls = 0;
   const res = await state.handler!(new Request('https://test.example/write-reply', { method: 'POST', body: JSON.stringify({ thread_id: 'test-thread' }) }));
   const body = await res.json() as Record<string, unknown>;
-  return { status: res.status, body, modelCalls: state.modelCalls, trace: JSON.stringify({ body, modelCalls: state.modelCalls, writes: state.writes, rpc: state.rpc.map(r => r.name) }) };
+  return { status: res.status, body, modelCalls: state.modelCalls, rpc: state.rpc.map(r => r.name), trace: JSON.stringify({ body, modelCalls: state.modelCalls, writes: state.writes, rpc: state.rpc.map(r => r.name) }) };
 }
 const draftWrite = () => state.writes.find(w => w.table === 'drafts');
 const statusWrite = () => state.writes.find(w => w.table === 'threads');
-const holdWrite = () => state.writes.find(w => w.table === 'draft_person_holds');
+/** The suggestion's update of the hold (the restore's delete is checked on its own). */
+const holdWrite = () => state.writes.find(w => w.table === 'draft_person_holds' && w.op === 'update');
+const lastStatusWrite = () => state.writes.filter(w => w.table === 'threads').at(-1);
 const holdReads = () => state.reads.filter(r => r.startsWith('draft_person_holds'));
 const flagReads = () => state.reads.filter(r => r.startsWith('feature_tests')).length;
 const messageReads = () => state.reads.filter(r => r.startsWith('messages')).length;
@@ -198,7 +202,8 @@ describe('write-reply in job mode with THANKS_NO_REPLY on and a hold for this cu
     expect(draftWrite()).toEqual({ table: 'drafts', op: 'update', data: { text: AI_TEXT, variant: 'std', channel: state.channel, edited: true, warnings: [], needs_review: true },
       filters: ['thread_id=test-thread', 'company_id=test-company'] });
     expect(state.writes[1]).toEqual({ table: 'draft_person_holds', op: 'delete', data: null, filters: ['thread_id=test-thread', 'company_id=test-company'] });
-    expect(statusWrite()).toMatchObject({ data: { status: 'svar' }, filters: ['id=test-thread'] });
+    // Only this company's thread.
+    expect(statusWrite()).toMatchObject({ data: { status: 'svar' }, filters: ['id=test-thread', 'company_id=test-company'] });
     // The warnings column is asked for first and, until its SQL exists, the hold is read without it.
     expect(holdReads()).toEqual(['draft_person_holds person_text,by_person,held_at,ai_text,warnings', 'draft_person_holds person_text,by_person,held_at,ai_text']);
     expect(messageReads()).toBe(0);
@@ -236,24 +241,34 @@ describe('write-reply in job mode with THANKS_NO_REPLY on and a hold for this cu
 
   it('an AI draft whose stored warnings are empty, or not a list of words, counts as one without warnings', async () => {
     state.warningsColumn = true; state.env = { THANKS_NO_REPLY: 'email' };
-    for (const warnings of [[], 'inga', ['ok', 5], null]) {
+    for (const warnings of [[], 'inga', [5, null], null]) {
       hold({ warnings });
       expect((await call()).body).toEqual(restored);
-      expect(draftWrite()!.data).toMatchObject({ edited: true, warnings: Array.isArray(warnings) ? warnings.filter(w => typeof w === 'string') : [] });
+      expect(draftWrite()!.data).toMatchObject({ edited: true, warnings: [] });
     }
   });
 
-  it('a person\'s text with warnings stored on the hold is still saved edited, without them', async () => {
+  it('only the words of a stored list count as warnings: one word left makes the draft the AI\'s own', async () => {
+    state.warningsColumn = true; state.env = { THANKS_NO_REPLY: 'email' };
+    hold({ warnings: ['Kontrollera adressen', 5] });
+    expect((await call()).body).toEqual({ ...restored, edited: false, warnings: ['Kontrollera adressen'] });
+    expect(draftWrite()!.data).toMatchObject({ edited: false, warnings: ['Kontrollera adressen'] });
+  });
+
+  // Decision: a person's hold comes back with the warnings it was held with, so nothing is lost; it stays edited, which
+  // alone keeps every automatic send from taking it.
+  it('a person\'s text with warnings stored on the hold is saved edited, with those warnings', async () => {
     state.warningsColumn = true;
-    hold({ by_person: true, warnings: ['Belopp som inte finns i kalkylen: 500 kr'] }); state.env = { THANKS_NO_REPLY: 'email' };
-    expect((await call()).body).toEqual(restored);
-    expect(draftWrite()!.data).toMatchObject({ text: PERSON, edited: true, warnings: [] });
+    const warnings = ['Belopp som inte finns i kalkylen: 500 kr'];
+    hold({ by_person: true, person_text: PERSON, warnings }); state.env = { THANKS_NO_REPLY: 'email' };
+    expect((await call()).body).toEqual({ ...restored, text: PERSON, warnings });
+    expect(draftWrite()!.data).toMatchObject({ text: PERSON, edited: true, warnings, needs_review: true });
   });
 
   it('a won case (CASES on) stays "vunnen": the status update leaves it alone', async () => {
     hold(); state.env = { THANKS_NO_REPLY: 'email', CASES: 'email' };
     expect((await call()).status).toBe(200);
-    expect(statusWrite()).toEqual({ table: 'threads', op: 'update', data: { status: 'svar' }, filters: ['id=test-thread', 'status!=vunnen'] });
+    expect(statusWrite()).toEqual({ table: 'threads', op: 'update', data: { status: 'svar' }, filters: ['id=test-thread', 'company_id=test-company', 'status!=vunnen'] });
     expect(draftWrite()!.data).toMatchObject({ text: AI_TEXT, edited: true });
   });
 
@@ -298,8 +313,9 @@ describe('write-reply in job mode with THANKS_NO_REPLY on and a hold for this cu
 });
 
 describe('write-reply in job mode with THANKS_NO_REPLY on and no hold', () => {
-  it.each([
-    ['no message carried the quote', [] as [string, string[], string?][]],
+  type Row = [from: string, attachments: string[], delivery?: string];
+  it.each<[string, Row[]]>([
+    ['no message carried the quote', []],
     ['only the customer has an Offert attachment', [['kund', OFFERT]]],
     ['the company\'s quote is not delivered yet', [['ai', OFFERT, 'queued']]],
     ['the attachment is not named like a quote', [['ai', ['Villkor för offert.pdf']]]],
@@ -324,7 +340,7 @@ describe('write-reply in job mode with THANKS_NO_REPLY on and no hold', () => {
     expect(out.modelCalls).toBe(0);
     expect(out.rpc).toEqual([]);
     // "skickad" is the status estim_finish_send gives a thread when the company's reply is delivered.
-    expect(state.writes).toEqual([{ table: 'threads', op: 'update', data: { status: 'skickad' }, filters: ['id=test-thread'] }]);
+    expect(state.writes).toEqual([{ table: 'threads', op: 'update', data: { status: 'skickad' }, filters: ['id=test-thread', 'company_id=test-company'] }]);
     expect(messageReads()).toBe(1);
   });
 
@@ -338,7 +354,7 @@ describe('write-reply in job mode with THANKS_NO_REPLY on and no hold', () => {
   it('a won case (CASES on) stays "vunnen" here too', async () => {
     sent('ai', OFFERT); state.env = { THANKS_NO_REPLY: 'email', CASES: 'email' };
     expect((await call()).body).toEqual({ thanks_no_reply: true, nothing_written: true });
-    expect(state.writes).toEqual([{ table: 'threads', op: 'update', data: { status: 'skickad' }, filters: ['id=test-thread', 'status!=vunnen'] }]);
+    expect(state.writes).toEqual([{ table: 'threads', op: 'update', data: { status: 'skickad' }, filters: ['id=test-thread', 'company_id=test-company', 'status!=vunnen'] }]);
   });
 
   it.each([
@@ -356,16 +372,17 @@ describe('write-reply in job mode with THANKS_NO_REPLY on and no hold', () => {
     expect(out.body).toMatchObject({ text: REPLY });
     expect(out.modelCalls).toBe(1);
     expect(draftWrite()!.data).toMatchObject({ text: REPLY, edited: false });
-    expect(statusWrite()).toMatchObject({ data: { status: 'svar' } });
+    // After a failed "skickad" the thread's last status is today's "svar".
+    expect(lastStatusWrite()).toMatchObject({ data: { status: 'svar' } });
   });
 
-  it('a job that is no longer running is refused as today: no reply and no status change', async () => {
+  it('a job that is no longer running is refused as today: no draft and no "skickad"', async () => {
     sent('ai', OFFERT); state.jobState = 'done'; state.env = { THANKS_NO_REPLY: 'email' };
     const out = await call();
     expect(out.status).toBe(500);
-    // Only today's error path runs: the thread goes back to "svar", nothing is written to the draft.
+    // Today's path runs: the model is asked, the job check after it refuses the draft and the thread goes back to "svar".
     expect(state.writes).toEqual([{ table: 'threads', op: 'update', data: { status: 'svar' }, filters: ['id=test-thread'] }]);
-    expect(out.modelCalls).toBe(0);
+    expect(out.modelCalls).toBe(1);
   });
 
   it.each([
@@ -407,9 +424,10 @@ describe('write-reply in job mode with THANKS_NO_REPLY on and no hold', () => {
       { needed: false, reason: 'tack', evidence: 'Snällt!', message_id: 'm3' }, { needed: false, reason: 'annat', evidence: 'Tack!', message_id: 'm3' }];
     for (const answer of answers) {
       state.interpretation = { ...state.interpretation, reply_needed: answer };
-      expect((await call()).body).toMatchObject({ text: REPLY });
+      const out = await call();
+      expect(out.body, JSON.stringify(answer)).toMatchObject({ text: REPLY });
+      expect(out.modelCalls, JSON.stringify(answer)).toBe(1);
     }
-    expect(state.modelCalls).toBe(answers.length);
   });
 
   it('with the flag live for WhatsApp only, an email thread runs as today', async () => {
@@ -471,7 +489,8 @@ describe('write-reply in job mode with PERSON_DRAFT_KEEP on', () => {
     state.interpretation = { ...state.interpretation, items: [{ moment_name: 'Flytta elcentral', quantity: 1, unit: 'st' }] };
     const out = await call();
     expect(out.modelCalls).toBe(0);
-    expect(out.body).toEqual({ text: '', warnings: ['Pris saknas: Flytta elcentral'], needs_review: true, missing_prices: ['Flytta elcentral'], kept_person_draft: true });
+    expect(out.body).toEqual({ text: '', warnings: ['Pris saknas: Flytta elcentral'], needs_review: true,
+      missing_prices: [{ name: 'Flytta elcentral', quantity: 1, unit: 'st' }], kept_person_draft: true });
     expect(holdWrite()!.data).toEqual({ ai_warnings: ['Pris saknas: Flytta elcentral'], ai_at: expect.any(String) as string });
     expect(draftWrite()!.data).toEqual({ text: AI_TEXT, variant: 'std', channel: 'email', edited: true, warnings: [], needs_review: true });
     expect(statusWrite()).toMatchObject({ data: { status: 'svar' } });
@@ -481,7 +500,7 @@ describe('write-reply in job mode with PERSON_DRAFT_KEEP on', () => {
     question(); state.env = { PERSON_DRAFT_KEEP: 'email', PRICE_GAP_BOX: 'email' };
     state.interpretation = { ...state.interpretation, items: [{ moment_name: 'Flytta elcentral', quantity: 1, unit: 'st' }] };
     const out = await call();
-    expect(out.body).toEqual({ text: '', warnings: ['Pris saknas: Flytta elcentral'], needs_review: true, missing_prices: ['Flytta elcentral'] });
+    expect(out.body).toEqual({ text: '', warnings: ['Pris saknas: Flytta elcentral'], needs_review: true, missing_prices: [{ name: 'Flytta elcentral', quantity: 1, unit: 'st' }] });
     expect(draftWrite()!.data).toMatchObject({ text: '', edited: false, warnings: ['Pris saknas: Flytta elcentral'] });
     expect(holdWrite()).toBeUndefined();
   });

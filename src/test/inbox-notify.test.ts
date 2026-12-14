@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GIVE_UP_MS, SETTLE_MS, decideThread, kr, noticeMail, reviewOf, storedKind, whenText, withoutLinks,
+  GIVE_UP_MS, SETTLE_MS, decideThread, isNoticeKind, kr, noticeMail, reviewOf, storedKind, whenText, withoutLinks,
   type NoticeContent, type ThreadFacts,
 } from '@/lib/inbox-notify';
 import { inboxNotifyEnabled } from '@/lib/inbox-notify-flag.server';
@@ -395,3 +395,35 @@ describe('price choice notice (QUOTE_KEEP_EDITS)', () => {
   });
 });
 
+
+describe('no reply needed (THANKS_NO_REPLY)', () => {
+  const thanked = (over: Partial<ThreadFacts> = {}) => facts({ draftText: '', thanksOnly: true, ...over });
+
+  it('is chosen only when the AI job is done and the draft is empty', () => {
+    expect(decideThread(thanked(), NOW)).toBe('no_reply_needed');
+    expect(decideThread(thanked({ thanksOnly: false }), NOW)).toBe('no_draft');
+    expect(decideThread(thanked({ thanksOnly: undefined }), NOW)).toBe('no_draft');
+    expect(decideThread(thanked({ draftText: 'Hej!' }), NOW)).toBe('draft');
+    expect(decideThread(thanked({ job: { state: 'failed', updatedAt: NOW - 2 * 60_000 } }), NOW)).toBe('no_draft');
+  });
+
+  it('waits for the AI, and gives the no-draft notice when giving up on a running job', () => {
+    expect(decideThread(thanked({ job: { state: 'running', updatedAt: NOW } }), NOW)).toBeNull();
+    expect(decideThread(thanked({ job: { state: 'done', updatedAt: NOW - SETTLE_MS + 1 } }), NOW)).toBeNull();
+    expect(decideThread(thanked({ newestAt: NOW - GIVE_UP_MS, job: { state: 'running', updatedAt: NOW } }), NOW)).toBe('no_draft');
+  });
+
+  it('keeps sender review, an earlier notice, an answer and the price boxes ahead of it', () => {
+    expect(decideThread(thanked({ review: 'unverified' }), NOW)).toBe('unverified');
+    expect(decideThread(thanked({ review: 'approve' }), NOW)).toBe('approve');
+    expect(decideThread(thanked({ notifiedSince: true }), NOW)).toBe('covered');
+    expect(decideThread(thanked({ answeredSince: true }), NOW)).toBe('answered');
+    expect(decideThread(thanked({ priceGap: ['Golvvärme'] }), NOW)).toBe('price_gap');
+    expect(decideThread(thanked({ priceChoice: ['Golvvärme'] }), NOW)).toBe('price_choice');
+  });
+
+  it('sends no mail and is stored as answered, which the table knows', () => {
+    expect(isNoticeKind('no_reply_needed')).toBe(false);
+    expect(storedKind('no_reply_needed')).toBe('answered');
+  });
+});
