@@ -61,6 +61,9 @@ export const FEATURE_FLAGS = {
   // interpret-request: email uses WhatsApp's job rules (new request / change / follow-up in the same conversation,
   // active job only, kept catalog choices, address). WhatsApp always has them (_shared/job-scope.ts).
   JOB_SCOPE: { label: 'Jobb hålls isär i samma konversation (WhatsApps regler)', group: 'Inkorgen', added: '2026-12-14', parts: ['email'] },
+  // write-reply → reply safety (_shared/reply-safety.ts): "we will come back" without a time, day, booking or amount counts
+  // as an acknowledgement, so it may go out automatically; the option is passed in, never a channel argument.
+  REPLY_DEFER_OK: { label: 'Återkommer räknas som kvittens (utan tid eller belopp)', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
