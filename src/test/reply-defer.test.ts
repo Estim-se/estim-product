@@ -50,3 +50,13 @@ describe("coming back later", () => {
     expect(FEATURE_FLAGS.REPLY_DEFER_OK.parts).toEqual(["email", "whatsapp"]);
   });
 });
+
+describe("write-reply", () => {
+  it("reads the flag per company and channel and passes it as an option", async () => {
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    const src = readFileSync(resolve(__dirname, "../../supabase/functions/write-reply/index.ts"), "utf8");
+    expect(src).toContain('featureChannelsForCompany(flagEnv, db, companyId, "REPLY_DEFER_OK")');
+    expect(src).toMatch(/verifiedReplyKind\(\{[\s\S]*allowDefer,[\s\S]*\}\)/);
+  });
+});

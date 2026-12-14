@@ -265,8 +265,9 @@ Deno.serve(async (req) => {
     }
 
     if (!last) throw new Error('No AI response');
-    // WhatsApp: work the customer has not asked for was left out of the quote; a person checks before anything is sent.
-    const unverified = channel === 'wa' && Array.isArray(body.interpretation?.unverified_items) ? body.interpretation.unverified_items.filter(n => typeof n === 'string') : [];
+    // Work the customer has not asked for was left out of the quote; a person checks before anything is sent. Only the
+    // job rules write unverified_items (WhatsApp, and email with JOB_SCOPE), so other drafts are unchanged.
+    const unverified = Array.isArray(body.interpretation?.unverified_items) ? body.interpretation.unverified_items.filter(n => typeof n === 'string') : [];
     if (unverified.length) problems.push(`Underlag saknas: ${unverified.join(', ')} är inte prissatt eftersom kunden inte har bett om det. Kontrollera innan svaret skickas.`);
     if (auth.jobId) { const job = await db.from('ai_jobs').select('state').eq('id', auth.jobId).single(); if (job.data?.state !== 'running') throw new Error('Job expired'); }
     const result = {
@@ -326,13 +327,16 @@ Deno.serve(async (req) => {
     // verified plain question or acknowledgement, for every channel. Only an AI job may record it; the database binds
     // it to the saved text, so an edit or a new draft voids it. Unverified, failed or not yet applied: manual as today.
     if (auth.jobId) {
+      // REPLY_DEFER_OK (test mode, per channel): "we will come back" without a time or amount may count as an
+      // acknowledgement. Read only here, for an AI job; passed as an option, never as a channel argument.
+      const allowDefer = priceGapOn(new Set(await featureChannelsForCompany(flagEnv, db, companyId, "REPLY_DEFER_OK")), channel);
       const kind = verifiedReplyKind({
         text: result.text, signature: body.company.signature, latestCustomer: focus.latest,
         followUpQuestions: body.interpretation?.follow_up_questions?.length ?? 0,
         recommendedAction: body.interpretation?.recommended_action,
         warnings: result.warnings.length, needsReview: result.needs_review,
         attachments: (attachments ?? body.attachments).length,
-        documents: docChannel ? (result.document_ids?.length ?? 0) : 0,
+        documents: docChannel ? (result.document_ids?.length ?? 0) : 0, allowDefer,
       });
       const recorded = await db.rpc("estim_record_reply_safety", {
         p_job_id: auth.jobId, p_text: result.text, p_kind: kind, p_policy_version: REPLY_SAFETY_VERSION,
