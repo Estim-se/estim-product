@@ -98,12 +98,12 @@ const BLOCKED = new Set([
   'fast', 'förutom', 'dessutom', 'mer', 'byta', 'flytta', 'senare', 'tidigare', 'idag', 'imorgon', 'vecka', 'kl',
 ]);
 /** Words that carry the thanks. */
-const THANKS = new Set(['tack', 'tacka', 'tackar', 'tackas', 'jättetack', 'tusentack', 'tacksam', 'tacksamma']);
+const THANKS = new Set(['tack', 'tacka', 'tackar', 'tackas', 'jättetack', 'tusentack', 'tacksam', 'tacksamma', 'uppskattat']);
 /** Words that carry a plain confirmation; only allowed when the company asked nothing in its last message. */
 const CONFIRM = new Set([
   'okej', 'ok', 'okay', 'oki', 'perfekt', 'toppen', 'kanon', 'kanonbra', 'utmärkt', 'super', 'superbra', 'jättebra',
   'toppenbra', 'bra', 'fint', 'finfint', 'strålande', 'härligt', 'underbart', 'fantastiskt', 'grymt', 'uppfattat',
-  'noterat', 'låter',
+  'noterat', 'låter', 'kul', 'trevligt', 'självklart', 'absolut', 'klart', 'visst',
 ]);
 /** Words that may stand around them. */
 const FILLER = new Set([
@@ -111,7 +111,7 @@ const FILLER = new Set([
   'för', 'det', 'detta', 'er', 'ert', 'era', 'din', 'ditt', 'dina', 'dig', 'snabbt', 'snabb', 'snabba', 'svar', 'svaret',
   'svaren', 'återkoppling', 'återkopplingen', 'besked', 'beskedet', 'hjälp', 'hjälpen', 'info', 'infon', 'information',
   'informationen', 'offert', 'offerten', 'då', 'vi', 'jag', 'väntar', 'på', 'ser', 'fram', 'emot', 'mot', 'att', 'höra',
-  'från', 'igen', 'allt', 'är', 'ju', 'och', 'hej', 'hejsan', 'hejdå',
+  'från', 'igen', 'allt', 'är', 'ju', 'och', 'hej', 'hejsan', 'hejdå', 'senast',
 ]);
 // "Offert tack" and "Svar tack" mean "please": such a noun counts only after "för" or "på" ("tack för svaret",
 // "väntar på offerten") within three words, and "snabbt"/"snabb" only before such a noun.
@@ -167,7 +167,8 @@ export function companyAsked(text: string): boolean {
 function signatureOnly(tail: string, customerName: string | null | undefined): boolean {
   if (/\d/u.test(tail) || requestSentences(tail).length) return false;
   if ((plain(tail).match(/\p{L}+/gu) ?? []).some((w) => BLOCKED.has(w))) return false;
-  const body = withoutName(tail.replace(CLOSING, ' ').replace(SENT_FROM, ' ').replace(WELL_WISHES, ' '), customerName);
+  // The mail program's whole line goes first: the closing words are only the start of it.
+  const body = withoutName(tail.replace(SENT_FROM, ' ').replace(CLOSING, ' ').replace(WELL_WISHES, ' '), customerName);
   const lines = body.split('\n').map((l) => l.trim()).filter(Boolean);
   return lines.length <= 6 && lines.every((l) => l.split(/\s+/).length <= 8 && signatureLine(l));
 }
