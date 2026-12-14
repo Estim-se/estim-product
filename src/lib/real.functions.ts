@@ -12,6 +12,8 @@ import { readSentQuoteRows, type SentQuoteRead } from "./sent-quote.server";
 import { featuresView, viewChannels } from "./test-company.server";
 import { readPortalDecisions } from "./portal-choice.server";
 import type { PortalDecisionSummary } from "./portal-choice";
+import { readDraftHolds } from "./person-draft.server";
+import type { DraftHoldRow } from "./person-draft";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -65,6 +67,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         sentQuotes: [],
         // PORTAL_CHOICE_VERSION: no company, no decisions.
         portalChoices: null as PortalDecisionSummary[] | null,
+        draftHolds: [] as DraftHoldRow[],
         features: features ?? undefined,
       };
     }
@@ -87,6 +90,10 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     const portalChoicesRead = featuresRead
       .then((view) => (viewChannels(view, "PORTAL_CHOICE_VERSION").length ? readPortalDecisions(db, cid) : null))
       .catch(() => null);
+    // PERSON_DRAFT_KEEP (test mode, per channel; docs/channels/person-draft-keep.sql): a person's kept text and the AI's
+    // suggestion, read only while the flag is on for a channel here; a missing table or a failed read means none. The
+    // same read serves the full and the lazy inbox (drafts are read whole in both).
+    const holdsRead = featuresRead.then((f) => readDraftHolds(db, cid, f)).catch(() => [] as DraftHoldRow[]);
     // Wave 2: load all company-scoped tables in a single parallel RTT (RLS enforces my_company()).
     const [
       company,
@@ -150,6 +157,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     const full = lazyRows && !lazy ? await readFullHistory(db, cid) : null;
     const features = await featuresRead;
     const portalChoices = await portalChoicesRead;
+    const draftHolds = await holdsRead;
     return {
       platform: isPlatform,
       role: membership.data.role,
@@ -182,6 +190,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       sentQuotes: latestSentQuotes(sentQuotes.data ?? []),
       // PORTAL_CHOICE_VERSION: per conversation the newest decision and the latest sent version; null with the flag off.
       portalChoices,
+      draftHolds,
       features: features ?? undefined,
     };
   });

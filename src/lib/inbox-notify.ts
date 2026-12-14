@@ -21,10 +21,12 @@ export const HEARTBEAT_FRESH_MS = 5 * 60_000;
 /**
  * 'price_gap' (flag PRICE_GAP_BOX): the AI finished, wrote no draft and asks for a price in the price box.
  * 'price_choice' (flag QUOTE_KEEP_EDITS): the same, asking which of two prices applies in the price choice box.
+ * 'no_reply_needed' (flag THANKS_NO_REPLY): the customer only thanked or confirmed after a quote had been sent;
+ * write-reply wrote nothing, so no notice goes out and the message is only recorded.
  */
 export type NoticeKind = 'draft' | 'no_draft' | 'unverified' | 'approve' | 'price_gap' | 'price_choice';
 /** What the worker records for a conversation: a notice to send, or a reason to send none. */
-export type ThreadOutcome = NoticeKind | 'covered' | 'answered';
+export type ThreadOutcome = NoticeKind | 'covered' | 'answered' | 'no_reply_needed';
 
 export interface ThreadFacts {
   /** created_at (ms) of the newest customer message without a notice. */
@@ -44,6 +46,8 @@ export interface ThreadFacts {
   priceGap?: readonly string[] | undefined;
   /** Item names the price choice box asks about; set only when QUOTE_KEEP_EDITS covers the conversation's channel. */
   priceChoice?: readonly string[] | undefined;
+  /** THANKS_NO_REPLY: the finished job found that the newest message only thanks or confirms and wrote nothing. */
+  thanksOnly?: boolean | undefined;
 }
 
 /** The outcome for a conversation, or null while it should wait for its AI job. */
@@ -58,20 +62,23 @@ export function decideThread(f: ThreadFacts, now: number): ThreadOutcome | null 
   // Only a finished job: by then write-reply has saved the empty draft the price box shows in.
   if (f.job?.state === 'done' && f.priceGap?.length) return 'price_gap';
   if (f.job?.state === 'done' && f.priceChoice?.length) return 'price_choice';
+  // THANKS_NO_REPLY: the customer only thanked or confirmed after a quote was sent; nothing is written and no mail asks for an answer.
+  if (f.job?.state === 'done' && f.thanksOnly) return 'no_reply_needed';
   return 'no_draft';
 }
 
 /**
- * The kind stored in inbox_notices, whose check constraint knows neither 'price_gap' nor 'price_choice': both are
- * stored as 'no_draft'.
+ * The kind stored in inbox_notices, whose check constraint knows neither 'price_gap', 'price_choice' nor
+ * 'no_reply_needed': the first two are stored as 'no_draft' and the last as 'answered' (a message that needs no mail).
  * The row only claims the message (one notice per message); the audit event keeps the real kind.
  */
-export function storedKind(o: ThreadOutcome): Exclude<ThreadOutcome, 'price_gap' | 'price_choice'> {
-  return o === 'price_gap' || o === 'price_choice' ? 'no_draft' : o;
+export function storedKind(o: ThreadOutcome): Exclude<ThreadOutcome, 'price_gap' | 'price_choice' | 'no_reply_needed'> {
+  if (o === 'price_gap' || o === 'price_choice') return 'no_draft';
+  return o === 'no_reply_needed' ? 'answered' : o;
 }
 
 export function isNoticeKind(o: ThreadOutcome): o is NoticeKind {
-  return o !== 'covered' && o !== 'answered';
+  return o !== 'covered' && o !== 'answered' && o !== 'no_reply_needed';
 }
 
 /** Which notice the pending sender asks for: verification failed, or a sender (form, no-reply) to approve. */
