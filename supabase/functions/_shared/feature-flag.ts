@@ -55,6 +55,11 @@ export const FEATURE_FLAGS = {
   // write-reply: while price-deciding questions are open the reply only asks them (no amount, no quote), so it can go
   // out automatically during the day; the price comes when the questions are answered (_shared/questions-first.ts).
   QUESTIONS_FIRST: { label: 'Fråga först: AI:n frågar det som avgör priset innan den ger pris', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // The customer's portal choice becomes a quote version (estim_quote_portal_decide_v2) and a quote save from the
+  // drawer is refused instead of landing on top of a customer decision (estim_quote_save_checked); the part is the
+  // thread's channel. SQL in docs/channels/portal-choice-version.sql; without it both fall back to today's functions.
+  // Read by src/lib/quote-portal.server.ts, loadWorkspace, the quote mutation and the box above the draft.
+  PORTAL_CHOICE_VERSION: { label: 'Kundens val i portalen sparas i offerten', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
