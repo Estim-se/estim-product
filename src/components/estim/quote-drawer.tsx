@@ -12,11 +12,14 @@ import { QuoteConversation } from './v2/quote-conversation';
 import { replaceableFor } from '@/lib/price-choice';
 import { PriceReplaceButton } from './price-choice-box';
 import { useReplaceableLines } from './price-choice-hook';
+import { refusalText, type QuoteSaveRefusal } from '@/lib/portal-choice';
 
 export function QuoteDrawer() {
   const { state, actions } = useEstim();
   const [saving, setSaving] = useState(false);
   const [justSaved, setJustSaved] = useState(false);
+  // PORTAL_CHOICE_VERSION: the checked save refused (a newer version, or the customer decided while this was edited).
+  const [refusal, setRefusal] = useState<QuoteSaveRefusal | null>(null);
   const navigate = useNavigate();
   const workspace=useWorkspace(),real=workspace.mode==='real';
   const newUi = useNewUi(), v2 = newUi ? 'ui-v2 v2-drawer ' : '';
@@ -34,6 +37,7 @@ export function QuoteDrawer() {
   useEffect(() => {
     setJustSaved(false);
     setConvOpen(false);
+    setRefusal(null);
     if (!state.drawer) setOpened(null);
   }, [state.drawer]);
   if (t && q && opened?.id !== t.id) { setOpened({ id: t.id, json: JSON.stringify(q) }); setShownVersion(null); }
@@ -47,11 +51,14 @@ export function QuoteDrawer() {
   const hasDraft = Boolean(draft);
   const draftBusy = Boolean(real && draft?.busy);
   const draftSending = Boolean(real && draft?.sending);
-  const save = () => {
+  const save = (retry = false) => {
     if (real) {
       if (saving || draftBusy) return;
       setSaving(true);
-      void workspace.realStore.saveQuote().then(() => {
+      setRefusal(null);
+      void (retry ? workspace.realStore.retryQuoteSave() : workspace.realStore.saveQuote()).then(refused => {
+        // Only with PORTAL_CHOICE_VERSION: nothing was saved and the edits stay, so the person can reload and retry.
+        if (refused) { setRefusal(refused); return; }
         setOpened(null);
         setJustSaved(true);
         actions.toast('Offerten är sparad');
@@ -83,7 +90,7 @@ export function QuoteDrawer() {
   return <><div className={`${v2}dr-ov`} onClick={actions.closeDrawer} />{canShowConv && convOpen && <QuoteConversation thread={t} onClose={() => setConvOpen(false)} />}<section className={`${v2}drawer`} role="dialog" aria-modal="true" aria-labelledby="quote-heading">
     <div className="dr-h"><div><div className="eyebrow">Offert #{q.nr}</div><h2 id="quote-heading" className="overlay-heading">{t.job} · {t.name}</h2><div className="small muted mt4">{real?'Priser exkl. moms. Varje ändring sparas som en ny version.':'Priser exkl. moms. AI:n räknar om svaret till kunden när du ändrar.'}</div></div><Button variant="prototype" className="xbtn" aria-label="Stäng offert" onClick={actions.closeDrawer}><Icon name="x" /></Button></div>
     {newUi && <div className="v2-drawer-total" role="status">Kunden betalar <b>{kr(calc(q).betala)}</b> inkl. moms efter ROT</div>}
-    <div className="dr-b"><div className="lrow h"><span>Rad</span><span>Antal</span><span className="line-price">À-pris</span><span>ROT</span><span /></div>
+    <div className="dr-b">{refusal && <div className="flag" role="alert"><Icon name="warn" /><span>{refusalText(refusal)} Dina ändringar finns kvar. Stäng utan att spara för att se den senaste versionen, eller spara dina ändringar ovanpå den. <Button variant="prototype" className="btn btn-ghost btn-xs" disabled={saving || draftBusy} onClick={() => save(true)}>Ladda om och spara mina ändringar</Button></span></div>}<div className="lrow h"><span>Rad</span><span>Antal</span><span className="line-price">À-pris</span><span>ROT</span><span /></div>
       {q.lines.map((l, i) => { if (l.opt) return null; const row = replaceableFor(l, replaceable); return <Fragment key={`${i}-${q.lines.length}`}><QuoteLineRow line={l} index={i} />{row && <PriceReplaceButton threadId={t.id} row={row} disabled={dirty || saving || draftBusy} why={dirty ? 'Spara offerten först' : undefined} onDone={() => setOpened(null)} />}</Fragment>; })}
       <div className="quote-add-row mt8"><Button variant="prototype" className="btn btn-ghost btn-xs" onClick={() => actions.addL()}><Icon name="plus" />Rad</Button>{real&&<select aria-label="Lägg till arbetsmoment" className="input quote-moment-select" value="" onChange={e=>workspace.realStore.addMoment(e.target.value)}><option value="">Välj moment</option>{workspace.data?.moments.filter(m=>m.active).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select>}</div>
       <div className="addbox"><div className="row between"><b className="small">Tillval kunden kan bocka i</b><Button variant="prototype" className="btn btn-ghost btn-xs" onClick={() => actions.addL(true)}><Icon name="plus" />Tillval</Button></div>{hasAdd ? q.lines.map((l, i) => l.opt && <QuoteLineRow key={`${i}-${q.lines.length}`} line={l} index={i} />) : <div className="xs muted mt8">Inga tillval. Lägg till t.ex. golvvärme eller extra uttag.</div>}</div>
@@ -91,7 +98,7 @@ export function QuoteDrawer() {
       {q.prisform !== 'fast' && <div className="flag mt8"><Icon name="info" /><span>Prisuppskattning (ej slutgiltig). Enligt konsumenttjänstlagen får ett ungefärligt pris överskridas med högst 15 %.</span></div>}
       <div className="card mt16 mini-q"><div className="r"><span>Kunden betalar utan tillval</span><span>{kr(c0.betala)}</span></div>{hasAdd && <div className="r"><span>Med tillval</span><span>{kr(c.betala)}</span></div>}<div className="r av"><span>ROT-avdrag {hasAdd ? 'med tillval' : ''}</span><span>−{kr(c.av)}</span></div><div className="xs muted mt8">ROT: 30 % av arbetet inkl. moms, max 50 000 kr per ägare och år.</div></div>
       {real&&<section className="mt16"><h3>Versionshistorik</h3>{workspace.data?.quotes.filter(v=>v.thread_id===t.id).map(v=><div key={v.id} className="quote-version-card small mt8"><button type="button" className="quote-version-btn" aria-expanded={shownVersion===v.id} onClick={()=>setShownVersion(x=>x===v.id?null:v.id)}><span>Version {v.version}</span><span className="quote-version-meta"><span>{new Date(v.created_at).toLocaleString('sv-SE')}</span><span className={`quote-version-chev${shownVersion===v.id?' open':''}`} aria-hidden="true"><Icon name="chev" /></span></span></button>{shownVersion===v.id&&<VersionView lines={(v.lines??[]) as Quote['lines']} owners={v.owners} />}</div>)}</section>}
-    </div><div className="dr-f"><span className={`dr-f-status small muted${statusOk && !(draftBusy && dirty) ? ' ok' : ''}`}>{draftBusy && dirty ? <span className="spin" aria-hidden="true" /> : statusOk ? <Icon name="check" /> : null}<span>{statusText}</span></span><div className="row dr-f-actions">{canShowConv && <Button variant="prototype" className="btn btn-ghost" aria-pressed={convOpen} onClick={() => setConvOpen(o => !o)}><Icon name="chatt" />{convOpen ? 'Dölj konversation' : 'Konversation'}</Button>}{showSecondary && (inInbox ? <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={() => { const id = t.id; actions.closeDrawer(); actions.select(id); void navigate({ to: '/inkorg' }); }}><Icon name="inbox" />Inkorgen</Button>)}{!dirty && hasDraft ? (attached ? <Button variant="prototype" className="btn btn-primary" onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className={`btn btn-primary${savedClean ? ' confirm-send armed' : ''}`} disabled={saving || draftSending} onClick={() => { actions.addAtt(t.id, quoteAtt); actions.closeDrawer(); actions.toast(`${quoteAtt} bifogad till utkastet`); }}><Icon name="plus" />Bifoga</Button>) : savedClean ? <Button variant="prototype" className="btn btn-primary" onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-primary" disabled={saving || draftBusy} onClick={save}><Icon name="check" />{saving ? 'Sparar…' : 'Spara'}</Button>}</div></div>
+    </div><div className="dr-f"><span className={`dr-f-status small muted${statusOk && !(draftBusy && dirty) ? ' ok' : ''}`}>{draftBusy && dirty ? <span className="spin" aria-hidden="true" /> : statusOk ? <Icon name="check" /> : null}<span>{statusText}</span></span><div className="row dr-f-actions">{canShowConv && <Button variant="prototype" className="btn btn-ghost" aria-pressed={convOpen} onClick={() => setConvOpen(o => !o)}><Icon name="chatt" />{convOpen ? 'Dölj konversation' : 'Konversation'}</Button>}{showSecondary && (inInbox ? <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={() => { const id = t.id; actions.closeDrawer(); actions.select(id); void navigate({ to: '/inkorg' }); }}><Icon name="inbox" />Inkorgen</Button>)}{!dirty && hasDraft ? (attached ? <Button variant="prototype" className="btn btn-primary" onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className={`btn btn-primary${savedClean ? ' confirm-send armed' : ''}`} disabled={saving || draftSending} onClick={() => { actions.addAtt(t.id, quoteAtt); actions.closeDrawer(); actions.toast(`${quoteAtt} bifogad till utkastet`); }}><Icon name="plus" />Bifoga</Button>) : savedClean ? <Button variant="prototype" className="btn btn-primary" onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-primary" disabled={saving || draftBusy} onClick={() => save()}><Icon name="check" />{saving ? 'Sparar…' : 'Spara'}</Button>}</div></div>
   </section></>;
 }
 
