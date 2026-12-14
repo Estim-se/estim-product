@@ -44,6 +44,17 @@ export const FEATURE_FLAGS = {
   // write-reply, _shared/notify.ts, loadWorkspace and the inbox notice worker.
   PRICE_GAP_BOX: { label: 'Prisrutan: inget AI-utkast när ett pris saknas', group: 'Priser i AI-utkast', added: '2026-12-11', parts: ['email', 'whatsapp'] },
   QUOTE_KEEP_EDITS: { label: 'Prisval: handpriser i offerten behålls', group: 'Priser i AI-utkast', added: '2026-12-11', parts: ['email', 'whatsapp'] },
+  // Display only (src/components/estim/composer.tsx, price-gap-box.tsx, message.tsx) and the notice heading
+  // (src/lib/inbox-notify.ts): no channel, sending or AI behaviour changes.
+  PRICE_BOX_COMPACT: { label: 'Kompakt prisruta: en rad per moment', group: 'Priser i AI-utkast', added: '2026-12-14' },
+  PRICE_NOTICE_SHORT: { label: 'Kort rubrik i notisen om pris', group: 'Priser i AI-utkast', added: '2026-12-14' },
+  INBOX_READABLE: { label: 'Läsbar inkorg: stycken i meddelanden och smalare utkast', group: 'Inkorgen', added: '2026-12-14' },
+  // interpret-request (email threads): the name the customer signs with replaces the mail header's sender name while
+  // the customer is untouched (_shared/signature-name.ts).
+  CUSTOMER_NAME_SIGNATURE: { label: 'Kundnamn från signaturen i mejlet', group: 'Inkorgen', added: '2026-12-14', parts: ['email'] },
+  // write-reply: while price-deciding questions are open the reply only asks them (no amount, no quote), so it can go
+  // out automatically during the day; the price comes when the questions are answered (_shared/questions-first.ts).
+  QUESTIONS_FIRST: { label: 'Fråga först: AI:n frågar det som avgör priset innan den ger pris', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
   // The price box offers "Vi gör inte detta" per item and "Tacka nej till hela förfrågan"; interpret-request and
   // write-reply keep the choice in the interpretation (_shared/price-decline.ts).
   PRICE_GAP_DECLINE: { label: 'Avböj i prisrutan: per moment eller hela förfrågan', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
@@ -168,6 +179,22 @@ export async function featureForCompany(env: EnvRead, db: TableReader, companyId
   } catch {
     return false;
   }
+}
+
+/** featureForCompany for several companies with one read (workers that handle many companies at once). */
+export async function featureByCompany(env: EnvRead, db: unknown, companyIds: readonly string[], name: string): Promise<Map<string, boolean>> {
+  const secret = secretState(env(name));
+  const result = new Map(companyIds.map(id => [id, secret === 'live']));
+  if (secret !== 'page' || !testCompaniesOn(env('TEST_COMPANY')) || !companyIds.length || !FEATURE_NAME.test(name)) return result;
+  try {
+    const rows = await (db as TableReader).from('feature_tests').select('company_id,flag').in('company_id', [...companyIds]);
+    if (rows.error) return result;
+    const on = new Set(((rows.data ?? []) as { company_id: string; flag: string }[]).filter(row => row.flag === name).map(row => row.company_id));
+    for (const id of companyIds) result.set(id, on.has(id));
+  } catch {
+    // Off for every company.
+  }
+  return result;
 }
 
 /**

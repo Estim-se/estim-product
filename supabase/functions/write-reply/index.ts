@@ -33,6 +33,7 @@ import { normaliseReplyDashes } from '../_shared/reply-punctuation.ts';
 import { missingPriceItems, priceGapOn, priceGapWarnings } from '../_shared/price-gap.ts';
 import { featureChannelsForCompany } from '../_shared/feature-flag.ts';
 import { DECLINE_ALL_FACTS, DECLINE_ALL_LINE, declinedItemsLine, declinedState } from '../_shared/price-decline.ts';
+import { QUESTIONS_FIRST_FACTS_LINE, QUESTIONS_FIRST_PRICE_LINE, QUESTIONS_FIRST_PROBLEM, questionsFirst } from '../_shared/questions-first.ts';
 import { priceChoiceWarnings, priceConflicts, quoteKeepEditsOn } from '../_shared/quote-merge.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
 
@@ -92,19 +93,28 @@ Deno.serve(async (req) => {
   // Per company: the live channels, plus those ticked on the page "Tester" (docs/feature-flags.md; no read while
   // TEST_COMPANY is off).
   const flagEnv = (name: string) => Deno.env?.get?.(name);
-  const [priceGapList, keepEditsChannels, declineList] = await Promise.all([
+  const [priceGapList, keepEditsChannels, questionsFirstList, declineList] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
+    featureChannelsForCompany(flagEnv, db, companyId, "QUESTIONS_FIRST"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_DECLINE"),
   ]);
   // PRICE_GAP_DECLINE (test mode, per channel; _shared/price-decline.ts): work a person declined in the price box. A
   // declined request gets a short no without amount or quote; declined items are named as not included.
   const decline = priceGapOn(new Set(declineList), channel) ? declinedState(body.interpretation) : { items: [], all: false };
-  const missingPrices = priceGapOn(new Set(priceGapList), channel) ? missingPriceItems(body.interpretation) : [];
+  // QUESTIONS_FIRST (test mode, per channel; _shared/questions-first.ts): while price-deciding questions are open the
+  // reply only asks them: no amount, no attached quote and no price requirement, so the guards let it go out. The questions
+  // come before the price box and the price choice: those stops wait until the questions are answered. A declined request
+  // asks nothing.
+  const askFirst = !decline.all && questionsFirst({
+    on: priceGapOn(new Set(questionsFirstList), channel), followUps: body.interpretation?.follow_up_questions?.length ?? 0,
+    recommended: body.interpretation?.recommended_action, messages: body.messages,
+  });
+  const missingPrices = !askFirst && priceGapOn(new Set(priceGapList), channel) ? missingPriceItems(body.interpretation) : [];
   // QUOTE_KEEP_EDITS (channel list, empty by default): an item priced by hand in the quote that the price list now has
   // too waits for a person's choice ("Välj pris: X"), the same way: no model call and an empty draft. A missing price
   // comes first; the choice is asked for on the run after it.
-  const priceChoice = !missingPrices.length && quoteKeepEditsOn(new Set(keepEditsChannels), channel) ? priceConflicts(body.interpretation) : [];
+  const priceChoice = !askFirst && !missingPrices.length && quoteKeepEditsOn(new Set(keepEditsChannels), channel) ? priceConflicts(body.interpretation) : [];
   if (missingPrices.length || priceChoice.length) {
     const warnings = missingPrices.length ? priceGapWarnings(missingPrices) : priceChoiceWarnings(priceChoice);
     if (auth.jobId) {
@@ -158,7 +168,7 @@ Deno.serve(async (req) => {
   }
   const priceRelevant = channel !== 'wa' || jobChanged || (requested.length === 0 || /pris|kostar|kostnad|ROT|offert/i.test(focus.latest)) && whatsappPriceRelevant(focus.latest);
   const needsVisit = !decline.all && priceRelevant && visitNeeded(body.interpretation);
-  const needsPrice = !decline.all && priceRelevant && priceNeeded(body.messages, quote);
+  const needsPrice = !decline.all && !askFirst && priceRelevant && priceNeeded(body.messages, quote);
   // QUOTE_AUTO_ATTACH (off by default): a reply that must carry a price gets the quote attached when the draft is saved,
   // as Bifoga does, so the model is told about it here. With the flag off promptAttachments is body.attachments itself.
   const autoAttach = shouldAttachQuote(isQuoteAutoAttachEnabled(Deno.env?.get?.("QUOTE_AUTO_ATTACH")), needsPrice, quote);
@@ -178,12 +188,12 @@ Deno.serve(async (req) => {
   const i = body.interpretation;
   const context = [
     `KUND: ${body.customer?.first_name ?? ""}`,
-    decline.all ? DECLINE_ALL_LINE : `PRIS NU: ${needsPrice && jobChanged ? 'Jobbet har ändrats sedan förra priset: besvara kundens senaste meddelande och ge kort det uppdaterade priset.' : needsPrice ? 'Ge första eller ändrade priset, eller besvara kundens prisfråga, om kalkyl finns.' : channel === 'wa' ? 'Ge inga belopp. Besvara bara senaste meddelandet, inte gamla offertfrågor.' : 'Kunden har redan fått detta pris. Upprepa inte beloppen; svara bara på det nya meddelandet.'}`,
-    decline.all ? DECLINE_ALL_FACTS : quote ? `FAKTA (offert #${quote.nr}, enda tillåtna belopp):\n${factSheet(quote)}` : "FAKTA: Ingen offert ännu. Nämn inga belopp.",
+    decline.all ? DECLINE_ALL_LINE : askFirst ? QUESTIONS_FIRST_PRICE_LINE : `PRIS NU: ${needsPrice && jobChanged ? 'Jobbet har ändrats sedan förra priset: besvara kundens senaste meddelande och ge kort det uppdaterade priset.' : needsPrice ? 'Ge första eller ändrade priset, eller besvara kundens prisfråga, om kalkyl finns.' : channel === 'wa' ? 'Ge inga belopp. Besvara bara senaste meddelandet, inte gamla offertfrågor.' : 'Kunden har redan fått detta pris. Upprepa inte beloppen; svara bara på det nya meddelandet.'}`,
+    decline.all ? DECLINE_ALL_FACTS : askFirst ? QUESTIONS_FIRST_FACTS_LINE : quote ? `FAKTA (offert #${quote.nr}, enda tillåtna belopp):\n${factSheet(quote)}` : "FAKTA: Ingen offert ännu. Nämn inga belopp.",
     quote && !decline.all ? `OFFERTRADER:\n${quote.lines.map((l) => `- ${l.t}${l.opt ? " (tillval)" : ""}`).join("\n")}` : "",
     declinedItemsLine(decline),
     i?.customer_questions?.length ? `${channel === 'wa' ? 'BAKGRUND: TOLKNINGENS KUNDFRÅGOR (besvara inte äldre frågor igen)' : 'KUNDENS FRÅGOR'}:\n${i.customer_questions.map((q: { question: string }) => "- " + q.question).join("\n")}` : "",
-    !decline.all && priceRelevant && i?.follow_up_questions?.length ? `MÖJLIGA PRISAVGÖRANDE FÖLJDFRÅGOR (kontrollera hela konversationen först; välj högst ${body.variant === 'kort' ? 1 : 2} faktiskt obesvarade${channel === 'wa' ? ' som firman INTE redan ställt' : ''}):\n${i.follow_up_questions.map((q: string) => "- " + q).join("\n")}` : "",
+    !decline.all && (priceRelevant || askFirst) && i?.follow_up_questions?.length ? `MÖJLIGA PRISAVGÖRANDE FÖLJDFRÅGOR (kontrollera hela konversationen först; välj högst ${body.variant === 'kort' ? 1 : 2} faktiskt obesvarade${channel === 'wa' ? ' som firman INTE redan ställt' : ''}):\n${i.follow_up_questions.map((q: string) => "- " + q).join("\n")}` : "",
     i?.risks?.length ? `RISKER:\n${i.risks.map((r: { text: string }) => "- " + r.text).join("\n")}` : "",
     i?.assumptions?.length ? `${channel === 'wa' ? 'AI-TOLKNINGENS ANTAGANDEN (ej verifierade, aldrig belägg för fakta)' : 'ANTAGANDEN'}:\n${i.assumptions.map((a: string) => "- " + a).join("\n")}` : "",
     i?.recommended_action ? `REKOMMENDATION: ${({ offert: "offert", fragor: "följdfrågor", platsbesok: "platsbesök" } as Record<string, string>)[i.recommended_action] ?? i.recommended_action}` : "",
@@ -245,7 +255,7 @@ Deno.serve(async (req) => {
       if (questions > (body.variant === 'kort' ? 1 : 2)) problems.push('För många följdfrågor: välj bara de viktigaste som ändrar priset');
       if (needsPrice && quote && calc(quote).inkl > 0 && !/\d[\d\s–—-]*\s*(?:kr|kronor)/i.test(last.data.text)) problems.push('Pris saknas: ge priset från FAKTA nu');
       if (needsPrice && quote && !fixedPrice && !/\d[^\n]*[–—-][^\n]*\d/.test(last.data.text)) problems.push('Prisintervall saknas: använd båda ändpunkterna från PRISINTERVALL');
-      if (!needsPrice && /\d\s*(?:kr\b|kronor|:-)/i.test(last.data.text)) problems.push('Priset är redan skickat och oförändrat: upprepa inte beloppen');
+      if (!needsPrice && /\d\s*(?:kr\b|kronor|:-)/i.test(last.data.text)) problems.push(askFirst ? QUESTIONS_FIRST_PROBLEM : 'Priset är redan skickat och oförändrat: upprepa inte beloppen');
       if (!needsVisit && /platsbesök/i.test(last.data.text)) problems.push('Inget platsbesök för det här jobbet');
       if (!problems.length) break;
       messages.push(
