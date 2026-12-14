@@ -35,6 +35,7 @@ import { PriceGapBox } from '../price-gap-box';
 import { priceChoiceVisible, withoutPriceChoice } from '@/lib/price-choice';
 import { PriceChoiceBox } from '../price-choice-box';
 import { PortalChoiceBox } from '../portal-choice-box';
+import { PersonDraftBox } from '../person-draft-box';
 import { QuestionListBox } from '../question-list-box';
 
 // Anbud cards are downloaded only when ANBUD_ENABLED is on and there are tenders to show.
@@ -231,6 +232,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       </> : <>
       {editing && d ? <div className="v2-ib-reply v2-ib-reply-dark v2-hem-composer"><Composer thread={t} embedded footer={decision} /></div> : <>
       {real && <PortalChoiceBox thread={t} />}
+      {real && <PersonDraftBox thread={t} />}
       {real && <QuestionListBox thread={t} />}
       <p className="v2-hem-review-label">Meddelande som skickas</p>
       {aiBusy && gap.length === 0 && choice.length === 0 && <p className="v2-hem-review-busy" role="status"><span className="spin" aria-hidden="true" /><span>AI uppdaterar svarsutkastet…</span></p>}

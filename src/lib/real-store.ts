@@ -22,6 +22,7 @@ import {
   type QuoteSaveBase,
   type QuoteSaveRefusal,
 } from "./portal-choice";
+import { HOLD_REFUSED, holdBeforeRewrite, holdPart, personDraftKeepOn } from "./person-draft";
 
 // AI steps are injected so the store stays testable without network access.
 export interface RealAi {
@@ -253,6 +254,8 @@ export function createRealStore() {
   let writeError = false;
   let ai: RealAi | undefined;
   let delivery: ((id: string) => Promise<{ sent: boolean; error: string | null; notice?: string }>) | undefined;
+  // PERSON_DRAFT_KEEP: holds a person's text before the AI rewrites it at their request (estim_draft_hold_keep).
+  let holdText: ((id: string, channel: "email" | "whatsapp") => Promise<unknown>) | undefined;
   const AI_TIMEOUT_MS = 60000;
   const withTimeout = <T>(p: Promise<T>) =>
     new Promise<T>((res, rej) => {
@@ -286,6 +289,30 @@ export function createRealStore() {
       /* a failed refresh keeps the local state; the next reload catches up */
     }
   };
+  // PERSON_DRAFT_KEEP (test mode, per channel): "Försök igen" or a variant on a person's text first holds that text, so
+  // the composer can offer it back. Flag off or no text of a person's: nothing to hold. Resolves false when the hold was
+  // refused (the text could not be saved): the rewrite must then not go ahead, and the person is told why. A missing
+  // function (SQL not applied) or a failed call is today's flow.
+  // The part to hold for, or null when there is nothing to hold. Synchronous, so a flow without a hold is not delayed.
+  const holdNeeded = (id: string) => {
+    const t = state.threads.find((th) => th.id === id);
+    const part = holdPart(t?.ch);
+    return holdText && part && holdBeforeRewrite(personDraftKeepOn({ data }, t?.ch), state.drafts[id]) ? part : null;
+  };
+  const holdPersonText = async (id: string) => {
+    const part = holdNeeded(id);
+    if (!holdText || !part) return true;
+    flushDraft(id);
+    await queue;
+    try {
+      const out = (await holdText(id, part)) as { ok?: unknown; reason?: unknown } | null | undefined;
+      if (out?.ok === true || out?.reason === 'missing') return true;
+    } catch {
+      /* today's flow */
+    }
+    toast(HOLD_REFUSED);
+    return false;
+  };
   // Runs one AI reply for a thread; failures keep the thread usable for manual writing.
   const aiReply = async (id: string, v: Draft["v"]) => {
     const d = state.drafts[id];
@@ -297,6 +324,8 @@ export function createRealStore() {
       // Saves pending text edits under the current variant; the new variant is shown once its reply exists.
       flushDraft(id);
       await queue;
+      // PERSON_DRAFT_KEEP: a person's text is held first; when that is refused nothing is rewritten.
+      if (!(await holdPersonText(id))) return;
       const res = (await withTimeout(ai.write(id, v, ch))) as {
         text?: unknown;
         why?: unknown;
@@ -305,7 +334,7 @@ export function createRealStore() {
       } | null;
       // Apply the generated reply immediately so the user sees it without waiting for a full reload.
       if (res && typeof res.text === "string") {
-        heldDrafts.delete(id);
+        savedDrafts.delete(id);
         const warn = strings(res.warnings);
         patchDraft(id, (x) => ({
           ...x,
@@ -372,8 +401,9 @@ export function createRealStore() {
   const draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const draftRevisions = new Map<string, number>();
   const dirtyDrafts = new Set<string>();
-  type DraftHold = { draft: Draft; until: number };
-  const heldDrafts = new Map<string, DraftHold>();
+  // A draft as last saved, kept over polls that were read before the write landed (not a draft_person_holds row).
+  type SavedDraft = { draft: Draft; until: number };
+  const savedDrafts = new Map<string, SavedDraft>();
   const draftMatches = (a: Draft, b: Draft) =>
     a.text === b.text &&
     a.v === b.v &&
@@ -463,7 +493,7 @@ export function createRealStore() {
     const rev = (draftRevisions.get(id) ?? 0) + 1;
     draftRevisions.set(id, rev);
     dirtyDrafts.add(id);
-    heldDrafts.delete(id);
+    savedDrafts.delete(id);
     const snapshot = {
       ...draft,
       att: draft.att.slice(),
@@ -473,13 +503,13 @@ export function createRealStore() {
       .then(() => {
         if (draftRevisions.get(id) === rev) {
           dirtyDrafts.delete(id);
-          heldDrafts.set(id, { draft: snapshot, until: Date.now() + OPTIMISTIC_HOLD_MS });
+          savedDrafts.set(id, { draft: snapshot, until: Date.now() + OPTIMISTIC_HOLD_MS });
         }
       })
       .catch(() => {
         if (draftRevisions.get(id) === rev) {
           dirtyDrafts.delete(id);
-          heldDrafts.delete(id);
+          savedDrafts.delete(id);
           onFailure?.();
         }
       });
@@ -514,6 +544,9 @@ export function createRealStore() {
   // New request flow: analys -> interpret -> code-built quote -> reply draft -> svar. Never sends.
   async function actions_runRequest(id: string, decline?: { items: string[]; all: boolean }) {
     if (!ai) return;
+    // PERSON_DRAFT_KEEP: a person's text is held first; when that is refused nothing is run. Without a text to hold
+    // nothing is awaited, so the thread turns "analys" at once as today.
+    if (holdNeeded(id) && !(await holdPersonText(id))) return;
     update((s) => {
       const t = s.threads.find((t) => t.id === id);
       if (t) t.status = "analys";
@@ -582,6 +615,29 @@ export function createRealStore() {
       /* a failed refresh keeps the local state; the next reload catches up */
     }
     return keep ? "kept" : "written";
+  };
+  // PERSON_DRAFT_KEEP: a person's choice in the box under the draft ("Använd AI:s text", "Behåll min text", "Ta tillbaka
+  // min text"). Pending edits are saved first; the chosen text then comes from the server. Rejects when the choice was
+  // not applied, after the conversation is usable again; nothing is ever sent.
+  const chooseHold = async (id: string, choose: () => Promise<{ ok: boolean }>) => {
+    const d = state.drafts[id];
+    if (!d || d.busy) throw new Error("busy");
+    patchDraft(id, (x) => ({ ...x, busy: true }));
+    let ok = false;
+    try {
+      flushDraft(id);
+      await queue;
+      ok = (await choose()).ok;
+      savedDrafts.delete(id);
+    } finally {
+      patchDraft(id, (x) => (x.busy ? { ...x, busy: false } : x));
+    }
+    try {
+      await reload?.();
+    } catch {
+      /* a failed refresh keeps the local state; the next reload catches up */
+    }
+    if (!ok) throw new Error("hold choice failed");
   };
   // "Försök igen": rewrite the reply (a quoted thread) or rerun the request flow. Writes a draft, never sends.
   const retryAi = (id: string) => {
@@ -1016,7 +1072,7 @@ export function createRealStore() {
           await queue;
           if (!delivery) throw new Error("Ingen anslutning.");
           const result = await delivery(id);
-          heldDrafts.delete(id);
+          savedDrafts.delete(id);
           await reload?.();
           if (result.sent) {
             toast(
@@ -1099,10 +1155,14 @@ export function createRealStore() {
     connectDelivery(next: (id: string) => Promise<{ sent: boolean; error: string | null; notice?: string }>) {
       delivery = next;
     },
+    connectDraftHold(next: (id: string, channel: "email" | "whatsapp") => Promise<unknown>) {
+      holdText = next;
+    },
     // "Försök igen": rerun only the missing steps (a saved quote means interpretation already ran).
     retryAi,
     resolvePriceGap,
     resolvePriceChoice,
+    chooseHold,
     // New request flow: analys -> interpret -> code-built quote -> reply draft -> svar. Never sends.
     runRequest: actions_runRequest,
     connect(write: (input: RealMutation) => Promise<unknown>, read: () => Promise<void>) {
@@ -1119,11 +1179,11 @@ export function createRealStore() {
       for (const id of dirtyDrafts) {
         if (previous.drafts[id]) state.drafts[id] = previous.drafts[id]!;
       }
-      for (const [id, held] of heldDrafts) {
+      for (const [id, held] of savedDrafts) {
         if (dirtyDrafts.has(id)) continue;
         const server = state.drafts[id];
         if (!server || draftMatches(server, held.draft) || now > held.until) {
-          heldDrafts.delete(id);
+          savedDrafts.delete(id);
           continue;
         }
         state.drafts[id] = {
@@ -1179,7 +1239,7 @@ export function createRealStore() {
       draftTimers.clear();
       draftRevisions.clear();
       dirtyDrafts.clear();
-      heldDrafts.clear();
+      savedDrafts.clear();
       activeAi.clear();
       pendingAttFlush.clear();
       dirtyQuotes.clear();

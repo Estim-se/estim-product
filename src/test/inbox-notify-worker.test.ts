@@ -341,3 +341,76 @@ describe('runInboxNotify price choice (QUOTE_KEEP_EDITS)', () => {
   });
 });
 
+
+describe('runInboxNotify thanks (THANKS_NO_REPLY)', () => {
+  // What interpret-request stores with the flag on, bound to the customer message it judged.
+  const thanks = (messageId = 'm-t1', needed = false) => ({ needed, reason: needed ? null : 'tack', evidence: 'Tack!', message_id: messageId });
+  const run = async (o: { reply?: unknown; draft?: string; job?: string; jobAt?: number; at?: number; pending?: Row } = {}) => {
+    const { db, sent, deps } = setup();
+    db.thread('t1', { draft: o.draft ?? '', ...(o.job ? { job: o.job } : {}), ...(o.jobAt !== undefined ? { jobAt: o.jobAt } : {}), ...(o.at !== undefined ? { at: o.at } : {}), ...(o.pending ? { pending: o.pending } : {}) });
+    const thread = db.tables['threads']!.find(t => t['id'] === 't1')!;
+    thread['interpretation'] = { ...(thread['interpretation'] as Row), ...(o.reply === undefined ? {} : { reply_needed: o.reply }) };
+    const reads: string[] = [];
+    const from = db.from;
+    db.from = (table: string) => {
+      const q = from(table) as { select: (c?: string, o?: never) => unknown };
+      const select = q.select;
+      q.select = (c?: string, opts?: never) => { reads.push(`${table} ${String(c)}`); return select(c, opts); };
+      return q as never;
+    };
+    const res = await runInboxNotify(deps);
+    return { db, sent, res, reads };
+  };
+
+  it('mails nothing when write-reply wrote nothing for a message that only thanks, and records it as answered', async () => {
+    const { db, sent, res } = await run({ reply: thanks() });
+    expect(sent).toEqual([]);
+    expect(res).toMatchObject({ notified: 0, mails: 0, recorded: 1 });
+    expect(db.tables['inbox_notices']!.map(r => [r['message_id'], r['kind']])).toEqual([['m-t1', 'answered']]);
+    expect(db.tables['audit_log']).toEqual([]);
+    // Handled once: a second run neither mails nor records it again.
+    expect(await runInboxNotify({ db: db as never, env: ENV, now: () => NOW, send: vi.fn(), userEmails: vi.fn(async () => []) })).toMatchObject({ recorded: 0, mails: 0 });
+  });
+
+  it('reads nothing extra: the same reads as for an ordinary message without the field', async () => {
+    const thanked = await run({ reply: thanks() });
+    const plain = await run();
+    // Up to the audit events both runs read the same; the ordinary empty draft is then mailed, the thanks only claimed.
+    const decide = (reads: string[]) => reads.slice(0, reads.findIndex(r => r.startsWith('audit_log company_id')) + 1);
+    expect(decide(thanked.reads)).toHaveLength(7);
+    expect(decide(thanked.reads)).toEqual(decide(plain.reads));
+    expect(thanked.reads).toEqual([...decide(plain.reads), 'inbox_notices message_id']);
+    expect(plain.sent[0]!.subject).toContain('inget utkast');
+  });
+
+  it.each([
+    ['the answer is for an earlier message', { reply: thanks('m-earlier') }],
+    ['a reply is needed', { reply: thanks('m-t1', true) }],
+    ['the answer is malformed', { reply: 'nej' }],
+    ['no answer was stored (flag off)', {}],
+    ['the AI job failed', { reply: thanks(), job: 'failed' }],
+  ] as const)('%s: the ordinary no-draft notice', async (_name, o) => {
+    const { sent, db } = await run(o);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.subject).toContain('inget utkast');
+    expect(db.tables['inbox_notices']!.map(r => r['kind'])).toEqual(['no_draft']);
+  });
+
+  it('a draft that was put back (THANKS_NO_REPLY with a waiting draft) gets the ordinary draft notice', async () => {
+    const { sent } = await run({ reply: thanks(), draft: 'Hej Karin! Här är vårt förslag.' });
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.subject).not.toContain('inget utkast');
+    expect(sent[0]!.text).not.toMatch(/tackar|inget svar behövs/i);
+  });
+
+  it('waits for a running job, and when it gives up with the job still running, sends the no-draft notice', async () => {
+    expect((await run({ reply: thanks(), job: 'running', at: 3, jobAt: 0 })).sent).toEqual([]);
+    const late = await run({ reply: thanks(), job: 'running', at: 5, jobAt: 0 });
+    expect(late.sent[0]!.subject).toContain('inget utkast');
+  });
+
+  it('keeps the sender check first: an unverified sender gets its review notice', async () => {
+    const { sent } = await run({ reply: thanks(), pending: { source: 'unverified' } });
+    expect(sent[0]!.subject).toBe('Nytt meddelande att granska i estim');
+  });
+});
