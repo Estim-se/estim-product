@@ -4,6 +4,7 @@ import { MERGE_KEPT_EDITED_TOAST, MERGE_REDRAFT_TOAST, mergeRedraft } from "./me
 import { initial, type EstimState, type Draft, type DesktopPath } from "./estim-store";
 import type { WorkspaceData } from "./real.functions";
 import { toSentQuote } from "./sent-quote";
+import { caseIndex } from "./thread-cases";
 import type { RealMutation } from "./real.schemas";
 import type { PendingSender, Thread } from "@/data/inbox";
 import type { Quote } from "./quote";
@@ -94,6 +95,8 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
     if (!quoteByThread.has(q.thread_id)) quoteByThread.set(q.thread_id, q);
   }
   const sentQuoteByThread = new Map((data.sentQuotes ?? []).map((s) => [s.thread_id, toSentQuote(s)]));
+  // CASES: null while the flag is off or nothing was read; then no thread gets a case and every list is today's.
+  const cases = caseIndex(data);
   const deliveriesByMsg = new Map<string, { id: string; name: string }[]>();
   for (const d of data.documentDeliveries ?? []) {
     if (!d.message_id) continue;
@@ -142,6 +145,7 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
     const q = quoteByThread.get(t.id);
     const outgoing = outgoingByThread.get(t.id);
     const sentQuote = sentQuoteByThread.get(t.id);
+    const threadCase = cases?.of(t.id, t.channel);
     const msgs = (visibleMsgsByThread.get(t.id) ?? []).map((m) => {
       const att = strings(m.attachments);
       return {
@@ -226,6 +230,7 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
       pendingSender: parsePendingSender(t.pending_sender),
       suggestedMergeThreadId: t.suggested_merge_thread_id ?? null,
       ...(sentQuote ? { sentQuote } : {}),
+      ...(threadCase ? { case: threadCase } : {}),
     };
   });
   // SMS is not connected: hide SMS conversations (incl. call threads drafted as SMS) everywhere.
