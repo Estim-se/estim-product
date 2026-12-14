@@ -3,6 +3,8 @@ import { channelIcon, type Message as InboxMessage, type Thread } from "@/data/i
 import { Icon } from "./icon";
 import { AiSymbol } from "./ai-symbol";
 import { useWorkspace } from "./workspace-provider";
+import { featureVisible } from "@/lib/feature-flag";
+import { messageParagraphs } from "@/lib/message-paragraphs";
 import { companyInitials } from "@/lib/real-presentation";
 import { formatFullSwedishDateTime } from "@/lib/format-time";
 import { SentDocument } from "./sent-document";
@@ -88,9 +90,15 @@ export function Message({
           )}
         </div>
         <div className="bub">
-          {m.text.split("\n").map((text, i) => (
-            <p key={i}>{text || "\u00a0"}</p>
-          ))}
+          {/* INBOX_READABLE (test mode): blank lines separate paragraphs and single line breaks stay inside one, instead
+              of one paragraph per line with an empty paragraph for every blank line. */}
+          {featureVisible(workspace, "INBOX_READABLE")
+            ? messageParagraphs(m.text).map((lines, i) => (
+                <p key={i}>{lines.map((line, j) => <span key={j}>{j > 0 && <br />}{line}</span>)}</p>
+              ))
+            : m.text.split("\n").map((text, i) => (
+                <p key={i}>{text || "\u00a0"}</p>
+              ))}
           {real &&
             m.id &&
             m.attachmentFiles?.map((file) => (
