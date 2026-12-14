@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
   calls: [] as { content: { text: string }[]; tool: { input_schema: { properties: Record<string, unknown>; required?: string[] } } }[],
   rpc: [] as { name: string; args: Record<string, unknown> }[],
   updates: [] as { table: string; data: Record<string, unknown> }[],
-  reads: [] as { table: string; columns?: string; flag?: unknown }[],
+  reads: [] as { table: string; columns: string | undefined; flag: unknown }[],
   messages: [] as { id: string; from: string; text: string; sent_at: string }[],
   env: {} as Record<string, string>,
   // The boxes ticked on the page "Tester" for this company (test mode).
@@ -81,8 +81,10 @@ beforeEach(async () => {
   ];
   vi.stubGlobal('Deno', { serve: (handler: (req: Request) => Promise<Response>) => { state.handler = handler; }, env: { get: (name: string) => state.env[name] } });
   vi.resetModules();
-  state.prompts = await import(/* @vite-ignore */ '../../supabase/functions/_shared/prompts.ts');
-  await import(/* @vite-ignore */ '../../supabase/functions/interpret-request/index.ts');
+  // Through a variable, as whatsapp-interpret-flow.test.ts does, so the project's type check does not reach the Edge code.
+  const prompts = '../../supabase/functions/_shared/prompts.ts', edgeModule = '../../supabase/functions/interpret-request/index.ts';
+  state.prompts = await import(/* @vite-ignore */ prompts);
+  await import(/* @vite-ignore */ edgeModule);
 });
 
 /** One run: what the model was asked (as bytes) and what was saved on the thread. */
@@ -127,15 +129,15 @@ describe('interpret-request with THANKS_NO_REPLY off', () => {
     expect(flagReads()).toEqual([]);
     await run('wa', { THANKS_NO_REPLY: 'test', TEST_COMPANY: '1' });
     // One read for every flag left to the page; this one is among them and, ticked, turns the part on.
-    expect(flagReads()).toHaveLength(7);
+    expect(flagReads()).toHaveLength(8);
     expect('reply_needed' in state.calls[0]!.tool.input_schema.properties).toBe(false);
     state.ticks.add('THANKS_NO_REPLY_WHATSAPP');
     await run('wa', { THANKS_NO_REPLY: 'test', TEST_COMPANY: '1' });
-    expect(flagReads()).toHaveLength(7);
+    expect(flagReads()).toHaveLength(8);
     expect('reply_needed' in state.calls[0]!.tool.input_schema.properties).toBe(true);
     await run('wa', { THANKS_NO_REPLY: 'whatsapp', TEST_COMPANY: '1' });
-    // A live part answers without a read; the other six flags are still left to the page.
-    expect(flagReads()).toHaveLength(6);
+    // A live part answers without a read; the other seven flags are still left to the page.
+    expect(flagReads()).toHaveLength(7);
   });
 });
 

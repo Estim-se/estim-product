@@ -171,7 +171,7 @@ describe('the tool and the flag', () => {
   });
 
   it('is a test-mode flag for email and WhatsApp, in the Inbox group', () => {
-    for (const name of ['PERSON_DRAFT_KEEP', 'THANKS_NO_REPLY']) {
+    for (const name of ['PERSON_DRAFT_KEEP', 'THANKS_NO_REPLY'] as const) {
       expect(FEATURE_FLAGS[name]).toMatchObject({ group: 'Inkorgen', added: '2026-12-14', parts: ['email', 'whatsapp'] });
     }
     expect(REPLY_NEEDED_RULE).toContain('reply_needed');
