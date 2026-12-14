@@ -17,11 +17,13 @@ import { requireCompany, type AuthContext } from "../_shared/auth.ts";
 import { buildQuoteLines } from "../_shared/build-quote.ts";
 import { INTERPRET_SYSTEM, INTERPRET_TOOL, INTERPRET_VERSION, WHATSAPP_INTERPRET_RULES, whatsappInterpretTool } from "../_shared/prompts.ts";
 import { scopeToActiveJob, stabiliseMoments, addressUpdate, type JobItem, type AddressClaim } from "../_shared/whatsapp-job.ts";
+import { jobRulesOn, jobRulesText } from "../_shared/job-scope.ts";
 import { normaliseInterpretation } from "../_shared/interpretation-shape.ts";
 import { startMessageJob } from '../_shared/message-job.ts';
 import { loadConversation, formatConversation } from '../_shared/conversation.ts';
 import { matchCatalogByName, priceGapOn } from '../_shared/price-gap.ts';
 import { featureChannelsForCompany, featurePartsForCompany } from '../_shared/feature-flag.ts';
+import { declineFact, declinedState, mergeDecline, parseDecline, withoutDeclined } from '../_shared/price-decline.ts';
 import { SIGNATURE_NAME_FIELD, SIGNATURE_NAME_RULE, signatureName, signatureNameFact, withSignatureName } from '../_shared/signature-name.ts';
 import { aiQuoteLines, mergeQuoteLines, parsePriceChoice, priceChoices, priceConflicts, priceKept, quoteKeepEditsOn, WON_QUOTE_FACT,
   type MergeLine, type PriceConflict } from '../_shared/quote-merge.ts';
@@ -61,10 +63,12 @@ Deno.serve(async (req) => {
   // page "Tester" for this company (docs/feature-flags.md; no read while TEST_COMPANY is off). The status is read here
   // because the next line overwrites it.
   const flagEnv = (name: string) => Deno.env?.get?.(name);
-  const [keepEditsChannels, priceGapList, signatureParts] = await Promise.all([
+  const [keepEditsChannels, priceGapList, signatureParts, declineList, jobScopeList] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
     featurePartsForCompany(flagEnv, db, companyId, "CUSTOMER_NAME_SIGNATURE"),
+    featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_DECLINE"),
+    featureChannelsForCompany(flagEnv, db, companyId, "JOB_SCOPE"),
   ]);
   // CUSTOMER_NAME_SIGNATURE (test mode, part email): ask for the name the customer signs with; code decides below.
   const signatureOn = thread.data.channel === "email" && signatureParts.includes("email");
@@ -78,6 +82,15 @@ Deno.serve(async (req) => {
       ? parsePriceChoice(input.price_choice, [...priceConflicts(previous), ...priceKept(previous)].map(c => c.name)) : null;
     if (!chosen) return json({ error: "Prisvalet kunde inte användas" }, 400);
     Object.assign(choices, chosen);
+  }
+  // PRICE_GAP_DECLINE (test mode, per channel; _shared/price-decline.ts): work a person declined in the price box stays
+  // out of the job, and a declined request gets no quote. The choice is a signed-in member's, never a job's.
+  const declineOn = priceGapOn(new Set(declineList), thread.data.channel);
+  let decline = declineOn ? declinedState(previous) : { items: [], all: false };
+  if (input?.declined_items !== undefined || input?.decline_all !== undefined) {
+    const chosen = declineOn && !auth.jobId ? parseDecline(input) : null;
+    if (!chosen) return json({ error: "Valet kunde inte användas" }, 400);
+    decline = mergeDecline(decline, chosen);
   }
   const statusBefore = keepEdits ? await db.from("threads").select("status").eq("id", threadId).eq("company_id", companyId).maybeSingle() : null;
   await db.from("threads").update({ status: "analys" }).eq("id", threadId);
@@ -98,10 +111,11 @@ Deno.serve(async (req) => {
     type: "text",
     text: `MOMENTKATALOG (id | namn | enhet | roll):\n${catalogText}\n\nKUND: ${body.customer?.name ?? "okänd"}${body.customer?.housing ? ", " + body.customer.housing : ""}\n\nHELA KONVERSATIONEN I TIDSORDNING:\n${threadText}\n\nBehåll tidigare bekräftade kunduppgifter om kunden inte korrigerat dem. Kundens senaste besked gäller vid ändringar. Ta aldrig med följdfrågor som kunden redan har besvarat någonstans i konversationen. Firmans antaganden är inte kundbekräftelser.`,
   });
-  // WhatsApp only: the earlier mapping and the WhatsApp interpretation rules. Other channels are unchanged.
-  const wa = thread.data.channel === 'wa';
+  // The job rules (earlier mapping, active job only, address): WhatsApp always; email when JOB_SCOPE covers it
+  // (_shared/job-scope.ts, the same shared rules, nothing copied). Other channels are unchanged.
+  const wa = jobRulesOn(thread.data.channel, jobScopeList);
   const previousItems = ((thread.data.interpretation as { items?: JobItem[] } | null)?.items ?? []).filter(i => i && typeof i === 'object');
-  if (wa) content.push({ type: 'text', text: `${WHATSAPP_INTERPRET_RULES}
+  if (wa) content.push({ type: 'text', text: `${jobRulesText(WHATSAPP_INTERPRET_RULES, thread.data.channel)}
 
 AKTUELLA MOMENT (föregående tolkning):
 ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalog'} | ${i.moment_name} | ${i.quantity} ${i.unit}`).join('\n') : '- inga'}` });
@@ -110,7 +124,7 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
 
   try {
     const r = await callClaudeTool<Interpretation>({
-      system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: wa ? whatsappInterpretTool() : signatureOn ? withSignatureName(INTERPRET_TOOL) : INTERPRET_TOOL, maxTokens: 3000,
+      system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: wa ? (signatureOn ? withSignatureName(whatsappInterpretTool()) : whatsappInterpretTool()) : signatureOn ? withSignatureName(INTERPRET_TOOL) : INTERPRET_TOOL, maxTokens: 3000,
     });
     let out = validate(normaliseInterpretation(r.data as unknown as Record<string, unknown>) as unknown as Interpretation, new Set(body.catalog.map((m: { id: string }) => m.id)),
       priceGapOn(new Set(priceGapList), thread.data.channel) ? body.catalog : undefined);
@@ -152,6 +166,12 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
       out = { ...out, items: stable.items as typeof out.items, job_address: address.site, customer_address: address.own,
         // Unverified work is for a person: the draft needs review (write-reply) and the interpretation is low confidence.
         unverified_items: scoped.unverified, ...(scoped.unverified.length ? { confidence: 'låg', auto_send_allowed: false } : {}) } as typeof out;
+    }
+    if (declineOn && (decline.all || decline.items.length)) {
+      const { items } = withoutDeclined(out.items, decline);
+      const fact = declineFact(decline);
+      if (fact) facts.push(["info", fact]);
+      out = { ...out, items, declined_items: decline.items, declined_all: decline.all } as typeof out;
     }
     // A quote is created whenever at least one item matches the catalog,
     // also for "fragor" and "platsbesok"; the reply then gives an approximate price.

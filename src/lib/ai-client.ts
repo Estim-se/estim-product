@@ -33,9 +33,14 @@ export async function extractPrices(file: File) {
 }
 
 /** Core flow step 1: interpret the inquiry thread. The server loads everything from the thread. */
-export function interpretRequest(threadId: string, priceChoice?: { name: string; use: "hand" | "list" }[]) {
+export function interpretRequest(threadId: string, priceChoice?: { name: string; use: "hand" | "list" }[], decline?: { items: string[]; all: boolean }) {
   return call<{ recommended_action: "offert" | "fragor" | "platsbesok"; quote_nr: string | null; warnings: string[] }>(
-    "interpret-request", { thread_id: threadId, ...(priceChoice?.length ? { price_choice: priceChoice } : {}) });
+    "interpret-request", {
+      thread_id: threadId,
+      ...(priceChoice?.length ? { price_choice: priceChoice } : {}),
+      // PRICE_GAP_DECLINE: work a person declined in the price box (sent only when there is a choice).
+      ...(decline && (decline.all || decline.items.length) ? { declined_items: decline.items, decline_all: decline.all } : {}),
+    });
 }
 
 /** Core flow step 3: write the reply. Amounts are checked in code on the server. */
