@@ -22,7 +22,7 @@ import { normaliseInterpretation } from "../_shared/interpretation-shape.ts";
 import { startMessageJob } from '../_shared/message-job.ts';
 import { loadConversation, formatConversation } from '../_shared/conversation.ts';
 import { matchCatalogByName, priceGapOn } from '../_shared/price-gap.ts';
-import { featureChannelsForCompany, featurePartsForCompany } from '../_shared/feature-flag.ts';
+import { channelOn, featureChannelsForCompany, featurePartsForCompany } from '../_shared/feature-flag.ts';
 import { declineFact, declinedState, mergeDecline, parseDecline, withoutDeclined } from '../_shared/price-decline.ts';
 import { SIGNATURE_NAME_FIELD, SIGNATURE_NAME_RULE, signatureName, signatureNameFact, withSignatureName } from '../_shared/signature-name.ts';
 import { QUESTION_ANSWERS_FIELD, parseQuestionAnswers, questionListPrompt, readQuestionList, updateQuestionList, withQuestionAnswers } from '../_shared/question-list.ts';
@@ -65,15 +65,18 @@ Deno.serve(async (req) => {
   // page "Tester" for this company (docs/feature-flags.md; no read while TEST_COMPANY is off). The status is read here
   // because the next line overwrites it.
   const flagEnv = (name: string) => Deno.env?.get?.(name);
-  const [keepEditsChannels, priceGapList, signatureParts, declineList, jobScopeList, questionListChannels, thanksList] = await Promise.all([
+  const [keepEditsChannels, priceGapList, signatureParts, declineList, jobScopeList, questionListChannels, caseChannels, thanksList] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
     featurePartsForCompany(flagEnv, db, companyId, "CUSTOMER_NAME_SIGNATURE"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_DECLINE"),
     featureChannelsForCompany(flagEnv, db, companyId, "JOB_SCOPE"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUESTION_LIST"),
+    featureChannelsForCompany(flagEnv, db, companyId, "CASES"),
     featureChannelsForCompany(flagEnv, db, companyId, "THANKS_NO_REPLY"),
   ]);
+  // CASES (step 9): a follow-up stored in a won case (estim_case_receive keep_status) leaves it 'vunnen'.
+  const keepWon = channelOn(caseChannels, thread.data.channel);
   // THANKS_NO_REPLY (test mode, per channel; _shared/thanks-only.ts): also ask whether the latest message needs a reply.
   // Off: no read while TEST_COMPANY is off, and the prompt and tool are unchanged.
   const thanksOn = priceGapOn(new Set(thanksList), thread.data.channel);
@@ -103,7 +106,8 @@ Deno.serve(async (req) => {
     decline = mergeDecline(decline, chosen);
   }
   const statusBefore = keepEdits ? await db.from("threads").select("status").eq("id", threadId).eq("company_id", companyId).maybeSingle() : null;
-  await db.from("threads").update({ status: "analys" }).eq("id", threadId);
+  const analys = db.from("threads").update({ status: "analys" }).eq("id", threadId);
+  await (keepWon ? analys.neq("status", "vunnen") : analys);
   const body = {
     company_id: companyId, request_id: threadId,
     catalog: moments.data.map((m) => ({ id: m.id, name: m.name, unit: m.unit, role: m.role })),
@@ -246,7 +250,8 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
     return json({ ...out, quote_nr: quoteNr });
   } catch (e) {
     // Keep the thread usable: back to "Väntar på dig" so the user can write by hand.
-    await db.from("threads").update({ status: "svar" }).eq("id", threadId);
+    const svar = db.from("threads").update({ status: "svar" }).eq("id", threadId);
+    await (keepWon ? svar.neq("status", "vunnen") : svar);
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "interpret-request",
       promptVersion: INTERPRET_VERSION, input: body, error: String(e) });
     return json({ error: "Kunde inte tolka förfrågan" }, e instanceof AiError ? e.status : 500);

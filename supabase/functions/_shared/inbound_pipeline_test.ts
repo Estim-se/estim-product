@@ -39,6 +39,8 @@ const FLAGS = [
   "EMAIL_SENDER_HOURLY_HARD_CAP",
   "AI_UNKNOWN_SENDER_SHARE",
   "NOTIFY_HOURLY_CAP",
+  "CASES",
+  "TEST_COMPANY",
 ];
 
 /** Runs `fn` with the test secrets set, every flag unset unless given, and fetch stubbed; restores everything after. */

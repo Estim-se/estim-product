@@ -72,6 +72,11 @@ export const FEATURE_FLAGS = {
   // interpret-request and write-reply: a saved list of price-deciding questions (open, asked, answered, does not know,
   // unanswered); asks what is open, reminds once, never asks again, tells the craftsman (_shared/question-list.ts).
   QUESTION_LIST: { label: 'Frågelista: AI:n håller reda på ställda och besvarade frågor', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // Cases, step 9 (docs/channels/thread-cases-display.md): an incoming mail is routed to the right case before it is
+  // stored (_shared/case-routing.ts, the email adapter in _shared/inbound-pipeline.ts), and interpret-request,
+  // write-reply and the job runner leave a won case 'vunnen'. Needs docs/channels/thread-cases.sql; without it the
+  // mail takes today's path. WhatsApp follows later through its own adapter.
+  CASES: { label: 'Ärenden: inkommande mejl sorteras till rätt ärende', group: 'Inkorgen', added: '2026-12-14', parts: ['email'] },
   // write-reply (job mode, _shared/person-draft.ts), loadWorkspace and the composer's box: a person's draft stays when
   // the customer writes again and the AI's new text becomes a suggestion (docs/channels/person-draft-keep.sql).
   PERSON_DRAFT_KEEP: { label: 'Hantverkarens utkast skrivs inte över: AI:ns nya text blir ett förslag', group: 'Inkorgen', added: '2026-12-14', parts: ['email', 'whatsapp'] },
@@ -255,6 +260,12 @@ export type FeatureChannel = typeof CHANNELS[number];
 export function threadChannel(stored: unknown): FeatureChannel | null {
   const value = stored === 'wa' ? 'whatsapp' : stored;
   return (CHANNELS as readonly unknown[]).includes(value) ? value as FeatureChannel : null;
+}
+
+/** Whether a channel list covers a thread's (or draft's) stored channel ("wa" is WhatsApp). */
+export function channelOn(channels: readonly string[], stored: unknown): boolean {
+  const channel = threadChannel(stored);
+  return channel !== null && channels.includes(channel);
 }
 
 const onlyChannels = (parts: readonly string[]): FeatureChannel[] => parts.filter((part): part is FeatureChannel => (CHANNELS as readonly string[]).includes(part));

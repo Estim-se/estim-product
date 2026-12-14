@@ -105,9 +105,10 @@ export interface ThanksResult { ok: boolean; text: string; edited: boolean; warn
  * THANKS_NO_REPLY: puts the held draft back; no model, nothing sent and nothing shown about the thanks. The draft is
  * saved for review with the warnings it was held with. A person's text, and an AI draft without warnings, is saved
  * edited: that is what keeps every automatic send from taking it later. An AI draft with its warnings is the AI's own.
- * `ok` is false when the job is no longer running or the draft could not be saved.
+ * The thread waits for the craftsman again, except a won case (CASES), which stays "vunnen". `ok` is false when the
+ * job is no longer running or the draft could not be saved.
  */
-export async function restoreForThanks(db: Db, args: { companyId: string; threadId: string; jobId?: string | undefined; hold: DraftHold; variant: string; channel: string }): Promise<ThanksResult> {
+export async function restoreForThanks(db: Db, args: { companyId: string; threadId: string; jobId?: string | undefined; hold: DraftHold; variant: string; channel: string; keepWon?: boolean | undefined }): Promise<ThanksResult> {
   const warnings = args.hold.warnings;
   const edited = args.hold.by_person || warnings.length === 0;
   const result: ThanksResult = { ok: false, text: args.hold.person_text, edited, warnings, needs_review: true, thanks_no_reply: true };
@@ -120,8 +121,14 @@ export async function restoreForThanks(db: Db, args: { companyId: string; thread
   if (saved.error) return result;
   // The hold has done its job; a failed delete leaves a row that the next customer message replaces.
   await db.from('draft_person_holds').delete().eq('thread_id', args.threadId).eq('company_id', args.companyId);
-  await db.from('threads').update({ status: 'svar' }).eq('id', args.threadId).eq('company_id', args.companyId);
+  await setStatus(db, args, 'svar');
   return { ...result, ok: true };
+}
+
+/** The thread's status for write-reply's own saves, on the thread of this company only; a won case (CASES) keeps "vunnen". */
+async function setStatus(db: Db, args: { threadId: string; companyId: string; keepWon?: boolean | undefined }, status: 'svar' | 'skickad'): Promise<{ error: { message: string } | null }> {
+  const update = db.from('threads').update({ status }).eq('id', args.threadId).eq('company_id', args.companyId);
+  return args.keepWon ? update.neq('status', 'vunnen') : update;
 }
 
 /**
@@ -142,15 +149,15 @@ export async function quoteSentToCustomer(db: Db, companyId: string, threadId: s
 /**
  * THANKS_NO_REPLY without a hold, a quote already sent: nothing is written. The thread goes back to "skickad", the
  * status estim_finish_send gives it when the company's reply is delivered, so it does not wait for the craftsman; the
- * customer's message stays as stored. False when the job is no longer running or the status could not be saved.
+ * customer's message stays as stored, and a won case (CASES) stays "vunnen". False when the job is no longer running
+ * or the status could not be saved.
  */
-export async function leaveAsSent(db: Db, args: { companyId: string; threadId: string; jobId?: string | undefined }): Promise<boolean> {
+export async function leaveAsSent(db: Db, args: { companyId: string; threadId: string; jobId?: string | undefined; keepWon?: boolean | undefined }): Promise<boolean> {
   if (args.jobId) {
     const job = await db.from('ai_jobs').select('state').eq('id', args.jobId).single();
     if (job.data?.state !== 'running') return false;
   }
-  const saved = await db.from('threads').update({ status: 'skickad' }).eq('id', args.threadId).eq('company_id', args.companyId);
-  return !saved.error;
+  return !(await setStatus(db, args, 'skickad')).error;
 }
 
 /**

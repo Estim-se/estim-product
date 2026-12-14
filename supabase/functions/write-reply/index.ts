@@ -31,7 +31,7 @@ import { draftTextForMailboxChange } from '../_shared/mailbox-change-lookup.ts';
 import { REPLY_SAFETY_VERSION, verifiedReplyKind } from '../_shared/reply-safety.ts';
 import { normaliseReplyDashes } from '../_shared/reply-punctuation.ts';
 import { missingPriceItems, priceGapOn, priceGapWarnings } from '../_shared/price-gap.ts';
-import { featureChannelsForCompany } from '../_shared/feature-flag.ts';
+import { channelOn, featureChannelsForCompany } from '../_shared/feature-flag.ts';
 import { NO_KEEP, draftKeepPlan, keepPersonDraft, leaveAsSent, quoteSentToCustomer, restoreForThanks } from '../_shared/person-draft.ts';
 import { DECLINE_ALL_FACTS, DECLINE_ALL_LINE, declinedItemsLine, declinedState } from '../_shared/price-decline.ts';
 import { craftsmanNotices, questionListBlock, questionsDone, reminderProblems, repeatedQuestionProblems, updateQuestionList } from '../_shared/question-list.ts';
@@ -100,13 +100,14 @@ Deno.serve(async (req) => {
   // Per company: the live channels, plus those ticked on the page "Tester" (docs/feature-flags.md; no read while
   // TEST_COMPANY is off).
   const flagEnv = (name: string) => Deno.env?.get?.(name);
-  const [priceGapList, keepEditsChannels, questionsFirstList, declineList, jobScopeList, questionListChannels, draftFlags] = await Promise.all([
+  const [priceGapList, keepEditsChannels, questionsFirstList, declineList, jobScopeList, questionListChannels, caseChannels, draftFlags] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUESTIONS_FIRST"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_DECLINE"),
     featureChannelsForCompany(flagEnv, db, companyId, "JOB_SCOPE"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUESTION_LIST"),
+    featureChannelsForCompany(flagEnv, db, companyId, "CASES"),
     // THANKS_NO_REPLY and PERSON_DRAFT_KEEP (test mode, per channel; _shared/person-draft.ts), job mode only: a message
     // that only thanks keeps the waiting draft without a model call, and a person's held text is never replaced. Read
     // for an AI job only; off for the channel, or a person's own call: today's flow.
@@ -115,6 +116,12 @@ Deno.serve(async (req) => {
       featureChannelsForCompany(flagEnv, db, companyId, "PERSON_DRAFT_KEEP"),
     ]) : null,
   ]);
+  // CASES (step 9): a reply drafted for a won case (estim_case_receive keep_status) leaves it 'vunnen'.
+  const keepWon = channelOn(caseChannels, channel);
+  const toSvar = () => {
+    const svar = db.from("threads").update({ status: "svar" }).eq("id", threadId);
+    return keepWon ? svar.neq("status", "vunnen") : svar;
+  };
   // JOB_SCOPE for email (test mode, part email; _shared/job-scope.ts): WhatsApp's reply checks for times and
   // commitments, claims, material and repeated requests, with the same rules in the prompt. Not the 80-word limit or
   // the first-name rule. WhatsApp itself is unchanged.
@@ -124,7 +131,7 @@ Deno.serve(async (req) => {
       interpretation: threadRow.data.interpretation, customerName: customer.data?.name })
     : NO_KEEP;
   if (keep.thanks && keep.hold) {
-    const kept = await restoreForThanks(db, { companyId, threadId, jobId: auth.jobId, hold: keep.hold, variant: body.variant, channel });
+    const kept = await restoreForThanks(db, { companyId, threadId, jobId: auth.jobId, hold: keep.hold, variant: body.variant, channel, keepWon });
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply", promptVersion: WRITE_REPLY_VERSION,
       input: body, ...(kept.ok ? { output: { thanks_no_reply: true } } : { error: "thanks draft save failed" }) });
     return kept.ok ? json(kept) : json({ error: "Kunde inte skriva svaret" }, 500);
@@ -132,7 +139,7 @@ Deno.serve(async (req) => {
   // THANKS_NO_REPLY without a hold: when a quote already reached the customer, nothing is written and the thread does
   // not wait for the craftsman. Otherwise (no quote sent yet, or a failed read) today's flow writes the reply.
   if (keep.agreed && await quoteSentToCustomer(db, companyId, threadId)
-    && await leaveAsSent(db, { companyId, threadId, jobId: auth.jobId })) {
+    && await leaveAsSent(db, { companyId, threadId, jobId: auth.jobId, keepWon })) {
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply", promptVersion: WRITE_REPLY_VERSION,
       input: body, output: { thanks_no_reply: true, nothing_written: true } });
     return json({ thanks_no_reply: true, nothing_written: true });
@@ -172,7 +179,7 @@ Deno.serve(async (req) => {
       : await db.from("drafts").update({ text: "", variant: body.variant, channel,
       edited: false, warnings, needs_review: true,
       ...(docChannel ? { document_ids: [] } : {}) }).eq("thread_id", threadId);
-    await db.from("threads").update({ status: "svar" }).eq("id", threadId);
+    await toSvar();
     if (saved.error) {
       await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
         promptVersion: WRITE_REPLY_VERSION, input: body, error: "draft save failed: " + saved.error.message });
@@ -405,14 +412,14 @@ Deno.serve(async (req) => {
       });
       if (recorded.error) console.warn({ stage: "reply-safety", code: recorded.error.code });
     }
-    await db.from("threads").update({ status: "svar" }).eq("id", threadId);
+    await toSvar();
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
       model: last.model, promptVersion: WRITE_REPLY_VERSION, input: body, output: result,
       durationMs: last.durationMs, inputTokens: last.inputTokens, outputTokens: last.outputTokens });
     return json(keep.person !== null ? { ...result, kept_person_draft: true } : result);
   } catch (e) {
     // Keep the thread usable so the user can write by hand.
-    await db.from("threads").update({ status: "svar" }).eq("id", threadId);
+    await toSvar();
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
       promptVersion: WRITE_REPLY_VERSION, input: body, error: String(e) });
     return json({ error: "Kunde inte skriva svaret" }, e instanceof AiError ? e.status : 500);

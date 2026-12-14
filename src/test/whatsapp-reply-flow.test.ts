@@ -14,6 +14,7 @@ const state = vi.hoisted(() => ({
   unverified: null as null | string[],
   customerName: 'Erik',
   env: {} as Record<string, string>,
+  neqs: [] as string[], // CASES: status filters on thread updates, as "table.column!=value"
   extra: {} as Record<string, unknown>,
   versions: null as null | { version: number; created_at: string; lines: { t: string; typ: string; q: number }[] }[],
   history: [
@@ -32,6 +33,7 @@ vi.mock('../../supabase/functions/_shared/auth.ts', () => ({ requireCompany: asy
     };
     const builder = {
       select: () => builder, eq: () => builder, order: () => builder, limit: () => builder, range: () => builder,
+      neq: (column: string, value: unknown) => { state.neqs.push(`${table}.${column}!=${String(value)}`); return builder; },
       update: (data: Record<string, unknown>) => { state.writes.push(table); if (table === 'drafts') state.saved = data; return builder; },
       maybeSingle: async () => ({ data: rows[table], error: null }), single: async () => ({ data: rows[table], error: null }),
       then: (resolve: (data: unknown) => unknown) => Promise.resolve({ data: table === 'quotes' && state.versions ? state.versions : rows[table], error: null }).then(resolve),
@@ -58,7 +60,7 @@ const defaultHistory = structuredClone(state.history);
 const response = (text: string) => ({ text, why: 'Test', answered_questions: ['har ni försäkring?'], document_ids: [], material_product_reference: null });
 beforeEach(async () => {
   state.calls = []; state.replies = []; state.saved = null; state.writes = []; state.replyArrivesDuringModel = false; state.settings = []; state.library = [];
-  state.deliveries = []; state.latest = 'har ni försäkring?'; state.customerName = 'Erik'; state.versions = null; state.unverified = null; state.env = {}; state.extra = {}; state.history = structuredClone(defaultHistory);
+  state.deliveries = []; state.latest = 'har ni försäkring?'; state.customerName = 'Erik'; state.versions = null; state.unverified = null; state.env = {}; state.neqs = []; state.extra = {}; state.history = structuredClone(defaultHistory);
   vi.stubGlobal('Deno', { serve: (handler: (req: Request) => Promise<Response>) => { state.handler = handler; }, env: { get: (name: string) => state.env[name] } });
   vi.resetModules();
   // Keep Deno-only modules out of the application's TypeScript graph while exercising the real handler in Vitest.
@@ -266,5 +268,25 @@ describe('write-reply: price choice (QUOTE_KEEP_EDITS)', () => {
     state.replies = [response('Jag behöver kontrollera våra försäkringsuppgifter först.')];
     expect((await (await draft()).json()).text).toBe('Jag behöver kontrollera våra försäkringsuppgifter först.');
     expect(state.calls).toHaveLength(1);
+  });
+});
+
+describe('write-reply: CASES leaves a won case won', () => {
+  // This file's fake database is built for WhatsApp drafts; an email draft may end in the error path, which returns the
+  // thread to svar through the same guarded update, so only the thread update is checked here.
+  const post = (channel: string) => state.handler!(new Request('https://test.example/write-reply', { method: 'POST', body: JSON.stringify({ thread_id: 'test-thread', channel }) }));
+  it('with CASES on for email an email draft returns the thread to svar only when it is not won', async () => {
+    state.env = { CASES: 'email' };
+    state.replies = [response('Ja, vi har ansvarsförsäkring.')];
+    await post('email');
+    expect(state.writes).toContain('threads');
+    expect(state.neqs).toEqual(['threads.status!=vunnen']);
+  });
+  it.each([['CASES off', 'email', {}], ['CASES on for email, a WhatsApp draft', 'wa', { CASES: 'email' }]])('%s: the update is today\'s', async (_name, channel, env) => {
+    state.env = env;
+    state.replies = [response('Ja, vi har ansvarsförsäkring.')];
+    await post(channel);
+    expect(state.writes).toContain('threads');
+    expect(state.neqs).toEqual([]);
   });
 });
