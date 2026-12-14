@@ -19,6 +19,7 @@ import {
   type ThreadOutcome,
 } from './inbox-notify';
 import { missingPriceItems, priceGapNames, priceGapOn } from '../../supabase/functions/_shared/price-gap';
+import { REPLY_NEEDED_FIELD } from '../../supabase/functions/_shared/thanks-only';
 import { priceChoiceNames, quoteKeepEditsOn } from '../../supabase/functions/_shared/quote-merge';
 import { featureChannelsPerCompany, featurePerCompany } from './test-company.server';
 import { priceChoiceRows } from './price-choice';
@@ -74,6 +75,13 @@ function checkOf(interpretation: unknown): string | null {
   const i = interpretation && typeof interpretation === 'object' ? interpretation as { unclear?: unknown; assumptions?: unknown } : null;
   const first = (v: unknown) => (Array.isArray(v) ? v.find(x => typeof x === 'string' && x.trim()) as string | undefined : undefined);
   return first(i?.unclear) ?? first(i?.assumptions) ?? null;
+}
+
+/** THANKS_NO_REPLY: interpret-request stored for exactly this message that no reply is needed. The field exists only
+ * while that flag was on, so nothing has to be read or switched here. */
+function noReplyNeeded(interpretation: unknown, messageId: string): boolean {
+  const answer = interpretation && typeof interpretation === 'object' ? (interpretation as Record<string, unknown>)[REPLY_NEEDED_FIELD] : null;
+  return !!answer && typeof answer === 'object' && (answer as Record<string, unknown>)['needed'] === false && (answer as Record<string, unknown>)['message_id'] === messageId;
 }
 
 function defaultUserEmails(db: Db) {
@@ -189,6 +197,9 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
       answeredSince: replyList.some(r => r.thread_id === threadId && ms(r.created_at) > newestAt),
       priceGap: priceGapOn(new Set(gapByCompany.get(thread.company_id) ?? []), newestMsg.channel) ? gapNames.get(threadId) ?? [] : [],
       priceChoice: quoteKeepEditsOn(new Set(choiceByCompany.get(thread.company_id) ?? []), newestMsg.channel) ? choiceNames.get(threadId) ?? [] : [],
+      // THANKS_NO_REPLY: write-reply wrote nothing for a message that only thanks after a quote was sent, so the draft
+      // is empty; no mail asks the company to answer it.
+      thanksOnly: jobOf.get(newestMsg.id)?.state === 'done' && !(draftText.get(threadId) ?? '').trim() && noReplyNeeded(thread.interpretation, newestMsg.id),
     }, now);
     if (outcome) decided.push({ thread, outcome, messages: list });
   }
