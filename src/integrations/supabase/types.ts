@@ -1185,6 +1185,48 @@ export type Database = {
           },
         ]
       }
+      draft_person_holds: {
+        Row: {
+          ai_at: string | null
+          ai_text: string | null
+          ai_warnings: NonNullable<Json>
+          by_person: boolean
+          company_id: string
+          held_at: string
+          person_text: string
+          thread_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          ai_at?: string | null
+          ai_text?: string | null
+          ai_warnings?: NonNullable<Json>
+          by_person?: boolean
+          company_id: string
+          held_at?: string
+          person_text: string
+          thread_id: string
+        }
+        Update: {
+          ai_at?: string | null
+          ai_text?: string | null
+          ai_warnings?: NonNullable<Json>
+          by_person?: boolean
+          company_id?: string
+          held_at?: string
+          person_text?: string
+          thread_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "draft_person_holds_company_id_thread_id_fkey"
+            columns: ["company_id", "thread_id"]
+            isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["company_id", "id"]
+          },
+        ]
+      }
       draft_reply_safety: {
         Row: {
           company_id: string
@@ -5165,6 +5207,11 @@ export type Database = {
           path: string
         }[]
       }
+      estim_draft_hold_choose: {
+        Args: { keep: string; tid: string }
+        Returns: Json
+      }
+      estim_draft_hold_keep: { Args: { tid: string }; Returns: Json }
       estim_email_connection: {
         Args: Record<PropertyKey, never>
         Returns: Json
