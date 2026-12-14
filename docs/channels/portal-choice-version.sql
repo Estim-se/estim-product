@@ -70,7 +70,8 @@ BEGIN
   END IF;
 
   SELECT * INTO sq FROM public.sent_quotes WHERE id = (result->>'id')::uuid;
-  sent_owners := CASE WHEN sq.snapshot->>'owners' = '2' THEN 2 ELSE 1 END;
+  -- Any number of owners: the existing decision function checks the choice; ROT_ROOM (plan phase 4c) widens it.
+  sent_owners := CASE WHEN sq.snapshot->>'owners' ~ '^[0-9]{1,2}$' THEN (sq.snapshot->>'owners')::int ELSE 1 END;
   sent_add_on := coalesce((sq.snapshot->>'add_on')::boolean, false);
   new_owners := CASE WHEN p_choice ? 'owners' THEN (p_choice->>'owners')::int ELSE sent_owners END;
   new_add_on := CASE WHEN p_choice ? 'addOn' THEN (p_choice->>'addOn')::boolean ELSE sent_add_on END;
