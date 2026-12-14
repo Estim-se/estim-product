@@ -17,6 +17,7 @@ import { requireCompany, type AuthContext } from "../_shared/auth.ts";
 import { buildQuoteLines } from "../_shared/build-quote.ts";
 import { INTERPRET_SYSTEM, INTERPRET_TOOL, INTERPRET_VERSION, WHATSAPP_INTERPRET_RULES, whatsappInterpretTool } from "../_shared/prompts.ts";
 import { scopeToActiveJob, stabiliseMoments, addressUpdate, type JobItem, type AddressClaim } from "../_shared/whatsapp-job.ts";
+import { jobRulesOn, jobRulesText } from "../_shared/job-scope.ts";
 import { normaliseInterpretation } from "../_shared/interpretation-shape.ts";
 import { startMessageJob } from '../_shared/message-job.ts';
 import { loadConversation, formatConversation } from '../_shared/conversation.ts';
@@ -60,9 +61,10 @@ Deno.serve(async (req) => {
   // page "Tester" for this company (docs/feature-flags.md; no read while TEST_COMPANY is off). The status is read here
   // because the next line overwrites it.
   const flagEnv = (name: string) => Deno.env?.get?.(name);
-  const [keepEditsChannels, priceGapList] = await Promise.all([
+  const [keepEditsChannels, priceGapList, jobScopeList] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
+    featureChannelsForCompany(flagEnv, db, companyId, "JOB_SCOPE"),
   ]);
   const keepEdits = quoteKeepEditsOn(new Set(keepEditsChannels), thread.data.channel);
   // A person's price choice is checked before anything is changed: only for an item this conversation holds a choice
@@ -94,10 +96,11 @@ Deno.serve(async (req) => {
     type: "text",
     text: `MOMENTKATALOG (id | namn | enhet | roll):\n${catalogText}\n\nKUND: ${body.customer?.name ?? "okänd"}${body.customer?.housing ? ", " + body.customer.housing : ""}\n\nHELA KONVERSATIONEN I TIDSORDNING:\n${threadText}\n\nBehåll tidigare bekräftade kunduppgifter om kunden inte korrigerat dem. Kundens senaste besked gäller vid ändringar. Ta aldrig med följdfrågor som kunden redan har besvarat någonstans i konversationen. Firmans antaganden är inte kundbekräftelser.`,
   });
-  // WhatsApp only: the earlier mapping and the WhatsApp interpretation rules. Other channels are unchanged.
-  const wa = thread.data.channel === 'wa';
+  // The job rules (earlier mapping, active job only, address): WhatsApp always; email when JOB_SCOPE covers it
+  // (_shared/job-scope.ts, the same shared rules, nothing copied). Other channels are unchanged.
+  const wa = jobRulesOn(thread.data.channel, jobScopeList);
   const previousItems = ((thread.data.interpretation as { items?: JobItem[] } | null)?.items ?? []).filter(i => i && typeof i === 'object');
-  if (wa) content.push({ type: 'text', text: `${WHATSAPP_INTERPRET_RULES}
+  if (wa) content.push({ type: 'text', text: `${jobRulesText(WHATSAPP_INTERPRET_RULES, thread.data.channel)}
 
 AKTUELLA MOMENT (föregående tolkning):
 ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalog'} | ${i.moment_name} | ${i.quantity} ${i.unit}`).join('\n') : '- inga'}` });

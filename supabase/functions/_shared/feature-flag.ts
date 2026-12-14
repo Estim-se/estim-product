@@ -44,6 +44,9 @@ export const FEATURE_FLAGS = {
   // write-reply, _shared/notify.ts, loadWorkspace and the inbox notice worker.
   PRICE_GAP_BOX: { label: 'Prisrutan: inget AI-utkast när ett pris saknas', group: 'Priser i AI-utkast', added: '2026-12-11', parts: ['email', 'whatsapp'] },
   QUOTE_KEEP_EDITS: { label: 'Prisval: handpriser i offerten behålls', group: 'Priser i AI-utkast', added: '2026-12-11', parts: ['email', 'whatsapp'] },
+  // interpret-request: email uses WhatsApp's job rules (new request / change / follow-up in the same conversation,
+  // active job only, kept catalog choices, address). WhatsApp always has them (_shared/job-scope.ts).
+  JOB_SCOPE: { label: 'Jobb hålls isär i samma konversation (WhatsApps regler)', group: 'Inkorgen', added: '2026-12-14', parts: ['email'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
