@@ -7,6 +7,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import {
   CHANNELS,
   FEATURE_FLAGS,
+  featureByCompany,
   featureChannelsByCompany,
   featureForCompany as sharedFeatureForCompany,
   featurePartsForCompany as sharedFeaturePartsForCompany,
@@ -74,6 +75,11 @@ export function viewChannels(view: FeaturesView | null, name: PartFlag, env: Env
 /** For workers with the service role: the channels a listed flag whose parts are channels is on for, per company. */
 export function featureChannelsPerCompany(db: unknown, companyIds: readonly string[], name: PartFlag, env: Env = process.env): Promise<Map<string, FeatureChannel[]>> {
   return featureChannelsByCompany(key => env[key], db, companyIds, name);
+}
+
+/** For workers with the service role: whether a listed on/off flag is on, per company, in one read. */
+export function featurePerCompany(db: unknown, companyIds: readonly string[], name: FeatureFlag, env: Env = process.env): Promise<Map<string, boolean>> {
+  return featureByCompany(key => env[key], db, companyIds, name);
 }
 
 /** For jobs with the service role: the parts a listed flag with parts is on for in one company. */
