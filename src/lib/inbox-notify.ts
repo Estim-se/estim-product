@@ -89,6 +89,8 @@ export interface QuoteLine { t: string; q: number; u: string; p: number; opt?: b
 
 export interface NoticeContent {
   kind: NoticeKind;
+  /** PRICE_NOTICE_SHORT (test mode): the price notices get a short heading; the details stay in the intro. */
+  shortHeading?: boolean;
   channel: string;
   /** No earlier customer message in the conversation: a new request. */
   firstContact: boolean;
@@ -281,7 +283,7 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
       card: {
         preheader: one ? 'Ett arbete har två priser.' : 'Några arbeten har två priser.',
         pill: { text: 'Välj pris', tone: 'amber' },
-        heading: 'Välj pris så att estim kan skriva klart svaret',
+        heading: c.shortHeading ? 'Välj ett pris' : 'Välj pris så att estim kan skriva klart svaret',
         intro: [one
           ? `estim har läst ${whose}, men följande arbete har både ett pris som du har satt i offerten och ett pris i din prislista. Välj i estim vilket som ska gälla.`
           : `estim har läst ${whose}, men följande arbeten har både ett pris som du har satt i offerten och ett pris i din prislista. Välj i estim vilka som ska gälla.`],
@@ -309,7 +311,7 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
       card: {
         preheader: one ? 'Ett arbete saknar pris i din prislista.' : 'Några arbeten saknar pris i din prislista.',
         pill: { text: 'Pris saknas', tone: 'amber' },
-        heading: 'Lägg till pris så att estim kan skriva klart svaret',
+        heading: c.shortHeading ? 'Lägg till ett pris' : 'Lägg till pris så att estim kan skriva klart svaret',
         intro: [one
           ? `estim har läst ${whose}, men följande arbete saknar pris i din prislista. Lägg till priset i estim så att svaret kan skrivas klart.`
           : `estim har läst ${whose}, men följande arbeten saknar pris i din prislista. Lägg till priserna i estim så att svaret kan skrivas klart.`],

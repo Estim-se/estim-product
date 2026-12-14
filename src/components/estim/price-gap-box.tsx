@@ -6,6 +6,7 @@ import { commonRole, fieldValue, inactiveMatch, priceGapPayload, priceGapReady, 
 import { Icon } from './icon';
 import { onPriceGapFocus, takePriceGapFocus } from './price-gap-focus';
 import { useWorkspace } from './workspace-provider';
+import { featureVisible } from '@/lib/feature-flag';
 
 /**
  * Price box (flag PRICE_GAP_BOX): shown in place of the empty draft write-reply saved with "Pris saknas: X". The
@@ -93,7 +94,9 @@ export function PriceGapBox({ threadId, names, busy, compact = false }: { thread
     } finally { setSaving(false); }
   }
 
-  return <form ref={form} className={`price-gap${compact ? ' price-gap-compact' : ''}`} aria-label="Pris saknas" aria-busy={locked} onSubmit={e => { e.preventDefault(); void save(); }}>
+  // PRICE_BOX_COMPACT (test mode): one tight row per item on wide screens; the phone keeps its own compact layout.
+  const tight = !compact && featureVisible(workspace, 'PRICE_BOX_COMPACT');
+  return <form ref={form} className={`price-gap${compact ? ' price-gap-compact' : ''}${tight ? ' price-gap-tight' : ''}`} aria-label="Pris saknas" aria-busy={locked} onSubmit={e => { e.preventDefault(); void save(); }}>
     <div className="price-gap-head"><Icon name="warn" /><span><b>Pris saknas i prislistan</b><span className="xs muted">Ange pris så räknar AI:n offerten och skriver svaret. Priset sparas i prislistan.</span></span></div>
     {rows.map((r, i) => {
       const id = `pg-${threadId}-${i}`;
