@@ -58,6 +58,9 @@ export const FEATURE_FLAGS = {
   // The price box offers "Vi gör inte detta" per item and "Tacka nej till hela förfrågan"; interpret-request and
   // write-reply keep the choice in the interpretation (_shared/price-decline.ts).
   PRICE_GAP_DECLINE: { label: 'Avböj i prisrutan: per moment eller hela förfrågan', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // write-reply → reply safety (_shared/reply-safety.ts): "we will come back" without a time, day, booking or amount counts
+  // as an acknowledgement, so it may go out automatically; the option is passed in, never a channel argument.
+  REPLY_DEFER_OK: { label: 'Återkommer räknas som kvittens (utan tid eller belopp)', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
