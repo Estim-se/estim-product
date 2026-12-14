@@ -21,7 +21,8 @@ import { normaliseInterpretation } from "../_shared/interpretation-shape.ts";
 import { startMessageJob } from '../_shared/message-job.ts';
 import { loadConversation, formatConversation } from '../_shared/conversation.ts';
 import { matchCatalogByName, priceGapOn } from '../_shared/price-gap.ts';
-import { featureChannelsForCompany } from '../_shared/feature-flag.ts';
+import { featureChannelsForCompany, featurePartsForCompany } from '../_shared/feature-flag.ts';
+import { SIGNATURE_NAME_FIELD, SIGNATURE_NAME_RULE, signatureName, signatureNameFact, withSignatureName } from '../_shared/signature-name.ts';
 import { aiQuoteLines, mergeQuoteLines, parsePriceChoice, priceChoices, priceConflicts, priceKept, quoteKeepEditsOn, WON_QUOTE_FACT,
   type MergeLine, type PriceConflict } from '../_shared/quote-merge.ts';
 
@@ -60,10 +61,13 @@ Deno.serve(async (req) => {
   // page "Tester" for this company (docs/feature-flags.md; no read while TEST_COMPANY is off). The status is read here
   // because the next line overwrites it.
   const flagEnv = (name: string) => Deno.env?.get?.(name);
-  const [keepEditsChannels, priceGapList] = await Promise.all([
+  const [keepEditsChannels, priceGapList, signatureParts] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
+    featurePartsForCompany(flagEnv, db, companyId, "CUSTOMER_NAME_SIGNATURE"),
   ]);
+  // CUSTOMER_NAME_SIGNATURE (test mode, part email): ask for the name the customer signs with; code decides below.
+  const signatureOn = thread.data.channel === "email" && signatureParts.includes("email");
   const keepEdits = quoteKeepEditsOn(new Set(keepEditsChannels), thread.data.channel);
   // A person's price choice is checked before anything is changed: only for an item this conversation holds a choice
   // for, only with the flag on for the channel, and never from a job (its body is not a person's).
@@ -102,9 +106,11 @@ Deno.serve(async (req) => {
 AKTUELLA MOMENT (föregående tolkning):
 ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalog'} | ${i.moment_name} | ${i.quantity} ${i.unit}`).join('\n') : '- inga'}` });
 
+  if (signatureOn) content.push({ type: "text", text: SIGNATURE_NAME_RULE });
+
   try {
     const r = await callClaudeTool<Interpretation>({
-      system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: wa ? whatsappInterpretTool() : INTERPRET_TOOL, maxTokens: 3000,
+      system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: wa ? whatsappInterpretTool() : signatureOn ? withSignatureName(INTERPRET_TOOL) : INTERPRET_TOOL, maxTokens: 3000,
     });
     let out = validate(normaliseInterpretation(r.data as unknown as Record<string, unknown>) as unknown as Interpretation, new Set(body.catalog.map((m: { id: string }) => m.id)),
       priceGapOn(new Set(priceGapList), thread.data.channel) ? body.catalog : undefined);
@@ -114,6 +120,18 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
     // QUOTE_KEEP_EDITS: set when this run saved a quote version; otherwise the previous run's values are carried.
     let kept: { ai: MergeLine[]; conflicts: PriceConflict[]; kept: PriceConflict[] } | null = null;
     const facts: string[][] = out.facts.map((f) => [f.kind, f.text]);
+    if (signatureOn) {
+      // Replaced only while the customer row is untouched since the mail created it, and only when the name is written
+      // near the end of the customer's latest message (supabase/functions/_shared/signature-name.ts).
+      const latest = body.messages.filter((m) => m.from === "kund").at(-1)?.text ?? "";
+      const row = await db.from("customers").select("name,created_at,updated_at").eq("id", thread.data.customer_id).eq("company_id", companyId).maybeSingle();
+      const untouched = row.data && row.data.created_at === row.data.updated_at;
+      const name = untouched ? signatureName((r.data as unknown as Record<string, unknown>)[SIGNATURE_NAME_FIELD], latest, row.data!.name) : null;
+      if (name) {
+        const saved = await db.from("customers").update({ name }).eq("id", thread.data.customer_id).eq("company_id", companyId).eq("updated_at", row.data!.updated_at).select("id");
+        if (!saved.error && saved.data?.length) facts.push(["info", signatureNameFact(name, row.data!.name)]);
+      }
+    }
     if (wa) {
       // The active job only, with the earlier catalog mapping kept; the address is saved only into an empty field.
       const own = out as typeof out & { job_relation?: string; customer_address?: AddressClaim; job_address?: AddressClaim };

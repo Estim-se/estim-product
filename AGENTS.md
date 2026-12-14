@@ -115,6 +115,8 @@ Manual attachments (server flag MANUAL_ATTACHMENTS, off by default; docs/inbox/m
 
 Manually approved email replies carry the draft's library documents: triggers on messages copy the eligible draft documents into document_ids and reserve them for email-send (docs/channels/manual-email-documents.sql); the email choice is companies.settings[7], falling back to [3].
 
+Customer name from the signature (flag CUSTOMER_NAME_SIGNATURE, test mode, part email; supabase/functions/_shared/signature-name.ts): interpret-request asks for the name the customer signs with and replaces the mail header's sender name only while the customer row is untouched since the mail created it (updated_at = created_at) and the name is written near the end of the latest message; a fact records the replaced sender name. inbound-pipeline.ts is not changed.
+
 Received attachments (PDF/images, max 10 MB) are stored in the private bucket mail-attachments and referenced from messages.attachment_files.
 
 A notification mail (link only, no customer text) is sent when the AI job is done. Email drafts require human approval.

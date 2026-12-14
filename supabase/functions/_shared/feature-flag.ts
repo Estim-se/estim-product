@@ -49,6 +49,9 @@ export const FEATURE_FLAGS = {
   PRICE_BOX_COMPACT: { label: 'Kompakt prisruta: en rad per moment', group: 'Priser i AI-utkast', added: '2026-12-14' },
   PRICE_NOTICE_SHORT: { label: 'Kort rubrik i notisen om pris', group: 'Priser i AI-utkast', added: '2026-12-14' },
   INBOX_READABLE: { label: 'Läsbar inkorg: stycken i meddelanden och smalare utkast', group: 'Inkorgen', added: '2026-12-14' },
+  // interpret-request (email threads): the name the customer signs with replaces the mail header's sender name while
+  // the customer is untouched (_shared/signature-name.ts).
+  CUSTOMER_NAME_SIGNATURE: { label: 'Kundnamn från signaturen i mejlet', group: 'Inkorgen', added: '2026-12-14', parts: ['email'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
