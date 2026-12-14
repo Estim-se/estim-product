@@ -14,6 +14,8 @@ import { readPortalDecisions } from "./portal-choice.server";
 import type { PortalDecisionSummary } from "./portal-choice";
 import { readDraftHolds } from "./person-draft.server";
 import type { DraftHoldRow } from "./person-draft";
+import { readQuestionLists } from "./question-list.server";
+import type { QuestionLists } from "./question-list-box";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -68,6 +70,8 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         // PORTAL_CHOICE_VERSION: no company, no decisions.
         portalChoices: null as PortalDecisionSummary[] | null,
         draftHolds: [] as DraftHoldRow[],
+        // QUESTION_LIST: no company, no lists.
+        questionLists: null as QuestionLists | null,
         features: features ?? undefined,
       };
     }
@@ -94,6 +98,14 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     // suggestion, read only while the flag is on for a channel here; a missing table or a failed read means none. The
     // same read serves the full and the lazy inbox (drafts are read whole in both).
     const holdsRead = featuresRead.then((f) => readDraftHolds(db, cid, f)).catch(() => [] as DraftHoldRow[]);
+    // QUESTION_LIST (off by default): per conversation the stored question list for the box "Frågor till kunden",
+    // read beside wave 2 only while the flag is on for a channel here. Null: no read, or it failed (the box hides).
+    const questionListsRead = featuresRead
+      .then((view) => {
+        const channels = viewChannels(view, "QUESTION_LIST");
+        return channels.length ? readQuestionLists(db, cid, channels) : null;
+      })
+      .catch(() => null);
     // Wave 2: load all company-scoped tables in a single parallel RTT (RLS enforces my_company()).
     const [
       company,
@@ -158,6 +170,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     const features = await featuresRead;
     const portalChoices = await portalChoicesRead;
     const draftHolds = await holdsRead;
+    const questionLists = await questionListsRead;
     return {
       platform: isPlatform,
       role: membership.data.role,
@@ -191,6 +204,8 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       // PORTAL_CHOICE_VERSION: per conversation the newest decision and the latest sent version; null with the flag off.
       portalChoices,
       draftHolds,
+      // QUESTION_LIST: per conversation the question list (only lists with questions); null with the flag off.
+      questionLists,
       features: features ?? undefined,
     };
   });

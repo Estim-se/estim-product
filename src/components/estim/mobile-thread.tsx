@@ -17,6 +17,7 @@ import { priceChoiceVisible } from '@/lib/price-choice';
 import { PriceChoiceBox } from './price-choice-box';
 import { PortalChoiceBox } from './portal-choice-box';
 import { PersonDraftBox } from './person-draft-box';
+import { QuestionListBox } from './question-list-box';
 
 export function MobileThread({ thread: t }: { thread: Thread }) {
   const { state, actions } = useEstim();
@@ -38,6 +39,7 @@ export function MobileThread({ thread: t }: { thread: Thread }) {
       {real&&t.deliveryError&&<div className="flag" role="alert">{t.deliveryError}</div>}{draft ? <><div className="mdraft"><div className="row between"><span className="ai-tag"><Icon name="spark" />{real?'Utkast':'AI-förslag'}</span><span className="xs muted">via {channel(draft.ch)}</span></div>
         {real&&<PortalChoiceBox thread={t} compact />}
         {real&&<PersonDraftBox thread={t} compact />}
+        {real&&<QuestionListBox thread={t} compact />}
         {gap.length>0 ? <PriceGapBox threadId={t.id} names={gap} busy={Boolean(draft.busy)} compact channel={t.ch} /> : choice.length>0 ? <PriceChoiceBox threadId={t.id} names={choice} busy={Boolean(draft.busy)} compact /> : state.m.editing ? <textarea className="input mt8 mobile-draft-input" rows={9} aria-label="AI-förslag" value={draft.text} onChange={e => actions.editDraft(t.id, e.target.value)} /> : <div className="mt8" dangerouslySetInnerHTML={{ __html: paras(draft.text) }} />}
         {amount && t.q && <div className="row between mt8 mobile-quote"><span className="xs muted">Offert #{t.q.nr}</span><b>{kr(amount.betala)} <span className="xs muted">efter ROT</span></b></div>}
         {!!draft.att.length && <div className="xs muted mt8">📎 {draft.att.join(', ')}</div>}</div>
