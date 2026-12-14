@@ -22,8 +22,8 @@
 //     no usable classifier answer        -> new case, the latest open case offered as merge
 //
 // Never a guess into a won case: only a verified signal reaches one, and only won cases are never offered as merge.
-// Every route the classifier decided, every uncertain one and every route into a won case is manualOnly: its draft is
-// never sent automatically.
+// A route the classifier decided that points at an existing case, every uncertain one and every route into a won case
+// is manualOnly: its draft is never sent automatically. A new case is a normal new conversation.
 
 export type CaseKind = 'huvud' | 'tillagg' | 'uppfoljning';
 export type CaseRelation = 'foljdfraga' | 'andring' | 'ny_forfragan';

@@ -469,12 +469,13 @@ async function loadEmailCases(
     if (anchor.data) rows.push(anchor.data as ThreadRow);
   }
   const threadIds = rows.map((r) => r.id);
-  // Always read, also for a customer without threads: this read is how a missing thread_cases table is noticed.
-  const links = await db
+  // Always read, also for a customer without threads: this read is how a missing thread_cases table is noticed (without
+  // an empty in-list, which the real client may refuse).
+  const linksQuery = db
     .from("thread_cases")
     .select("thread_id,kind,parent_thread_id,completed_at")
-    .eq("company_id", companyId)
-    .in("thread_id", threadIds);
+    .eq("company_id", companyId);
+  const links = await (threadIds.length ? linksQuery.in("thread_id", threadIds) : linksQuery.limit(1));
   if (links.error) return caseSqlMissing(links.error) ? "missing" : "retry";
   if (!rows.length) return [];
   const quotes = await db
