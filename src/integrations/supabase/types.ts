@@ -5263,6 +5263,17 @@ export type Database = {
         }
         Returns: Json
       }
+      estim_quote_portal_decide_v2: {
+        Args: {
+          p_choice?: Json
+          p_decision: string
+          p_ip_hash?: string
+          p_name?: string
+          p_reason?: string
+          p_token_hash: string
+        }
+        Returns: Json
+      }
       estim_quote_portal_lookup: {
         Args: { p_token_hash: string }
         Returns: Json
@@ -5270,6 +5281,15 @@ export type Database = {
       estim_quote_portal_mark_opened: {
         Args: { p_token_hash: string }
         Returns: boolean
+      }
+      estim_quote_save_checked: {
+        Args: {
+          base_decided_at: string
+          base_version: number
+          payload: Json
+          tid: string
+        }
+        Returns: Json
       }
       estim_recalculate_tender_job: {
         Args: { p_base_url: string; p_company_id: string; tid: string }
