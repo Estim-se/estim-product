@@ -44,6 +44,9 @@ export const FEATURE_FLAGS = {
   // write-reply, _shared/notify.ts, loadWorkspace and the inbox notice worker.
   PRICE_GAP_BOX: { label: 'Prisrutan: inget AI-utkast när ett pris saknas', group: 'Priser i AI-utkast', added: '2026-12-11', parts: ['email', 'whatsapp'] },
   QUOTE_KEEP_EDITS: { label: 'Prisval: handpriser i offerten behålls', group: 'Priser i AI-utkast', added: '2026-12-11', parts: ['email', 'whatsapp'] },
+  // The price box offers "Vi gör inte detta" per item and "Tacka nej till hela förfrågan"; interpret-request and
+  // write-reply keep the choice in the interpretation (_shared/price-decline.ts).
+  PRICE_GAP_DECLINE: { label: 'Avböj i prisrutan: per moment eller hela förfrågan', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
