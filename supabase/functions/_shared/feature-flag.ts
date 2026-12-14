@@ -44,6 +44,9 @@ export const FEATURE_FLAGS = {
   // write-reply, _shared/notify.ts, loadWorkspace and the inbox notice worker.
   PRICE_GAP_BOX: { label: 'Prisrutan: inget AI-utkast när ett pris saknas', group: 'Priser i AI-utkast', added: '2026-12-11', parts: ['email', 'whatsapp'] },
   QUOTE_KEEP_EDITS: { label: 'Prisval: handpriser i offerten behålls', group: 'Priser i AI-utkast', added: '2026-12-11', parts: ['email', 'whatsapp'] },
+  // write-reply: while price-deciding questions are open the reply only asks them (no amount, no quote), so it can go
+  // out automatically during the day; the price comes when the questions are answered (_shared/questions-first.ts).
+  QUESTIONS_FIRST: { label: 'Fråga först: AI:n frågar det som avgör priset innan den ger pris', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
