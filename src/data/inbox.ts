@@ -1,4 +1,5 @@
 import type { SentQuote } from '@/lib/sent-quote';
+import type { ThreadCase } from '@/lib/thread-cases';
 import demo from "./demo.json";
 import type { MailAttachmentItem } from "@/lib/mail-attachments";
 
@@ -76,6 +77,8 @@ export interface Thread {
   suggestedMergeThreadId?: string | null;
   /** Latest quote version sent to the customer, with their decision (real mode, flag QUOTE_PORTAL). */
   sentQuote?: SentQuote;
+  /** Cases (real mode, flag CASES): only on threads of a channel CASES covers; absent means today's behaviour. */
+  case?: ThreadCase;
 }
 export type InboxFilter = "alla" | "mig" | "ai" | "vunna";
 

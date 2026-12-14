@@ -12,6 +12,8 @@ import { readSentQuoteRows, type SentQuoteRead } from "./sent-quote.server";
 import { featuresView, viewChannels } from "./test-company.server";
 import { readPortalDecisions } from "./portal-choice.server";
 import type { PortalDecisionSummary } from "./portal-choice";
+import { readThreadCases } from "./thread-cases.server";
+import type { ThreadCaseRow } from "./thread-cases";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -65,6 +67,9 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         sentQuotes: [],
         // PORTAL_CHOICE_VERSION: no company, no decisions.
         portalChoices: null as PortalDecisionSummary[] | null,
+        // CASES: no company, no cases.
+        cases: null as ThreadCaseRow[] | null,
+        caseChannels: [] as string[],
         features: features ?? undefined,
       };
     }
@@ -86,6 +91,12 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     // flag is on for a channel here (the box above the draft and the checked quote save). Null: no read, or it failed.
     const portalChoicesRead = featuresRead
       .then((view) => (viewChannels(view, "PORTAL_CHOICE_VERSION").length ? readPortalDecisions(db, cid) : null))
+      .catch(() => null);
+    // CASES (off by default; docs/channels/thread-cases.sql): the case rows of the listed threads, read beside wave 2
+    // only while the flag covers a channel here; the same read with and without LAZY_INBOX. Null: no read, the table is
+    // missing or the read failed, and every list stays as today.
+    const casesRead = featuresRead
+      .then((view) => (viewChannels(view, "CASES").length ? readThreadCases(db, cid) : null))
       .catch(() => null);
     // Wave 2: load all company-scoped tables in a single parallel RTT (RLS enforces my_company()).
     const [
@@ -150,6 +161,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     const full = lazyRows && !lazy ? await readFullHistory(db, cid) : null;
     const features = await featuresRead;
     const portalChoices = await portalChoicesRead;
+    const cases = await casesRead;
     return {
       platform: isPlatform,
       role: membership.data.role,
@@ -182,6 +194,9 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       sentQuotes: latestSentQuotes(sentQuotes.data ?? []),
       // PORTAL_CHOICE_VERSION: per conversation the newest decision and the latest sent version; null with the flag off.
       portalChoices,
+      // CASES: the case rows (null when not read) and the channels whose threads show cases (src/lib/thread-cases.ts).
+      cases,
+      caseChannels: cases ? (viewChannels(features, "CASES") as string[]) : [],
       features: features ?? undefined,
     };
   });
