@@ -20,7 +20,7 @@ import {
 } from './inbox-notify';
 import { missingPriceItems, priceGapNames, priceGapOn } from '../../supabase/functions/_shared/price-gap';
 import { priceChoiceNames, quoteKeepEditsOn } from '../../supabase/functions/_shared/quote-merge';
-import { featureChannelsPerCompany } from './test-company.server';
+import { featureChannelsPerCompany, featurePerCompany } from './test-company.server';
 import { priceChoiceRows } from './price-choice';
 import { isResendEnabled, parseResendFromAddress, sendResendSystemEmail, type SystemEmailInput } from './resend.server';
 
@@ -141,9 +141,11 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
   // an ordinary empty draft. QUOTE_KEEP_EDITS: the same, to tell a price choice box from an ordinary empty draft. Per
   // company: the live channels, plus those ticked on the page "Tester" for a chosen company (one read, only while
   // TEST_COMPANY is on and a channel is left to the page). Unset: the reads below are exactly as before.
-  const [gapByCompany, choiceByCompany] = await Promise.all([
+  // PRICE_NOTICE_SHORT (test mode): the companies whose price notices get the short heading; no read while it is off.
+  const [gapByCompany, choiceByCompany, shortHeading] = await Promise.all([
     featureChannelsPerCompany(db, companyIds, 'PRICE_GAP_BOX', env),
     featureChannelsPerCompany(db, companyIds, 'QUOTE_KEEP_EDITS', env),
+    featurePerCompany(db, companyIds, 'PRICE_NOTICE_SHORT', env),
   ]);
   const anyBox = [...gapByCompany.values(), ...choiceByCompany.values()].some(list => list.length > 0);
   const [threads, drafts, jobs, replies, audits] = await Promise.all([
@@ -260,6 +262,7 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
       const quote = latestQuote.get(d.thread.id);
       const content: NoticeContent = {
         kind: d.outcome as NoticeKind,
+        ...(shortHeading.get(d.thread.company_id) ? { shortHeading: true } : {}),
         channel: newestMsg.channel,
         firstContact: !earlierList.some(e => e.thread_id === d.thread.id && ms(e.created_at) < ms(d.messages[0]!.created_at)),
         customerName: customer?.name ?? null,
