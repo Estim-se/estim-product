@@ -1,0 +1,218 @@
+// Saved question list (flag QUESTION_LIST, parts email and whatsapp; docs/feature-flags.md). One list per thread, kept
+// in threads.interpretation.question_list and carried between interpretations by interpret-request. It replaces
+// guessing from the conversation: every price-deciding question the interpretation raised is tracked as open, asked,
+// answered, "does not know" or unanswered, so write-reply asks what is still open, reminds once without annoying the
+// customer, never asks again what was answered, and the craftsman sees what is missing.
+//
+// Channel-independent and pure (no I/O): the same list serves email now and WhatsApp when its part is switched on.
+// It reuses WhatsApp's own rules: requestSentences tells when the company asked a question, sameQuestion tells two
+// questions apart. An answer counts only with a quote that code finds in a customer message.
+
+import { requestSentences, sameQuestion } from './whatsapp-reply-policy.ts';
+
+export type QuestionStatus = 'oppen' | 'stalld' | 'besvarad' | 'vet_inte' | 'obesvarad';
+
+export interface TrackedQuestion {
+  id: string;
+  text: string;
+  status: QuestionStatus;
+  /** How many company messages asked it. */
+  asked: number;
+  /** Time of the latest company message that asked it. */
+  asked_at: string | null;
+  /** The customer's words that answered it ('besvarad', 'vet_inte'), or a likely answer to confirm ('stalld'). */
+  evidence: string | null;
+  /** True when evidence is only a likely answer that the next reply should confirm. */
+  likely: boolean;
+}
+
+export interface QuestionList { items: TrackedQuestion[] }
+
+export type ListMessage = { from: string; text: string; time?: string | null | undefined };
+
+/** A question is asked at most this many times; after that the craftsman is told. */
+export const MAX_ASKS = 2;
+/** New questions per reply, as WhatsApp does. */
+export const QUESTIONS_PER_REPLY = 2;
+const MAX_ITEMS = 12;
+const MAX_TEXT = 300;
+const MAX_EVIDENCE = 300;
+
+const COMPANY = new Set(['vv', 'ai']);
+const norm = (text: string) => text.toLocaleLowerCase('sv').replace(/\s+/g, ' ').trim();
+const timeOf = (m: ListMessage, i: number) => m.time ?? String(i).padStart(12, '0');
+
+/** Reads a stored list defensively: anything malformed is dropped, never trusted. */
+export function readQuestionList(value: unknown): QuestionList {
+  const raw = value && typeof value === 'object' && Array.isArray((value as { items?: unknown }).items) ? (value as { items: unknown[] }).items : [];
+  const statuses: QuestionStatus[] = ['oppen', 'stalld', 'besvarad', 'vet_inte', 'obesvarad'];
+  const items: TrackedQuestion[] = [];
+  for (const r of raw) {
+    if (!r || typeof r !== 'object') continue;
+    const q = r as Record<string, unknown>;
+    if (typeof q.id !== 'string' || typeof q.text !== 'string' || !q.text.trim()) continue;
+    items.push({
+      id: q.id.slice(0, 20),
+      text: q.text.slice(0, MAX_TEXT),
+      status: statuses.includes(q.status as QuestionStatus) ? q.status as QuestionStatus : 'oppen',
+      asked: typeof q.asked === 'number' && q.asked >= 0 ? Math.floor(q.asked) : 0,
+      asked_at: typeof q.asked_at === 'string' ? q.asked_at : null,
+      evidence: typeof q.evidence === 'string' ? q.evidence.slice(0, MAX_EVIDENCE) : null,
+      likely: q.likely === true,
+    });
+    if (items.length >= MAX_ITEMS) break;
+  }
+  return { items };
+}
+
+/** Adds the interpretation's new price-deciding questions; a question already on the list (any status) is not added again. */
+export function mergeQuestions(list: QuestionList, followUps: readonly string[]): QuestionList {
+  const items = [...list.items];
+  let next = items.reduce((n, q) => Math.max(n, Number(q.id.replace(/^q/, '')) || 0), 0);
+  for (const text of followUps) {
+    const clean = typeof text === 'string' ? text.trim().slice(0, MAX_TEXT) : '';
+    if (!clean || items.some(q => sameQuestion(clean, q.text) || sameQuestion(q.text, clean))) continue;
+    if (items.length >= MAX_ITEMS) break;
+    next += 1;
+    items.push({ id: `q${next}`, text: clean, status: 'oppen', asked: 0, asked_at: null, evidence: null, likely: false });
+  }
+  return { items };
+}
+
+/** Counts, from the conversation itself, how often and when the company asked each question. */
+export function markAsked(list: QuestionList, messages: readonly ListMessage[]): QuestionList {
+  return {
+    items: list.items.map(q => {
+      let asked = 0;
+      let at: string | null = null;
+      messages.forEach((m, i) => {
+        if (!COMPANY.has(m.from)) return;
+        if (requestSentences(m.text).some(s => sameQuestion(s, q.text) || sameQuestion(q.text, s))) { asked += 1; at = timeOf(m, i); }
+      });
+      const status: QuestionStatus = q.status === 'oppen' && asked > 0 ? 'stalld' : q.status;
+      return { ...q, asked, asked_at: at, status };
+    }),
+  };
+}
+
+export interface QuestionAnswer { question_id: string; status: 'besvarad' | 'vet_inte' | 'trolig'; evidence: string }
+
+/**
+ * Applies the model's answers. Each needs the customer's own words: the quote must appear in a customer message (after
+ * the question was first asked, when it was asked). 'trolig' keeps the question open but lets the next reply confirm it.
+ * Anything else is ignored, so a model can never mark a question answered on its own say.
+ */
+export function applyAnswers(list: QuestionList, answers: readonly QuestionAnswer[], messages: readonly ListMessage[]): QuestionList {
+  return {
+    items: list.items.map(q => {
+      if (q.status === 'besvarad' || q.status === 'vet_inte') return q;
+      const a = answers.find(x => x && x.question_id === q.id);
+      const quote = a && typeof a.evidence === 'string' ? norm(a.evidence) : '';
+      if (!a || quote.length < 2 || !['besvarad', 'vet_inte', 'trolig'].includes(a.status)) return q;
+      const found = messages.some((m, i) => m.from === 'kund' && (!q.asked_at || timeOf(m, i) > firstAsk(q, messages)) && norm(m.text).includes(quote));
+      if (!found) return q;
+      const evidence = a.evidence.trim().slice(0, MAX_EVIDENCE);
+      return a.status === 'trolig' ? { ...q, evidence, likely: true } : { ...q, status: a.status, evidence, likely: false };
+    }),
+  };
+}
+
+function firstAsk(q: TrackedQuestion, messages: readonly ListMessage[]): string {
+  let first = '';
+  messages.forEach((m, i) => {
+    if (!first && COMPANY.has(m.from) && requestSentences(m.text).some(s => sameQuestion(s, q.text) || sameQuestion(q.text, s))) first = timeOf(m, i);
+  });
+  return first;
+}
+
+/** True when the customer has written after the question was last asked. */
+function customerWroteSince(q: TrackedQuestion, messages: readonly ListMessage[]): boolean {
+  return Boolean(q.asked_at) && messages.some((m, i) => m.from === 'kund' && timeOf(m, i) > q.asked_at!);
+}
+
+/** Marks questions asked MAX_ASKS times that the customer still left unanswered after writing again. */
+export function settleUnanswered(list: QuestionList, messages: readonly ListMessage[]): QuestionList {
+  return {
+    items: list.items.map(q => q.status === 'stalld' && q.asked >= MAX_ASKS && customerWroteSince(q, messages) ? { ...q, status: 'obesvarad' } : q),
+  };
+}
+
+/** One step for interpret-request: add new questions, count asks, apply answers, settle unanswered ones. */
+export function updateQuestionList(stored: unknown, followUps: readonly string[], answers: readonly QuestionAnswer[], messages: readonly ListMessage[]): QuestionList {
+  const merged = markAsked(mergeQuestions(readQuestionList(stored), followUps), messages);
+  return settleUnanswered(applyAnswers(merged, answers, messages), messages);
+}
+
+export interface ReplyPlan {
+  /** Never asked: may be asked now. */
+  ask: TrackedQuestion[];
+  /** Asked once, the customer wrote since without answering: remind once, gently. */
+  remind: TrackedQuestion[];
+  /** Answered, "does not know" or unanswered after two asks: never asked again. */
+  closed: TrackedQuestion[];
+  /** Asked, the customer has not written since: wait. */
+  waiting: TrackedQuestion[];
+}
+
+/** What this reply may do with the list, at most QUESTIONS_PER_REPLY questions in all (reminders first). */
+export function replyPlan(list: QuestionList, messages: readonly ListMessage[]): ReplyPlan {
+  const remind = list.items.filter(q => q.status === 'stalld' && q.asked < MAX_ASKS && customerWroteSince(q, messages)).slice(0, QUESTIONS_PER_REPLY);
+  const ask = list.items.filter(q => q.status === 'oppen').slice(0, Math.max(0, QUESTIONS_PER_REPLY - remind.length));
+  const closed = list.items.filter(q => q.status === 'besvarad' || q.status === 'vet_inte' || q.status === 'obesvarad');
+  const waiting = list.items.filter(q => q.status === 'stalld' && !remind.includes(q));
+  return { ask, remind, closed, waiting };
+}
+
+/** True when nothing is left to ask or wait for: every question is answered, unknown or settled as unanswered. */
+export function questionsDone(list: QuestionList): boolean {
+  return list.items.every(q => q.status === 'besvarad' || q.status === 'vet_inte' || q.status === 'obesvarad');
+}
+
+/** What the craftsman needs to know, shown above the draft. */
+export function craftsmanNotices(list: QuestionList): string[] {
+  return list.items.flatMap(q => q.status === 'obesvarad' ? [`Kunden har inte svarat på: ${q.text} (frågat ${q.asked} gånger)`]
+    : q.status === 'vet_inte' ? [`Kunden vet inte: ${q.text}`] : []);
+}
+
+/** The block write-reply gives the model in place of the follow-up questions (and, for WhatsApp, the earlier questions). */
+export function questionListBlock(list: QuestionList, messages: readonly ListMessage[]): string {
+  const plan = replyPlan(list, messages);
+  const lines = ['FRÅGELISTA (koden håller reda på frågorna; följ den):'];
+  if (plan.remind.length) {
+    lines.push('PÅMINN EN GÅNG (kunden har skrivit men inte svarat):');
+    for (const q of plan.remind) lines.push(q.likely && q.evidence
+      ? `- ${q.text} Bekräfta det troliga svaret: "Jag tolkar det som att ${q.evidence}, stämmer det?"`
+      : `- ${q.text} Formulera: "Jag kan ha missat att det besvarats, men hur var det med …?"`);
+  }
+  if (plan.ask.length) {
+    lines.push('FRÅGA NU (ställd för första gången):');
+    for (const q of plan.ask) lines.push(`- ${q.text}`);
+  }
+  if (plan.waiting.length) {
+    lines.push('VÄNTAR PÅ SVAR (fråga inte igen nu):');
+    for (const q of plan.waiting) lines.push(`- ${q.text}`);
+  }
+  if (plan.closed.length) {
+    lines.push('KLART (fråga aldrig igen):');
+    for (const q of plan.closed) lines.push(`- ${q.text} (${q.status === 'besvarad' ? 'besvarad' : q.status === 'vet_inte' ? 'kunden vet inte' : 'obesvarad, hantverkaren tar det'})`);
+  }
+  if (!plan.ask.length && !plan.remind.length) lines.push('Ställ inga prisavgörande följdfrågor i det här svaret.');
+  lines.push(`Högst ${QUESTIONS_PER_REPLY} frågor totalt. Säg aldrig att kunden inte svarat, och skriv inte "som jag frågade", "igen" eller "påminner".`);
+  return lines.join('\n');
+}
+
+const NAGGING = /du har inte svarat|du svarade inte|som jag (?:frågade|skrev)|jag frågar igen|frågar igen|påminner|påminnelse|återigen/i;
+
+/** write-reply's check: a reminder must not make the customer feel told off. */
+export function reminderProblems(text: string): string[] {
+  return NAGGING.test(text) ? ['Frågelistan: påminn vänligt utan att säga att kunden inte svarat'] : [];
+}
+
+/** Questions the reply asks that the list says must not be asked again (answered, unknown, unanswered or waiting). */
+export function repeatedQuestionProblems(text: string, list: QuestionList, messages: readonly ListMessage[]): string[] {
+  const plan = replyPlan(list, messages);
+  const blocked = [...plan.closed, ...plan.waiting];
+  const asked = requestSentences(text);
+  return asked.some(s => blocked.some(q => sameQuestion(s, q.text) || sameQuestion(q.text, s)))
+    ? ['Frågelistan: fråga inte igen om något som är besvarat eller väntar på svar'] : [];
+}
