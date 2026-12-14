@@ -1,0 +1,299 @@
+// The box "Frågor till kunden" (QUESTION_LIST, parts email and whatsapp): shown above the draft only with the flag's
+// part on for the thread's channel and a stored list with questions; collapsed by default with a summary, expanded
+// with each question's status, the customer's quoted answer and the craftsman notices. Read-only: no draft write, no
+// AI job, nothing sent. loadWorkspace reads the lists only while the flag is on for a channel here.
+import { readFileSync } from 'node:fs';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { useSyncExternalStore } from 'react';
+import { createRealStore } from '@/lib/real-store';
+import type { RealMutation } from '@/lib/real.schemas';
+import type { QuestionList } from '../../supabase/functions/_shared/question-list';
+
+const fx = vi.hoisted(() => ({
+  store: null as ReturnType<typeof import('@/lib/real-store').createRealStore> | null,
+  data: null as Record<string, unknown> | null,
+}));
+vi.mock('@/components/estim/store-provider', () => ({
+  useEstim: () => {
+    const store = fx.store;
+    if (!store) throw new Error('Missing store');
+    return { state: useSyncExternalStore(store.subscribe, store.getSnapshot), actions: store.actions };
+  },
+}));
+vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: fx.data, realStore: fx.store, mutate: async () => null }) }));
+vi.mock('@/lib/new-ui', () => ({ useNewUi: () => false }));
+vi.mock('@/components/estim/thread-history-hook', () => ({ useThreadHistory: () => {} }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useRouterState: ({ select }: { select: (s: unknown) => unknown }) => select({ location: { pathname: '/inkorg' } }) }));
+vi.mock('@/integrations/supabase/client', () => ({
+  supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { interpretation: null }, error: null }) }) }) }) },
+}));
+import { Composer } from '@/components/estim/composer';
+import { MobileThread } from '@/components/estim/mobile-thread';
+import { QuestionListBox } from '@/components/estim/question-list-box';
+import {
+  QUESTION_STATUS_TEXT, questionListFor, questionListSummary, questionNotices, questionRows,
+} from '@/lib/question-list-box';
+import { QUESTION_LIST_COLUMNS, readQuestionLists } from '@/lib/question-list.server';
+import { mergeThreadHistory } from '@/lib/thread-history';
+
+afterEach(() => { cleanup(); fx.data = null; fx.store = null; });
+
+const TID = '33333333-3333-4333-8333-333333333333';
+const DRAFT_TEXT = 'Hej Anna, tack för bilderna. Hur stor är hallen?';
+const q = (id: string, text: string, status: QuestionList['items'][number]['status'], extra: Partial<QuestionList['items'][number]> = {}) =>
+  ({ id, text, status, asked: status === 'oppen' ? 0 : 1, asked_at: status === 'oppen' ? null : '2026-12-14T08:30:00Z', evidence: null, likely: false, ...extra });
+const LIST: QuestionList = {
+  items: [
+    q('q1', 'Hur många rum gäller det?', 'besvarad', { evidence: 'tre rum och ett kök' }),
+    q('q2', 'Vilket år byggdes huset?', 'vet_inte', { evidence: 'det vet jag tyvärr inte' }),
+    q('q3', 'Hur stor är hallen?', 'stalld', { likely: true, evidence: 'ungefär 8 kvm' }),
+    q('q4', 'Finns det jordfelsbrytare?', 'obesvarad', { asked: 2 }),
+    q('q5', 'Vill ni ha dimmer?', 'oppen'),
+  ],
+};
+
+type SnapOpts = { parts?: Record<string, string[]> | null; channel?: string; lists?: Record<string, unknown> | null };
+function snapshot({ parts = { QUESTION_LIST: ['email'] }, channel = 'email', lists = { [TID]: LIST } }: SnapOpts = {}) {
+  return {
+    platform: false, role: 'ägare', company: { id: 'c1', name: 'Test AB', whatsapp_auto_reply: false, active: true, hourly_rate_ex_vat: 650 }, profile: null,
+    threads: [{ id: TID, company_id: 'c1', customer_id: 'k1', channel, status: 'svar', read: true, autopilot: false, whatsapp_auto_override: null, job: 'Elcentral', place: '', why: '', asks: [], facts: [], pending_sender: null, last_customer_wa_at: null, last_message_at: '2026-12-14T08:00:00Z', created_at: '2026-12-14T08:00:00Z', updated_at: '2026-12-14T08:00:00Z' }],
+    customers: [{ id: 'k1', company_id: 'c1', name: 'Anna Lind', email: 'anna@example.se', phone: '070', address: '', place: '' }],
+    messages: [],
+    quotes: [],
+    drafts: [{ thread_id: TID, company_id: 'c1', text: DRAFT_TEXT, variant: 'std', channel: channel === 'wa' ? 'wa' : 'email', attachments: [], edited: false, warnings: [], needs_review: false, document_ids: null, created_at: '2026-12-14T08:00:00Z', updated_at: '2026-12-14T08:00:00Z' }],
+    moments: [], audit: [], channels: [],
+    portalChoices: null,
+    questionLists: lists,
+    features: parts ? { on: [], parts, testCompany: false, testCompanies: true } : undefined,
+  };
+}
+
+function setup(opts: SnapOpts = {}) {
+  const store = createRealStore();
+  const write = vi.fn(async (_input: RealMutation) => ({ id: null }));
+  const reload = vi.fn(async () => {});
+  store.connect(write, reload);
+  const ai = { interpret: vi.fn(async () => null as unknown), write: vi.fn(async () => null as unknown) };
+  store.connectAi(ai);
+  const data = snapshot(opts);
+  store.hydrate(data as never);
+  fx.store = store;
+  fx.data = data;
+  return { store, write, reload, ai };
+}
+
+function Live({ mobile = false }: { mobile?: boolean }) {
+  const state = useSyncExternalStore(fx.store!.subscribe, fx.store!.getSnapshot);
+  const thread = state.threads[0];
+  if (!thread) return null;
+  return mobile ? <MobileThread thread={thread} /> : <Composer thread={thread} />;
+}
+
+const box = () => screen.queryByRole('region', { name: 'Frågor till kunden' });
+const toggle = () => within(box()!).getByRole('button', { name: /^Frågor till kunden:/ });
+
+describe('when the box is shown', () => {
+  const ws = (parts: Record<string, string[]> | null, lists: Record<string, unknown> | null = { t1: LIST }) =>
+    ({ data: { features: parts ? { on: [], parts, testCompany: false, testCompanies: true } : undefined, questionLists: lists } });
+
+  it('needs the flag part for the thread\'s channel ("wa" is WhatsApp)', () => {
+    expect(questionListFor(ws({ QUESTION_LIST: ['email'] }), { id: 't1', ch: 'email' })?.items).toHaveLength(5);
+    expect(questionListFor(ws({ QUESTION_LIST: ['whatsapp'] }), { id: 't1', ch: 'wa' })?.items).toHaveLength(5);
+    expect(questionListFor(ws(null), { id: 't1', ch: 'email' })).toBeNull();
+    expect(questionListFor(ws({}), { id: 't1', ch: 'email' })).toBeNull();
+    expect(questionListFor(ws({ QUESTION_LIST: ['whatsapp'] }), { id: 't1', ch: 'email' })).toBeNull();
+    expect(questionListFor(ws({ QUESTION_LIST: ['email'] }), { id: 't1', ch: 'wa' })).toBeNull();
+    expect(questionListFor(ws({ QUESTION_LIST: ['email', 'whatsapp'] }), { id: 't1', ch: 'form' })).toBeNull();
+    expect(questionListFor(ws({ QUESTIONS_FIRST: ['email'] }), { id: 't1', ch: 'email' })).toBeNull();
+    expect(questionListFor(null, { id: 't1', ch: 'email' })).toBeNull();
+  });
+
+  it('needs a stored list with questions for that conversation', () => {
+    const on = { QUESTION_LIST: ['email'] };
+    expect(questionListFor(ws(on, null), { id: 't1', ch: 'email' })).toBeNull();
+    expect(questionListFor(ws(on, {}), { id: 't1', ch: 'email' })).toBeNull();
+    expect(questionListFor(ws(on, { t1: { items: [] } }), { id: 't1', ch: 'email' })).toBeNull();
+    expect(questionListFor(ws(on, { t1: { items: [{ id: 'q1', text: '  ' }] } }), { id: 't1', ch: 'email' })).toBeNull();
+    expect(questionListFor(ws(on, { t1: 'nonsense' }), { id: 't1', ch: 'email' })).toBeNull();
+    expect(questionListFor(ws(on), { id: 't2', ch: 'email' })).toBeNull();
+  });
+});
+
+describe('statuses, summary and notices', () => {
+  it('names every status in Swedish', () => {
+    expect(QUESTION_STATUS_TEXT).toEqual({ oppen: 'Ej ställd', stalld: 'Ställd', besvarad: 'Besvarad', vet_inte: 'Kunden vet inte', obesvarad: 'Obesvarad' });
+  });
+
+  it('summarises the list in one line', () => {
+    expect(questionListSummary(LIST)).toBe('Frågor till kunden: 1 besvarad, 1 väntar, 1 ej ställd, 1 vet kunden inte, 1 obesvarad');
+    expect(questionListSummary({ items: [q('a', 'A?', 'besvarad'), q('b', 'B?', 'besvarad'), q('c', 'C?', 'stalld')] })).toBe('Frågor till kunden: 2 besvarade, 1 väntar');
+    expect(questionListSummary({ items: [q('a', 'A?', 'oppen'), q('b', 'B?', 'oppen'), q('c', 'C?', 'obesvarad'), q('d', 'D?', 'obesvarad')] })).toBe('Frågor till kunden: 2 ej ställda, 2 obesvarade');
+  });
+
+  it('quotes the customer only for an answer or "vet inte", and shows a likely answer apart', () => {
+    expect(questionRows(LIST).map(r => [r.statusText, r.answer, r.likely])).toEqual([
+      ['Besvarad', 'tre rum och ett kök', null],
+      ['Kunden vet inte', 'det vet jag tyvärr inte', null],
+      ['Ställd', null, 'ungefär 8 kvm'],
+      ['Obesvarad', null, null],
+      ['Ej ställd', null, null],
+    ]);
+  });
+
+  it('gives the craftsman notices from the shared module', () => {
+    expect(questionNotices(LIST)).toEqual([
+      'Kunden vet inte: Vilket år byggdes huset?',
+      'Kunden har inte svarat på: Finns det jordfelsbrytare? (frågat 2 gånger)',
+    ]);
+  });
+
+  it('uses no en dash and never "kanske" in its texts', () => {
+    for (const file of ['src/lib/question-list-box.ts', 'src/components/estim/question-list-box.tsx']) {
+      const src = readFileSync(file, 'utf8');
+      expect(src).not.toContain('–');
+      expect(src.toLowerCase()).not.toContain('kanske');
+    }
+  });
+});
+
+describe('the box above the draft', () => {
+  it('is not there with the flag off, for a channel the flag does not cover, or without questions', () => {
+    for (const opts of [{ parts: null }, { parts: { QUESTION_LIST: ['whatsapp'] } }, { lists: null }, { lists: {} }, { lists: { [TID]: { items: [] } } }] satisfies SnapOpts[]) {
+      setup(opts);
+      render(<Live />);
+      expect(box()).toBeNull();
+      expect((screen.getByLabelText('AI-förslag till svar') as HTMLTextAreaElement).value).toBe(DRAFT_TEXT);
+      cleanup();
+    }
+  });
+
+  it('is collapsed by default with the summary, above the untouched draft', () => {
+    setup();
+    const view = render(<Live />);
+    expect(box()).toBeTruthy();
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(toggle().textContent).toContain('Frågor till kunden: 1 besvarad, 1 väntar, 1 ej ställd, 1 vet kunden inte, 1 obesvarad');
+    expect(within(box()!).queryByText('Hur många rum gäller det?')).toBeNull();
+    const textarea = screen.getByLabelText('AI-förslag till svar');
+    expect(box()!.compareDocumentPosition(textarea) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(view.container.querySelector('.cmp-b')?.contains(box())).toBe(true);
+  });
+
+  it('expands to each question with its status, the quoted answer and the notices, and collapses again', () => {
+    setup();
+    render(<Live />);
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    const items = within(box()!).getAllByRole('listitem').filter(li => li.classList.contains('question-list-item'));
+    expect(items.map(li => li.querySelector('.question-list-status')?.textContent)).toEqual(['Besvarad', 'Kunden vet inte', 'Ställd', 'Obesvarad', 'Ej ställd']);
+    expect(items[0]!.textContent).toContain('Hur många rum gäller det?');
+    expect(items[0]!.textContent).toContain('Kunden: "tre rum och ett kök"');
+    expect(items[2]!.textContent).toContain('Troligt svar, bekräftas i nästa svar: "ungefär 8 kvm"');
+    expect(items[3]!.textContent).not.toContain('Kunden:');
+    const notices = within(box()!).getByRole('list', { name: 'Att veta inför offerten' });
+    expect(notices.textContent).toContain('Kunden vet inte: Vilket år byggdes huset?');
+    expect(notices.textContent).toContain('Kunden har inte svarat på: Finns det jordfelsbrytare? (frågat 2 gånger)');
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(within(box()!).queryByText('Hur många rum gäller det?')).toBeNull();
+  });
+
+  it('never writes the draft, starts an AI job or sends', () => {
+    const { store, write, reload, ai } = setup();
+    render(<Live />);
+    fireEvent.click(toggle());
+    fireEvent.click(toggle());
+    fireEvent.click(toggle());
+    expect(write).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+    expect(ai.interpret).not.toHaveBeenCalled();
+    expect(ai.write).not.toHaveBeenCalled();
+    expect(store.getSnapshot().drafts[TID]?.text).toBe(DRAFT_TEXT);
+    expect(store.getSnapshot().drafts[TID]?.edited).toBeFalsy();
+    expect((screen.getByLabelText('AI-förslag till svar') as HTMLTextAreaElement).value).toBe(DRAFT_TEXT);
+  });
+
+  it('shows for a WhatsApp thread with the WhatsApp part, also in the phone view', () => {
+    setup({ channel: 'wa', parts: { QUESTION_LIST: ['whatsapp'] } });
+    render(<Live mobile />);
+    expect(box()?.classList.contains('question-list-compact')).toBe(true);
+    fireEvent.click(toggle());
+    expect(within(box()!).getByText('Vill ni ha dimmer?')).toBeTruthy();
+  });
+
+  it('starts collapsed again in another conversation', () => {
+    setup();
+    const thread = fx.store!.getSnapshot().threads[0]!;
+    const view = render(<QuestionListBox thread={thread} />);
+    fireEvent.click(toggle());
+    fx.data = { ...fx.data!, questionLists: { [TID]: LIST, other: LIST } };
+    view.rerender(<QuestionListBox thread={{ ...thread, id: 'other' }} />);
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('is mounted once above the draft in the inbox, the phone view and Hem', () => {
+    const mounts: Record<string, string> = {
+      'src/components/estim/composer.tsx': '{real&&<PortalChoiceBox thread={t} />}{real&&<QuestionListBox thread={t} />}',
+      'src/components/estim/mobile-thread.tsx': '{real&&<QuestionListBox thread={t} compact />}',
+      'src/components/estim/v2/hem-page.tsx': '{real && <QuestionListBox thread={t} />}',
+    };
+    for (const [file, mount] of Object.entries(mounts)) {
+      const src = readFileSync(file, 'utf8');
+      expect(src.split('<QuestionListBox').length - 1).toBe(1);
+      expect(src).toContain(mount);
+    }
+  });
+});
+
+describe('the workspace read', () => {
+  const untouchable = new Proxy({}, { get: () => { throw new Error('no read while the flag is off'); } });
+
+  it('reads nothing without a channel', async () => {
+    expect(await readQuestionLists(untouchable, 'c1', [])).toBeNull();
+  });
+
+  it('reads only the question list (never the raw interpretation) and keeps lists with questions in the covered channels', async () => {
+    const calls: unknown[][] = [];
+    const rows = [
+      { id: 't1', channel: 'email', question_list: LIST },
+      { id: 't2', channel: 'wa', question_list: LIST },
+      { id: 't3', channel: 'email', question_list: { items: [] } },
+      { id: 't4', channel: 'form', question_list: LIST },
+      { id: 't5', channel: 'email', question_list: 'broken' },
+    ];
+    const db = { from: (table: string) => { calls.push(['from', table]); return {
+      select: (cols: string) => { calls.push(['select', cols]); return {
+        eq: (c: string, v: string) => { calls.push(['eq', c, v]); return {
+          not: async (c2: string, op: string, v2: null) => { calls.push(['not', c2, op, v2]); return { data: rows, error: null }; },
+        }; },
+      }; },
+    }; } };
+    const lists = await readQuestionLists(db, 'c1', ['email']);
+    expect(Object.keys(lists ?? {})).toEqual(['t1']);
+    expect(lists?.['t1']?.items.map(i => i.status)).toEqual(['besvarad', 'vet_inte', 'stalld', 'obesvarad', 'oppen']);
+    expect(calls).toEqual([['from', 'threads'], ['select', QUESTION_LIST_COLUMNS], ['eq', 'company_id', 'c1'], ['not', 'interpretation->question_list', 'is', null]]);
+    expect(QUESTION_LIST_COLUMNS).toBe('id,channel,question_list:interpretation->question_list');
+    expect(Object.keys((await readQuestionLists(db, 'c1', ['email', 'whatsapp'])) ?? {})).toEqual(['t1', 't2']);
+  });
+
+  it('hides the box when the read fails', async () => {
+    const failing = (result: unknown) => ({ from: () => ({ select: () => ({ eq: () => ({ not: async () => result }) }) }) });
+    expect(await readQuestionLists(failing({ data: null, error: { code: '500' } }), 'c1', ['email'])).toBeNull();
+    expect(await readQuestionLists({ from: () => { throw new Error('down'); } }, 'c1', ['email'])).toBeNull();
+  });
+
+  it('loadWorkspace reads the lists only while the flag is on for a channel here', () => {
+    const src = readFileSync('src/lib/real.functions.ts', 'utf8');
+    expect(src).toContain('const channels = viewChannels(view, "QUESTION_LIST");');
+    expect(src).toContain('return channels.length ? readQuestionLists(db, cid, channels) : null;');
+    expect(src.match(/questionLists: null as QuestionLists \| null/g)).toHaveLength(1);
+    expect(src).not.toMatch(/WORKSPACE_THREAD_COLUMNS[^;]*interpretation/);
+  });
+
+  it('keeps the lists when the lazy inbox merges a conversation\'s history', () => {
+    const data = { ...snapshot(), lazy: true } as never;
+    const merged = mergeThreadHistory(data, new Map([[TID, { messages: [], quotes: [], audit: [] }]]) as never);
+    expect((merged as { questionLists?: unknown }).questionLists).toEqual({ [TID]: LIST });
+  });
+});
