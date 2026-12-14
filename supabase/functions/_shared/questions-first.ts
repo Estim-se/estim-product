@@ -1,0 +1,42 @@
+// Questions before price (flag QUESTIONS_FIRST, parts email and whatsapp; docs/feature-flags.md). The first step of
+// "Autosvar: underlag före pris": while the interpretation still has price-deciding questions, the reply only asks
+// them. It carries no amount and no attached quote, so the price guard (estim_autoreply_block_reason) does not stop
+// it and reply safety (_shared/reply-safety.ts) can verify it as a plain question: with automatic replies on for the
+// channel it may go out during the day. When the questions are answered, or after QUESTION_ROUNDS company replies,
+// the reply gives the price as today and waits for the craftsman. No imports, so the app's tests run it too.
+//
+// The guards are not changed: amounts, attached quotes, times and promises still keep a draft for a person.
+
+/** At most this many company replies are spent on questions before the price is given anyway. */
+export const QUESTION_ROUNDS = 2;
+
+type Msg = { from: string; text: string };
+
+/** Company replies (a person or the AI) after the customer's first message. */
+export function companyReplies(messages: Msg[]): number {
+  const first = messages.findIndex(m => m.from === 'kund');
+  if (first < 0) return 0;
+  return messages.slice(first + 1).filter(m => m.from === 'vv' || m.from === 'ai').length;
+}
+
+/**
+ * True when this reply should only ask: the flag is on for the channel, the interpretation lists price-deciding
+ * follow-up questions (or recommends questions), and fewer than QUESTION_ROUNDS company replies have been sent.
+ */
+export function questionsFirst(input: { on: boolean; followUps: number; recommended?: string | null; messages: Msg[] }): boolean {
+  if (!input.on) return false;
+  if (input.followUps <= 0 && input.recommended !== 'fragor') return false;
+  return companyReplies(input.messages) < QUESTION_ROUNDS;
+}
+
+/** The price line in write-reply's context while only questions are asked. */
+export const QUESTIONS_FIRST_PRICE_LINE = 'FRÅGA FÖRST: Ge inga belopp, ingen prisuppskattning och nämn ingen offert i det här svaret. '
+  + 'Ställ bara de prisavgörande följdfrågor som fortfarande är obesvarade (högst två), kort och vänligt. '
+  + 'Frågar kunden om pris: säg att priset beror på svaren och att det kommer när de är klara. '
+  + 'Nämn inga tider, inget platsbesök och lova inget.';
+
+/** The facts line while only questions are asked: the quote exists but no amount may be used yet. */
+export const QUESTIONS_FIRST_FACTS_LINE = 'FAKTA: Inga belopp i det här svaret.';
+
+/** The problem write-reply's check returns when an amount slipped in anyway. */
+export const QUESTIONS_FIRST_PROBLEM = 'Fråga först: inga belopp ännu, ställ bara de prisavgörande frågorna';

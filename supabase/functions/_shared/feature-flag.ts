@@ -52,6 +52,12 @@ export const FEATURE_FLAGS = {
   // interpret-request (email threads): the name the customer signs with replaces the mail header's sender name while
   // the customer is untouched (_shared/signature-name.ts).
   CUSTOMER_NAME_SIGNATURE: { label: 'Kundnamn från signaturen i mejlet', group: 'Inkorgen', added: '2026-12-14', parts: ['email'] },
+  // write-reply: while price-deciding questions are open the reply only asks them (no amount, no quote), so it can go
+  // out automatically during the day; the price comes when the questions are answered (_shared/questions-first.ts).
+  QUESTIONS_FIRST: { label: 'Fråga först: AI:n frågar det som avgör priset innan den ger pris', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // The price box offers "Vi gör inte detta" per item and "Tacka nej till hela förfrågan"; interpret-request and
+  // write-reply keep the choice in the interpretation (_shared/price-decline.ts).
+  PRICE_GAP_DECLINE: { label: 'Avböj i prisrutan: per moment eller hela förfrågan', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
