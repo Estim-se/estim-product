@@ -15,5 +15,6 @@ SELECT item, applied FROM (VALUES
   ('channels/quote-keep-settings.sql',            EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'estim_job_quote' AND md5(replace(prosrc, chr(13), '')) IN ('2a0c710d8cb6db0affe59732090a53e9', '8607cd08f6300bcc9c16118c5e807102')),
   ('channels/portal-choice-version.sql',          to_regprocedure('public.estim_quote_portal_decide_v2(text,text,text,jsonb,text,text)') IS NOT NULL AND to_regprocedure('public.estim_quote_save_checked(uuid,jsonb,integer,timestamptz)') IS NOT NULL),
   ('channels/person-draft-keep.sql',             to_regclass('public.draft_person_holds') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'keep_person_draft') AND to_regprocedure('public.estim_draft_hold_keep(uuid)') IS NOT NULL),
+  ('channels/person-draft-keep-warnings.sql',     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.draft_person_holds') AND attname = 'warnings' AND NOT attisdropped)),
   ('channels/rot-room.sql',                       to_regprocedure('public.estim_rot_room(jsonb)') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.quotes'::regclass AND attname = 'rot_room' AND NOT attisdropped))
 ) AS t(item, applied);
