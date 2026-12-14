@@ -4616,6 +4616,74 @@ export type Database = {
           },
         ]
       }
+      thread_cases: {
+        Row: {
+          borrowed_facts: NonNullable<Json>
+          company_id: string
+          completed_at: string | null
+          completed_by: string | null
+          created_at: string
+          kind: string
+          parent_thread_id: string | null
+          related_thread_id: string | null
+          routed_by: string
+          routing_confidence: number | null
+          thread_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          borrowed_facts?: NonNullable<Json>
+          company_id: string
+          completed_at?: string | null
+          completed_by?: string | null
+          created_at?: string
+          kind?: string
+          parent_thread_id?: string | null
+          related_thread_id?: string | null
+          routed_by?: string
+          routing_confidence?: number | null
+          thread_id: string
+          updated_at?: string
+        }
+        Update: {
+          borrowed_facts?: NonNullable<Json>
+          company_id?: string
+          completed_at?: string | null
+          completed_by?: string | null
+          created_at?: string
+          kind?: string
+          parent_thread_id?: string | null
+          related_thread_id?: string | null
+          routed_by?: string
+          routing_confidence?: number | null
+          thread_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "thread_cases_company_id_parent_thread_id_fkey"
+            columns: ["company_id", "parent_thread_id"]
+            isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["company_id", "id"]
+          },
+          {
+            foreignKeyName: "thread_cases_company_id_related_thread_id_fkey"
+            columns: ["company_id", "related_thread_id"]
+            isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["company_id", "id"]
+          },
+          {
+            foreignKeyName: "thread_cases_company_id_thread_id_fkey"
+            columns: ["company_id", "thread_id"]
+            isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["company_id", "id"]
+          },
+        ]
+      }
       threads: {
         Row: {
           asks: NonNullable<Json>
@@ -4887,6 +4955,27 @@ export type Database = {
       estim_cancel_whatsapp_request: {
         Args: { request_id: string }
         Returns: undefined
+      }
+      estim_case_complete: { Args: { tid: string }; Returns: Json }
+      estim_case_receive: {
+        Args: {
+          cid: string
+          mode: string
+          payload: Json
+          target_thread: string
+        }
+        Returns: Json
+      }
+      estim_case_route: {
+        Args: {
+          case_kind: string
+          cid: string
+          confidence?: number
+          routed: string
+          target: string
+          tid: string
+        }
+        Returns: Json
       }
       estim_channel_autoreply_abort_send: {
         Args: { p_job_id: string; p_lease: string; p_reservation: string }
@@ -5174,6 +5263,17 @@ export type Database = {
         }
         Returns: Json
       }
+      estim_quote_portal_decide_v2: {
+        Args: {
+          p_choice?: Json
+          p_decision: string
+          p_ip_hash?: string
+          p_name?: string
+          p_reason?: string
+          p_token_hash: string
+        }
+        Returns: Json
+      }
       estim_quote_portal_lookup: {
         Args: { p_token_hash: string }
         Returns: Json
@@ -5181,6 +5281,15 @@ export type Database = {
       estim_quote_portal_mark_opened: {
         Args: { p_token_hash: string }
         Returns: boolean
+      }
+      estim_quote_save_checked: {
+        Args: {
+          base_decided_at: string
+          base_version: number
+          payload: Json
+          tid: string
+        }
+        Returns: Json
       }
       estim_recalculate_tender_job: {
         Args: { p_base_url: string; p_company_id: string; tid: string }
