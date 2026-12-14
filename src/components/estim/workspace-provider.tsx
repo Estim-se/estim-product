@@ -21,6 +21,7 @@ import { parseMutation } from "@/lib/real.schemas";
 import { WorkspaceContext } from "./workspace-context";
 import { interpretRequest, writeReply } from "@/lib/ai-client";
 import { sendMessage } from "@/lib/channel.functions";
+import { keepDraftHold } from "@/lib/person-draft.functions";
 import { companyRemoval, isSessionRecovery } from "@/lib/auth-events";
 import { REMOVED_NOTICE, SIGNED_OUT_NOTICE, setSignOutNotice } from "@/lib/auth-notice";
 import {
@@ -114,6 +115,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   );
   const write = useServerFn(mutateWorkspace);
   const send = useServerFn(sendMessage);
+  const holdDraft = useServerFn(keepDraftHold);
   const router = useRouter();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
@@ -200,6 +202,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     });
     realStore.connectAi({ interpret: interpretRequest, write: writeReply });
     realStore.connectDelivery((id) => send({ data: { id } }));
+    realStore.connectDraftHold((id, channel) => holdDraft({ data: { threadId: id, channel } }));
   });
 
   // Debounced draft edits are saved when the tab is hidden or closed.

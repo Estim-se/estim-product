@@ -10,6 +10,8 @@ import { quotePortalEnabled } from "./quote-portal-flag.server";
 import { latestSentQuotes } from "./sent-quote";
 import { readSentQuoteRows, type SentQuoteRead } from "./sent-quote.server";
 import { featuresView, viewChannels } from "./test-company.server";
+import { readDraftHolds } from "./person-draft.server";
+import type { DraftHoldRow } from "./person-draft";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -61,6 +63,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         lazy: false,
         quotePortal: false,
         sentQuotes: [],
+        draftHolds: [] as DraftHoldRow[],
         features: features ?? undefined,
       };
     }
@@ -78,6 +81,10 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     // TEST_COMPANY (off by default): which listed flags are on here and whether this is a test company, read beside
     // wave 2. Undefined and no read while it is off and no listed flag is live; a failure leaves the test features off.
     const featuresRead = featuresView(db, true).catch(() => null);
+    // PERSON_DRAFT_KEEP (test mode, per channel; docs/channels/person-draft-keep.sql): a person's kept text and the AI's
+    // suggestion, read only while the flag is on for a channel here; a missing table or a failed read means none. The
+    // same read serves the full and the lazy inbox (drafts are read whole in both).
+    const holdsRead = featuresRead.then((f) => readDraftHolds(db, cid, f)).catch(() => [] as DraftHoldRow[]);
     // Wave 2: load all company-scoped tables in a single parallel RTT (RLS enforces my_company()).
     const [
       company,
@@ -140,6 +147,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     const lazy = settled?.rows ?? null;
     const full = lazyRows && !lazy ? await readFullHistory(db, cid) : null;
     const features = await featuresRead;
+    const draftHolds = await holdsRead;
     return {
       platform: isPlatform,
       role: membership.data.role,
@@ -170,6 +178,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       quotePortal: portal,
       // Per conversation the latest sent quote version (latest created_at); empty with the flag off.
       sentQuotes: latestSentQuotes(sentQuotes.data ?? []),
+      draftHolds,
       features: features ?? undefined,
     };
   });

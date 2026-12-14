@@ -32,6 +32,7 @@ import { REPLY_SAFETY_VERSION, verifiedReplyKind } from '../_shared/reply-safety
 import { normaliseReplyDashes } from '../_shared/reply-punctuation.ts';
 import { missingPriceItems, priceGapOn, priceGapWarnings } from '../_shared/price-gap.ts';
 import { featureChannelsForCompany } from '../_shared/feature-flag.ts';
+import { NO_KEEP, draftKeepPlan, keepPersonDraft, restoreForThanks } from '../_shared/person-draft.ts';
 import { DECLINE_ALL_FACTS, DECLINE_ALL_LINE, declinedItemsLine, declinedState } from '../_shared/price-decline.ts';
 import { QUESTIONS_FIRST_FACTS_LINE, QUESTIONS_FIRST_PRICE_LINE, QUESTIONS_FIRST_PROBLEM, questionsFirst } from '../_shared/questions-first.ts';
 import { priceChoiceWarnings, priceConflicts, quoteKeepEditsOn } from '../_shared/quote-merge.ts';
@@ -99,6 +100,17 @@ Deno.serve(async (req) => {
     featureChannelsForCompany(flagEnv, db, companyId, "QUESTIONS_FIRST"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_DECLINE"),
   ]);
+  // THANKS_NO_REPLY and PERSON_DRAFT_KEEP (test mode, per channel; _shared/person-draft.ts), job mode only: a message
+  // that only thanks keeps the waiting draft without a model call, and a person's held text is never replaced. Off for
+  // the channel: no extra read and today's flow.
+  const keep = auth.jobId ? await draftKeepPlan({ env: flagEnv, db, companyId, threadId, channel, messages: msgs.data,
+    interpretation: threadRow.data.interpretation, customerName: customer.data?.name }) : NO_KEEP;
+  if (keep.thanks) {
+    const kept = await restoreForThanks(db, { companyId, threadId, jobId: auth.jobId, hold: keep.hold, variant: body.variant, channel });
+    await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply", promptVersion: WRITE_REPLY_VERSION,
+      input: body, ...(kept.ok ? { output: { thanks_no_reply: true, restored: kept.restored } } : { error: "thanks draft save failed" }) });
+    return kept.ok ? json(kept) : json({ error: "Kunde inte skriva svaret" }, 500);
+  }
   // PRICE_GAP_DECLINE (test mode, per channel; _shared/price-decline.ts): work a person declined in the price box. A
   // declined request gets a short no without amount or quote; declined items are named as not included.
   const decline = priceGapOn(new Set(declineList), channel) ? declinedState(body.interpretation) : { items: [], all: false };
@@ -123,9 +135,10 @@ Deno.serve(async (req) => {
     }
     // The empty draft must not keep the previous draft's library documents, so they are cleared where the normal
     // path writes them.
-    const saved = await db.from("drafts").update({ text: "", variant: body.variant, channel,
-      edited: false, warnings, needs_review: true,
-      ...(docChannel ? { document_ids: [] } : {}) }).eq("thread_id", threadId);
+    // PERSON_DRAFT_KEEP: a person's held text is put back instead of the empty draft.
+    const saved = await db.from("drafts").update({ text: keep.person ?? "", variant: body.variant, channel,
+      edited: keep.person !== null, warnings, needs_review: true,
+      ...(docChannel && keep.person === null ? { document_ids: [] } : {}) }).eq("thread_id", threadId);
     await db.from("threads").update({ status: "svar" }).eq("id", threadId);
     if (saved.error) {
       await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
@@ -318,7 +331,10 @@ Deno.serve(async (req) => {
         },
       });
     }
-    const saved = await db.from("drafts").update({ text: result.text, variant: body.variant, channel,
+    // PERSON_DRAFT_KEEP: the person's held text stays in the draft and this text becomes the suggestion in the hold.
+    const saved = keep.person !== null
+      ? await keepPersonDraft(db, { companyId, threadId, person: keep.person, suggestion: result.text, warnings: result.warnings, variant: body.variant, channel })
+      : await db.from("drafts").update({ text: result.text, variant: body.variant, channel,
       edited: false, warnings: result.warnings, needs_review: result.needs_review,
       ...(docChannel ? { document_ids: result.document_ids } : {}),
       ...(attachments ? { attachments } : {}) }).eq("thread_id", threadId);
@@ -326,7 +342,7 @@ Deno.serve(async (req) => {
     // Shared automatic-reply policy (docs/channels/autoreply-reply-safety.sql): record whether this exact draft is a
     // verified plain question or acknowledgement, for every channel. Only an AI job may record it; the database binds
     // it to the saved text, so an edit or a new draft voids it. Unverified, failed or not yet applied: manual as today.
-    if (auth.jobId) {
+    if (auth.jobId && keep.person === null) {
       const kind = verifiedReplyKind({
         text: result.text, signature: body.company.signature, latestCustomer: focus.latest,
         followUpQuestions: body.interpretation?.follow_up_questions?.length ?? 0,
@@ -344,7 +360,7 @@ Deno.serve(async (req) => {
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
       model: last.model, promptVersion: WRITE_REPLY_VERSION, input: body, output: result,
       durationMs: last.durationMs, inputTokens: last.inputTokens, outputTokens: last.outputTokens });
-    return json(result);
+    return json(keep.person !== null ? { ...result, kept_person_draft: true } : result);
   } catch (e) {
     // Keep the thread usable so the user can write by hand.
     await db.from("threads").update({ status: "svar" }).eq("id", threadId);

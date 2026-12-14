@@ -14,6 +14,7 @@ import { whatsappAutoReply } from "./whatsapp-auto";
 import { AUTO_REPLY_TEXTS } from "./channel-autoreply";
 import { isOwnerRole, OWNER_ONLY_SETTING_INDEXES, OWNER_ONLY_TEXT, ownerRuleMessage } from "./owner-ai-settings";
 import { toAttachmentItems } from "./mail-attachments";
+import { holdBeforeRewrite, holdPart, personDraftKeepOn } from "./person-draft";
 
 // AI steps are injected so the store stays testable without network access.
 export interface RealAi {
@@ -245,6 +246,8 @@ export function createRealStore() {
   let writeError = false;
   let ai: RealAi | undefined;
   let delivery: ((id: string) => Promise<{ sent: boolean; error: string | null; notice?: string }>) | undefined;
+  // PERSON_DRAFT_KEEP: holds a person's text before the AI rewrites it at their request (estim_draft_hold_keep).
+  let holdText: ((id: string, channel: "email" | "whatsapp") => Promise<unknown>) | undefined;
   const AI_TIMEOUT_MS = 60000;
   const withTimeout = <T>(p: Promise<T>) =>
     new Promise<T>((res, rej) => {
@@ -278,6 +281,20 @@ export function createRealStore() {
       /* a failed refresh keeps the local state; the next reload catches up */
     }
   };
+  // PERSON_DRAFT_KEEP (test mode, per channel): "Försök igen" or a variant on a person's text first holds that text, so
+  // the composer can offer it back. Flag off, no text of a person's, or a failed hold (SQL not applied): today's flow.
+  const holdPersonText = async (id: string) => {
+    const t = state.threads.find((th) => th.id === id);
+    const part = holdPart(t?.ch);
+    if (!holdText || !part || !holdBeforeRewrite(personDraftKeepOn({ data }, t?.ch), state.drafts[id])) return;
+    flushDraft(id);
+    await queue;
+    try {
+      await holdText(id, part);
+    } catch {
+      /* the rewrite goes ahead as today */
+    }
+  };
   // Runs one AI reply for a thread; failures keep the thread usable for manual writing.
   const aiReply = async (id: string, v: Draft["v"]) => {
     const d = state.drafts[id];
@@ -289,6 +306,7 @@ export function createRealStore() {
       // Saves pending text edits under the current variant; the new variant is shown once its reply exists.
       flushDraft(id);
       await queue;
+      await holdPersonText(id);
       const res = (await withTimeout(ai.write(id, v, ch))) as {
         text?: unknown;
         why?: unknown;
@@ -486,6 +504,7 @@ export function createRealStore() {
   // New request flow: analys -> interpret -> code-built quote -> reply draft -> svar. Never sends.
   async function actions_runRequest(id: string, decline?: { items: string[]; all: boolean }) {
     if (!ai) return;
+    await holdPersonText(id);
     update((s) => {
       const t = s.threads.find((t) => t.id === id);
       if (t) t.status = "analys";
@@ -554,6 +573,29 @@ export function createRealStore() {
       /* a failed refresh keeps the local state; the next reload catches up */
     }
     return keep ? "kept" : "written";
+  };
+  // PERSON_DRAFT_KEEP: a person's choice in the box under the draft ("Använd AI:s text", "Behåll min text", "Ta tillbaka
+  // min text"). Pending edits are saved first; the chosen text then comes from the server. Rejects when the choice was
+  // not applied, after the conversation is usable again; nothing is ever sent.
+  const chooseHold = async (id: string, choose: () => Promise<{ ok: boolean }>) => {
+    const d = state.drafts[id];
+    if (!d || d.busy) throw new Error("busy");
+    patchDraft(id, (x) => ({ ...x, busy: true }));
+    let ok = false;
+    try {
+      flushDraft(id);
+      await queue;
+      ok = (await choose()).ok;
+      heldDrafts.delete(id);
+    } finally {
+      patchDraft(id, (x) => (x.busy ? { ...x, busy: false } : x));
+    }
+    try {
+      await reload?.();
+    } catch {
+      /* a failed refresh keeps the local state; the next reload catches up */
+    }
+    if (!ok) throw new Error("hold choice failed");
   };
   // "Försök igen": rewrite the reply (a quoted thread) or rerun the request flow. Writes a draft, never sends.
   const retryAi = (id: string) => {
@@ -974,10 +1016,14 @@ export function createRealStore() {
     connectDelivery(next: (id: string) => Promise<{ sent: boolean; error: string | null; notice?: string }>) {
       delivery = next;
     },
+    connectDraftHold(next: (id: string, channel: "email" | "whatsapp") => Promise<unknown>) {
+      holdText = next;
+    },
     // "Försök igen": rerun only the missing steps (a saved quote means interpretation already ran).
     retryAi,
     resolvePriceGap,
     resolvePriceChoice,
+    chooseHold,
     // New request flow: analys -> interpret -> code-built quote -> reply draft -> svar. Never sends.
     runRequest: actions_runRequest,
     connect(write: (input: RealMutation) => Promise<unknown>, read: () => Promise<void>) {

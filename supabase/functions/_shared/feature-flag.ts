@@ -61,6 +61,12 @@ export const FEATURE_FLAGS = {
   // interpret-request: email uses WhatsApp's job rules (new request / change / follow-up in the same conversation,
   // active job only, kept catalog choices, address). WhatsApp always has them (_shared/job-scope.ts).
   JOB_SCOPE: { label: 'Jobb hålls isär i samma konversation (WhatsApps regler)', group: 'Inkorgen', added: '2026-12-14', parts: ['email'] },
+  // write-reply (job mode, _shared/person-draft.ts), loadWorkspace and the composer's box: a person's draft stays when
+  // the customer writes again and the AI's new text becomes a suggestion (docs/channels/person-draft-keep.sql).
+  PERSON_DRAFT_KEEP: { label: 'Hantverkarens utkast skrivs inte över: AI:ns nya text blir ett förslag', group: 'Inkorgen', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // interpret-request asks whether a reply is needed and write-reply keeps the waiting draft without a model call when
+  // the customer only thanks or confirms (_shared/thanks-only.ts, _shared/person-draft.ts).
+  THANKS_NO_REPLY: { label: 'Inget nytt AI-svar när kunden bara tackar eller bekräftar', group: 'Inkorgen', added: '2026-12-14', parts: ['email', 'whatsapp'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */

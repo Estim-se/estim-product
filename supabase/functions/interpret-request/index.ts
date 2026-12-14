@@ -25,6 +25,7 @@ import { matchCatalogByName, priceGapOn } from '../_shared/price-gap.ts';
 import { featureChannelsForCompany, featurePartsForCompany } from '../_shared/feature-flag.ts';
 import { declineFact, declinedState, mergeDecline, parseDecline, withoutDeclined } from '../_shared/price-decline.ts';
 import { SIGNATURE_NAME_FIELD, SIGNATURE_NAME_RULE, signatureName, signatureNameFact, withSignatureName } from '../_shared/signature-name.ts';
+import { REPLY_NEEDED_RULE, replyNeededAnswer, withReplyNeededIf } from '../_shared/thanks-only.ts';
 import { aiQuoteLines, mergeQuoteLines, parsePriceChoice, priceChoices, priceConflicts, priceKept, quoteKeepEditsOn, WON_QUOTE_FACT,
   type MergeLine, type PriceConflict } from '../_shared/quote-merge.ts';
 
@@ -70,6 +71,9 @@ Deno.serve(async (req) => {
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_DECLINE"),
     featureChannelsForCompany(flagEnv, db, companyId, "JOB_SCOPE"),
   ]);
+  // THANKS_NO_REPLY (test mode, per channel; _shared/thanks-only.ts): also ask whether the latest message needs a reply.
+  // Off: no read while TEST_COMPANY is off, and the prompt and tool are unchanged.
+  const thanksOn = priceGapOn(new Set(await featureChannelsForCompany(flagEnv, db, companyId, "THANKS_NO_REPLY")), thread.data.channel);
   // CUSTOMER_NAME_SIGNATURE (test mode, part email): ask for the name the customer signs with; code decides below.
   const signatureOn = thread.data.channel === "email" && signatureParts.includes("email");
   const keepEdits = quoteKeepEditsOn(new Set(keepEditsChannels), thread.data.channel);
@@ -121,10 +125,11 @@ AKTUELLA MOMENT (föregående tolkning):
 ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalog'} | ${i.moment_name} | ${i.quantity} ${i.unit}`).join('\n') : '- inga'}` });
 
   if (signatureOn) content.push({ type: "text", text: SIGNATURE_NAME_RULE });
+  if (thanksOn) content.push({ type: "text", text: REPLY_NEEDED_RULE });
 
   try {
     const r = await callClaudeTool<Interpretation>({
-      system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: wa ? (signatureOn ? withSignatureName(whatsappInterpretTool()) : whatsappInterpretTool()) : signatureOn ? withSignatureName(INTERPRET_TOOL) : INTERPRET_TOOL, maxTokens: 3000,
+      system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: withReplyNeededIf(thanksOn, wa ? (signatureOn ? withSignatureName(whatsappInterpretTool()) : whatsappInterpretTool()) : signatureOn ? withSignatureName(INTERPRET_TOOL) : INTERPRET_TOOL), maxTokens: 3000,
     });
     let out = validate(normaliseInterpretation(r.data as unknown as Record<string, unknown>) as unknown as Interpretation, new Set(body.catalog.map((m: { id: string }) => m.id)),
       priceGapOn(new Set(priceGapList), thread.data.channel) ? body.catalog : undefined);
@@ -214,6 +219,9 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
       out = { ...out, ...(ai ? { quote_ai_lines: ai } : {}), price_choices: choices,
         price_conflicts: kept?.conflicts ?? [], price_kept: kept?.kept ?? priceKept(previous) } as typeof out;
     }
+    // THANKS_NO_REPLY: the model's answer, kept only when its evidence is in the latest customer message (else null);
+    // write-reply also needs the code guard to agree before it skips the model.
+    if (thanksOn) out = { ...out, reply_needed: replyNeededAnswer(r.data, msgs.data) } as typeof out;
     const asks = out.customer_questions.map((q) => [q.question, q.answerable_now ? 1 : 0]);
     const saved = await db.from("threads").update({
       asks, facts, why: out.why, interpretation: out,
