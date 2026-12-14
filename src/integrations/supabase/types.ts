@@ -1925,6 +1925,7 @@ export type Database = {
           nr: string
           owners: number
           prisform: string
+          rot_room: number[] | null
           status: string
           thread_id: string
           updated_at: string
@@ -1940,6 +1941,7 @@ export type Database = {
           nr: string
           owners?: number
           prisform?: string
+          rot_room?: number[] | null
           status?: string
           thread_id: string
           updated_at?: string
@@ -1954,6 +1956,7 @@ export type Database = {
           nr?: string
           owners?: number
           prisform?: string
+          rot_room?: number[] | null
           status?: string
           thread_id?: string
           updated_at?: string
@@ -5465,6 +5468,7 @@ export type Database = {
         Args: { actor: string; cid: string; iid: string }
         Returns: undefined
       }
+      estim_rot_room: { Args: { j: Json }; Returns: number[] }
       estim_save_channel_autoreply: {
         Args: {
           p_channel: string
@@ -5650,6 +5654,7 @@ export type Database = {
           nr: string
           owners: number
           prisform: string
+          rot_room: number[] | null
           status: string
           thread_id: string
           updated_at: string

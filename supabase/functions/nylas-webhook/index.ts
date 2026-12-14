@@ -326,6 +326,8 @@ async function processInbound(
           }
         : {}),
       ...(level >= 2 ? { threadHeaders: parseThreadHeaders(msg.headers) } : {}),
+      // Read only by the CASES adapter below level 2 (In-Reply-To / References); today's path ignores it there.
+      headers: msg.headers,
     },
     source.tag,
   );
