@@ -3,6 +3,7 @@ import { json } from './cors.ts';
 import { autoSend } from './auto-send.ts';
 import { channelAutoReplyHandlesThread, enqueueCompletedChannelAutoReplyEdge } from './channel-autoreply-enqueue.ts';
 import { incomingAiSteps } from './reply-policy.ts';
+import { featureChannelsForCompany } from './feature-flag.ts';
 
 // Supabase Edge runtime global; declared for the type checker.
 declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void };
@@ -56,7 +57,11 @@ export async function startMessageJob(req: Request): Promise<Response | null> {
       await db.from('ai_jobs').update({ state: 'done' }).eq('id', j.id);
     } catch {
       await db.from('ai_jobs').update({ state: 'failed' }).eq('id', j.id);
-      await db.from('threads').update({ status: 'svar' }).eq('id', j.thread_id).eq('company_id', j.company_id);
+      // CASES (step 9): only estim_case_receive keep_status queues a job on a won thread, and it stays 'vunnen'.
+      // With CASES off for the company this is today's update (no read while TEST_COMPANY is off).
+      const caseChannels = await featureChannelsForCompany(name => Deno.env.get(name), db, j.company_id, 'CASES').catch(() => []);
+      const failed = db.from('threads').update({ status: 'svar' }).eq('id', j.thread_id).eq('company_id', j.company_id);
+      await (caseChannels.length ? failed.neq('status', 'vunnen') : failed);
       await db.from('drafts').update({ text: '', warnings: ['AI kunde inte svara just nu'], needs_review: true }).eq('thread_id', j.thread_id).eq('company_id', j.company_id);
     } finally {
       clearTimeout(timer);
