@@ -298,6 +298,19 @@ describe('CASES on for email: a new mail thread', () => {
     expect(rpcCalls('estim_record_email_sender_proof')).toEqual([]);
   });
 
+  it('the classifier says a new job while the customer has cases: a new case that is never sent automatically', async () => {
+    caseOn();
+    db = pipelineDb(customerCases());
+    model.answer = { case_id: 'new', relation: 'ny_forfragan', evidence: 'carport' };
+    await run(mail({ text: 'Hej, vi funderar också på att bygga en carport.' }));
+    const [created] = rpcArgs('estim_receive_email');
+    expect(created).toEqual(expect.objectContaining({ cid: 'c1', payload: expect.objectContaining({ mode: 'new_thread', customer_email: 'kund@example.com' }) }));
+    expect((created!['payload'] as Row)['suggested_merge_thread_id']).toBeUndefined();
+    const newThread = db.rows('threads').at(-1)!['id'];
+    expect(rpcArgs('estim_case_route')).toEqual([{ cid: 'c1', tid: newThread, target: null, case_kind: 'huvud', routed: 'ai', confidence: 0.8 }]);
+    expect(rpcCalls('estim_record_email_sender_proof')).toEqual([]);
+  });
+
   it('an answer whose evidence is not in the message is rejected: the latest open case is offered by rule', async () => {
     caseOn();
     db = pipelineDb(customerCases());

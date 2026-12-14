@@ -35,9 +35,9 @@ in `inbound-pipeline.ts`, behind `CASES` (part `email`).
 - **Never a guess into a won case, and a completed case never receives**: a message for it becomes a new case linked
   with kind `uppfoljning`.
 - Every thread the routing creates records `routed_by` and `routing_confidence` (1 for a rule, 0.8 when the classifier
-  decided, 0.5 for a fallback without a usable answer). A route the classifier decided that points at an existing
-  case, an uncertain one and one into a won case record no sender proof for `CHANNEL_AUTOREPLY`, so their drafts are
-  never sent automatically; a new case is a normal new conversation.
+  decided, 0.5 for a fallback without a usable answer). A route the classifier decided, an uncertain one and one into a
+  won case record no sender proof for `CHANNEL_AUTOREPLY`, so their drafts are never sent automatically. Only a new case
+  decided by rule for a customer without any case may go out as a normal new conversation.
 - The classifier answer is rejected when its case is not in the list it was shown or its evidence is not in the
   message; the route then falls back to its rule. A failed read retries; a missing table or function (SQL not applied)
   takes today's path.
