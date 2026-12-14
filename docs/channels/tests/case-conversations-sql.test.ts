@@ -1,8 +1,8 @@
 // Real PostgreSQL (PGlite) checks of docs/channels/case-conversations.sql: cases of one mail thread form one
 // conversation, a customer message can concern several cases of it (with the customer's own words), a member can
-// move or relink a message, and a new job after a sent quote waits for the craftsman's choice. Everything stays
-// within its company and the rollback removes it all. The existing functions it calls (estim_split_thread,
-// estim_merge_email_thread) are loaded from the repository's migrations, so the checksum guard is tested against them.
+// move, relink or split off one message at a time, and a new job after a sent quote waits for the craftsman's choice.
+// Nothing names a channel: the same rules hold for a WhatsApp conversation. Everything stays within its company and
+// the rollback removes it all.
 // Synthetic data only. Kept outside default discovery until the SQL is applied (`bun run test:channel-proposals`).
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -14,17 +14,6 @@ const file = (path: string) => readFileSync(resolve(root, path), "utf8").replace
 const sql = file("docs/channels/case-conversations.sql");
 const undo = file("docs/channels/case-conversations-rollback.sql");
 const threadCases = file("docs/channels/thread-cases.sql");
-
-/** The latest definition of an existing function, exactly as the migration creates it. */
-function migrationFunction(path: string, name: string) {
-  const text = file(path);
-  const start = text.lastIndexOf(`CREATE OR REPLACE FUNCTION public.${name}(`);
-  const open = text.indexOf("$function$", start) + "$function$".length;
-  const close = text.indexOf("$function$", open) + "$function$".length;
-  return `${text.slice(start, close)};`;
-}
-const SPLIT = migrationFunction("supabase/migrations/20261125120828_e9d2cb95-db52-4384-bdc1-457c006e8e29.sql", "estim_split_thread");
-const MERGE = migrationFunction("supabase/migrations/20261126154532_1fef78a4-4ae9-4686-a5b4-25742c82624b.sql", "estim_merge_email_thread");
 
 // A minimal copy of the tables the functions touch, with production's columns and constraints that matter here.
 const SCHEMA = `
@@ -52,6 +41,8 @@ CREATE TABLE public.ai_jobs(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), compa
 CREATE TABLE public.company_document_deliveries(company_id uuid, thread_id uuid, message_id uuid);
 CREATE TABLE public.quotes(company_id uuid, thread_id uuid, status text);
 CREATE TABLE public.samtal_calls(thread_id uuid);
+CREATE TABLE public.sent_quotes(thread_id uuid NOT NULL);
+CREATE TABLE public.channel_autoreply_jobs(thread_id uuid NOT NULL REFERENCES public.threads(id) ON DELETE CASCADE, status text NOT NULL DEFAULT 'pending');
 CREATE TABLE public.audit_log(company_id uuid, user_id uuid, event text, "after" jsonb);
 GRANT USAGE ON SCHEMA public, auth TO anon, authenticated, service_role;
 GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
@@ -110,8 +101,6 @@ beforeEach(async () => {
     INSERT INTO public.drafts(company_id, thread_id, channel) VALUES ('${A}','${LADDBOX}','email'), ('${A}','${BELYSNING}','email'), ('${A}','${NYTT}','email');
   `);
   await db.exec(threadCases);
-  await db.exec(SPLIT);
-  await db.exec(MERGE);
   await db.exec(sql);
 });
 
@@ -119,28 +108,22 @@ describe("the proposal", () => {
   it("adds only new objects and its rollback removes them all", async () => {
     expect(sql).not.toMatch(/ALTER TABLE public\.(threads|messages|quotes|drafts|ai_jobs|companies|thread_cases)\b/);
     expect(sql).not.toMatch(/CREATE OR REPLACE FUNCTION public\.(estim_split_thread|estim_merge_email_thread|estim_receive|estim_receive_email|estim_case_receive|estim_case_route|estim_case_complete)\(/);
+    // No existing function is called and no channel is named, so the rules are the same for every channel.
+    expect(sql).not.toMatch(/estim_split_thread\(|estim_merge_email_thread|'email'|'wa'|'whatsapp'/);
     const ours = `SELECT count(*)::int AS v FROM pg_proc WHERE proname IN ('estim_case_conversation_of','estim_case_conversation_put',
       'estim_case_conversation_join','estim_case_link_check','estim_case_link_message','estim_case_person_link','estim_case_move_message',
-      'estim_split_thread_case','estim_case_choice_open','estim_case_choose')`;
-    expect(await one<number>(ours)).toBe(10);
+      'estim_case_new_from_message','estim_case_merge','estim_case_choice_open','estim_case_choose')`;
+    expect(await one<number>(ours)).toBe(11);
     await db.exec(undo);
     expect(await one<number>(ours)).toBe(0);
     for (const table of ["case_conversations", "case_message_links", "case_choices"]) {
       expect(await one<string | null>(`SELECT to_regclass('public.${table}')::text AS v`)).toBeNull();
     }
-    // thread_cases and the functions this file calls are untouched.
-    expect(await one<number>(`SELECT count(*)::int AS v FROM pg_proc WHERE proname IN ('estim_split_thread','estim_merge_email_thread','estim_case_receive')`)).toBe(3);
+    // thread_cases is untouched.
+    expect(await one<number>(`SELECT count(*)::int AS v FROM pg_proc WHERE proname IN ('estim_case_receive','estim_case_route','estim_case_complete')`)).toBe(3);
     await db.exec(sql);
     await db.exec(sql);
-    expect(await one<number>(ours)).toBe(10);
-  });
-
-  it("stops before changing anything when a function it calls is not the repository's", async () => {
-    await db.exec(undo);
-    await db.exec(MERGE.replace("RETURN jsonb_build_object('id',target_tid", () => "RETURN jsonb_build_object('id', target_tid"));
-    await expect(db.exec(sql)).rejects.toThrow(/differs from the repository/);
-    await db.exec("ROLLBACK");
-    expect(await one<string | null>(`SELECT to_regclass('public.case_conversations')::text AS v`)).toBeNull();
+    expect(await one<number>(ours)).toBe(11);
   });
 });
 
@@ -167,7 +150,7 @@ describe("tenant isolation", () => {
     expect(await link(SVAR, LADDBOX, ["laddbox"], B)).toMatch(/Not allowed/);
     expect(await as(MEMBER_B, `SELECT public.estim_case_person_link('${SVAR}','${LADDBOX}',true)`)).toMatch(/Not allowed/);
     expect(await as(MEMBER_B, `SELECT public.estim_case_move_message('${SVAR}','${LADDBOX}')`)).toMatch(/Not allowed/);
-    expect(await as(MEMBER_B, `SELECT public.estim_split_thread_case('${BELYSNING}','${SVAR}')`)).toMatch(/Not allowed/);
+    expect(await as(MEMBER_B, `SELECT public.estim_case_new_from_message('${SVAR}')`)).toMatch(/Not allowed/);
   });
 });
 
@@ -192,13 +175,40 @@ describe("a conversation", () => {
     expect(await one<number>(`SELECT count(*)::int AS v FROM public.case_conversations WHERE conversation_id = '${LADDBOX}'`)).toBe(2);
   });
 
-  it("'Flytta till nytt ärende' keeps the new case in the conversation", async () => {
-    await join(BELYSNING, LADDBOX);
-    const r = await as<{ v: { id: string } }>(MEMBER_A, `SELECT public.estim_split_thread_case('${BELYSNING}','${SVAR}') AS v`);
-    const id = (r as { v: { id: string } }[])[0]!.v.id;
+  it("works the same for a WhatsApp conversation", async () => {
+    await db.exec(`INSERT INTO public.threads(id, company_id, customer_id, channel) VALUES ('aaaaaaaa-0000-4000-8000-000000000009','${A}','${ANNA}','wa')`);
+    expect(await join("aaaaaaaa-0000-4000-8000-000000000009", ANNA_WA)).toEqual([{ v: { thread_id: "aaaaaaaa-0000-4000-8000-000000000009", conversation_id: ANNA_WA } }]);
+  });
+});
+
+describe("a new case from one message", () => {
+  beforeEach(async () => { await join(BELYSNING, LADDBOX); });
+
+  it("moves only that message (not the ones after it) into a new case of the same conversation", async () => {
+    await db.exec(`INSERT INTO public.messages(company_id, thread_id, "from", channel, text, sent_at) VALUES ('${A}','${BELYSNING}','kund','email','Och en sak till om badrummet','2026-12-14T23:50:00Z')`);
+    await link(FRAGA, LADDBOX, ["separat jobb"]);
+    const r = await as<{ v: { id: string; from_thread_id: string } }>(MEMBER_A, `SELECT public.estim_case_new_from_message('${FRAGA}') AS v`);
+    const id = (r as { v: { id: string; from_thread_id: string } }[])[0]!.v.id;
+    expect(await one<string>(`SELECT thread_id::text AS v FROM public.messages WHERE id = '${FRAGA}'`)).toBe(id);
+    expect(await one<number>(`SELECT count(*)::int AS v FROM public.messages WHERE thread_id = '${BELYSNING}'`)).toBe(3);
     expect(await one<string>(`SELECT conversation_id::text AS v FROM public.case_conversations WHERE thread_id = '${id}'`)).toBe(LADDBOX);
-    expect(await one<string>(`SELECT thread_id::text AS v FROM public.messages WHERE id = '${SVAR}'`)).toBe(id);
-    expect(await as("anon", `SELECT public.estim_split_thread_case('${BELYSNING}','${SVAR}')`)).toMatch(/permission denied/);
+    expect(await db.query(`SELECT status, job FROM public.threads WHERE id = '${id}'`)).toMatchObject({ rows: [{ status: "analys", job: "Nytt ärende" }] });
+    expect(await one<number>(`SELECT count(*)::int AS v FROM public.ai_jobs WHERE thread_id = '${id}' AND interpret AND incoming_message_id = '${FRAGA}'`)).toBe(1);
+    expect(await one<number>(`SELECT count(*)::int AS v FROM public.drafts WHERE thread_id = '${id}'`)).toBe(1);
+    // Its link to the other case stays.
+    expect(await one<number>(`SELECT count(*)::int AS v FROM public.case_message_links WHERE message_id = '${FRAGA}' AND thread_id = '${LADDBOX}'`)).toBe(1);
+    expect(await one<number>(`SELECT count(*)::int AS v FROM public.audit_log WHERE event = 'Nytt ärende av meddelande'`)).toBe(1);
+  });
+
+  it("refuses the firm's messages, the last customer message, a busy case and anon", async () => {
+    expect(await as(MEMBER_A, `SELECT public.estim_case_new_from_message('${FIRMA}')`)).toMatch(/Not allowed/);
+    await as(MEMBER_A, `SELECT public.estim_case_new_from_message('${SVAR}')`);
+    await db.exec(`UPDATE public.ai_jobs SET state = 'done'`);
+    expect(await as(MEMBER_A, `SELECT public.estim_case_new_from_message('${FRAGA}')`)).toMatch(/Nothing to split/);
+    await db.exec(`INSERT INTO public.messages(company_id, thread_id, "from", channel, text) VALUES ('${A}','${BELYSNING}','kund','email','Hej igen')`);
+    await db.exec(`INSERT INTO public.ai_jobs(company_id, thread_id, state) VALUES ('${A}','${BELYSNING}','running')`);
+    expect(await as(MEMBER_A, `SELECT public.estim_case_new_from_message('${FRAGA}')`)).toMatch(/AI busy/);
+    expect(await as("anon", `SELECT public.estim_case_new_from_message('${FRAGA}')`)).toMatch(/permission denied/);
   });
 });
 
@@ -294,20 +304,30 @@ describe("a new job after a sent, unanswered quote", () => {
     expect(await one<number>(`SELECT count(*)::int AS v FROM public.audit_log WHERE event = 'Val för nytt jobb'`)).toBe(2);
   });
 
-  it("'samma' merges the case into the parent's quote with today's merge", async () => {
-    await db.exec(`INSERT INTO public.messages(company_id, thread_id, "from", channel, text) VALUES ('${A}','${NYTT}','kund','email','Och altanen')`);
+  it("'samma' merges the case into the parent's quote", async () => {
+    await db.exec(`INSERT INTO public.messages(id, company_id, thread_id, "from", channel, text) VALUES ('dddddddd-0000-4000-8000-000000000009','${A}','${NYTT}','kund','email','Och altanen')`);
+    await db.exec(`INSERT INTO public.quotes VALUES ('${A}','${NYTT}','utkast')`);
+    // The new case's message is linked to the parent; once it lives in the parent the link is dropped.
+    await link("dddddddd-0000-4000-8000-000000000009", BELYSNING, ["altanen"]);
     await as("service", `SELECT public.estim_case_choice_open('${A}','${NYTT}','${BELYSNING}')`);
     expect(await as(MEMBER_A, `SELECT public.estim_case_choose('${NYTT}','samma') AS v`))
       .toEqual([{ v: { id: BELYSNING, merged_from: NYTT, choice: "samma" } }]);
     expect(await one<number>(`SELECT count(*)::int AS v FROM public.threads WHERE id = '${NYTT}'`)).toBe(0);
     expect(await one<number>(`SELECT count(*)::int AS v FROM public.messages WHERE thread_id = '${BELYSNING}' AND text = 'Och altanen'`)).toBe(1);
     expect(await one<number>(`SELECT count(*)::int AS v FROM public.case_choices`)).toBe(0);
+    expect(await one<number>(`SELECT count(*)::int AS v FROM public.case_message_links`)).toBe(0);
+    expect(await one<number>(`SELECT count(*)::int AS v FROM public.quotes WHERE thread_id = '${NYTT}'`)).toBe(0);
+    expect(await one<number>(`SELECT count(*)::int AS v FROM public.case_conversations WHERE thread_id = '${NYTT}'`)).toBe(0);
     expect(await one<number>(`SELECT count(*)::int AS v FROM public.audit_log WHERE event IN ('Val för nytt jobb','Tråd sammanslagen')`)).toBe(2);
   });
 
-  it("'samma' is refused, with nothing changed, when the new case already has a sent quote", async () => {
-    await db.exec(`INSERT INTO public.quotes VALUES ('${A}','${NYTT}','skickad')`);
+  it("'samma' is refused, with nothing changed, when the new case has a sent quote or something is being sent", async () => {
     await as("service", `SELECT public.estim_case_choice_open('${A}','${NYTT}','${BELYSNING}')`);
+    await db.exec(`INSERT INTO public.channel_autoreply_jobs(thread_id) VALUES ('${NYTT}')`);
+    expect(await as(MEMBER_A, `SELECT public.estim_case_choose('${NYTT}','samma')`)).toMatch(/Busy/);
+    await db.exec(`DELETE FROM public.channel_autoreply_jobs; INSERT INTO public.sent_quotes VALUES ('${NYTT}')`);
+    expect(await as(MEMBER_A, `SELECT public.estim_case_choose('${NYTT}','samma')`)).toMatch(/Has quotes/);
+    await db.exec(`DELETE FROM public.sent_quotes; INSERT INTO public.quotes VALUES ('${A}','${NYTT}','skickad')`);
     expect(await as(MEMBER_A, `SELECT public.estim_case_choose('${NYTT}','samma')`)).toMatch(/Has quotes/);
     expect(await db.query(`SELECT state FROM public.case_choices`)).toMatchObject({ rows: [{ state: "vantar" }] });
     expect(await one<number>(`SELECT count(*)::int AS v FROM public.audit_log`)).toBe(0);

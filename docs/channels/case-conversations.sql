@@ -1,35 +1,24 @@
--- Cases: one mail thread is one conversation, the jobs in it are separate cases (step 1 of item 34, "samma mejltråd =
--- samma konversation"). PROPOSED, not applied. Builds on docs/channels/thread-cases.sql (applied).
+-- Cases: one conversation, the jobs in it are separate cases (step 1 of #362, "samma mejltråd = samma konversation").
+-- PROPOSED, not applied. Builds on docs/channels/thread-cases.sql (applied). Channel-independent: a conversation is
+-- one customer on one channel (in email one mail thread, in WhatsApp the chat); nothing here names a channel.
 --
 -- A case is still a thread with its own quote, draft and AI context; nothing in threads, messages, quotes, drafts,
 -- sending or the tender engine changes shape. What is added:
---   case_conversations  which cases belong to the same conversation (in email: the same mail thread). The key is the
---                       first thread of the conversation; it is a plain group key, not a foreign key, so the group
---                       survives when that thread is merged away;
+--   case_conversations  which cases belong to the same conversation. The key is the first case's thread id; it is a
+--                       plain group key, not a foreign key, so the group survives when that thread is merged away;
 --   case_message_links  a customer message stored in one case that also concerns another case of the same
 --                       conversation, with the customer's own words for that case (evidence);
 --   case_choices        a new job written after a quote was sent but not answered: the craftsman chooses to put it in
 --                       the same quote (merged into the parent), keep it as its own case, or ask the customer.
+-- Corrections work on one message at a time, because the jobs of a conversation are interleaved: a message is moved
+-- to another case, linked to one more case, or becomes a new case on its own. Nothing moves "this message and
+-- everything after it" (today's split, which stays as it is for conversations without cases).
 -- Nothing reads or writes these objects until the app and the Edge functions do so behind the flag CASES, so applying
 -- this changes nothing for WhatsApp, email or anything else. New objects only: no existing table, function, trigger or
--- policy is changed. Rollback: docs/channels/case-conversations-rollback.sql. Proven on real PostgreSQL (PGlite) by
--- docs/channels/tests/case-conversations-sql.test.ts.
---
--- Two new functions call existing ones unchanged: estim_split_thread_case calls estim_split_thread, and
--- estim_case_choose ('samma') calls estim_merge_email_thread. The guard below stops the whole file when either
--- function is not the one in the repository's migrations (the test computes the same values from those files).
+-- policy is changed, and no existing function is called. Rollback: docs/channels/case-conversations-rollback.sql.
+-- Proven on real PostgreSQL (PGlite) by docs/channels/tests/case-conversations-sql.test.ts.
 -- One transaction; safe to run again.
 BEGIN;
-
-DO $guard$
-BEGIN
-  IF (SELECT md5(replace(prosrc, chr(13), '')) FROM pg_proc WHERE oid = 'public.estim_split_thread(uuid,uuid)'::regprocedure)
-       IS DISTINCT FROM '925381f5cfc4db5da83ca340305eeef9'
-     OR (SELECT md5(replace(prosrc, chr(13), '')) FROM pg_proc WHERE oid = 'public.estim_merge_email_thread(uuid,uuid)'::regprocedure)
-       IS DISTINCT FROM '8b2b0d7d5b445642efc55eaca6183de6' THEN
-    RAISE EXCEPTION 'estim_split_thread or estim_merge_email_thread differs from the repository; stop and compare';
-  END IF;
-END $guard$;
 
 -- 1. Conversations -------------------------------------------------------------------------------------------------
 -- One row per case that belongs to a conversation. No row means a conversation of its own (today's behaviour).
@@ -203,7 +192,7 @@ REVOKE ALL ON FUNCTION public.estim_case_person_link(uuid, uuid, boolean) FROM P
 GRANT EXECUTE ON FUNCTION public.estim_case_person_link(uuid, uuid, boolean) TO authenticated, service_role;
 
 -- A signed-in member moves a customer message to another case of the same conversation (a wrong routing). Refused
--- while the AI works on or a message is being sent in either case, as estim_split_thread does. The message's jobs
+-- while the AI works on or a message is being sent in either case, as today's split does. The message's jobs
 -- follow it; drafts are left alone, and the app starts the AI for both cases afterwards.
 CREATE OR REPLACE FUNCTION public.estim_case_move_message(mid uuid, target uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $function$
@@ -233,17 +222,85 @@ END $function$;
 REVOKE ALL ON FUNCTION public.estim_case_move_message(uuid, uuid) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.estim_case_move_message(uuid, uuid) TO authenticated, service_role;
 
--- "Flytta till nytt ärende" inside a conversation: today's split, and the new case stays in the same conversation.
-CREATE OR REPLACE FUNCTION public.estim_split_thread_case(tid uuid, mid uuid)
+-- A signed-in member makes one customer message a new case of its own, in the same conversation ("Nytt ärende av
+-- detta meddelande"). Only that message moves, with its job; its other links stay. Refused while the AI works on or a
+-- message is being sent in the case, for a completed case, and when the case would keep no customer message.
+CREATE OR REPLACE FUNCTION public.estim_case_new_from_message(mid uuid)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $function$
-DECLARE cid uuid := public.my_company(); res jsonb;
+DECLARE cid uuid := public.my_company(); actor uuid := auth.uid(); m public.messages; t public.threads; new_tid uuid; new_jid uuid;
 BEGIN
-  res := public.estim_split_thread(tid, mid);
-  PERFORM public.estim_case_conversation_put(cid, (res->>'id')::uuid, tid);
-  RETURN res;
+  IF cid IS NULL OR actor IS NULL THEN RAISE EXCEPTION 'Not allowed'; END IF;
+  SELECT * INTO m FROM public.messages WHERE id = mid AND company_id = cid AND "from" = 'kund';
+  IF NOT FOUND THEN RAISE EXCEPTION 'Not allowed'; END IF;
+  SELECT * INTO t FROM public.threads WHERE id = m.thread_id AND company_id = cid FOR UPDATE;
+  IF EXISTS (SELECT 1 FROM public.thread_cases WHERE thread_id = t.id AND completed_at IS NOT NULL) THEN RAISE EXCEPTION 'Case completed'; END IF;
+  IF EXISTS (SELECT 1 FROM public.ai_jobs WHERE company_id = cid AND thread_id = t.id AND state IN ('queued', 'running')) THEN RAISE EXCEPTION 'AI busy'; END IF;
+  IF EXISTS (SELECT 1 FROM public.messages WHERE company_id = cid AND thread_id = t.id AND delivery_status = 'sending') THEN RAISE EXCEPTION 'Busy'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.messages WHERE company_id = cid AND thread_id = t.id AND "from" = 'kund' AND id <> mid) THEN
+    RAISE EXCEPTION 'Nothing to split';
+  END IF;
+  INSERT INTO public.threads(company_id, customer_id, place, channel, autopilot, whatsapp_auto_override, job, status, read)
+  VALUES (cid, t.customer_id, t.place, t.channel, t.autopilot, t.whatsapp_auto_override, 'Nytt ärende', 'analys', false)
+  RETURNING id INTO new_tid;
+  UPDATE public.messages SET thread_id = new_tid WHERE id = mid AND company_id = cid;
+  UPDATE public.ai_jobs SET thread_id = new_tid WHERE company_id = cid AND thread_id = t.id AND incoming_message_id = mid;
+  UPDATE public.threads x SET last_message_at = coalesce((SELECT max(y.sent_at) FROM public.messages y WHERE y.company_id = cid AND y.thread_id = x.id), x.last_message_at)
+  WHERE x.id IN (t.id, new_tid) AND x.company_id = cid;
+  -- The new draft answers on the same channel as the case's own draft (the receive functions chose it).
+  INSERT INTO public.drafts(company_id, thread_id, channel, text, needs_review)
+  VALUES (cid, new_tid, coalesce((SELECT d.channel FROM public.drafts d WHERE d.thread_id = t.id), t.channel), '', true);
+  INSERT INTO public.ai_jobs(company_id, thread_id, interpret, incoming_message_id) VALUES (cid, new_tid, true, mid) RETURNING id INTO new_jid;
+  -- The existing insert trigger orders by creation time; restore the chosen message, as today's split does.
+  UPDATE public.ai_jobs SET incoming_message_id = mid WHERE id = new_jid AND company_id = cid;
+  PERFORM public.estim_case_conversation_put(cid, new_tid, t.id);
+  INSERT INTO public.audit_log(company_id, user_id, event, "after")
+  VALUES (cid, actor, 'Nytt ärende av meddelande', jsonb_build_object('thread_id', new_tid, 'from_thread_id', t.id, 'message_id', mid));
+  RETURN jsonb_build_object('id', new_tid, 'job_id', new_jid, 'from_thread_id', t.id);
 END $function$;
-REVOKE ALL ON FUNCTION public.estim_split_thread_case(uuid, uuid) FROM PUBLIC, anon;
-GRANT EXECUTE ON FUNCTION public.estim_split_thread_case(uuid, uuid) TO authenticated;
+REVOKE ALL ON FUNCTION public.estim_case_new_from_message(uuid) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.estim_case_new_from_message(uuid) TO authenticated;
+
+-- Internal: merges a young case (src) into another case of the same conversation (target), for the choice 'samma'.
+-- The rules of today's email merge, for every channel: refused while the AI works or a message or an automatic reply
+-- is being sent, and when src has anything beyond an automatic quote draft (a quote that is not a draft, a sent quote
+-- or a call). Messages (their attachments follow them), deliveries, jobs and links move to target; src's draft and
+-- quote draft go, and src is deleted.
+CREATE OR REPLACE FUNCTION public.estim_case_merge(cid uuid, actor uuid, src uuid, target uuid)
+RETURNS jsonb LANGUAGE plpgsql SET search_path TO 'public' AS $function$
+BEGIN
+  IF cid IS NULL OR actor IS NULL OR src IS NULL OR target IS NULL OR src = target THEN RAISE EXCEPTION 'Not allowed'; END IF;
+  PERFORM 1 FROM public.threads WHERE id IN (src, target) AND company_id = cid ORDER BY id FOR UPDATE;
+  IF (SELECT count(*) FROM public.threads WHERE id IN (src, target) AND company_id = cid) <> 2 THEN RAISE EXCEPTION 'Not allowed'; END IF;
+  IF public.estim_case_conversation_of(src) <> public.estim_case_conversation_of(target) THEN RAISE EXCEPTION 'Not same conversation'; END IF;
+  IF EXISTS (SELECT 1 FROM public.thread_cases WHERE thread_id IN (src, target) AND completed_at IS NOT NULL) THEN RAISE EXCEPTION 'Case completed'; END IF;
+  IF EXISTS (SELECT 1 FROM public.ai_jobs WHERE company_id = cid AND thread_id IN (src, target) AND state IN ('queued', 'running')) THEN RAISE EXCEPTION 'AI busy'; END IF;
+  IF EXISTS (SELECT 1 FROM public.messages WHERE company_id = cid AND thread_id IN (src, target) AND delivery_status = 'sending')
+     OR EXISTS (SELECT 1 FROM public.channel_autoreply_jobs WHERE thread_id IN (src, target) AND status IN ('pending', 'sending')) THEN
+    RAISE EXCEPTION 'Busy';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.quotes WHERE company_id = cid AND thread_id = src AND status <> 'utkast')
+     OR EXISTS (SELECT 1 FROM public.sent_quotes WHERE thread_id = src)
+     OR EXISTS (SELECT 1 FROM public.samtal_calls WHERE thread_id = src) THEN RAISE EXCEPTION 'Has quotes'; END IF;
+  UPDATE public.messages SET thread_id = target WHERE company_id = cid AND thread_id = src;
+  UPDATE public.company_document_deliveries SET thread_id = target WHERE company_id = cid AND thread_id = src;
+  UPDATE public.ai_jobs SET thread_id = target WHERE company_id = cid AND thread_id = src;
+  -- Links: a link to src now means target; a link to the case a message now lives in is dropped.
+  DELETE FROM public.case_message_links l WHERE l.thread_id = src
+    AND EXISTS (SELECT 1 FROM public.case_message_links k WHERE k.message_id = l.message_id AND k.thread_id = target);
+  UPDATE public.case_message_links SET thread_id = target WHERE thread_id = src;
+  DELETE FROM public.case_message_links l USING public.messages x WHERE x.id = l.message_id AND l.thread_id = x.thread_id;
+  DELETE FROM public.drafts WHERE company_id = cid AND thread_id = src;
+  DELETE FROM public.quotes WHERE company_id = cid AND thread_id = src AND status = 'utkast';
+  UPDATE public.threads SET suggested_merge_thread_id = NULL WHERE company_id = cid AND suggested_merge_thread_id = src;
+  UPDATE public.threads SET read = false,
+    last_message_at = coalesce((SELECT max(sent_at) FROM public.messages WHERE company_id = cid AND thread_id = target), last_message_at)
+  WHERE id = target AND company_id = cid;
+  DELETE FROM public.threads WHERE id = src AND company_id = cid;
+  INSERT INTO public.audit_log(company_id, user_id, event, "after")
+  VALUES (cid, actor, 'Tråd sammanslagen', jsonb_build_object('thread_id', target, 'from_thread_id', src));
+  RETURN jsonb_build_object('id', target, 'merged_from', src);
+END $function$;
+REVOKE ALL ON FUNCTION public.estim_case_merge(uuid, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
 
 -- Server only: a new job after a sent, unanswered quote waits for the craftsman's choice. The new case and its parent
 -- are in the same conversation. Opening it again changes nothing.
@@ -263,9 +320,9 @@ END $function$;
 REVOKE ALL ON FUNCTION public.estim_case_choice_open(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.estim_case_choice_open(uuid, uuid, uuid) TO service_role;
 
--- A signed-in member chooses: 'samma' merges the case into its parent's quote (today's email merge, which refuses
--- when the case has a quote beyond a draft or the AI is busy), 'eget' keeps it as its own case (final), 'fraga'
--- means the reply asks the customer (a later 'samma' or 'eget' is still possible).
+-- A signed-in member chooses: 'samma' merges the case into its parent's quote (estim_case_merge, which refuses when
+-- the case has a quote beyond a draft or something is busy), 'eget' keeps it as its own case (final), 'fraga' means
+-- the reply asks the customer (a later 'samma' or 'eget' is still possible).
 CREATE OR REPLACE FUNCTION public.estim_case_choose(tid uuid, choice text)
 RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path TO 'public' AS $function$
 DECLARE cid uuid := public.my_company(); actor uuid := auth.uid(); c public.case_choices;
@@ -278,7 +335,7 @@ BEGIN
   INSERT INTO public.audit_log(company_id, user_id, event, "after")
   VALUES (cid, actor, 'Val för nytt jobb', jsonb_build_object('thread_id', tid, 'parent_thread_id', c.parent_thread_id, 'choice', choice));
   IF choice = 'samma' THEN
-    RETURN public.estim_merge_email_thread(tid, c.parent_thread_id) || jsonb_build_object('choice', 'samma');
+    RETURN public.estim_case_merge(cid, actor, tid, c.parent_thread_id) || jsonb_build_object('choice', 'samma');
   END IF;
   UPDATE public.case_choices SET state = choice, chosen_by = actor, chosen_at = now(), updated_at = now() WHERE thread_id = tid;
   RETURN jsonb_build_object('thread_id', tid, 'choice', choice);

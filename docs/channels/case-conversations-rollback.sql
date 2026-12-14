@@ -4,7 +4,8 @@
 BEGIN;
 DROP FUNCTION IF EXISTS public.estim_case_choose(uuid, text);
 DROP FUNCTION IF EXISTS public.estim_case_choice_open(uuid, uuid, uuid);
-DROP FUNCTION IF EXISTS public.estim_split_thread_case(uuid, uuid);
+DROP FUNCTION IF EXISTS public.estim_case_merge(uuid, uuid, uuid, uuid);
+DROP FUNCTION IF EXISTS public.estim_case_new_from_message(uuid);
 DROP FUNCTION IF EXISTS public.estim_case_move_message(uuid, uuid);
 DROP FUNCTION IF EXISTS public.estim_case_person_link(uuid, uuid, boolean);
 DROP FUNCTION IF EXISTS public.estim_case_link_message(uuid, uuid, uuid, text[], text);
