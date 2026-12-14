@@ -33,6 +33,7 @@ import { normaliseReplyDashes } from '../_shared/reply-punctuation.ts';
 import { missingPriceItems, priceGapOn, priceGapWarnings } from '../_shared/price-gap.ts';
 import { featureChannelsForCompany } from '../_shared/feature-flag.ts';
 import { DECLINE_ALL_FACTS, DECLINE_ALL_LINE, declinedItemsLine, declinedState } from '../_shared/price-decline.ts';
+import { craftsmanNotices, questionListBlock, questionsDone, reminderProblems, repeatedQuestionProblems, updateQuestionList } from '../_shared/question-list.ts';
 import { QUESTIONS_FIRST_FACTS_LINE, QUESTIONS_FIRST_PRICE_LINE, QUESTIONS_FIRST_PROBLEM, questionsFirst } from '../_shared/questions-first.ts';
 import { priceChoiceWarnings, priceConflicts, quoteKeepEditsOn } from '../_shared/quote-merge.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
@@ -93,22 +94,27 @@ Deno.serve(async (req) => {
   // Per company: the live channels, plus those ticked on the page "Tester" (docs/feature-flags.md; no read while
   // TEST_COMPANY is off).
   const flagEnv = (name: string) => Deno.env?.get?.(name);
-  const [priceGapList, keepEditsChannels, questionsFirstList, declineList] = await Promise.all([
+  const [priceGapList, keepEditsChannels, questionsFirstList, declineList, questionListChannels] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUESTIONS_FIRST"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_DECLINE"),
+    featureChannelsForCompany(flagEnv, db, companyId, "QUESTION_LIST"),
   ]);
   // PRICE_GAP_DECLINE (test mode, per channel; _shared/price-decline.ts): work a person declined in the price box. A
   // declined request gets a short no without amount or quote; declined items are named as not included.
   const decline = priceGapOn(new Set(declineList), channel) ? declinedState(body.interpretation) : { items: [], all: false };
+  // QUESTION_LIST (test mode, per channel; _shared/question-list.ts): the saved list decides what is asked, reminded or
+  // never asked again, in place of guessing from the conversation. Asks are counted again from the messages here.
+  const qList = priceGapOn(new Set(questionListChannels), channel)
+    ? updateQuestionList((body.interpretation as { question_list?: unknown } | undefined)?.question_list, [], [], body.messages) : null;
   // QUESTIONS_FIRST (test mode, per channel; _shared/questions-first.ts): while price-deciding questions are open the
   // reply only asks them: no amount, no attached quote and no price requirement, so the guards let it go out. The questions
   // come before the price box and the price choice: those stops wait until the questions are answered. A declined request
   // asks nothing.
   const askFirst = !decline.all && questionsFirst({
     on: priceGapOn(new Set(questionsFirstList), channel), followUps: body.interpretation?.follow_up_questions?.length ?? 0,
-    recommended: body.interpretation?.recommended_action, messages: body.messages,
+    recommended: body.interpretation?.recommended_action, messages: body.messages, listDone: qList ? questionsDone(qList) : null,
   });
   const missingPrices = !askFirst && priceGapOn(new Set(priceGapList), channel) ? missingPriceItems(body.interpretation) : [];
   // QUOTE_KEEP_EDITS (channel list, empty by default): an item priced by hand in the quote that the price list now has
@@ -193,6 +199,7 @@ Deno.serve(async (req) => {
     quote && !decline.all ? `OFFERTRADER:\n${quote.lines.map((l) => `- ${l.t}${l.opt ? " (tillval)" : ""}`).join("\n")}` : "",
     declinedItemsLine(decline),
     i?.customer_questions?.length ? `${channel === 'wa' ? 'BAKGRUND: TOLKNINGENS KUNDFRÅGOR (besvara inte äldre frågor igen)' : 'KUNDENS FRÅGOR'}:\n${i.customer_questions.map((q: { question: string }) => "- " + q.question).join("\n")}` : "",
+    qList ? (decline.all ? '' : questionListBlock(qList, body.messages)) :
     !decline.all && (priceRelevant || askFirst) && i?.follow_up_questions?.length ? `MÖJLIGA PRISAVGÖRANDE FÖLJDFRÅGOR (kontrollera hela konversationen först; välj högst ${body.variant === 'kort' ? 1 : 2} faktiskt obesvarade${channel === 'wa' ? ' som firman INTE redan ställt' : ''}):\n${i.follow_up_questions.map((q: string) => "- " + q).join("\n")}` : "",
     i?.risks?.length ? `RISKER:\n${i.risks.map((r: { text: string }) => "- " + r.text).join("\n")}` : "",
     i?.assumptions?.length ? `${channel === 'wa' ? 'AI-TOLKNINGENS ANTAGANDEN (ej verifierade, aldrig belägg för fakta)' : 'ANTAGANDEN'}:\n${i.assumptions.map((a: string) => "- " + a).join("\n")}` : "",
@@ -213,7 +220,7 @@ Deno.serve(async (req) => {
     ].map((x) => "- " + x).join("\n")}`,
     body.suggested_times?.length ? `LEDIGA TIDER FÖR PLATSBESÖK: ${body.suggested_times.join(" eller ")}` : "",
     `HELA KONVERSATIONEN I TIDSORDNING (kund och faktiskt skickade svar, manuella och automatiska):\n${thread}`,
-    channel === 'wa' ? `TIDIGARE FRÅGOR FRÅN FIRMAN (får inte upprepas eller omformuleras; låt obesvarade frågor ligga):\n${focus.previousQuestions.join('\n')}\n\nSENASTE MEDDELANDE FRÅN KUNDEN (enda meddelandet du ska besvara):\n${focus.latest}` : '',
+    channel === 'wa' ? `${qList ? '' : `TIDIGARE FRÅGOR FRÅN FIRMAN (får inte upprepas eller omformuleras; låt obesvarade frågor ligga):\n${focus.previousQuestions.join('\n')}\n\n`}SENASTE MEDDELANDE FRÅN KUNDEN (enda meddelandet du ska besvara):\n${focus.latest}` : '',
     "Skriv nästa svar från firman.",
   ].filter(Boolean).join("\n\n");
 
@@ -239,6 +246,11 @@ Deno.serve(async (req) => {
       last.data.text = normaliseReplyDashes(last.data.text, [body.company.signature, body.company.name, last.data.material_product_reference]);
       problems = check(last.data.text, quote, fixedPrice, channel);
       if (channel === 'wa') problems.push(...whatsappContentProblems(last.data.text, body.messages, last.data.material_product_reference), ...whatsappCommitmentProblems(last.data.text, body.messages, last.data.commitments), ...whatsappClaimProblems(last.data.text, body.messages));
+      if (qList) {
+        // The list allows exactly the reminders it plans; WhatsApp's never-ask-again rule gives way to it.
+        problems = problems.filter(p => !p.startsWith('Samtalsregel: upprepa inte'));
+        problems.push(...reminderProblems(last.data.text), ...repeatedQuestionProblems(last.data.text, qList, body.messages));
+      }
       if (docChannel) {
         const selected = selectDocuments(last.data.document_ids, library, used, enabled, requested);
         if (!Array.isArray(last.data.document_ids) || selected.length !== new Set(last.data.document_ids).size) problems.push('Dokumentvalet är inte tillåtet');
@@ -265,6 +277,8 @@ Deno.serve(async (req) => {
     }
 
     if (!last) throw new Error('No AI response');
+    // QUESTION_LIST: what the customer did not answer or does not know is shown to the craftsman above the draft.
+    if (qList) problems.push(...craftsmanNotices(qList));
     // WhatsApp: work the customer has not asked for was left out of the quote; a person checks before anything is sent.
     const unverified = channel === 'wa' && Array.isArray(body.interpretation?.unverified_items) ? body.interpretation.unverified_items.filter(n => typeof n === 'string') : [];
     if (unverified.length) problems.push(`Underlag saknas: ${unverified.join(', ')} är inte prissatt eftersom kunden inte har bett om det. Kontrollera innan svaret skickas.`);

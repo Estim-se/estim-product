@@ -134,3 +134,50 @@ describe("asking, reminding and telling the craftsman", () => {
     expect(reminderProblems("Jag kan ha missat att det besvarats, men hur många uttag gäller det?")).toEqual([]);
   });
 });
+
+describe("wiring helpers and the flag", () => {
+  it("adds the answers field to a tool without changing anything else", async () => {
+    const { withQuestionAnswers, QUESTION_ANSWERS_FIELD } = await import("../../supabase/functions/_shared/question-list");
+    const tool = { name: "x", input_schema: { type: "object", properties: { a: { type: "string" } }, required: ["a"] } };
+    const wrapped = withQuestionAnswers(tool);
+    expect(Object.keys(wrapped.input_schema.properties as object)).toEqual(["a", QUESTION_ANSWERS_FIELD]);
+    expect(wrapped.input_schema.required).toEqual(["a"]);
+    expect(tool.input_schema.properties).toEqual({ a: { type: "string" } });
+  });
+
+  it("parses answers defensively and shows only unanswered questions to the model", async () => {
+    const { parseQuestionAnswers, questionListPrompt } = await import("../../supabase/functions/_shared/question-list");
+    expect(parseQuestionAnswers([{ question_id: "q1", status: "besvarad", evidence: "fyra" }, { question_id: "q2", status: "klar", evidence: "x" }, "nej"]))
+      .toEqual([{ question_id: "q1", status: "besvarad", evidence: "fyra" }]);
+    expect(parseQuestionAnswers(null)).toEqual([]);
+    const prompt = questionListPrompt({ items: [
+      { id: "q1", text: UTTAG, status: "besvarad", asked: 1, asked_at: t(1), evidence: "fyra", likely: false },
+      { id: "q2", text: KABEL, status: "stalld", asked: 1, asked_at: t(1), evidence: null, likely: false },
+    ] });
+    expect(prompt).toContain(`- q2 | ${KABEL}`);
+    expect(prompt).not.toContain(UTTAG);
+  });
+
+  it("QUESTIONS_FIRST asks until the list is done, with a last stop, and keeps today's rule without the list", async () => {
+    const { questionsFirst, QUESTION_SAFETY_ROUNDS, QUESTION_ROUNDS } = await import("../../supabase/functions/_shared/questions-first");
+    const replies = (n: number) => [{ from: "kund", text: "Hej" }, ...Array.from({ length: n }, () => ({ from: "ai", text: "Fråga?" }))];
+    expect(questionsFirst({ on: true, followUps: 0, messages: replies(3), listDone: false })).toBe(true);
+    expect(questionsFirst({ on: true, followUps: 2, messages: replies(1), listDone: true })).toBe(false);
+    expect(questionsFirst({ on: true, followUps: 2, messages: replies(QUESTION_SAFETY_ROUNDS), listDone: false })).toBe(false);
+    expect(questionsFirst({ on: true, followUps: 2, messages: replies(QUESTION_ROUNDS) })).toBe(false);
+    expect(questionsFirst({ on: false, followUps: 2, messages: replies(0), listDone: false })).toBe(false);
+  });
+
+  it("is registered with both channel parts, and the Edge functions read it per channel", async () => {
+    const { FEATURE_FLAGS } = await import("../../supabase/functions/_shared/feature-flag");
+    expect(FEATURE_FLAGS.QUESTION_LIST.parts).toEqual(["email", "whatsapp"]);
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    for (const fn of ["interpret-request", "write-reply"]) {
+      const src = readFileSync(resolve(__dirname, `../../supabase/functions/${fn}/index.ts`), "utf8");
+      expect(src).toContain('featureChannelsForCompany(flagEnv, db, companyId, "QUESTION_LIST")');
+    }
+    const interpret = readFileSync(resolve(__dirname, "../../supabase/functions/interpret-request/index.ts"), "utf8");
+    expect(interpret).toContain("listOn ? withQuestionAnswers(t) : t");
+  });
+});

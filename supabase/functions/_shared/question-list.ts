@@ -216,3 +216,53 @@ export function repeatedQuestionProblems(text: string, list: QuestionList, messa
   return asked.some(s => blocked.some(q => sameQuestion(s, q.text) || sameQuestion(q.text, s)))
     ? ['Frågelistan: fråga inte igen om något som är besvarat eller väntar på svar'] : [];
 }
+
+/** Tool field interpret-request adds while the list is on: which listed questions the customer's messages answer. */
+export const QUESTION_ANSWERS_FIELD = 'question_answers';
+
+export function withQuestionAnswers<T extends { input_schema: Record<string, unknown> }>(tool: T): T {
+  const properties = (tool.input_schema['properties'] ?? {}) as Record<string, unknown>;
+  return {
+    ...tool,
+    input_schema: {
+      ...tool.input_schema,
+      properties: {
+        ...properties,
+        [QUESTION_ANSWERS_FIELD]: {
+          type: 'array',
+          description: 'För frågor i FRÅGELISTAN som kundens meddelanden besvarar. Tom lista om ingen besvaras.',
+          items: {
+            type: 'object',
+            properties: {
+              question_id: { type: 'string' },
+              status: { type: 'string', enum: ['besvarad', 'vet_inte', 'trolig'] },
+              evidence: { type: 'string', description: 'Ordagrant utdrag ur kundens meddelande' },
+            },
+            required: ['question_id', 'status', 'evidence'],
+          },
+        },
+      },
+    },
+  };
+}
+
+/** The list as interpret-request shows it to the model, with the rule for answering it. */
+export function questionListPrompt(list: QuestionList): string {
+  const open = list.items.filter(q => q.status === 'oppen' || q.status === 'stalld');
+  const lines = open.length ? open.map(q => `- ${q.id} | ${q.text}`) : ['- inga'];
+  return `FRÅGELISTA (id | fråga), frågor som ännu inte är besvarade:\n${lines.join('\n')}\n`
+    + 'Ange i question_answers varje fråga i listan som kunden har besvarat: status "besvarad" med kundens ordagranna svar som evidence, '
+    + '"vet_inte" när kunden skriver att den inte vet eller inte kan svara, och "trolig" när kunden troligen svarat men inte tydligt. '
+    + 'Evidence måste stå ordagrant i ett kundmeddelande. Lägg bara nya, obesvarade prisavgörande frågor i follow_up_questions; upprepa inte frågorna i listan där.';
+}
+
+/** Reads the model's question_answers defensively. */
+export function parseQuestionAnswers(raw: unknown): QuestionAnswer[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.flatMap(a => {
+    if (!a || typeof a !== 'object') return [];
+    const r = a as Record<string, unknown>;
+    if (typeof r.question_id !== 'string' || typeof r.evidence !== 'string' || !['besvarad', 'vet_inte', 'trolig'].includes(r.status as string)) return [];
+    return [{ question_id: r.question_id, status: r.status as QuestionAnswer['status'], evidence: r.evidence }];
+  }).slice(0, MAX_ITEMS);
+}

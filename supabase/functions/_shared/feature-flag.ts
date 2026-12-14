@@ -58,6 +58,9 @@ export const FEATURE_FLAGS = {
   // The price box offers "Vi gör inte detta" per item and "Tacka nej till hela förfrågan"; interpret-request and
   // write-reply keep the choice in the interpretation (_shared/price-decline.ts).
   PRICE_GAP_DECLINE: { label: 'Avböj i prisrutan: per moment eller hela förfrågan', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // interpret-request and write-reply: a saved list of price-deciding questions (open, asked, answered, does not know,
+  // unanswered); asks what is open, reminds once, never asks again, tells the craftsman (_shared/question-list.ts).
+  QUESTION_LIST: { label: 'Frågelista: AI:n håller reda på ställda och besvarade frågor', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
