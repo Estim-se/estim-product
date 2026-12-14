@@ -50,15 +50,15 @@ export function readQuestionList(value: unknown): QuestionList {
   for (const r of raw) {
     if (!r || typeof r !== 'object') continue;
     const q = r as Record<string, unknown>;
-    if (typeof q.id !== 'string' || typeof q.text !== 'string' || !q.text.trim()) continue;
+    if (typeof q['id'] !== 'string' || typeof q['text'] !== 'string' || !q['text'].trim()) continue;
     items.push({
       id: q.id.slice(0, 20),
       text: q.text.slice(0, MAX_TEXT),
-      status: statuses.includes(q.status as QuestionStatus) ? q.status as QuestionStatus : 'oppen',
-      asked: typeof q.asked === 'number' && q.asked >= 0 ? Math.floor(q.asked) : 0,
-      asked_at: typeof q.asked_at === 'string' ? q.asked_at : null,
-      evidence: typeof q.evidence === 'string' ? q.evidence.slice(0, MAX_EVIDENCE) : null,
-      likely: q.likely === true,
+      status: statuses.includes(q['status'] as QuestionStatus) ? q['status'] as QuestionStatus : 'oppen',
+      asked: typeof q['asked'] === 'number' && q['asked'] >= 0 ? Math.floor(q['asked']) : 0,
+      asked_at: typeof q['asked_at'] === 'string' ? q['asked_at'] : null,
+      evidence: typeof q['evidence'] === 'string' ? q['evidence'].slice(0, MAX_EVIDENCE) : null,
+      likely: q['likely'] === true,
     });
     if (items.length >= MAX_ITEMS) break;
   }
@@ -262,7 +262,7 @@ export function parseQuestionAnswers(raw: unknown): QuestionAnswer[] {
   return raw.flatMap(a => {
     if (!a || typeof a !== 'object') return [];
     const r = a as Record<string, unknown>;
-    if (typeof r.question_id !== 'string' || typeof r.evidence !== 'string' || !['besvarad', 'vet_inte', 'trolig'].includes(r.status as string)) return [];
-    return [{ question_id: r.question_id, status: r.status as QuestionAnswer['status'], evidence: r.evidence }];
+    if (typeof r['question_id'] !== 'string' || typeof r['evidence'] !== 'string' || !['besvarad', 'vet_inte', 'trolig'].includes(r['status'] as string)) return [];
+    return [{ question_id: r['question_id'], status: r['status'] as QuestionAnswer['status'], evidence: r['evidence'] }];
   }).slice(0, MAX_ITEMS);
 }
