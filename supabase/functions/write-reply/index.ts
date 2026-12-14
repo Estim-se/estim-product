@@ -31,7 +31,7 @@ import { draftTextForMailboxChange } from '../_shared/mailbox-change-lookup.ts';
 import { REPLY_SAFETY_VERSION, verifiedReplyKind } from '../_shared/reply-safety.ts';
 import { normaliseReplyDashes } from '../_shared/reply-punctuation.ts';
 import { missingPriceItems, priceGapOn, priceGapWarnings } from '../_shared/price-gap.ts';
-import { featureChannelsForCompany } from '../_shared/feature-flag.ts';
+import { channelOn, featureChannelsForCompany } from '../_shared/feature-flag.ts';
 import { DECLINE_ALL_FACTS, DECLINE_ALL_LINE, declinedItemsLine, declinedState } from '../_shared/price-decline.ts';
 import { QUESTIONS_FIRST_FACTS_LINE, QUESTIONS_FIRST_PRICE_LINE, QUESTIONS_FIRST_PROBLEM, questionsFirst } from '../_shared/questions-first.ts';
 import { priceChoiceWarnings, priceConflicts, quoteKeepEditsOn } from '../_shared/quote-merge.ts';
@@ -93,12 +93,19 @@ Deno.serve(async (req) => {
   // Per company: the live channels, plus those ticked on the page "Tester" (docs/feature-flags.md; no read while
   // TEST_COMPANY is off).
   const flagEnv = (name: string) => Deno.env?.get?.(name);
-  const [priceGapList, keepEditsChannels, questionsFirstList, declineList] = await Promise.all([
+  const [priceGapList, keepEditsChannels, questionsFirstList, declineList, caseChannels] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUESTIONS_FIRST"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_DECLINE"),
+    featureChannelsForCompany(flagEnv, db, companyId, "CASES"),
   ]);
+  // CASES (step 9): a reply drafted for a won case (estim_case_receive keep_status) leaves it 'vunnen'.
+  const keepWon = channelOn(caseChannels, channel);
+  const toSvar = () => {
+    const svar = db.from("threads").update({ status: "svar" }).eq("id", threadId);
+    return keepWon ? svar.neq("status", "vunnen") : svar;
+  };
   // PRICE_GAP_DECLINE (test mode, per channel; _shared/price-decline.ts): work a person declined in the price box. A
   // declined request gets a short no without amount or quote; declined items are named as not included.
   const decline = priceGapOn(new Set(declineList), channel) ? declinedState(body.interpretation) : { items: [], all: false };
@@ -126,7 +133,7 @@ Deno.serve(async (req) => {
     const saved = await db.from("drafts").update({ text: "", variant: body.variant, channel,
       edited: false, warnings, needs_review: true,
       ...(docChannel ? { document_ids: [] } : {}) }).eq("thread_id", threadId);
-    await db.from("threads").update({ status: "svar" }).eq("id", threadId);
+    await toSvar();
     if (saved.error) {
       await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
         promptVersion: WRITE_REPLY_VERSION, input: body, error: "draft save failed: " + saved.error.message });
@@ -339,14 +346,14 @@ Deno.serve(async (req) => {
       });
       if (recorded.error) console.warn({ stage: "reply-safety", code: recorded.error.code });
     }
-    await db.from("threads").update({ status: "svar" }).eq("id", threadId);
+    await toSvar();
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
       model: last.model, promptVersion: WRITE_REPLY_VERSION, input: body, output: result,
       durationMs: last.durationMs, inputTokens: last.inputTokens, outputTokens: last.outputTokens });
     return json(result);
   } catch (e) {
     // Keep the thread usable so the user can write by hand.
-    await db.from("threads").update({ status: "svar" }).eq("id", threadId);
+    await toSvar();
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
       promptVersion: WRITE_REPLY_VERSION, input: body, error: String(e) });
     return json({ error: "Kunde inte skriva svaret" }, e instanceof AiError ? e.status : 500);

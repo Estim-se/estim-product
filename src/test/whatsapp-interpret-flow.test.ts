@@ -18,6 +18,8 @@ const state = vi.hoisted(() => ({
   rows: {} as Record<string, unknown>,
   aiQuote: null as unknown,
   failing: [] as string[],
+  // CASES: the status filters added to a thread update (neq).
+  neqs: [] as { table: string; column: string; value: unknown; data: Record<string, unknown> | null }[],
 }));
 const catalog = [
   { id: 'plain', name: 'Byte av uttag', unit: 'st', role: 'elektriker', hours_per_unit: 0.5, material_per_unit_ex_vat: 60, rot_eligible: true },
@@ -28,6 +30,7 @@ vi.mock('../../supabase/functions/_shared/auth.ts', () => ({ requireCompany: asy
   from: (table: string) => {
     state.tables.push(table);
     let byVersion = false;
+    let updating: Record<string, unknown> | null = null;
     const rows: Record<string, unknown> = {
       threads: { id: 'test-thread', customer_id: 'test-customer', place: null, channel: state.channel, interpretation: { items: state.previous } },
       companies: { hourly_rate_ex_vat: 600, travel_fee: 400 }, moments: catalog,
@@ -38,7 +41,8 @@ vi.mock('../../supabase/functions/_shared/auth.ts', () => ({ requireCompany: asy
     const builder = {
       select: () => builder, eq: (column?: string) => { if (column === 'version') byVersion = true; return builder; }, in: () => builder,
       or: () => builder, order: () => builder, limit: () => builder,
-      update: (data: Record<string, unknown>) => { state.updates.push({ table, data }); return builder; },
+      update: (data: Record<string, unknown>) => { state.updates.push({ table, data }); updating = data; return builder; },
+      neq: (column: string, value: unknown) => { state.neqs.push({ table, column, value, data: updating }); return builder; },
       maybeSingle: async () => read(), single: async () => ({ data: rows[table], error: null }),
       then: (resolve: (data: unknown) => unknown) => Promise.resolve({ data: rows[table], error: null }).then(resolve),
     };
@@ -67,7 +71,7 @@ const savedLines = () => (state.rpc.find(r => r.name === 'estim_quote')?.args['p
 const savedThread = () => state.updates.filter(u => u.table === 'threads').map(u => u.data).find(d => 'interpretation' in d) as { facts: string[][]; interpretation: Record<string, unknown> };
 
 beforeEach(async () => {
-  Object.assign(state, { channel: 'wa', address: null, previous: [], calls: [], rpc: [], updates: [], env: {}, tables: [], rows: {}, aiQuote: null, failing: [] });
+  Object.assign(state, { channel: 'wa', address: null, previous: [], calls: [], rpc: [], updates: [], env: {}, tables: [], rows: {}, aiQuote: null, failing: [], neqs: [] });
   state.messages = [
     { from: 'kund', text: 'Hej, jag vill byta 4 uttag och sätta en dimmer i vardagsrummet. Jag bor på Storgatan 12, Stockholm.', sent_at: '2026-12-01T09:00:00Z' },
     { from: 'vv', text: 'Ca 3 000–3 600 kr om du har rätt till ROT.', sent_at: '2026-12-01T09:10:00Z' },
@@ -321,5 +325,35 @@ describe('interpret-request: QUOTE_KEEP_EDITS', () => {
       expect((await post({ price_choice: { name: 'Dimmer', use: 'list' } })).status).toBe(400);
       expect(state.updates).toEqual([]);
     });
+  });
+});
+
+describe('interpret-request: CASES leaves a won case won', () => {
+  const answer = () => interpretation({ items: [{ moment_id: 'plain', moment_name: 'Byte av uttag', quantity: 2, unit: 'st', note: null, evidence: 'byta 4 uttag' }] });
+  it('with CASES on for the channel the status updates skip a thread that is vunnen', async () => {
+    state.channel = 'email';
+    state.env = { CASES: 'email' };
+    state.answer = answer();
+    await run();
+    expect(state.updates).toContainEqual({ table: 'threads', data: { status: 'analys' } });
+    expect(state.neqs).toEqual([{ table: 'threads', column: 'status', value: 'vunnen', data: { status: 'analys' } }]);
+  });
+  it('a failed run sets svar only on a thread that is not won', async () => {
+    state.channel = 'email';
+    state.env = { CASES: 'email' };
+    state.answer = null as unknown as Record<string, unknown>; // the model gives nothing usable: the run fails
+    await run();
+    expect(state.neqs.map(n => n.data)).toEqual([{ status: 'analys' }, { status: 'svar' }]);
+  });
+  it.each([
+    ['CASES off', 'email', {}],
+    ['CASES on for email, a WhatsApp thread', 'wa', { CASES: 'email' }],
+  ])('%s: the update is today\'s', async (_name, channel, env) => {
+    state.channel = channel;
+    state.env = env;
+    state.answer = answer();
+    await run();
+    expect(state.updates).toContainEqual({ table: 'threads', data: { status: 'analys' } });
+    expect(state.neqs).toEqual([]);
   });
 });
