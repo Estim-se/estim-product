@@ -12,5 +12,6 @@ SELECT item, applied FROM (VALUES
   ('inbox/inbox-notify.sql',                      to_regclass('public.inbox_notices') IS NOT NULL AND EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'inbox-notify-worker')),
   ('access/account-retention.sql (daily cron, also cleans attachments)', EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'account-retention')),
   ('access/test-companies.sql',                   to_regclass('public.test_companies') IS NOT NULL AND to_regclass('public.feature_tests') IS NOT NULL AND to_regprocedure('public.estim_set_feature_test(uuid,uuid,text,boolean)') IS NOT NULL AND to_regclass('public.feature_test_events') IS NOT NULL),
-  ('channels/quote-keep-settings.sql',            EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'estim_job_quote' AND md5(replace(prosrc, chr(13), '')) = '2a0c710d8cb6db0affe59732090a53e9'))
+  ('channels/quote-keep-settings.sql',            EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'estim_job_quote' AND md5(replace(prosrc, chr(13), '')) = '2a0c710d8cb6db0affe59732090a53e9')),
+  ('channels/person-draft-keep.sql',             to_regclass('public.draft_person_holds') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'keep_person_draft'))
 ) AS t(item, applied);
