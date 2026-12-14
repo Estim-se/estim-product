@@ -293,10 +293,15 @@ export function createRealStore() {
   // the composer can offer it back. Flag off or no text of a person's: nothing to hold. Resolves false when the hold was
   // refused (the text could not be saved): the rewrite must then not go ahead, and the person is told why. A missing
   // function (SQL not applied) or a failed call is today's flow.
-  const holdPersonText = async (id: string) => {
+  // The part to hold for, or null when there is nothing to hold. Synchronous, so a flow without a hold is not delayed.
+  const holdNeeded = (id: string) => {
     const t = state.threads.find((th) => th.id === id);
     const part = holdPart(t?.ch);
-    if (!holdText || !part || !holdBeforeRewrite(personDraftKeepOn({ data }, t?.ch), state.drafts[id])) return true;
+    return holdText && part && holdBeforeRewrite(personDraftKeepOn({ data }, t?.ch), state.drafts[id]) ? part : null;
+  };
+  const holdPersonText = async (id: string) => {
+    const part = holdNeeded(id);
+    if (!holdText || !part) return true;
     flushDraft(id);
     await queue;
     try {
@@ -539,8 +544,9 @@ export function createRealStore() {
   // New request flow: analys -> interpret -> code-built quote -> reply draft -> svar. Never sends.
   async function actions_runRequest(id: string, decline?: { items: string[]; all: boolean }) {
     if (!ai) return;
-    // PERSON_DRAFT_KEEP: a person's text is held first; when that is refused nothing is run.
-    if (!(await holdPersonText(id))) return;
+    // PERSON_DRAFT_KEEP: a person's text is held first; when that is refused nothing is run. Without a text to hold
+    // nothing is awaited, so the thread turns "analys" at once as today.
+    if (holdNeeded(id) && !(await holdPersonText(id))) return;
     update((s) => {
       const t = s.threads.find((t) => t.id === id);
       if (t) t.status = "analys";

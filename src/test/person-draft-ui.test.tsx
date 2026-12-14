@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useSyncExternalStore } from 'react';
 import { createRealStore } from '@/lib/real-store';
-import { HOLD_REFUSED, type DraftHoldRow } from '@/lib/person-draft';
+import { HOLD_REFUSED, holdBeforeRewrite, holdPart, type DraftHoldRow } from '@/lib/person-draft';
 import { chooseDraftHoldFor, keepDraftHoldFor, readDraftHolds } from '@/lib/person-draft.server';
 import { FEATURE_OFF_MESSAGE } from '@/lib/test-company-rules';
 
@@ -163,8 +163,8 @@ describe.each(['composer', 'mobile', 'hem'] as const)('the box in the %s', (view
     await waitFor(() => expect(choose).toHaveBeenCalledExactlyOnceWith({ data: { threadId: TID, channel: 'whatsapp', keep: 'discard' } }));
   });
 
-  it('is not there with the flag off, for a channel it does not cover, or for SMS', () => {
-    for (const opts of [{ parts: [] }, { parts: ['whatsapp'] }, { parts: ['email', 'whatsapp'], channel: 'sms' }] as Opts[]) {
+  it('is not there with the flag off, or for a channel it does not cover', () => {
+    for (const opts of [{ parts: [] }, { parts: ['whatsapp'] }, { parts: ['email'], channel: 'wa' }] as Opts[]) {
       setup(opts);
       const out = show(view);
       expect(box(), JSON.stringify(opts)).toBeNull();
@@ -210,6 +210,18 @@ describe.each(['composer', 'mobile', 'hem'] as const)('the box in the %s', (view
     expect(box()).toBeNull();
     const shown = (document.body.textContent ?? '').replaceAll(customerText, '').replaceAll(PERSON, '');
     expect(shown).not.toMatch(/\btack|\bthank|inget (nytt )?svar behövs|bara tackar|bekräftar/i);
+  });
+});
+
+describe('the rules', () => {
+  // SMS threads are hidden in the app; the flag's parts are email and whatsapp only.
+  it('cover email and WhatsApp only, and hold only a person\'s non-empty text', () => {
+    expect([holdPart('email'), holdPart('wa'), holdPart('sms'), holdPart('form')]).toEqual(['email', 'whatsapp', null, null]);
+    expect(holdBeforeRewrite(true, { text: 'Hej', edited: true })).toBe(true);
+    expect(holdBeforeRewrite(true, { text: 'Hej', manual: true })).toBe(true);
+    expect(holdBeforeRewrite(true, { text: '  ', edited: true })).toBe(false);
+    expect(holdBeforeRewrite(true, { text: 'Hej', edited: false })).toBe(false);
+    expect(holdBeforeRewrite(false, { text: 'Hej', edited: true })).toBe(false);
   });
 });
 
@@ -268,8 +280,8 @@ describe('"Försök igen" in the store', () => {
     await waitFor(() => expect(ai.write).toHaveBeenCalled());
   });
 
-  it('holds nothing with the flag off, for an untouched AI draft, or for SMS: today\'s flow', async () => {
-    for (const opts of [{ parts: [] }, { parts: ['whatsapp'] }, { draft: { edited: false } }, { channel: 'sms', parts: ['email', 'whatsapp'] }] as Opts[]) {
+  it('holds nothing with the flag off, for another channel or for an untouched AI draft: today\'s flow', async () => {
+    for (const opts of [{ parts: [] }, { parts: ['whatsapp'] }, { parts: ['email'], channel: 'wa' }, { draft: { edited: false } }] as Opts[]) {
       const { store, hold, ai } = setup({ quote: true, ...opts });
       store.retryAi(TID);
       await waitFor(() => expect(ai.write, JSON.stringify(opts)).toHaveBeenCalled());

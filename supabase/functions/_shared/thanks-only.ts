@@ -58,7 +58,7 @@ export function withReplyNeededIf<T extends { input_schema: Record<string, unkno
   return on ? withReplyNeeded(tool) : tool;
 }
 
-const EMOJI = /[\p{Extended_Pictographic}\p{Emoji_Modifier}‍️⃣]/gu;
+const EMOJI = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200D|\uFE0F|\u20E3/gu;
 const EMOTICON = /(?:^|\s)[:;=]-?[)(DPp]+(?=\s|$)/g;
 /** Lower case, letters and digits only, single spaces: for comparing the model's evidence with the message. */
 const plain = (text: string) => text.normalize('NFC').replace(EMOJI, ' ').toLocaleLowerCase('sv')
