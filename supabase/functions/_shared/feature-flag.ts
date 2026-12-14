@@ -60,6 +60,12 @@ export const FEATURE_FLAGS = {
   // thread's channel. SQL in docs/channels/portal-choice-version.sql; without it both fall back to today's functions.
   // Read by src/lib/quote-portal.server.ts, loadWorkspace, the quote mutation and the box above the draft.
   PORTAL_CHOICE_VERSION: { label: 'Kundens val i portalen sparas i offerten', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // The price box offers "Vi gör inte detta" per item and "Tacka nej till hela förfrågan"; interpret-request and
+  // write-reply keep the choice in the interpretation (_shared/price-decline.ts).
+  PRICE_GAP_DECLINE: { label: 'Avböj i prisrutan: per moment eller hela förfrågan', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // interpret-request: email uses WhatsApp's job rules (new request / change / follow-up in the same conversation,
+  // active job only, kept catalog choices, address). WhatsApp always has them (_shared/job-scope.ts).
+  JOB_SCOPE: { label: 'Jobb hålls isär i samma konversation (WhatsApps regler)', group: 'Inkorgen', added: '2026-12-14', parts: ['email'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */

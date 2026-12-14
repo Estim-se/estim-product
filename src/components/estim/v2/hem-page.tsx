@@ -232,7 +232,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onReview, onSend }: 
       {real && <PortalChoiceBox thread={t} />}
       <p className="v2-hem-review-label">Meddelande som skickas</p>
       {aiBusy && gap.length === 0 && choice.length === 0 && <p className="v2-hem-review-busy" role="status"><span className="spin" aria-hidden="true" /><span>AI uppdaterar svarsutkastet…</span></p>}
-      {gap.length > 0 ? <PriceGapBox threadId={t.id} names={gap} busy={Boolean(d?.busy)} /> : choice.length > 0 ? <PriceChoiceBox threadId={t.id} names={choice} busy={Boolean(d?.busy)} /> : (d?.text?.trim() || !aiBusy) && <p className={`v2-hem-review-text${aiBusy ? ' is-busy' : ''}`}>{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
+      {gap.length > 0 ? <PriceGapBox threadId={t.id} names={gap} busy={Boolean(d?.busy)} channel={t.ch} /> : choice.length > 0 ? <PriceChoiceBox threadId={t.id} names={choice} busy={Boolean(d?.busy)} /> : (d?.text?.trim() || !aiBusy) && <p className={`v2-hem-review-text${aiBusy ? ' is-busy' : ''}`}>{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
       {withQuote && t.q && d && <AttachedQuoteCard label={d.att[quoteAttIndex]!} quote={t.q} onOpen={() => actions.openDrawer(t.id)} />}
       {(otherAtts.length > 0 || waDocs.length > 0) && <div className="v2-hem-review-atts">
         <p className="v2-hem-review-label">Bilagor</p>

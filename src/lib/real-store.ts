@@ -26,7 +26,7 @@ import {
 // AI steps are injected so the store stays testable without network access.
 export interface RealAi {
   /** `priceChoice` (QUOTE_KEEP_EDITS): the person's choice between their own price and the price list's. */
-  interpret(id: string, priceChoice?: { name: string; use: "hand" | "list" }[]): Promise<unknown>;
+  interpret(id: string, priceChoice?: { name: string; use: "hand" | "list" }[], decline?: { items: string[]; all: boolean }): Promise<unknown>;
   write(id: string, v: Draft["v"], ch: "email" | "sms" | "wa"): Promise<unknown>;
 }
 
@@ -512,14 +512,14 @@ export function createRealStore() {
     });
   };
   // New request flow: analys -> interpret -> code-built quote -> reply draft -> svar. Never sends.
-  async function actions_runRequest(id: string) {
+  async function actions_runRequest(id: string, decline?: { items: string[]; all: boolean }) {
     if (!ai) return;
     update((s) => {
       const t = s.threads.find((t) => t.id === id);
       if (t) t.status = "analys";
     });
     try {
-      await withTimeout(ai.interpret(id));
+      await withTimeout(decline ? ai.interpret(id, undefined, decline) : ai.interpret(id));
       const channel = state.drafts[id]?.ch;
       await withTimeout(
         ai.write(id, "std", channel === "sms" || channel === "wa" ? channel : "email"),
@@ -536,7 +536,8 @@ export function createRealStore() {
   }
   // Price box (PRICE_GAP_BOX): save the prices, read them back, then rerun interpretation and reply. A failed save
   // rejects so the box keeps its values and shows the error; nothing is rerun and nothing is ever sent.
-  const resolvePriceGap = async (id: string, save: () => Promise<void>) => {
+  // PRICE_GAP_DECLINE: `decline` carries the items a person declined (or the whole request) to the rerun.
+  const resolvePriceGap = async (id: string, save: () => Promise<void>, decline?: { items: string[]; all: boolean }) => {
     if (state.drafts[id]?.busy) return;
     patchDraft(id, (x) => ({ ...x, busy: true }));
     try {
@@ -546,7 +547,7 @@ export function createRealStore() {
       } catch {
         /* the rerun reads the price list on the server; the next reload catches up */
       }
-      await actions_runRequest(id);
+      await actions_runRequest(id, decline);
     } finally {
       patchDraft(id, (x) => (x.busy ? { ...x, busy: false } : x));
     }
