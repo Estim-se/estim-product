@@ -104,7 +104,8 @@ const bodyOf = (def: string) => {
 };
 const md5 = (text: string) => createHash("md5").update(text).digest("hex");
 /** A function definition with one extra space at the start of its body: a different checksum, the same behaviour. */
-const tweak = (def: string) => def.replace("AS $$", "AS $$ ");
+// A function replacement: in a replacement string "$$" would mean a single "$".
+const tweak = (def: string) => def.replace("AS $$", () => "AS $$ ");
 
 const SCHEMA = `
 CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
@@ -141,7 +142,7 @@ const CATALOG = `
 SELECT 'function' AS kind, p.oid::regprocedure::text AS name, concat_ws(' | ', md5(replace(p.prosrc, chr(13), '')), p.prosecdef::text,
   p.provolatile::text, coalesce(p.proconfig::text, ''), coalesce(p.proacl::text, ''), pg_get_function_result(p.oid)) AS detail
   FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace
-UNION ALL SELECT 'constraint', conrelid::regclass::text || '.' || conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace = 'public'::regnamespace
+UNION ALL SELECT 'constraint', conrelid::regclass::text || '.' || conname, pg_get_constraintdef(oid) FROM pg_constraint WHERE connamespace = 'public'::regnamespace AND contype <> 'n'
 UNION ALL SELECT 'column', a.attrelid::regclass::text || '.' || a.attname, format_type(a.atttypid, a.atttypmod) || coalesce(' ' || a.attacl::text, '')
   FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r' AND a.attnum > 0 AND NOT a.attisdropped
 UNION ALL SELECT 'relation', c.oid::regclass::text, c.relkind::text || coalesce(' ' || c.relacl::text, '') FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace
