@@ -9,7 +9,7 @@ import { useSyncExternalStore } from 'react';
 import { createRealStore } from '@/lib/real-store';
 import { HOLD_REFUSED, type DraftHoldRow } from '@/lib/person-draft';
 import { chooseDraftHoldFor, keepDraftHoldFor, readDraftHolds } from '@/lib/person-draft.server';
-import { FEATURE_OFF_MESSAGE } from '@/lib/test-company.server';
+import { FEATURE_OFF_MESSAGE } from '@/lib/test-company-rules';
 
 type ChooseInput = { data: { threadId: string; channel: string; keep: string } };
 const fx = vi.hoisted(() => ({
