@@ -49,6 +49,8 @@ describe('the kept choice', () => {
     expect(declinedItemsLine({ items: ['Golvvärme', 'Elcentral'], all: false })).toBe('INGÅR INTE: Företaget utför inte följande. Säg kort och vänligt att det inte ingår och prissätt bara resten: Golvvärme, Elcentral.');
     expect(declinedItemsLine({ items: ['A'], all: true })).toBe('');
     for (const line of [DECLINE_ALL_LINE, DECLINE_ALL_FACTS]) expect(line).not.toMatch(/\d|\bkr\b/);
+    expect(DECLINE_ALL_LINE).toMatch(/annat arbete/);
+    expect(DECLINE_ALL_LINE).toMatch(/Ställ inga andra frågor/);
   });
 
   it('is a test-mode flag for email and WhatsApp', () => {

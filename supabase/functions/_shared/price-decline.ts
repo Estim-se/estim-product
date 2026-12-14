@@ -62,7 +62,8 @@ export function declineFact(choice: DeclineChoice): string | null {
 
 /** write-reply's price line when the whole request is declined. */
 export const DECLINE_ALL_LINE = 'TACKA NEJ: Företaget tar inte det här jobbet. Skriv ett kort och vänligt svar som tackar för förfrågan och säger att '
-  + 'ni inte kan ta jobbet. Ge inga belopp, nämn ingen offert, inga tider, inget platsbesök och inga tekniska råd. Ställ inga frågor.';
+  + 'ni inte kan ta jobbet. Avsluta med en enda kort fråga om det finns något annat arbete ni kan hjälpa till med. '
+  + 'Ge inga belopp, nämn ingen offert, inga tider, inget platsbesök och inga tekniska råd. Ställ inga andra frågor.';
 
 /** write-reply's facts line when the whole request is declined. */
 export const DECLINE_ALL_FACTS = 'FAKTA: Inga belopp och ingen offert i det här svaret.';
