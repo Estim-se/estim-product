@@ -49,6 +49,14 @@ export const quoteSchema = z.object({
     )
     .max(200),
 });
+export const quoteCheckSchema = z.object({
+  version: z.number().int().min(0).max(1_000_000).nullable(),
+  decidedAt: z
+    .string()
+    .max(64)
+    .refine((value) => !Number.isNaN(Date.parse(value)))
+    .nullable(),
+});
 export const draftSchema = z.object({
   text: z.string().max(30000),
   v: z.enum(["std", "kort", "formell"]),
@@ -64,7 +72,14 @@ export const mutationSchema = z.discriminatedUnion("kind", [
     moments: z.array(momentSchema).length(10),
   }),
   z.object({ kind: z.literal("request"), request: requestSchema }),
-  z.object({ kind: z.literal("quote"), id: z.string().uuid(), quote: quoteSchema }),
+  z.object({
+    kind: z.literal("quote"),
+    id: z.string().uuid(),
+    quote: quoteSchema,
+    // PORTAL_CHOICE_VERSION (off by default): the version the drawer opened from and the newest customer decision the
+    // workspace knew of (a server timestamp). Sent only with the flag on; the server checks the flag again.
+    check: quoteCheckSchema.optional(),
+  }),
   z.object({ kind: z.literal("draft"), id: z.string().uuid(), draft: draftSchema }),
   z.object({ kind: z.literal("approve"), id: z.string().uuid() }),
   z.object({

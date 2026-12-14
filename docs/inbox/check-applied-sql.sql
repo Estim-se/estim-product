@@ -14,5 +14,6 @@ SELECT item, applied FROM (VALUES
   ('access/test-companies.sql',                   to_regclass('public.test_companies') IS NOT NULL AND to_regclass('public.feature_tests') IS NOT NULL AND to_regprocedure('public.estim_set_feature_test(uuid,uuid,text,boolean)') IS NOT NULL AND to_regclass('public.feature_test_events') IS NOT NULL),
   ('channels/quote-keep-settings.sql',            EXISTS (SELECT 1 FROM pg_proc WHERE proname = 'estim_job_quote' AND md5(replace(prosrc, chr(13), '')) IN ('2a0c710d8cb6db0affe59732090a53e9', '8607cd08f6300bcc9c16118c5e807102')),
   ('channels/portal-choice-version.sql',          to_regprocedure('public.estim_quote_portal_decide_v2(text,text,text,jsonb,text,text)') IS NOT NULL AND to_regprocedure('public.estim_quote_save_checked(uuid,jsonb,integer,timestamptz)') IS NOT NULL),
+  ('channels/person-draft-keep.sql',             to_regclass('public.draft_person_holds') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_trigger WHERE tgname = 'keep_person_draft') AND to_regprocedure('public.estim_draft_hold_keep(uuid)') IS NOT NULL),
   ('channels/rot-room.sql',                       to_regprocedure('public.estim_rot_room(jsonb)') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.quotes'::regclass AND attname = 'rot_room' AND NOT attisdropped))
 ) AS t(item, applied);

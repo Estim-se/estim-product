@@ -33,6 +33,7 @@ import { normaliseReplyDashes } from '../_shared/reply-punctuation.ts';
 import { missingPriceItems, priceGapOn, priceGapWarnings } from '../_shared/price-gap.ts';
 import { featureChannelsForCompany } from '../_shared/feature-flag.ts';
 import { DECLINE_ALL_FACTS, DECLINE_ALL_LINE, declinedItemsLine, declinedState } from '../_shared/price-decline.ts';
+import { jobRulesOn } from '../_shared/job-scope.ts';
 import { QUESTIONS_FIRST_FACTS_LINE, QUESTIONS_FIRST_PRICE_LINE, QUESTIONS_FIRST_PROBLEM, questionsFirst } from '../_shared/questions-first.ts';
 import { priceChoiceWarnings, priceConflicts, quoteKeepEditsOn } from '../_shared/quote-merge.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
@@ -47,6 +48,10 @@ interface StoredInterpretation {
   unverified_items?: string[];
   items?: unknown;
 }
+
+// The reply fields WhatsApp's checks need (times and commitments with their evidence, an exact material product);
+// shared with email under JOB_SCOPE so both channels ask the model for exactly the same thing.
+const JOB_REPLY_FIELDS = { material_product_reference: { type: ['string', 'null'], description: 'Exakt produktlänk eller modell ordagrant från kundens egna meddelanden, bara om svaret säger att det materialet ingår; annars null.' }, commitments: { type: 'array', description: 'Varje tid, datum, tillgänglighet eller överenskommelse som svaret nämner, med underlag. Tom lista om svaret inte nämner någon.', items: { type: 'object', properties: { quote: { type: 'string', description: 'Ordagrann del av svaret som nämner tiden eller överenskommelsen' }, kind: { type: 'string', enum: ['kundens_onskemal', 'forslag', 'bekraftat'], description: 'kundens_onskemal: kundens egen önskan, återges som önskan; forslag: ett förslag firman redan har skrivit; bekraftat: något firman redan har bekräftat' }, evidence: { type: ['string', 'null'], description: 'Ordagrant utdrag ur konversationen som visar underlaget' } }, required: ['quote', 'kind', 'evidence'] } } };
 
 interface Reply { text: string; why: string; answered_questions: string[]; document_ids?: string[]; material_product_reference?: string | null; commitments?: unknown }
 
@@ -93,12 +98,17 @@ Deno.serve(async (req) => {
   // Per company: the live channels, plus those ticked on the page "Tester" (docs/feature-flags.md; no read while
   // TEST_COMPANY is off).
   const flagEnv = (name: string) => Deno.env?.get?.(name);
-  const [priceGapList, keepEditsChannels, questionsFirstList, declineList] = await Promise.all([
+  const [priceGapList, keepEditsChannels, questionsFirstList, declineList, jobScopeList] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUESTIONS_FIRST"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_DECLINE"),
+    featureChannelsForCompany(flagEnv, db, companyId, "JOB_SCOPE"),
   ]);
+  // JOB_SCOPE for email (test mode, part email; _shared/job-scope.ts): WhatsApp's reply checks for times and
+  // commitments, claims, material and repeated requests, with the same rules in the prompt. Not the 80-word limit or
+  // the first-name rule. WhatsApp itself is unchanged.
+  const emailScope = channel === 'email' && jobRulesOn('email', jobScopeList);
   // PRICE_GAP_DECLINE (test mode, per channel; _shared/price-decline.ts): work a person declined in the price box. A
   // declined request gets a short no without amount or quote; declined items are named as not included.
   const decline = priceGapOn(new Set(declineList), channel) ? declinedState(body.interpretation) : { items: [], all: false };
@@ -182,6 +192,7 @@ Deno.serve(async (req) => {
     variant: body.variant ?? "std",
     fixedPrice,
     firstReply,
+    ...(emailScope ? { jobScope: true } : {}),
   });
 
   const thread = formatConversation(body.messages);
@@ -229,7 +240,9 @@ Deno.serve(async (req) => {
       }
       attempts++;
       const tool = channel === 'wa'
-        ? { ...WRITE_REPLY_TOOL, input_schema: { ...WRITE_REPLY_TOOL.input_schema, properties: { ...(WRITE_REPLY_TOOL.input_schema['properties'] as Record<string, unknown>), document_ids: { type: 'array', items: { type: 'string' } }, material_product_reference: { type: ['string', 'null'], description: 'Exakt produktlänk eller modell ordagrant från kundens egna meddelanden, bara om svaret säger att det materialet ingår; annars null.' }, commitments: { type: 'array', description: 'Varje tid, datum, tillgänglighet eller överenskommelse som svaret nämner, med underlag. Tom lista om svaret inte nämner någon.', items: { type: 'object', properties: { quote: { type: 'string', description: 'Ordagrann del av svaret som nämner tiden eller överenskommelsen' }, kind: { type: 'string', enum: ['kundens_onskemal', 'forslag', 'bekraftat'], description: 'kundens_onskemal: kundens egen önskan, återges som önskan; forslag: ett förslag firman redan har skrivit; bekraftat: något firman redan har bekräftat' }, evidence: { type: ['string', 'null'], description: 'Ordagrant utdrag ur konversationen som visar underlaget' } }, required: ['quote', 'kind', 'evidence'] } } }, required: [...(WRITE_REPLY_TOOL.input_schema['required'] as string[]), 'document_ids', 'material_product_reference'] } }
+        ? { ...WRITE_REPLY_TOOL, input_schema: { ...WRITE_REPLY_TOOL.input_schema, properties: { ...(WRITE_REPLY_TOOL.input_schema['properties'] as Record<string, unknown>), document_ids: { type: 'array', items: { type: 'string' } }, ...JOB_REPLY_FIELDS }, required: [...(WRITE_REPLY_TOOL.input_schema['required'] as string[]), 'document_ids', 'material_product_reference'] } }
+        : emailScope
+        ? { ...WRITE_REPLY_TOOL, input_schema: { ...WRITE_REPLY_TOOL.input_schema, properties: { ...(WRITE_REPLY_TOOL.input_schema['properties'] as Record<string, unknown>), ...(emailDocs ? { document_ids: { type: 'array', items: { type: 'string' } } } : {}), ...JOB_REPLY_FIELDS }, required: [...(WRITE_REPLY_TOOL.input_schema['required'] as string[]), ...(emailDocs ? ['document_ids'] : []), 'material_product_reference'] } }
         : emailDocs
         ? { ...WRITE_REPLY_TOOL, input_schema: { ...WRITE_REPLY_TOOL.input_schema, properties: { ...(WRITE_REPLY_TOOL.input_schema['properties'] as Record<string, unknown>), document_ids: { type: 'array', items: { type: 'string' } } }, required: [...(WRITE_REPLY_TOOL.input_schema['required'] as string[]), 'document_ids'] } }
         : WRITE_REPLY_TOOL;
@@ -238,7 +251,7 @@ Deno.serve(async (req) => {
       // Normal hyphens instead of en/em dashes, before every check, the reply-safety verification and the save.
       last.data.text = normaliseReplyDashes(last.data.text, [body.company.signature, body.company.name, last.data.material_product_reference]);
       problems = check(last.data.text, quote, fixedPrice, channel);
-      if (channel === 'wa') problems.push(...whatsappContentProblems(last.data.text, body.messages, last.data.material_product_reference), ...whatsappCommitmentProblems(last.data.text, body.messages, last.data.commitments), ...whatsappClaimProblems(last.data.text, body.messages));
+      if (channel === 'wa' || emailScope) problems.push(...whatsappContentProblems(last.data.text, body.messages, last.data.material_product_reference), ...whatsappCommitmentProblems(last.data.text, body.messages, last.data.commitments), ...whatsappClaimProblems(last.data.text, body.messages));
       if (docChannel) {
         const selected = selectDocuments(last.data.document_ids, library, used, enabled, requested);
         if (!Array.isArray(last.data.document_ids) || selected.length !== new Set(last.data.document_ids).size) problems.push('Dokumentvalet är inte tillåtet');
@@ -278,7 +291,7 @@ Deno.serve(async (req) => {
       warnings: problems,
       // If the guard still fails after the retry the draft is kept, but blocked from sending.
       // WhatsApp: every rule still broken after the retry needs a person, which also blocks automatic sending.
-      needs_review: channel === 'wa' ? whatsappNeedsReview(problems) : problems.some((p) => p.startsWith("Belopp") || p.startsWith("'Fast pris'") || p.includes('okument') || p.startsWith('Materialregel:') || p.startsWith('Samtalsregel:')),
+      needs_review: channel === 'wa' || emailScope ? whatsappNeedsReview(problems) : problems.some((p) => p.startsWith("Belopp") || p.startsWith("'Fast pris'") || p.includes('okument') || p.startsWith('Materialregel:') || p.startsWith('Samtalsregel:')),
       ...(docChannel ? { document_ids: selectDocuments(last.data.document_ids, library, used, enabled, requested).map(d => d.id) } : {}),
       attempts,
       ...(autoAttach && quote ? { quote_attached: quoteAttachmentLabel(quote.nr) } : {}),
@@ -327,13 +340,16 @@ Deno.serve(async (req) => {
     // verified plain question or acknowledgement, for every channel. Only an AI job may record it; the database binds
     // it to the saved text, so an edit or a new draft voids it. Unverified, failed or not yet applied: manual as today.
     if (auth.jobId) {
+      // REPLY_DEFER_OK (test mode, per channel): "we will come back" without a time or amount may count as an
+      // acknowledgement. Read only here, for an AI job; passed as an option, never as a channel argument.
+      const allowDefer = priceGapOn(new Set(await featureChannelsForCompany(flagEnv, db, companyId, "REPLY_DEFER_OK")), channel);
       const kind = verifiedReplyKind({
         text: result.text, signature: body.company.signature, latestCustomer: focus.latest,
         followUpQuestions: body.interpretation?.follow_up_questions?.length ?? 0,
         recommendedAction: body.interpretation?.recommended_action,
         warnings: result.warnings.length, needsReview: result.needs_review,
         attachments: (attachments ?? body.attachments).length,
-        documents: docChannel ? (result.document_ids?.length ?? 0) : 0,
+        documents: docChannel ? (result.document_ids?.length ?? 0) : 0, allowDefer,
       });
       const recorded = await db.rpc("estim_record_reply_safety", {
         p_job_id: auth.jobId, p_text: result.text, p_kind: kind, p_policy_version: REPLY_SAFETY_VERSION,
