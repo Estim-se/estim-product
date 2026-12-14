@@ -242,7 +242,7 @@ describe('CASES on for email: same mail thread', () => {
     expect((created!['payload'] as Row)['suggested_merge_thread_id']).toBeUndefined();
     const newThread = db.rows('threads').at(-1)!['id'];
     expect(rpcArgs('estim_case_route')).toEqual([{ cid: 'c1', tid: newThread, target: 'won', case_kind: 'tillagg', routed: 'ai', confidence: 0.8 }]);
-    expect(draftWarnings(String(newThread))).toEqual(['Sorterat som tillägg till #1003 – kontrollera']);
+    expect(draftWarnings(String(newThread))).toEqual(['Sorterat som tillägg till #1003, kontrollera']);
     expect(db.rows('threads').find(t => t['id'] === 'won')!['status']).toBe('vunnen');
   });
 
@@ -294,7 +294,7 @@ describe('CASES on for email: a new mail thread', () => {
     expect(rpcArgs('estim_receive_email')).toEqual([expect.objectContaining({ payload: expect.objectContaining({ mode: 'new_thread', suggested_merge_thread_id: 'open' }) })]);
     const newThread = String(db.rows('threads').at(-1)!['id']);
     expect(rpcArgs('estim_case_route')).toEqual([{ cid: 'c1', tid: newThread, target: null, case_kind: 'huvud', routed: 'ai', confidence: 0.8 }]);
-    expect(draftWarnings(newThread)).toEqual(['Gäller kanske #1002 – kontrollera']);
+    expect(draftWarnings(newThread)).toEqual(['Gäller eventuellt #1002, kontrollera']);
     expect(rpcCalls('estim_record_email_sender_proof')).toEqual([]);
   });
 
@@ -389,6 +389,6 @@ describe('CASES on for email: fallbacks', () => {
     expect(rpcArgs('estim_case_receive')).toEqual([expect.objectContaining({ mode: 'keep_status' })]);
     expect(db.calls).toContain('threads.update({"status":"svar"}).eq(id,won).eq(company_id,c1).neq(status,vunnen)');
     expect(db.rows('threads').find(t => t['id'] === 'won')!['status']).toBe('vunnen');
-    expect(draftWarnings('won')).toEqual(['AI kunde inte svara just nu', 'Gäller kanske en ändring av #1003 – kontrollera']);
+    expect(draftWarnings('won')).toEqual(['AI kunde inte svara just nu', 'Gäller eventuellt en ändring av #1003, kontrollera']);
   });
 });

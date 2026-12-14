@@ -30,7 +30,7 @@ in `inbound-pipeline.ts`, behind `CASES` (part `email`).
 - **A new mail thread joins a case only on a safe signal** that code verifies: a quote number in the text that belongs
   to exactly one of this customer's cases (`#1002`, `offert 1002`), or a reply to something the company sent.
   Otherwise it is a new conversation; the classifier's guess (an open case only) is stored as
-  `suggested_merge_thread_id`, so the existing "Slå ihop tråd" card offers it, and the draft says "Gäller kanske #1002 –
+  `suggested_merge_thread_id`, so the existing "Slå ihop tråd" card offers it, and the draft says "Gäller eventuellt #1002,
   kontrollera".
 - **Never a guess into a won case, and a completed case never receives**: a message for it becomes a new case linked
   with kind `uppfoljning`.

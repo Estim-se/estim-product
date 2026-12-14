@@ -17,7 +17,7 @@
 //     open, no usable classifier answer  -> stays (as the mail thread did before), never sent automatically
 //   no anchor:
 //     no open case                       -> new case
-//     the classifier points at an open case -> new case, that case offered as merge ("Gäller kanske #1002")
+//     the classifier points at an open case -> new case, that case offered as merge ("Gäller eventuellt #1002")
 //     the classifier says new            -> new case
 //     no usable classifier answer        -> new case, the latest open case offered as merge
 //
@@ -160,8 +160,8 @@ export function caseRouteWarning(route: CaseRoute, cases: readonly CustomerCase[
     const nr = caseNumber(cases, id);
     return nr ? `#${nr}` : 'ett tidigare ärende';
   };
-  if (route.suggestMerge) return `Gäller kanske ${ref(route.suggestMerge)} – kontrollera`;
-  if (route.mode === 'new' && route.kind === 'tillagg') return `Sorterat som tillägg till ${ref(route.target)} – kontrollera`;
-  if (route.mode === 'keep_status' && route.confidence < 1) return `Gäller kanske en ändring av ${ref(route.target)} – kontrollera`;
+  if (route.suggestMerge) return `Gäller eventuellt ${ref(route.suggestMerge)}, kontrollera`;
+  if (route.mode === 'new' && route.kind === 'tillagg') return `Sorterat som tillägg till ${ref(route.target)}, kontrollera`;
+  if (route.mode === 'keep_status' && route.confidence < 1) return `Gäller eventuellt en ändring av ${ref(route.target)}, kontrollera`;
   return null;
 }

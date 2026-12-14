@@ -136,10 +136,10 @@ describe('quote numbers and anchors', () => {
 
 describe('the notice on the draft', () => {
   it('names the quote to check, and stays silent for a certain route', () => {
-    expect(caseRouteWarning(routeCase({}, ALL, said('open-old', 'andring')), ALL)).toBe('Gäller kanske #1001 – kontrollera');
-    expect(caseRouteWarning(routeCase({}, [kase('x')], null), [kase('x')])).toBe('Gäller kanske ett tidigare ärende – kontrollera');
-    expect(caseRouteWarning(routeCase(reply('won'), ALL, said('won', 'andring')), ALL)).toBe('Sorterat som tillägg till #1003 – kontrollera');
-    expect(caseRouteWarning(routeCase(reply('won'), ALL, null), ALL)).toBe('Gäller kanske en ändring av #1003 – kontrollera');
+    expect(caseRouteWarning(routeCase({}, ALL, said('open-old', 'andring')), ALL)).toBe('Gäller eventuellt #1001, kontrollera');
+    expect(caseRouteWarning(routeCase({}, [kase('x')], null), [kase('x')])).toBe('Gäller eventuellt ett tidigare ärende, kontrollera');
+    expect(caseRouteWarning(routeCase(reply('won'), ALL, said('won', 'andring')), ALL)).toBe('Sorterat som tillägg till #1003, kontrollera');
+    expect(caseRouteWarning(routeCase(reply('won'), ALL, null), ALL)).toBe('Gäller eventuellt en ändring av #1003, kontrollera');
     expect(caseRouteWarning(routeCase(reply('won'), ALL, said('won', 'foljdfraga')), ALL)).toBeNull();
     expect(caseRouteWarning(routeCase(reply('open'), ALL, said('open', 'andring')), ALL)).toBeNull();
     expect(caseRouteWarning(routeCase({}, [], null), [])).toBeNull();
