@@ -55,6 +55,9 @@ export const FEATURE_FLAGS = {
   // write-reply: while price-deciding questions are open the reply only asks them (no amount, no quote), so it can go
   // out automatically during the day; the price comes when the questions are answered (_shared/questions-first.ts).
   QUESTIONS_FIRST: { label: 'Fråga först: AI:n frågar det som avgör priset innan den ger pris', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // The price box offers "Vi gör inte detta" per item and "Tacka nej till hela förfrågan"; interpret-request and
+  // write-reply keep the choice in the interpretation (_shared/price-decline.ts).
+  PRICE_GAP_DECLINE: { label: 'Avböj i prisrutan: per moment eller hela förfrågan', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
