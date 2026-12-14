@@ -32,7 +32,7 @@ only when its flag is removed from `FEATURE_FLAGS` in the code.
 ## Flags with parts (channels, steps, kinds, …)
 
 A flag can be split into parts that are switched one by one: `parts: ['email', 'whatsapp']` for something that works
-per channel (today `PRICE_GAP_BOX` and `QUOTE_KEEP_EDITS`), or any names the implementation needs
+per channel (today `PRICE_GAP_BOX`, `QUOTE_KEEP_EDITS`, `QUESTIONS_FIRST` and `PORTAL_CHOICE_VERSION`, whose part is the thread's channel), or any names the implementation needs
 (`parts: ['offert', 'faktura']`). Part names are lower case (a-z, 0-9, _). The page "Tester" shows one box per part
 (e.g. "Prisrutan … · E-post" and "… · WhatsApp") for your test company and for each pilot company; each choice is saved
 as the flag's name plus the part (`PRICE_GAP_BOX_EMAIL`). Nothing else has to be registered: adding a part to the list

@@ -55,12 +55,20 @@ export const FEATURE_FLAGS = {
   // write-reply: while price-deciding questions are open the reply only asks them (no amount, no quote), so it can go
   // out automatically during the day; the price comes when the questions are answered (_shared/questions-first.ts).
   QUESTIONS_FIRST: { label: 'Fråga först: AI:n frågar det som avgör priset innan den ger pris', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // The customer's portal choice becomes a quote version (estim_quote_portal_decide_v2) and a quote save from the
+  // drawer is refused instead of landing on top of a customer decision (estim_quote_save_checked); the part is the
+  // thread's channel. SQL in docs/channels/portal-choice-version.sql; without it both fall back to today's functions.
+  // Read by src/lib/quote-portal.server.ts, loadWorkspace, the quote mutation and the box above the draft.
+  PORTAL_CHOICE_VERSION: { label: 'Kundens val i portalen sparas i offerten', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
   // The price box offers "Vi gör inte detta" per item and "Tacka nej till hela förfrågan"; interpret-request and
   // write-reply keep the choice in the interpretation (_shared/price-decline.ts).
   PRICE_GAP_DECLINE: { label: 'Avböj i prisrutan: per moment eller hela förfrågan', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
   // interpret-request: email uses WhatsApp's job rules (new request / change / follow-up in the same conversation,
   // active job only, kept catalog choices, address). WhatsApp always has them (_shared/job-scope.ts).
   JOB_SCOPE: { label: 'Jobb hålls isär i samma konversation (WhatsApps regler)', group: 'Inkorgen', added: '2026-12-14', parts: ['email'] },
+  // write-reply → reply safety (_shared/reply-safety.ts): "we will come back" without a time, day, booking or amount counts
+  // as an acknowledgement, so it may go out automatically; the option is passed in, never a channel argument.
+  REPLY_DEFER_OK: { label: 'Återkommer räknas som kvittens (utan tid eller belopp)', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
   // interpret-request and write-reply: a saved list of price-deciding questions (open, asked, answered, does not know,
   // unanswered); asks what is open, reminds once, never asks again, tells the craftsman (_shared/question-list.ts).
   QUESTION_LIST: { label: 'Frågelista: AI:n håller reda på ställda och besvarade frågor', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },

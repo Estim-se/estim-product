@@ -17,6 +17,7 @@ import {
   type PortalQuoteView,
 } from './quote-portal';
 import { portalAppUrl } from './quote-portal-flag.server';
+import { decidePortalQuote } from './portal-choice.server';
 
 type Env = Record<string, string | undefined>;
 
@@ -245,14 +246,24 @@ export async function submitPortalDecision(
   const beforeRow = before.data as Record<string, unknown>;
   const rawSnapshot = beforeRow['snapshot'] as SentQuoteSnapshot | undefined;
 
-  const decided = await dyn.rpc('estim_quote_portal_decide', {
-    p_token_hash: hash,
-    p_decision: input.decision,
-    p_name: input.name ?? null,
-    p_choice: input.choice ?? null,
-    p_reason: input.reason ?? null,
-    p_ip_hash: hashClientIp(input.ip),
-  });
+  // PORTAL_CHOICE_VERSION (off by default): with the flag on for the thread's company and channel the choice also
+  // becomes a quote version (estim_quote_portal_decide_v2); off, or without that SQL, today's call. Same answer.
+  const decided = await decidePortalQuote(
+    dyn,
+    {
+      companyId: typeof beforeRow['company_id'] === 'string' ? beforeRow['company_id'] : '',
+      threadId: typeof beforeRow['thread_id'] === 'string' ? beforeRow['thread_id'] : '',
+    },
+    {
+      p_token_hash: hash,
+      p_decision: input.decision,
+      p_name: input.name ?? null,
+      p_choice: input.choice ?? null,
+      p_reason: input.reason ?? null,
+      p_ip_hash: hashClientIp(input.ip),
+    },
+    env,
+  );
   if (decided.error || !decided.data || typeof decided.data !== 'object') {
     return { ok: false, reason: 'decision_failed' };
   }
