@@ -1,6 +1,7 @@
-// Real PostgreSQL (PGlite) checks of docs/channels/person-draft-keep.sql: a person's draft is copied before a new
-// customer message empties it, nothing else is copied, the update itself is unchanged, and members choose between their
-// text and the AI's within their own company. The receive and send steps below repeat the exact draft statements of
+// Real PostgreSQL (PGlite) checks of docs/channels/person-draft-keep.sql: a waiting draft (a person's or the AI's) is
+// copied before a new customer message empties it, marked by_person when a person wrote it, nothing else is copied, the
+// update itself is unchanged, members choose between their text and the AI's within their own company, and a member can
+// hold their text before asking the AI again. The receive and send steps below repeat the exact draft statements of
 // estim_receive_email and estim_prepare_send. Synthetic data only. Kept outside default discovery until applied.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -47,6 +48,8 @@ async function as<R = Record<string, unknown>>(who: string, query: string): Prom
 const one = async <V>(query: string) => (await db.query<{ v: V }>(query)).rows[0]!.v;
 const draft = () => db.query<{ text: string; edited: boolean }>(`SELECT text, edited FROM public.drafts WHERE thread_id='${T}'`).then(r => r.rows[0]!);
 const holds = () => one<number>(`SELECT count(*)::int AS v FROM public.draft_person_holds`);
+const hold = () => db.query<{ person_text: string; by_person: boolean; ai_text: string | null }>(
+  `SELECT person_text, by_person, ai_text FROM public.draft_person_holds WHERE thread_id='${T}'`).then(r => r.rows[0]);
 
 /** A customer message arrives: the message and the draft reset of estim_receive_email, in one transaction. */
 const receive = (text: string) => db.exec(`BEGIN;
@@ -78,6 +81,7 @@ describe("the proposal", () => {
     expect(sql).not.toMatch(/ALTER TABLE public\.(drafts|messages|threads)\b/);
     expect(sql).not.toMatch(/CREATE OR REPLACE FUNCTION public\.(estim_receive|estim_receive_email|estim_prepare_send)\(/);
     await db.exec(undo);
+    expect(await one<number>(`SELECT count(*)::int AS v FROM pg_proc WHERE proname IN ('estim_draft_hold_keep','estim_draft_hold_choose','estim_keep_person_draft')`)).toBe(0);
     expect(await one<string | null>(`SELECT to_regclass('public.draft_person_holds')::text AS v`)).toBeNull();
     expect(await one<number>(`SELECT count(*)::int AS v FROM pg_trigger WHERE tgname='keep_person_draft'`)).toBe(0);
   });
@@ -88,10 +92,19 @@ describe("the copy", () => {
     await personWrites("Hej! Vi kan komma på tisdag.");
     await receive("En sak till");
     expect(await draft()).toEqual({ text: "", edited: false });
-    expect(await one<string>(`SELECT person_text AS v FROM public.draft_person_holds WHERE thread_id='${T}'`)).toBe("Hej! Vi kan komma på tisdag.");
+    expect(await hold()).toEqual({ person_text: "Hej! Vi kan komma på tisdag.", by_person: true, ai_text: null });
   });
 
-  it("copies nothing for an AI draft, an empty draft, a send or an AI rewrite", async () => {
+  it("keeps the AI's waiting draft too, marked as not a person's, held at the customer message's time", async () => {
+    await receive("Tack!");
+    expect(await draft()).toEqual({ text: "", edited: false });
+    expect(await hold()).toEqual({ person_text: "AI-utkast", by_person: false, ai_text: null });
+    expect(await one<boolean>(`SELECT (h.held_at = m.created_at) AS v FROM public.draft_person_holds h
+      JOIN public.messages m ON m.thread_id = h.thread_id AND m."from" = 'kund'`)).toBe(true);
+  });
+
+  it("copies nothing for an empty draft, a send or an AI rewrite", async () => {
+    await db.exec(`UPDATE public.drafts SET text='' WHERE thread_id='${T}'`);
     await receive("Första");
     expect(await holds()).toBe(0);
     await personWrites("   ");
@@ -113,6 +126,14 @@ describe("the copy", () => {
     await receive("Meddelande 2");
     const h = (await db.query<{ person_text: string; ai_text: string | null }>(`SELECT person_text, ai_text FROM public.draft_person_holds`)).rows;
     expect(h).toEqual([{ person_text: "Version två", ai_text: null }]);
+  });
+
+  it("a later AI draft replaces a person's hold and is marked as the AI's", async () => {
+    await personWrites("Min text");
+    await receive("Meddelande 1");
+    await db.exec(`UPDATE public.drafts SET text='AI-svar', edited=false WHERE thread_id='${T}'`);
+    await receive("Meddelande 2");
+    expect(await hold()).toEqual({ person_text: "AI-svar", by_person: false, ai_text: null });
   });
 });
 
@@ -144,5 +165,36 @@ describe("estim_draft_hold_choose", () => {
     expect(await as(MEMBER_A, `SELECT count(*)::int AS n FROM public.draft_person_holds`)).toEqual([{ n: 1 }]);
     expect(await as(MEMBER_A, `DELETE FROM public.draft_person_holds`)).toMatch(/permission denied/);
     expect(await draft()).toEqual({ text: "AI-text", edited: false });
+  });
+});
+
+describe("estim_draft_hold_keep", () => {
+  it("holds the person's current text before a new AI text, so it can be put back", async () => {
+    await personWrites("Min egen text");
+    expect(await as(MEMBER_A, `SELECT public.estim_draft_hold_keep('${T}') AS r`)).toEqual([{ r: { ok: true } }]);
+    expect(await hold()).toEqual({ person_text: "Min egen text", by_person: true, ai_text: null });
+    await db.exec(`UPDATE public.drafts SET text='Ny AI-text', edited=false WHERE thread_id='${T}'`);
+    expect(await holds()).toBe(1);
+    await as(MEMBER_A, `SELECT public.estim_draft_hold_choose('${T}','person')`);
+    expect(await draft()).toEqual({ text: "Min egen text", edited: true });
+    expect(await holds()).toBe(0);
+  });
+
+  it("replaces an earlier hold and its suggestion", async () => {
+    await personWrites("Gammal");
+    await receive("Nytt");
+    await db.exec(`UPDATE public.draft_person_holds SET ai_text='Förslag';
+      UPDATE public.drafts SET text='Ny', edited=true WHERE thread_id='${T}'`);
+    await as(MEMBER_A, `SELECT public.estim_draft_hold_keep('${T}')`);
+    expect(await hold()).toEqual({ person_text: "Ny", by_person: true, ai_text: null });
+  });
+
+  it("refuses an empty draft, another company and anon", async () => {
+    await db.exec(`UPDATE public.drafts SET text='  ' WHERE thread_id='${T}'`);
+    expect(await as(MEMBER_A, `SELECT public.estim_draft_hold_keep('${T}') AS r`)).toEqual([{ r: { ok: false, reason: "empty" } }]);
+    await personWrites("Text");
+    expect(await as(MEMBER_B, `SELECT public.estim_draft_hold_keep('${T}') AS r`)).toEqual([{ r: { ok: false, reason: "invalid" } }]);
+    expect(await as("anon", `SELECT public.estim_draft_hold_keep('${T}')`)).toMatch(/permission denied/);
+    expect(await holds()).toBe(0);
   });
 });
