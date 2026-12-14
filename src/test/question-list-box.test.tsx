@@ -234,7 +234,7 @@ describe('the box above the draft', () => {
 
   it('is mounted once above the draft in the inbox, the phone view and Hem', () => {
     const mounts: Record<string, string> = {
-      'src/components/estim/composer.tsx': '{real&&<PortalChoiceBox thread={t} />}{real&&<QuestionListBox thread={t} />}',
+      'src/components/estim/composer.tsx': '{real&&<PersonDraftBox thread={t} />}{real&&<QuestionListBox thread={t} />}',
       'src/components/estim/mobile-thread.tsx': '{real&&<QuestionListBox thread={t} compact />}',
       'src/components/estim/v2/hem-page.tsx': '{real && <QuestionListBox thread={t} />}',
     };
