@@ -3,7 +3,7 @@
 // A missing table or function (SQL not applied yet) means off: no holds, and "missing" for the actions, so the browser
 // keeps today's behaviour.
 import { requireFeaturePart, viewChannels, type FeaturesView } from './test-company.server';
-import type { DraftHoldRow } from './person-draft';
+import type { DraftHoldRow, HoldChoice } from './person-draft';
 import type { FeatureChannel } from '../../supabase/functions/_shared/feature-flag';
 import type { SupabaseClient } from '@supabase/supabase-js';
 
@@ -13,7 +13,8 @@ type Db = SupabaseClient;
 const MISSING = new Set(['42P01', 'PGRST205', '42883', 'PGRST202']);
 const HOLD_COLUMNS = 'thread_id,person_text,by_person,held_at,ai_text,ai_warnings,ai_at';
 
-/** The holds for loadWorkspace: only while PERSON_DRAFT_KEEP is on for a channel here; a failed read means none. */
+/** The holds for loadWorkspace: only while PERSON_DRAFT_KEEP is on for a channel here; a failed read means none.
+ * The rows are shaped here (a warning that is not a string is dropped) so the workspace stays serialisable. */
 export async function readDraftHolds(db: unknown, companyId: string, features: FeaturesView | null, env: Env = process.env): Promise<DraftHoldRow[]> {
   if (!viewChannels(features, 'PERSON_DRAFT_KEEP', env).length) return [];
   try {
@@ -22,13 +23,14 @@ export async function readDraftHolds(db: unknown, companyId: string, features: F
       if (!MISSING.has(res.error.code ?? '')) console.error('[person-draft] holds read failed', res.error.code ?? 'unknown');
       return [];
     }
-    return Array.isArray(res.data) ? (res.data as DraftHoldRow[]).filter((h) => h && typeof h.thread_id === 'string') : [];
+    return (Array.isArray(res.data) ? res.data as DraftHoldRow[] : []).flatMap((h) => typeof h?.thread_id === 'string'
+      ? [{ ...h, ai_warnings: Array.isArray(h.ai_warnings) ? h.ai_warnings.filter((w): w is string => typeof w === 'string') : [] }]
+      : []);
   } catch {
     return [];
   }
 }
 
-export type HoldChoice = 'ai' | 'discard' | 'person';
 export interface HoldInput { threadId: string; channel: FeatureChannel }
 export type HoldOutcome = { ok: true } | { ok: false; reason: string };
 

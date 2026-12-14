@@ -22,7 +22,7 @@ import {
   type QuoteSaveBase,
   type QuoteSaveRefusal,
 } from "./portal-choice";
-import { holdBeforeRewrite, holdPart, personDraftKeepOn } from "./person-draft";
+import { HOLD_REFUSED, holdBeforeRewrite, holdPart, personDraftKeepOn } from "./person-draft";
 
 // AI steps are injected so the store stays testable without network access.
 export interface RealAi {
@@ -290,18 +290,23 @@ export function createRealStore() {
     }
   };
   // PERSON_DRAFT_KEEP (test mode, per channel): "Försök igen" or a variant on a person's text first holds that text, so
-  // the composer can offer it back. Flag off, no text of a person's, or a failed hold (SQL not applied): today's flow.
+  // the composer can offer it back. Flag off or no text of a person's: nothing to hold. Resolves false when the hold was
+  // refused (the text could not be saved): the rewrite must then not go ahead, and the person is told why. A missing
+  // function (SQL not applied) or a failed call is today's flow.
   const holdPersonText = async (id: string) => {
     const t = state.threads.find((th) => th.id === id);
     const part = holdPart(t?.ch);
-    if (!holdText || !part || !holdBeforeRewrite(personDraftKeepOn({ data }, t?.ch), state.drafts[id])) return;
+    if (!holdText || !part || !holdBeforeRewrite(personDraftKeepOn({ data }, t?.ch), state.drafts[id])) return true;
     flushDraft(id);
     await queue;
     try {
-      await holdText(id, part);
+      const out = (await holdText(id, part)) as { ok?: unknown; reason?: unknown } | null | undefined;
+      if (out?.ok === true || out?.reason === 'missing') return true;
     } catch {
-      /* the rewrite goes ahead as today */
+      /* today's flow */
     }
+    toast(HOLD_REFUSED);
+    return false;
   };
   // Runs one AI reply for a thread; failures keep the thread usable for manual writing.
   const aiReply = async (id: string, v: Draft["v"]) => {
@@ -314,7 +319,8 @@ export function createRealStore() {
       // Saves pending text edits under the current variant; the new variant is shown once its reply exists.
       flushDraft(id);
       await queue;
-      await holdPersonText(id);
+      // PERSON_DRAFT_KEEP: a person's text is held first; when that is refused nothing is rewritten.
+      if (!(await holdPersonText(id))) return;
       const res = (await withTimeout(ai.write(id, v, ch))) as {
         text?: unknown;
         why?: unknown;
@@ -323,7 +329,7 @@ export function createRealStore() {
       } | null;
       // Apply the generated reply immediately so the user sees it without waiting for a full reload.
       if (res && typeof res.text === "string") {
-        heldDrafts.delete(id);
+        savedDrafts.delete(id);
         const warn = strings(res.warnings);
         patchDraft(id, (x) => ({
           ...x,
@@ -390,8 +396,9 @@ export function createRealStore() {
   const draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const draftRevisions = new Map<string, number>();
   const dirtyDrafts = new Set<string>();
-  type DraftHold = { draft: Draft; until: number };
-  const heldDrafts = new Map<string, DraftHold>();
+  // A draft as last saved, kept over polls that were read before the write landed (not a draft_person_holds row).
+  type SavedDraft = { draft: Draft; until: number };
+  const savedDrafts = new Map<string, SavedDraft>();
   const draftMatches = (a: Draft, b: Draft) =>
     a.text === b.text &&
     a.v === b.v &&
@@ -481,7 +488,7 @@ export function createRealStore() {
     const rev = (draftRevisions.get(id) ?? 0) + 1;
     draftRevisions.set(id, rev);
     dirtyDrafts.add(id);
-    heldDrafts.delete(id);
+    savedDrafts.delete(id);
     const snapshot = {
       ...draft,
       att: draft.att.slice(),
@@ -491,13 +498,13 @@ export function createRealStore() {
       .then(() => {
         if (draftRevisions.get(id) === rev) {
           dirtyDrafts.delete(id);
-          heldDrafts.set(id, { draft: snapshot, until: Date.now() + OPTIMISTIC_HOLD_MS });
+          savedDrafts.set(id, { draft: snapshot, until: Date.now() + OPTIMISTIC_HOLD_MS });
         }
       })
       .catch(() => {
         if (draftRevisions.get(id) === rev) {
           dirtyDrafts.delete(id);
-          heldDrafts.delete(id);
+          savedDrafts.delete(id);
           onFailure?.();
         }
       });
@@ -532,7 +539,8 @@ export function createRealStore() {
   // New request flow: analys -> interpret -> code-built quote -> reply draft -> svar. Never sends.
   async function actions_runRequest(id: string, decline?: { items: string[]; all: boolean }) {
     if (!ai) return;
-    await holdPersonText(id);
+    // PERSON_DRAFT_KEEP: a person's text is held first; when that is refused nothing is run.
+    if (!(await holdPersonText(id))) return;
     update((s) => {
       const t = s.threads.find((t) => t.id === id);
       if (t) t.status = "analys";
@@ -614,7 +622,7 @@ export function createRealStore() {
       flushDraft(id);
       await queue;
       ok = (await choose()).ok;
-      heldDrafts.delete(id);
+      savedDrafts.delete(id);
     } finally {
       patchDraft(id, (x) => (x.busy ? { ...x, busy: false } : x));
     }
@@ -1058,7 +1066,7 @@ export function createRealStore() {
           await queue;
           if (!delivery) throw new Error("Ingen anslutning.");
           const result = await delivery(id);
-          heldDrafts.delete(id);
+          savedDrafts.delete(id);
           await reload?.();
           if (result.sent) {
             toast(
@@ -1165,11 +1173,11 @@ export function createRealStore() {
       for (const id of dirtyDrafts) {
         if (previous.drafts[id]) state.drafts[id] = previous.drafts[id]!;
       }
-      for (const [id, held] of heldDrafts) {
+      for (const [id, held] of savedDrafts) {
         if (dirtyDrafts.has(id)) continue;
         const server = state.drafts[id];
         if (!server || draftMatches(server, held.draft) || now > held.until) {
-          heldDrafts.delete(id);
+          savedDrafts.delete(id);
           continue;
         }
         state.drafts[id] = {
@@ -1225,7 +1233,7 @@ export function createRealStore() {
       draftTimers.clear();
       draftRevisions.clear();
       dirtyDrafts.clear();
-      heldDrafts.clear();
+      savedDrafts.clear();
       activeAi.clear();
       pendingAttFlush.clear();
       dirtyQuotes.clear();
