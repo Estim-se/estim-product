@@ -3,6 +3,7 @@
 // draft ("Kunden godkände #1002 v3 … medan du ändrade"), the checked quote save's answer and its refusal text.
 // The server reads the rows (src/lib/portal-choice.server.ts); nothing here reads or writes.
 import { threadChannel } from '../../supabase/functions/_shared/feature-flag';
+import { parseRotPeople, parseRotRoom } from '../../supabase/functions/_shared/rot-room';
 import { featurePartVisible } from './feature-flag';
 
 export const PORTAL_CHOICE_FLAG = 'PORTAL_CHOICE_VERSION' as const;
@@ -26,8 +27,9 @@ export type PortalChoiceRow = {
   created_at: string;
 };
 
-/** The customer's choice in the portal. Owners stay 1 or 2 until ROT_ROOM widens the quote. */
-export type CustomerChoice = { owners: 1 | 2; addOn: boolean };
+/** The customer's choice in the portal. Owners are 1 or 2 unless ROT_ROOM was on for the thread: then 1-20 people
+ * and, when the customer gave one, each person's remaining room (rotRoom, one amount per person). */
+export type CustomerChoice = { owners: number; addOn: boolean; rotRoom?: number[] };
 
 /** Per conversation: the newest decision time of any sent version (the base a checked save sends), and the latest
  * sent version (latest created_at) with its decision. */
@@ -37,14 +39,19 @@ export type PortalDecisionSummary = {
   latest: { nr: string; version: number; decision: string; decidedAt: string | null; choice: CustomerChoice | null } | null;
 };
 
-/** decided_choice as stored by the portal ({ owners, addOn }); anything else is no choice. */
+/** decided_choice as stored by the portal ({ owners, addOn } and, with ROT_ROOM, rotRoom); anything else is no
+ * choice. A room that does not fit the owners is left out. */
 export function parseCustomerChoice(raw: unknown): CustomerChoice | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
-  const owners = r['owners'] === 1 || r['owners'] === 2 ? r['owners'] : null;
+  const owners = parseRotPeople(r['owners']);
   if (owners === null || typeof r['addOn'] !== 'boolean') return null;
-  return { owners, addOn: r['addOn'] };
+  const room = parseRotRoom(r['rotRoom']);
+  return room && room.length === owners ? { owners, addOn: r['addOn'], rotRoom: room } : { owners, addOn: r['addOn'] };
 }
+
+const sameRoom = (a: readonly number[], b: readonly number[] | null | undefined) =>
+  Array.isArray(b) && a.length === b.length && a.every((n, i) => n === b[i]);
 
 const time = (value: string | null | undefined): number => {
   const parsed = value ? Date.parse(value) : Number.NaN;
@@ -111,13 +118,15 @@ export type PortalChoiceBoxInfo = {
  */
 export function portalChoiceBox(
   summary: PortalDecisionSummary | undefined,
-  latestQuote: { nr: string; version: number; owners: number; add_on: boolean } | undefined,
+  latestQuote: { nr: string; version: number; owners: number; add_on: boolean; rot_room?: number[] | null } | undefined,
 ): PortalChoiceBoxInfo | null {
   const sent = summary?.latest;
   if (!summary || !sent || !latestQuote || !sent.choice || !sent.decidedAt) return null;
   if (sent.decision !== 'accepted' && sent.decision !== 'proceeded') return null;
   if (latestQuote.nr !== sent.nr || latestQuote.version <= sent.version) return null;
-  if (latestQuote.owners === sent.choice.owners && latestQuote.add_on === sent.choice.addOn) return null;
+  // ROT_ROOM: a choice with a room also differs when the saved version has another room.
+  const roomSame = !sent.choice.rotRoom || sameRoom(sent.choice.rotRoom, latestQuote.rot_room);
+  if (latestQuote.owners === sent.choice.owners && latestQuote.add_on === sent.choice.addOn && roomSame) return null;
   return {
     threadId: summary.threadId,
     nr: sent.nr,

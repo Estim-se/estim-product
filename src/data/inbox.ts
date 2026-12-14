@@ -51,6 +51,8 @@ export interface Thread {
   q: {
     nr: string;
     owners: number;
+    /** ROT_ROOM: each person's remaining ROT room (as many as owners); absent means 50 000 kr per owner as today. */
+    rotRoom?: number[];
     addOn: boolean;
     prisform: string;
     lines: {

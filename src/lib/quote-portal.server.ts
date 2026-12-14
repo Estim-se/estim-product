@@ -18,6 +18,9 @@ import {
 } from './quote-portal';
 import { portalAppUrl } from './quote-portal-flag.server';
 import { decidePortalQuote } from './portal-choice.server';
+import { needsRotRoom, rotRoomFits } from './rot-room';
+import { rotRoomForThread } from './rot-room.server';
+import { parseRotPeople, parseRotRoom, snapshotHasRotRoom } from '../../supabase/functions/_shared/rot-room';
 
 type Env = Record<string, string | undefined>;
 
@@ -59,11 +62,11 @@ async function loadCompanyLogo(admin: SupabaseClient, companyId: string) {
   return { bytes, contentType: downloaded.data.type || null };
 }
 
-export async function lookupPortalQuote(
+async function lookupWithThread(
   admin: SupabaseClient,
   token: string,
-  opts: { markOpened?: boolean } = {},
-): Promise<{ status: 'invalid' } | { status: 'ok'; view: PortalQuoteView }> {
+  opts: { markOpened?: boolean },
+): Promise<{ status: 'invalid' } | { status: 'ok'; view: PortalQuoteView; companyId: string; threadId: string }> {
   if (!PORTAL_TOKEN_RE.test(token)) return { status: 'invalid' };
   const hash = hashPortalToken(token);
   const dyn = admin as unknown as DynamicAdmin;
@@ -78,7 +81,35 @@ export async function lookupPortalQuote(
       // Opening the quote must not depend on recording that it was opened.
     }
   }
-  return parsed;
+  const raw = res.data as Record<string, unknown>;
+  return {
+    ...parsed,
+    companyId: typeof raw['company_id'] === 'string' ? raw['company_id'] : '',
+    threadId: typeof raw['thread_id'] === 'string' ? raw['thread_id'] : '',
+  };
+}
+
+export async function lookupPortalQuote(
+  admin: SupabaseClient,
+  token: string,
+  opts: { markOpened?: boolean } = {},
+): Promise<{ status: 'invalid' } | { status: 'ok'; view: PortalQuoteView }> {
+  const found = await lookupWithThread(admin, token, opts);
+  return found.status === 'ok' ? { status: 'ok', view: found.view } : found;
+}
+
+/**
+ * The portal page's read: the view, and whether ROT_ROOM covers the quote's thread (company and channel), so the page
+ * offers 1-20 people with a room per person instead of today's 1 or 2 owners. The ids never reach the browser.
+ */
+export async function lookupPortalQuoteForPage(
+  admin: SupabaseClient,
+  token: string,
+  env: Env = process.env,
+): Promise<{ status: 'invalid' } | { status: 'ok'; view: PortalQuoteView; rotRoom: boolean }> {
+  const found = await lookupWithThread(admin, token, { markOpened: true });
+  if (found.status === 'invalid') return found;
+  return { status: 'ok', view: found.view, rotRoom: await rotRoomForThread(admin, found.companyId, found.threadId, env) };
 }
 
 export async function downloadPortalQuotePdf(
@@ -245,15 +276,26 @@ export async function submitPortalDecision(
   if (before.error || !before.data || typeof before.data !== 'object') return { ok: false, reason: 'invalid' };
   const beforeRow = before.data as Record<string, unknown>;
   const rawSnapshot = beforeRow['snapshot'] as SentQuoteSnapshot | undefined;
+  const thread = {
+    companyId: typeof beforeRow['company_id'] === 'string' ? beforeRow['company_id'] : '',
+    threadId: typeof beforeRow['thread_id'] === 'string' ? beforeRow['thread_id'] : '',
+  };
+
+  // ROT_ROOM (off by default): more than two owners or a room only while the flag covers the thread, and a room must
+  // have one amount per person. Refused before anything is saved; today's choice (1 or 2 owners) reads nothing.
+  const roomChoice = Boolean(input.choice && needsRotRoom(input.choice));
+  if (input.choice && roomChoice) {
+    if (input.choice.rotRoom !== undefined && !rotRoomFits(input.choice.owners, input.choice.rotRoom)) {
+      return { ok: false, reason: 'invalid_choice' };
+    }
+    if (!(await rotRoomForThread(admin, thread.companyId, thread.threadId, env))) return { ok: false, reason: 'invalid_choice' };
+  }
 
   // PORTAL_CHOICE_VERSION (off by default): with the flag on for the thread's company and channel the choice also
   // becomes a quote version (estim_quote_portal_decide_v2); off, or without that SQL, today's call. Same answer.
   const decided = await decidePortalQuote(
     dyn,
-    {
-      companyId: typeof beforeRow['company_id'] === 'string' ? beforeRow['company_id'] : '',
-      threadId: typeof beforeRow['thread_id'] === 'string' ? beforeRow['thread_id'] : '',
-    },
+    thread,
     {
       p_token_hash: hash,
       p_decision: input.decision,
@@ -278,7 +320,10 @@ export async function submitPortalDecision(
   const quoteNr = String(d['quote_nr'] ?? '');
   const prisform: 'fast' | 'ungefar' = d['prisform'] === 'fast' ? 'fast' : 'ungefar';
   const decidedAt = (deps.now ?? (() => new Date()))().toISOString();
-  const finalChoice: PortalChoice = {
+  // ROT_ROOM: a quote sent with the flag on (the snapshot has rot_room) or a choice with a room uses the same rule as
+  // estim_quote_portal_decide_v2: the chosen room, else the sent room while the owners are unchanged, else 50 000 each.
+  const roomQuote = roomChoice || Boolean(rawSnapshot && snapshotHasRotRoom(rawSnapshot));
+  const finalChoice: PortalChoice = roomQuote ? roomFinalChoice(input.choice, rawSnapshot) : {
     addOn: input.choice?.addOn ?? Boolean(rawSnapshot?.add_on),
     owners: input.choice?.owners === 2 ? 2 : rawSnapshot?.owners === 2 ? 2 : 1,
   };
@@ -294,6 +339,7 @@ export async function submitPortalDecision(
         ...rawSnapshot,
         add_on: finalChoice.addOn,
         owners: finalChoice.owners,
+        ...(roomQuote ? { rot_room: finalChoice.rotRoom ?? null } : {}),
         totals: {
           exkl: calcResult.exkl,
           moms: calcResult.moms,
@@ -349,4 +395,13 @@ export async function submitPortalDecision(
   const after = await lookupPortalQuote(admin, input.token, { markOpened: false });
   if (after.status === 'invalid') return { ok: false, reason: 'lookup_failed' };
   return { ok: true, decision: input.decision, view: after.view };
+}
+
+/** ROT_ROOM: the customer's final choice for the receipt and the notice, as estim_quote_portal_decide_v2 writes it. */
+function roomFinalChoice(choice: PortalChoice | null | undefined, snapshot: SentQuoteSnapshot | undefined): PortalChoice {
+  const sentOwners = parseRotPeople(snapshot?.owners) ?? 1;
+  const owners = choice?.owners ?? sentOwners;
+  const sentRoom = owners === sentOwners ? parseRotRoom(snapshot?.rot_room) : null;
+  const room = choice?.rotRoom ?? (sentRoom && sentRoom.length === owners ? sentRoom : null);
+  return { addOn: choice?.addOn ?? Boolean(snapshot?.add_on), owners, ...(room ? { rotRoom: room } : {}) };
 }

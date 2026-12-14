@@ -298,6 +298,16 @@ export function createEstimStore() {
       });
       actions.regen(id);
     },
+    /** ROT_ROOM (real mode only; the demo never shows it): the number of people and each person's room. */
+    setRotRoom(room: number[]) {
+      const id = state.drawer;
+      if (!id) return;
+      update((s) => {
+        const q = s.threads.find((t) => t.id === id)?.q;
+        if (q) { q.owners = room.length; q.rotRoom = [...room]; }
+      });
+      actions.regen(id);
+    },
     setPriceForm(prisform: Quote["prisform"]) {
       const id = state.drawer;
       if (!id) return;

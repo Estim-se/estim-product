@@ -1,6 +1,7 @@
 // Pure helpers for the public /offert/$token quote portal (M3, flag QUOTE_PORTAL, off by default).
 // Privacy minimization: portal web views never receive customer email, phone, token_hash or internal drafts.
 import { calc, type Quote } from './quote';
+import { parseRotPeople, parseRotRoom } from '../../supabase/functions/_shared/rot-room';
 import type { QuoteSnapshotLine, SentQuoteSnapshot } from './quote-delivery-flag';
 
 export type PortalStatus = 'invalid' | 'open' | 'superseded' | 'expired' | 'accepted' | 'proceeded' | 'declined' | 'withdrawn';
@@ -8,7 +9,10 @@ export type PortalDecision = 'accepted' | 'proceeded' | 'declined';
 
 export interface PortalChoice {
   addOn: boolean;
-  owners: 1 | 2;
+  /** 1 or 2; 1-20 while ROT_ROOM covers the thread. */
+  owners: number;
+  /** ROT_ROOM: each person's remaining room, one amount per owner. Absent means 50 000 kr each (today). */
+  rotRoom?: number[];
 }
 
 export interface PortalHistoryItem {
@@ -29,7 +33,9 @@ export interface PortalQuoteView {
   quote_nr: string;
   quote_version: number;
   prisform: 'fast' | 'ungefar';
-  owners: 1 | 2;
+  owners: number;
+  /** ROT_ROOM: the sent room per person; absent when the snapshot has none (50 000 kr each). */
+  rot_room?: number[];
   add_on: boolean;
   issued_at: string;
   expires_at: string;
@@ -81,6 +87,7 @@ export function computePortalTotals(
   const q: Quote = {
     nr: '',
     owners: choice.owners,
+    ...(choice.rotRoom ? { rotRoom: choice.rotRoom } : {}),
     addOn: choice.addOn,
     prisform,
     lines,
@@ -99,10 +106,18 @@ export function hasOptionalLines(lines: QuoteSnapshotLine[]): boolean {
 function parseChoice(raw: unknown): PortalChoice | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
   const r = raw as Record<string, unknown>;
-  const owners = r['owners'] === 2 ? 2 : r['owners'] === 1 ? 1 : null;
+  const owners = parseRotPeople(r['owners']);
   const addOn = typeof r['addOn'] === 'boolean' ? r['addOn'] : null;
   if (owners === null && addOn === null) return null;
-  return { addOn: addOn ?? false, owners: owners ?? 1 };
+  // ROT_ROOM: a room is kept only when it has one amount per owner.
+  const room = parseRotRoom(r['rotRoom']);
+  return { addOn: addOn ?? false, owners: owners ?? 1, ...(room && room.length === (owners ?? 1) ? { rotRoom: room } : {}) };
+}
+
+/** ROT_ROOM: the snapshot's room when it fits its owners, spread into the view; nothing means 50 000 kr per person. */
+function snapshotRoom(snap: Partial<SentQuoteSnapshot>): { rot_room?: number[] } {
+  const room = parseRotRoom(snap.rot_room);
+  return room && room.length === (parseRotPeople(snap.owners) ?? 1) ? { rot_room: room } : {};
 }
 
 /** Converts raw estim_quote_portal_lookup JSONB into a privacy-minimized browser-safe PortalQuoteView. */
@@ -157,7 +172,8 @@ export function sanitizePortalLookup(raw: unknown): { status: 'invalid' } | { st
       quote_nr: String(r['quote_nr'] ?? snap.quote_nr ?? ''),
       quote_version: Number(r['quote_version'] ?? snap.quote_version ?? 1),
       prisform,
-      owners: snap.owners === 2 ? 2 : 1,
+      owners: parseRotPeople(snap.owners) ?? 1,
+      ...snapshotRoom(snap),
       add_on: Boolean(snap.add_on),
       issued_at: String(snap.issued_at ?? r['created_at'] ?? ''),
       expires_at: String(r['expires_at'] ?? snap.expires_at ?? ''),

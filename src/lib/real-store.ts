@@ -22,6 +22,7 @@ import {
   type QuoteSaveBase,
   type QuoteSaveRefusal,
 } from "./portal-choice";
+import { quoteSavePayload, rotRoomOfRow, rotRoomOn } from "./rot-room";
 
 // AI steps are injected so the store stays testable without network access.
 export interface RealAi {
@@ -217,6 +218,8 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
         ? {
             nr: q.nr,
             owners: q.owners,
+            // ROT_ROOM: each person's remaining room, only while the flag covers this conversation.
+            ...rotRoomOfRow(q, rotRoomOn(data, t.channel)),
             addOn: q.add_on,
             prisform: q.prisform,
             lines: Array.isArray(q.lines) ? (q.lines as unknown as Quote["lines"]) : [],
@@ -368,6 +371,10 @@ export function createRealStore() {
   const portalChoiceThread = (id: string) => {
     const t = state.threads.find((th) => th.id === id);
     return Boolean(t && portalChoiceOn(data, t.ch));
+  };
+  const rotRoomThread = (id: string) => {
+    const t = state.threads.find((th) => th.id === id);
+    return Boolean(t && rotRoomOn(data, t.ch));
   };
   const draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const draftRevisions = new Map<string, number>();
@@ -599,20 +606,8 @@ export function createRealStore() {
     if (!dirtyQuotes.has(id) || state.drafts[id]?.busy) return null;
     const q = state.threads.find((t) => t.id === id)?.q;
     if (!q) return null;
-    const quote = {
-      ...q,
-      owners: q.owners === 2 ? (2 as const) : (1 as const),
-      prisform: q.prisform === "fast" ? ("fast" as const) : ("ungefar" as const),
-      lines: q.lines.map((l) => ({
-        ...l,
-        typ:
-          l.typ === "arbete"
-            ? ("arbete" as const)
-            : l.typ === "material"
-              ? ("material" as const)
-              : ("resa" as const),
-      })),
-    };
+    // ROT_ROOM: with the flag on for the thread the number of people and the room; off, today's payload exactly.
+    const quote = quoteSavePayload(q, rotRoomThread(id));
     const check = portalChoiceThread(id) ? (quoteBases.get(id) ?? currentBase(id)) : null;
     const out = await persist(check ? { kind: "quote", id, quote, check } : { kind: "quote", id, quote });
     const refusal = check ? refusalOf(out) : null;
@@ -636,6 +631,7 @@ export function createRealStore() {
       ? {
           nr: row.nr,
           owners: row.owners,
+          ...rotRoomOfRow(row, rotRoomThread(id)),
           addOn: row.add_on,
           prisform: row.prisform,
           lines: Array.isArray(row.lines) ? (row.lines as unknown as Quote["lines"]) : [],
@@ -654,7 +650,7 @@ export function createRealStore() {
     const t = state.threads.find((th) => th.id === id);
     if (!info || !t?.q) return null;
     const wasDirty = dirtyQuotes.has(id);
-    const before = { owners: t.q.owners, addOn: t.q.addOn, base: quoteBases.get(id) };
+    const before = { owners: t.q.owners, addOn: t.q.addOn, rotRoom: t.q.rotRoom, base: quoteBases.get(id) };
     markQuoteDirty(id);
     // The person has seen this decision now: the save may land after it, never after one they have not seen.
     quoteBases.set(id, { ...(quoteBases.get(id) ?? currentBase(id)), decidedAt: newestDecidedAt(data?.portalChoices, id) });
@@ -663,6 +659,9 @@ export function createRealStore() {
       if (q) {
         q.owners = info.choice.owners;
         q.addOn = info.choice.addOn;
+        // ROT_ROOM: the customer's room per person (a choice carries one only while the flag was on).
+        if (info.choice.rotRoom) q.rotRoom = [...info.choice.rotRoom];
+        else if (q.rotRoom && q.rotRoom.length !== q.owners) delete q.rotRoom;
       }
     });
     const undo = () => {
@@ -677,6 +676,8 @@ export function createRealStore() {
         else if (th.q) {
           th.q.owners = before.owners;
           th.q.addOn = before.addOn;
+          if (before.rotRoom) th.q.rotRoom = before.rotRoom;
+          else delete th.q.rotRoom;
         }
       });
     };
@@ -845,6 +846,7 @@ export function createRealStore() {
           ? {
               nr: persistedQuote.nr,
               owners: persistedQuote.owners,
+              ...rotRoomOfRow(persistedQuote, rotRoomThread(id)),
               addOn: persistedQuote.add_on,
               prisform: persistedQuote.prisform,
               lines: Array.isArray(persistedQuote.lines)
@@ -897,6 +899,13 @@ export function createRealStore() {
     setOwners(owners: number) {
       changeQuote((q) => {
         q.owners = owners;
+      });
+    },
+    /** ROT_ROOM: the number of people is the room's length; each amount is that person's remaining room. */
+    setRotRoom(room: number[]) {
+      changeQuote((q) => {
+        q.owners = room.length;
+        q.rotRoom = [...room];
       });
     },
     setPriceForm(prisform: string) {

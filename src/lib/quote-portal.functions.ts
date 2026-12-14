@@ -16,7 +16,10 @@ const decideSchema = z.object({
   decision: z.enum(['accepted', 'proceeded', 'declined']),
   name: z.string().trim().max(120).optional().nullable(),
   addOn: z.boolean().optional(),
-  owners: z.union([z.literal(1), z.literal(2)]).optional(),
+  // ROT_ROOM (off by default): 1-20 people and a room per person are accepted here and checked against the flag for
+  // the quote's thread on the server (submitPortalDecision); with the flag off the page sends 1 or 2 and no room.
+  owners: z.number().int().min(1).max(20).optional(),
+  rotRoom: z.array(z.number().int().min(0).max(50000)).min(1).max(20).optional(),
   reason: z.string().trim().max(1000).optional().nullable(),
 });
 
@@ -25,13 +28,14 @@ export const getPortalQuote = createServerFn({ method: 'POST' })
     assertBoundedInput(v);
     return tokenSchema.parse(v);
   })
-  .handler(async ({ data }): Promise<{ enabled: boolean; status: 'invalid' | 'ok'; view?: PortalQuoteView }> => {
+  .handler(async ({ data }): Promise<{ enabled: boolean; status: 'invalid' | 'ok'; view?: PortalQuoteView; rotRoom?: true }> => {
     if (!quotePortalEnabled()) return { enabled: false, status: 'invalid' };
     const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
-    const { lookupPortalQuote } = await import('./quote-portal.server');
-    const found = await lookupPortalQuote(supabaseAdmin, data.token, { markOpened: true });
+    const { lookupPortalQuoteForPage } = await import('./quote-portal.server');
+    const found = await lookupPortalQuoteForPage(supabaseAdmin, data.token);
     if (found.status === 'invalid') return { enabled: true, status: 'invalid' };
-    return { enabled: true, status: 'ok', view: found.view };
+    // ROT_ROOM: only while the flag covers the quote's thread; otherwise the answer is today's.
+    return { enabled: true, status: 'ok', view: found.view, ...(found.rotRoom ? { rotRoom: true as const } : {}) };
   });
 
 export const decidePortalQuote = createServerFn({ method: 'POST' })
@@ -51,8 +55,8 @@ export const decidePortalQuote = createServerFn({ method: 'POST' })
         decision: data.decision,
         name: data.name ?? null,
         choice:
-          data.addOn !== undefined || data.owners !== undefined
-            ? { addOn: Boolean(data.addOn), owners: data.owners === 2 ? 2 : 1 }
+          data.addOn !== undefined || data.owners !== undefined || data.rotRoom !== undefined
+            ? { addOn: Boolean(data.addOn), owners: data.owners ?? 1, ...(data.rotRoom !== undefined ? { rotRoom: data.rotRoom } : {}) }
             : null,
         reason: data.reason ?? null,
         ip,

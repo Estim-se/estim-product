@@ -49,6 +49,16 @@ export const quoteSchema = z.object({
     )
     .max(200),
 });
+// ROT_ROOM (parts per thread channel, off by default): the drawer's quote may name 1-20 people and each person's
+// remaining room (one amount per person, whole kronor 0-50 000, the database's estim_rot_room rule). The server
+// accepts more than two owners or a room only while the flag covers the thread (src/lib/rot-room.server.ts); with it
+// off the browser sends today's payload. quoteSchema itself stays 1 or 2 owners for the Samtal review.
+export const roomQuoteSchema = quoteSchema
+  .extend({
+    owners: z.number().int().min(1).max(20),
+    rotRoom: z.array(z.number().int().min(0).max(50000)).min(1).max(20).optional(),
+  })
+  .refine((q) => q.rotRoom === undefined || q.rotRoom.length === q.owners, { message: "Ogiltigt ROT-utrymme" });
 export const quoteCheckSchema = z.object({
   version: z.number().int().min(0).max(1_000_000).nullable(),
   decidedAt: z
@@ -75,7 +85,7 @@ export const mutationSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("quote"),
     id: z.string().uuid(),
-    quote: quoteSchema,
+    quote: roomQuoteSchema,
     // PORTAL_CHOICE_VERSION (off by default): the version the drawer opened from and the newest customer decision the
     // workspace knew of (a server timestamp). Sent only with the flag on; the server checks the flag again.
     check: quoteCheckSchema.optional(),

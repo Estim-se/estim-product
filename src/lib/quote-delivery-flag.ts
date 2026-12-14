@@ -24,6 +24,9 @@ export interface SentQuoteSnapshot {
   quote_version: number;
   prisform: 'fast' | 'ungefar';
   owners: number;
+  /** ROT_ROOM: present only when the quote was sent while the flag covered the thread; each person's remaining room,
+   * or null for 50 000 kr each. Without the key the PDF and mail show today's texts. */
+  rot_room?: number[] | null;
   add_on: boolean;
   issued_at: string;
   expires_at: string;

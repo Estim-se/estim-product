@@ -12,6 +12,7 @@ import { readSentQuoteRows, type SentQuoteRead } from "./sent-quote.server";
 import { featuresView, viewChannels } from "./test-company.server";
 import { readPortalDecisions } from "./portal-choice.server";
 import type { PortalDecisionSummary } from "./portal-choice";
+import { needsRotRoom } from "./rot-room";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -354,6 +355,12 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
         return { id: data.targetId, redraft: process.env["MERGE_REDRAFT"] === "1" };
       }
       case "quote": {
+        // ROT_ROOM (off by default): more than two owners or a room only while the flag covers this thread; otherwise
+        // refused before anything is saved. Today's payload (1 or 2 owners, no room) never reads the flag.
+        if (needsRotRoom(data.quote)) {
+          const { requireRotRoomForThread } = await import("./rot-room.server");
+          await requireRotRoomForThread(db, cid, data.id);
+        }
         // PORTAL_CHOICE_VERSION (off by default): the browser sends `check` only with the flag on; the server checks the
         // flag for this thread again. A refusal (newer version, customer decided) is returned, not thrown, so the browser
         // can show it and retry; flag off for the thread, or the SQL missing, saves exactly as before.

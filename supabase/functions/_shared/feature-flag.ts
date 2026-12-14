@@ -77,6 +77,10 @@ export const FEATURE_FLAGS = {
   // write-reply and the job runner leave a won case 'vunnen'. Needs docs/channels/thread-cases.sql; without it the
   // mail takes today's path. WhatsApp follows later through its own adapter.
   CASES: { label: 'Ärenden: inkommande mejl sorteras till rätt ärende', group: 'Inkorgen', added: '2026-12-14', parts: ['email'] },
+  // ROT for 1-20 people, each with the room they have left this year (_shared/rot-room.ts; SQL in
+  // docs/channels/rot-room.sql). The part is the thread's channel. Read by the quote drawer, the quote mutation, the
+  // portal (src/lib/rot-room.server.ts) and the sent-quote snapshot; off keeps today's 1 or 2 owners.
+  ROT_ROOM: { label: 'ROT för flera personer med kvarvarande utrymme', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
