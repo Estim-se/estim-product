@@ -25,6 +25,7 @@ import { matchCatalogByName, priceGapOn } from '../_shared/price-gap.ts';
 import { featureChannelsForCompany, featurePartsForCompany } from '../_shared/feature-flag.ts';
 import { declineFact, declinedState, mergeDecline, parseDecline, withoutDeclined } from '../_shared/price-decline.ts';
 import { SIGNATURE_NAME_FIELD, SIGNATURE_NAME_RULE, signatureName, signatureNameFact, withSignatureName } from '../_shared/signature-name.ts';
+import { QUESTION_ANSWERS_FIELD, parseQuestionAnswers, questionListPrompt, readQuestionList, updateQuestionList, withQuestionAnswers } from '../_shared/question-list.ts';
 import { REPLY_NEEDED_RULE, replyNeededAnswer, withReplyNeededIf } from '../_shared/thanks-only.ts';
 import { aiQuoteLines, mergeQuoteLines, parsePriceChoice, priceChoices, priceConflicts, priceKept, quoteKeepEditsOn, WON_QUOTE_FACT,
   type MergeLine, type PriceConflict } from '../_shared/quote-merge.ts';
@@ -64,12 +65,13 @@ Deno.serve(async (req) => {
   // page "Tester" for this company (docs/feature-flags.md; no read while TEST_COMPANY is off). The status is read here
   // because the next line overwrites it.
   const flagEnv = (name: string) => Deno.env?.get?.(name);
-  const [keepEditsChannels, priceGapList, signatureParts, declineList, jobScopeList] = await Promise.all([
+  const [keepEditsChannels, priceGapList, signatureParts, declineList, jobScopeList, questionListChannels] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
     featurePartsForCompany(flagEnv, db, companyId, "CUSTOMER_NAME_SIGNATURE"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_DECLINE"),
     featureChannelsForCompany(flagEnv, db, companyId, "JOB_SCOPE"),
+    featureChannelsForCompany(flagEnv, db, companyId, "QUESTION_LIST"),
   ]);
   // THANKS_NO_REPLY (test mode, per channel; _shared/thanks-only.ts): also ask whether the latest message needs a reply.
   // Off: no read while TEST_COMPANY is off, and the prompt and tool are unchanged.
@@ -77,6 +79,9 @@ Deno.serve(async (req) => {
   // CUSTOMER_NAME_SIGNATURE (test mode, part email): ask for the name the customer signs with; code decides below.
   const signatureOn = thread.data.channel === "email" && signatureParts.includes("email");
   const keepEdits = quoteKeepEditsOn(new Set(keepEditsChannels), thread.data.channel);
+  // QUESTION_LIST (test mode, per channel; _shared/question-list.ts): the saved list of price-deciding questions is shown
+  // to the model, which says which ones the customer answered; code checks each answer's quote and keeps the list.
+  const listOn = priceGapOn(new Set(questionListChannels), thread.data.channel);
   // A person's price choice is checked before anything is changed: only for an item this conversation holds a choice
   // for, only with the flag on for the channel, and never from a job (its body is not a person's).
   const previous = thread.data.interpretation;
@@ -125,11 +130,13 @@ AKTUELLA MOMENT (föregående tolkning):
 ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalog'} | ${i.moment_name} | ${i.quantity} ${i.unit}`).join('\n') : '- inga'}` });
 
   if (signatureOn) content.push({ type: "text", text: SIGNATURE_NAME_RULE });
+  const storedList = (thread.data.interpretation as { question_list?: unknown } | null)?.question_list;
+  if (listOn) content.push({ type: "text", text: questionListPrompt(readQuestionList(storedList)) });
   if (thanksOn) content.push({ type: "text", text: REPLY_NEEDED_RULE });
 
   try {
     const r = await callClaudeTool<Interpretation>({
-      system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: withReplyNeededIf(thanksOn, wa ? (signatureOn ? withSignatureName(whatsappInterpretTool()) : whatsappInterpretTool()) : signatureOn ? withSignatureName(INTERPRET_TOOL) : INTERPRET_TOOL), maxTokens: 3000,
+      system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: withReplyNeededIf(thanksOn, ((t) => listOn ? withQuestionAnswers(t) : t)(wa ? (signatureOn ? withSignatureName(whatsappInterpretTool()) : whatsappInterpretTool()) : signatureOn ? withSignatureName(INTERPRET_TOOL) : INTERPRET_TOOL)), maxTokens: 3000,
     });
     let out = validate(normaliseInterpretation(r.data as unknown as Record<string, unknown>) as unknown as Interpretation, new Set(body.catalog.map((m: { id: string }) => m.id)),
       priceGapOn(new Set(priceGapList), thread.data.channel) ? body.catalog : undefined);
@@ -218,6 +225,10 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
       const ai = kept?.ai ?? aiQuoteLines(previous);
       out = { ...out, ...(ai ? { quote_ai_lines: ai } : {}), price_choices: choices,
         price_conflicts: kept?.conflicts ?? [], price_kept: kept?.kept ?? priceKept(previous) } as typeof out;
+    }
+    if (listOn) {
+      const answers = parseQuestionAnswers((r.data as unknown as Record<string, unknown>)[QUESTION_ANSWERS_FIELD]);
+      out = { ...out, question_list: updateQuestionList(storedList, out.follow_up_questions ?? [], answers, body.messages) } as typeof out;
     }
     // THANKS_NO_REPLY: the model's answer, kept only when its evidence is in the latest customer message (else null);
     // write-reply also needs the code guard to agree before it skips the model.

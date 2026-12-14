@@ -10,6 +10,8 @@ import { quotePortalEnabled } from "./quote-portal-flag.server";
 import { latestSentQuotes } from "./sent-quote";
 import { readSentQuoteRows, type SentQuoteRead } from "./sent-quote.server";
 import { featuresView, viewChannels } from "./test-company.server";
+import { readPortalDecisions } from "./portal-choice.server";
+import type { PortalDecisionSummary } from "./portal-choice";
 import { readDraftHolds } from "./person-draft.server";
 import type { DraftHoldRow } from "./person-draft";
 import type { SupabaseClient } from "@supabase/supabase-js";
@@ -63,6 +65,8 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         lazy: false,
         quotePortal: false,
         sentQuotes: [],
+        // PORTAL_CHOICE_VERSION: no company, no decisions.
+        portalChoices: null as PortalDecisionSummary[] | null,
         draftHolds: [] as DraftHoldRow[],
         features: features ?? undefined,
       };
@@ -81,6 +85,11 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     // TEST_COMPANY (off by default): which listed flags are on here and whether this is a test company, read beside
     // wave 2. Undefined and no read while it is off and no listed flag is live; a failure leaves the test features off.
     const featuresRead = featuresView(db, true).catch(() => null);
+    // PORTAL_CHOICE_VERSION (off by default): the customer decisions per conversation, read beside wave 2 only while the
+    // flag is on for a channel here (the box above the draft and the checked quote save). Null: no read, or it failed.
+    const portalChoicesRead = featuresRead
+      .then((view) => (viewChannels(view, "PORTAL_CHOICE_VERSION").length ? readPortalDecisions(db, cid) : null))
+      .catch(() => null);
     // PERSON_DRAFT_KEEP (test mode, per channel; docs/channels/person-draft-keep.sql): a person's kept text and the AI's
     // suggestion, read only while the flag is on for a channel here; a missing table or a failed read means none. The
     // same read serves the full and the lazy inbox (drafts are read whole in both).
@@ -147,6 +156,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     const lazy = settled?.rows ?? null;
     const full = lazyRows && !lazy ? await readFullHistory(db, cid) : null;
     const features = await featuresRead;
+    const portalChoices = await portalChoicesRead;
     const draftHolds = await holdsRead;
     return {
       platform: isPlatform,
@@ -178,6 +188,8 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       quotePortal: portal,
       // Per conversation the latest sent quote version (latest created_at); empty with the flag off.
       sentQuotes: latestSentQuotes(sentQuotes.data ?? []),
+      // PORTAL_CHOICE_VERSION: per conversation the newest decision and the latest sent version; null with the flag off.
+      portalChoices,
       draftHolds,
       features: features ?? undefined,
     };
@@ -350,9 +362,19 @@ export const mutateWorkspace = createServerFn({ method: "POST" })
         // wrote it (src/lib/merge-redraft.ts); the merge itself is unchanged.
         return { id: data.targetId, redraft: process.env["MERGE_REDRAFT"] === "1" };
       }
-      case "quote":
+      case "quote": {
+        // PORTAL_CHOICE_VERSION (off by default): the browser sends `check` only with the flag on; the server checks the
+        // flag for this thread again. A refusal (newer version, customer decided) is returned, not thrown, so the browser
+        // can show it and retry; flag off for the thread, or the SQL missing, saves exactly as before.
+        if (data.check) {
+          const { saveQuoteChecked } = await import("./portal-choice.server");
+          const checked = await saveQuoteChecked(db, cid, data.id, data.quote, data.check);
+          if (checked.status === "refused") return { id: null, refused: checked.refusal };
+          if (checked.status === "saved") return { id: null };
+        }
         result = await db.rpc("estim_quote", { tid: data.id, payload: data.quote });
         break;
+      }
       case "approve":
         result = await db.rpc("estim_approve", { tid: data.id });
         break;

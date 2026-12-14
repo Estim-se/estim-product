@@ -34,6 +34,8 @@ import { missingPriceItems, priceGapOn, priceGapWarnings } from '../_shared/pric
 import { featureChannelsForCompany } from '../_shared/feature-flag.ts';
 import { NO_KEEP, draftKeepPlan, keepPersonDraft, restoreForThanks } from '../_shared/person-draft.ts';
 import { DECLINE_ALL_FACTS, DECLINE_ALL_LINE, declinedItemsLine, declinedState } from '../_shared/price-decline.ts';
+import { craftsmanNotices, questionListBlock, questionsDone, reminderProblems, repeatedQuestionProblems, updateQuestionList } from '../_shared/question-list.ts';
+import { jobRulesOn } from '../_shared/job-scope.ts';
 import { QUESTIONS_FIRST_FACTS_LINE, QUESTIONS_FIRST_PRICE_LINE, QUESTIONS_FIRST_PROBLEM, questionsFirst } from '../_shared/questions-first.ts';
 import { priceChoiceWarnings, priceConflicts, quoteKeepEditsOn } from '../_shared/quote-merge.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
@@ -48,6 +50,10 @@ interface StoredInterpretation {
   unverified_items?: string[];
   items?: unknown;
 }
+
+// The reply fields WhatsApp's checks need (times and commitments with their evidence, an exact material product);
+// shared with email under JOB_SCOPE so both channels ask the model for exactly the same thing.
+const JOB_REPLY_FIELDS = { material_product_reference: { type: ['string', 'null'], description: 'Exakt produktlänk eller modell ordagrant från kundens egna meddelanden, bara om svaret säger att det materialet ingår; annars null.' }, commitments: { type: 'array', description: 'Varje tid, datum, tillgänglighet eller överenskommelse som svaret nämner, med underlag. Tom lista om svaret inte nämner någon.', items: { type: 'object', properties: { quote: { type: 'string', description: 'Ordagrann del av svaret som nämner tiden eller överenskommelsen' }, kind: { type: 'string', enum: ['kundens_onskemal', 'forslag', 'bekraftat'], description: 'kundens_onskemal: kundens egen önskan, återges som önskan; forslag: ett förslag firman redan har skrivit; bekraftat: något firman redan har bekräftat' }, evidence: { type: ['string', 'null'], description: 'Ordagrant utdrag ur konversationen som visar underlaget' } }, required: ['quote', 'kind', 'evidence'] } } };
 
 interface Reply { text: string; why: string; answered_questions: string[]; document_ids?: string[]; material_product_reference?: string | null; commitments?: unknown }
 
@@ -94,12 +100,18 @@ Deno.serve(async (req) => {
   // Per company: the live channels, plus those ticked on the page "Tester" (docs/feature-flags.md; no read while
   // TEST_COMPANY is off).
   const flagEnv = (name: string) => Deno.env?.get?.(name);
-  const [priceGapList, keepEditsChannels, questionsFirstList, declineList] = await Promise.all([
+  const [priceGapList, keepEditsChannels, questionsFirstList, declineList, jobScopeList, questionListChannels] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUESTIONS_FIRST"),
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_DECLINE"),
+    featureChannelsForCompany(flagEnv, db, companyId, "JOB_SCOPE"),
+    featureChannelsForCompany(flagEnv, db, companyId, "QUESTION_LIST"),
   ]);
+  // JOB_SCOPE for email (test mode, part email; _shared/job-scope.ts): WhatsApp's reply checks for times and
+  // commitments, claims, material and repeated requests, with the same rules in the prompt. Not the 80-word limit or
+  // the first-name rule. WhatsApp itself is unchanged.
+  const emailScope = channel === 'email' && jobRulesOn('email', jobScopeList);
   // THANKS_NO_REPLY and PERSON_DRAFT_KEEP (test mode, per channel; _shared/person-draft.ts), job mode only: a message
   // that only thanks keeps the waiting draft without a model call, and a person's held text is never replaced. Off for
   // the channel: no extra read and today's flow.
@@ -114,13 +126,17 @@ Deno.serve(async (req) => {
   // PRICE_GAP_DECLINE (test mode, per channel; _shared/price-decline.ts): work a person declined in the price box. A
   // declined request gets a short no without amount or quote; declined items are named as not included.
   const decline = priceGapOn(new Set(declineList), channel) ? declinedState(body.interpretation) : { items: [], all: false };
+  // QUESTION_LIST (test mode, per channel; _shared/question-list.ts): the saved list decides what is asked, reminded or
+  // never asked again, in place of guessing from the conversation. Asks are counted again from the messages here.
+  const qList = priceGapOn(new Set(questionListChannels), channel)
+    ? updateQuestionList((body.interpretation as { question_list?: unknown } | undefined)?.question_list, [], [], body.messages) : null;
   // QUESTIONS_FIRST (test mode, per channel; _shared/questions-first.ts): while price-deciding questions are open the
   // reply only asks them: no amount, no attached quote and no price requirement, so the guards let it go out. The questions
   // come before the price box and the price choice: those stops wait until the questions are answered. A declined request
   // asks nothing.
   const askFirst = !decline.all && questionsFirst({
     on: priceGapOn(new Set(questionsFirstList), channel), followUps: body.interpretation?.follow_up_questions?.length ?? 0,
-    recommended: body.interpretation?.recommended_action, messages: body.messages,
+    recommended: body.interpretation?.recommended_action, messages: body.messages, listDone: qList ? questionsDone(qList) : null,
   });
   const missingPrices = !askFirst && priceGapOn(new Set(priceGapList), channel) ? missingPriceItems(body.interpretation) : [];
   // QUOTE_KEEP_EDITS (channel list, empty by default): an item priced by hand in the quote that the price list now has
@@ -195,6 +211,7 @@ Deno.serve(async (req) => {
     variant: body.variant ?? "std",
     fixedPrice,
     firstReply,
+    ...(emailScope ? { jobScope: true } : {}),
   });
 
   const thread = formatConversation(body.messages);
@@ -206,6 +223,7 @@ Deno.serve(async (req) => {
     quote && !decline.all ? `OFFERTRADER:\n${quote.lines.map((l) => `- ${l.t}${l.opt ? " (tillval)" : ""}`).join("\n")}` : "",
     declinedItemsLine(decline),
     i?.customer_questions?.length ? `${channel === 'wa' ? 'BAKGRUND: TOLKNINGENS KUNDFRÅGOR (besvara inte äldre frågor igen)' : 'KUNDENS FRÅGOR'}:\n${i.customer_questions.map((q: { question: string }) => "- " + q.question).join("\n")}` : "",
+    qList ? (decline.all ? '' : questionListBlock(qList, body.messages)) :
     !decline.all && (priceRelevant || askFirst) && i?.follow_up_questions?.length ? `MÖJLIGA PRISAVGÖRANDE FÖLJDFRÅGOR (kontrollera hela konversationen först; välj högst ${body.variant === 'kort' ? 1 : 2} faktiskt obesvarade${channel === 'wa' ? ' som firman INTE redan ställt' : ''}):\n${i.follow_up_questions.map((q: string) => "- " + q).join("\n")}` : "",
     i?.risks?.length ? `RISKER:\n${i.risks.map((r: { text: string }) => "- " + r.text).join("\n")}` : "",
     i?.assumptions?.length ? `${channel === 'wa' ? 'AI-TOLKNINGENS ANTAGANDEN (ej verifierade, aldrig belägg för fakta)' : 'ANTAGANDEN'}:\n${i.assumptions.map((a: string) => "- " + a).join("\n")}` : "",
@@ -226,7 +244,7 @@ Deno.serve(async (req) => {
     ].map((x) => "- " + x).join("\n")}`,
     body.suggested_times?.length ? `LEDIGA TIDER FÖR PLATSBESÖK: ${body.suggested_times.join(" eller ")}` : "",
     `HELA KONVERSATIONEN I TIDSORDNING (kund och faktiskt skickade svar, manuella och automatiska):\n${thread}`,
-    channel === 'wa' ? `TIDIGARE FRÅGOR FRÅN FIRMAN (får inte upprepas eller omformuleras; låt obesvarade frågor ligga):\n${focus.previousQuestions.join('\n')}\n\nSENASTE MEDDELANDE FRÅN KUNDEN (enda meddelandet du ska besvara):\n${focus.latest}` : '',
+    channel === 'wa' ? `${qList ? '' : `TIDIGARE FRÅGOR FRÅN FIRMAN (får inte upprepas eller omformuleras; låt obesvarade frågor ligga):\n${focus.previousQuestions.join('\n')}\n\n`}SENASTE MEDDELANDE FRÅN KUNDEN (enda meddelandet du ska besvara):\n${focus.latest}` : '',
     "Skriv nästa svar från firman.",
   ].filter(Boolean).join("\n\n");
 
@@ -242,7 +260,9 @@ Deno.serve(async (req) => {
       }
       attempts++;
       const tool = channel === 'wa'
-        ? { ...WRITE_REPLY_TOOL, input_schema: { ...WRITE_REPLY_TOOL.input_schema, properties: { ...(WRITE_REPLY_TOOL.input_schema['properties'] as Record<string, unknown>), document_ids: { type: 'array', items: { type: 'string' } }, material_product_reference: { type: ['string', 'null'], description: 'Exakt produktlänk eller modell ordagrant från kundens egna meddelanden, bara om svaret säger att det materialet ingår; annars null.' }, commitments: { type: 'array', description: 'Varje tid, datum, tillgänglighet eller överenskommelse som svaret nämner, med underlag. Tom lista om svaret inte nämner någon.', items: { type: 'object', properties: { quote: { type: 'string', description: 'Ordagrann del av svaret som nämner tiden eller överenskommelsen' }, kind: { type: 'string', enum: ['kundens_onskemal', 'forslag', 'bekraftat'], description: 'kundens_onskemal: kundens egen önskan, återges som önskan; forslag: ett förslag firman redan har skrivit; bekraftat: något firman redan har bekräftat' }, evidence: { type: ['string', 'null'], description: 'Ordagrant utdrag ur konversationen som visar underlaget' } }, required: ['quote', 'kind', 'evidence'] } } }, required: [...(WRITE_REPLY_TOOL.input_schema['required'] as string[]), 'document_ids', 'material_product_reference'] } }
+        ? { ...WRITE_REPLY_TOOL, input_schema: { ...WRITE_REPLY_TOOL.input_schema, properties: { ...(WRITE_REPLY_TOOL.input_schema['properties'] as Record<string, unknown>), document_ids: { type: 'array', items: { type: 'string' } }, ...JOB_REPLY_FIELDS }, required: [...(WRITE_REPLY_TOOL.input_schema['required'] as string[]), 'document_ids', 'material_product_reference'] } }
+        : emailScope
+        ? { ...WRITE_REPLY_TOOL, input_schema: { ...WRITE_REPLY_TOOL.input_schema, properties: { ...(WRITE_REPLY_TOOL.input_schema['properties'] as Record<string, unknown>), ...(emailDocs ? { document_ids: { type: 'array', items: { type: 'string' } } } : {}), ...JOB_REPLY_FIELDS }, required: [...(WRITE_REPLY_TOOL.input_schema['required'] as string[]), ...(emailDocs ? ['document_ids'] : []), 'material_product_reference'] } }
         : emailDocs
         ? { ...WRITE_REPLY_TOOL, input_schema: { ...WRITE_REPLY_TOOL.input_schema, properties: { ...(WRITE_REPLY_TOOL.input_schema['properties'] as Record<string, unknown>), document_ids: { type: 'array', items: { type: 'string' } } }, required: [...(WRITE_REPLY_TOOL.input_schema['required'] as string[]), 'document_ids'] } }
         : WRITE_REPLY_TOOL;
@@ -251,7 +271,12 @@ Deno.serve(async (req) => {
       // Normal hyphens instead of en/em dashes, before every check, the reply-safety verification and the save.
       last.data.text = normaliseReplyDashes(last.data.text, [body.company.signature, body.company.name, last.data.material_product_reference]);
       problems = check(last.data.text, quote, fixedPrice, channel);
-      if (channel === 'wa') problems.push(...whatsappContentProblems(last.data.text, body.messages, last.data.material_product_reference), ...whatsappCommitmentProblems(last.data.text, body.messages, last.data.commitments), ...whatsappClaimProblems(last.data.text, body.messages));
+      if (channel === 'wa' || emailScope) problems.push(...whatsappContentProblems(last.data.text, body.messages, last.data.material_product_reference), ...whatsappCommitmentProblems(last.data.text, body.messages, last.data.commitments), ...whatsappClaimProblems(last.data.text, body.messages));
+      if (qList) {
+        // The list allows exactly the reminders it plans; WhatsApp's never-ask-again rule gives way to it.
+        problems = problems.filter(p => !p.startsWith('Samtalsregel: upprepa inte'));
+        problems.push(...reminderProblems(last.data.text), ...repeatedQuestionProblems(last.data.text, qList, body.messages));
+      }
       if (docChannel) {
         const selected = selectDocuments(last.data.document_ids, library, used, enabled, requested);
         if (!Array.isArray(last.data.document_ids) || selected.length !== new Set(last.data.document_ids).size) problems.push('Dokumentvalet är inte tillåtet');
@@ -278,6 +303,8 @@ Deno.serve(async (req) => {
     }
 
     if (!last) throw new Error('No AI response');
+    // QUESTION_LIST: what the customer did not answer or does not know is shown to the craftsman above the draft.
+    if (qList) problems.push(...craftsmanNotices(qList));
     // Work the customer has not asked for was left out of the quote; a person checks before anything is sent. Only the
     // job rules write unverified_items (WhatsApp, and email with JOB_SCOPE), so other drafts are unchanged.
     const unverified = Array.isArray(body.interpretation?.unverified_items) ? body.interpretation.unverified_items.filter(n => typeof n === 'string') : [];
@@ -291,7 +318,7 @@ Deno.serve(async (req) => {
       warnings: problems,
       // If the guard still fails after the retry the draft is kept, but blocked from sending.
       // WhatsApp: every rule still broken after the retry needs a person, which also blocks automatic sending.
-      needs_review: channel === 'wa' ? whatsappNeedsReview(problems) : problems.some((p) => p.startsWith("Belopp") || p.startsWith("'Fast pris'") || p.includes('okument') || p.startsWith('Materialregel:') || p.startsWith('Samtalsregel:')),
+      needs_review: channel === 'wa' || emailScope ? whatsappNeedsReview(problems) : problems.some((p) => p.startsWith("Belopp") || p.startsWith("'Fast pris'") || p.includes('okument') || p.startsWith('Materialregel:') || p.startsWith('Samtalsregel:')),
       ...(docChannel ? { document_ids: selectDocuments(last.data.document_ids, library, used, enabled, requested).map(d => d.id) } : {}),
       attempts,
       ...(autoAttach && quote ? { quote_attached: quoteAttachmentLabel(quote.nr) } : {}),
@@ -343,13 +370,16 @@ Deno.serve(async (req) => {
     // verified plain question or acknowledgement, for every channel. Only an AI job may record it; the database binds
     // it to the saved text, so an edit or a new draft voids it. Unverified, failed or not yet applied: manual as today.
     if (auth.jobId && keep.person === null) {
+      // REPLY_DEFER_OK (test mode, per channel): "we will come back" without a time or amount may count as an
+      // acknowledgement. Read only here, for an AI job; passed as an option, never as a channel argument.
+      const allowDefer = priceGapOn(new Set(await featureChannelsForCompany(flagEnv, db, companyId, "REPLY_DEFER_OK")), channel);
       const kind = verifiedReplyKind({
         text: result.text, signature: body.company.signature, latestCustomer: focus.latest,
         followUpQuestions: body.interpretation?.follow_up_questions?.length ?? 0,
         recommendedAction: body.interpretation?.recommended_action,
         warnings: result.warnings.length, needsReview: result.needs_review,
         attachments: (attachments ?? body.attachments).length,
-        documents: docChannel ? (result.document_ids?.length ?? 0) : 0,
+        documents: docChannel ? (result.document_ids?.length ?? 0) : 0, allowDefer,
       });
       const recorded = await db.rpc("estim_record_reply_safety", {
         p_job_id: auth.jobId, p_text: result.text, p_kind: kind, p_policy_version: REPLY_SAFETY_VERSION,

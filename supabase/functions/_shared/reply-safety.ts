@@ -26,6 +26,12 @@ export interface ReplySafetyInput {
   needsReview: boolean;
   attachments: number;
   documents: number;
+  /**
+   * REPLY_DEFER_OK (read by the caller, never a channel argument): a sentence that only says the company will come back
+   * ("Jag går igenom underlaget och återkommer med pris eller eventuella frågor.") counts as an acknowledgement, even
+   * after a customer's question. It must name no time, day, date, booking or amount; anything else stays forbidden.
+   */
+  allowDefer?: boolean;
 }
 
 const MAX_WORDS = 60;
@@ -76,6 +82,17 @@ const ACK = [
   new RegExp(`^(?:vi|jag) har (?:tagit emot|fått) (?:${POSS} )?${NOUN}$`, 'u'),
   /^(?:tack,? )?(?:det är )?noterat$/u,
 ];
+// Coming back without a time: the only forms REPLY_DEFER_OK lets through. Each is checked whole, before the forbidden
+// words, so "pris" or "återkommer" inside them is allowed while the same words anywhere else still stop the reply.
+const DEFER_WHAT = '(?:pris|priset|ett pris|prisuppgift|offert|offerten|en offert|besked|svar|ett svar|underlag|nästa steg)';
+const DEFER_MORE = `(?: (?:och|eller) (?:eventuella |ev\\. )?(?:frågor|följdfrågor|${DEFER_WHAT}))?`;
+const DEFER_REVIEW = '(?:går igenom|tittar på|räknar på|ser över) (?:underlaget|det|förfrågan|ditt meddelande|era uppgifter|uppgifterna)';
+const DEFER = [
+  new RegExp(`^(?:tack,? )?nu har (?:jag|vi) (?:allt|det) (?:jag|vi) behöver$`, 'u'),
+  new RegExp(`^(?:jag|vi) ${DEFER_REVIEW} och (?:återkommer|hör av (?:mig|oss))(?: med ${DEFER_WHAT}${DEFER_MORE})?$`, 'u'),
+  new RegExp(`^(?:jag|vi) (?:återkommer|hör av (?:mig|oss))(?: med ${DEFER_WHAT}${DEFER_MORE})?(?: (?:när|så snart) (?:jag|vi) (?:har )?(?:gått igenom|tittat på|räknat på|sett över) (?:underlaget|det|förfrågan))?$`, 'u'),
+];
+
 const LEAD_IN = [
   /^för att (?:kunna )?(?:hjälpa (?:dig|er)|förstå (?:jobbet|uppdraget)|räkna på (?:det|jobbet|uppdraget)) behöver (?:vi|jag) (?:veta|få veta) lite mer$/u,
   /^(?:vi|jag) behöver (?:veta|få veta) lite mer(?: om (?:jobbet|uppdraget|arbetet))?$/u,
@@ -111,11 +128,22 @@ function body(text: string, signature: string): string {
 export function verifiedReplyKind(input: ReplySafetyInput): SafeReplyKind | null {
   if (input.needsReview || input.warnings > 0 || input.attachments > 0 || input.documents > 0) return null;
   if (typeof input.text !== 'string' || typeof input.signature !== 'string') return null;
-  const b = body(input.text, input.signature);
-  if (!b || STRUCTURED.test(b) || FORBIDDEN.test(b)) return null;
+  const whole = body(input.text, input.signature);
+  // REPLY_DEFER_OK: whole "come back" sentences are taken out before the checks; each still counts as an acknowledgement.
+  let deferrals = 0;
+  const b = input.allowDefer
+    ? whole.split(/(?<=[.!?])\s+|\n+/).filter((part, i) => {
+      const low = (i === 0 ? part.trim().replace(GREETING, '') : part.trim()).toLocaleLowerCase('sv').replace(/\s+/g, ' ').replace(/[.!,]+$/, '').trim();
+      if (!DEFER.some((r) => r.test(low))) return true;
+      deferrals++;
+      return false;
+    }).join('\n')
+    : whole;
+  if (!b && deferrals === 0) return null;
+  if (STRUCTURED.test(b) || FORBIDDEN.test(b)) return null;
   if (b.split(/\s+/).filter((w) => /\p{L}/u.test(w)).length > MAX_WORDS) return null;
 
-  let questions = 0, acks = 0, words = 0;
+  let questions = 0, acks = deferrals, words = 0;
   const parts = b.split(/(?<=[.!?])\s+|\n+/).map((s) => s.trim()).filter(Boolean);
   for (let i = 0; i < parts.length; i++) {
     let s = parts[i]!;
@@ -141,5 +169,7 @@ export function verifiedReplyKind(input: ReplySafetyInput): SafeReplyKind | null
     return input.followUpQuestions > 0 || input.recommendedAction === 'fragor' ? 'fraga' : null;
   }
   if (acks === 0 || words > MAX_ACK_WORDS) return null;
+  // Coming back is an answer to a question too: it promises nothing but a reply.
+  if (deferrals > 0) return 'kvittens';
   return CUSTOMER_ASKS.test(input.latestCustomer ?? '') ? null : 'kvittens';
 }

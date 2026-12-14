@@ -1,0 +1,183 @@
+import { describe, expect, it } from "vitest";
+import {
+  applyAnswers, craftsmanNotices, markAsked, mergeQuestions, questionListBlock, questionsDone, readQuestionList, reminderProblems,
+  repeatedQuestionProblems, replyPlan, updateQuestionList, type ListMessage,
+} from "../../supabase/functions/_shared/question-list";
+import { sameQuestion, whatsappContentProblems } from "../../supabase/functions/_shared/whatsapp-reply-policy";
+
+const t = (n: number) => `2026-12-14T10:${String(n).padStart(2, "0")}:00Z`;
+const UTTAG = "Hur många uttag gäller det?";
+const KABEL = "Behöver det dras ny kabel?";
+
+describe("the list's building blocks", () => {
+  it("adds new questions once and keeps their ids", () => {
+    const list = mergeQuestions(mergeQuestions({ items: [] }, [UTTAG, KABEL]), ["Hur många uttag gäller det?", "Vilken färg ska det vara?"]);
+    expect(list.items.map(q => [q.id, q.text, q.status])).toEqual([
+      ["q1", UTTAG, "oppen"], ["q2", KABEL, "oppen"], ["q3", "Vilken färg ska det vara?", "oppen"],
+    ]);
+  });
+
+  it("counts asks from the company's own messages", () => {
+    const msgs: ListMessage[] = [
+      { from: "kund", text: "Jag vill byta uttag", time: t(1) },
+      { from: "ai", text: "Tack! Hur många uttag gäller det?", time: t(2) },
+    ];
+    const [q] = markAsked(mergeQuestions({ items: [] }, [UTTAG]), msgs).items;
+    expect(q).toMatchObject({ status: "stalld", asked: 1, asked_at: t(2) });
+  });
+
+  it("reads a stored list defensively", () => {
+    expect(readQuestionList({ items: [{ id: "q1", text: UTTAG, status: "hacked", asked: -3 }, { text: 5 }, null] }).items)
+      .toEqual([{ id: "q1", text: UTTAG, status: "oppen", asked: 0, asked_at: null, evidence: null, likely: false }]);
+    expect(readQuestionList("nonsense")).toEqual({ items: [] });
+  });
+
+  it("the shared similarity rule keeps WhatsApp's repeat check unchanged", () => {
+    expect(sameQuestion("Hur många uttag gäller det?", "Hur många uttag gäller det")).toBe(true);
+    expect(sameQuestion("Hur många uttag gäller det?", "Behöver det dras ny kabel?")).toBe(false);
+    const msgs = [{ from: "ai", text: "Hur många uttag gäller det?" }, { from: "kund", text: "Hmm" }];
+    expect(whatsappContentProblems("Hur många uttag gäller det?", msgs, null)).toEqual(["Samtalsregel: upprepa inte en fråga som firman redan ställt; låt den ligga"]);
+  });
+});
+
+describe("answers need the customer's own words", () => {
+  const msgs: ListMessage[] = [
+    { from: "kund", text: "Jag vill byta uttag", time: t(1) },
+    { from: "ai", text: "Hur många uttag gäller det?", time: t(2) },
+    { from: "kund", text: "Det är fyra stycken i köket.", time: t(3) },
+  ];
+  const asked = () => markAsked(mergeQuestions({ items: [] }, [UTTAG]), msgs);
+
+  it("accepts an answer whose quote is in a customer message after the question", () => {
+    const [q] = applyAnswers(asked(), [{ question_id: "q1", status: "besvarad", evidence: "fyra stycken" }], msgs).items;
+    expect(q).toMatchObject({ status: "besvarad", evidence: "fyra stycken" });
+  });
+
+  it("ignores an invented quote, a quote from before the question and an unknown status", () => {
+    const early = [{ from: "kund", text: "fyra stycken kanske", time: t(0) }, ...msgs.slice(0, 2)];
+    for (const [answer, conversation] of [
+      [{ question_id: "q1", status: "besvarad", evidence: "sex stycken" }, msgs],
+      [{ question_id: "q1", status: "besvarad", evidence: "fyra stycken" }, early],
+      [{ question_id: "q1", status: "klar", evidence: "fyra stycken" }, msgs],
+    ] as const) {
+      const list = markAsked(mergeQuestions({ items: [] }, [UTTAG]), conversation);
+      expect(applyAnswers(list, [answer as never], conversation).items[0]!.status).toBe("stalld");
+    }
+  });
+
+  it("a likely answer stays open and is confirmed in the next reply", () => {
+    const more = [...msgs.slice(0, 2), { from: "kund", text: "Några stycken i köket, kanske fyra", time: t(3) }];
+    const list = applyAnswers(markAsked(mergeQuestions({ items: [] }, [UTTAG]), more), [{ question_id: "q1", status: "trolig", evidence: "kanske fyra" }], more);
+    expect(list.items[0]).toMatchObject({ status: "stalld", likely: true });
+    expect(questionListBlock(list, more)).toContain('Jag tolkar det som att kanske fyra, stämmer det?');
+  });
+});
+
+describe("asking, reminding and telling the craftsman", () => {
+  it("asks at most two new questions, then waits while the customer has not written", () => {
+    const msgs: ListMessage[] = [{ from: "kund", text: "Hej, jag vill ha nya uttag och lampor", time: t(1) }];
+    const list = updateQuestionList(null, [UTTAG, KABEL, "Vilken färg ska det vara?"], [], msgs);
+    expect(replyPlan(list, msgs).ask.map(q => q.text)).toEqual([UTTAG, KABEL]);
+    const after = [...msgs, { from: "ai", text: `${UTTAG} ${KABEL}`, time: t(2) }];
+    const plan = replyPlan(updateQuestionList(list, [], [], after), after);
+    expect(plan.waiting.map(q => q.text)).toEqual([UTTAG, KABEL]);
+    expect(plan.remind).toEqual([]);
+  });
+
+  it("reminds once when the customer wrote without answering, then hands it to the craftsman", () => {
+    const base: ListMessage[] = [
+      { from: "kund", text: "Jag vill byta uttag", time: t(1) },
+      { from: "ai", text: UTTAG, time: t(2) },
+      { from: "kund", text: "När kan ni komma?", time: t(3) },
+    ];
+    let list = updateQuestionList(null, [UTTAG], [], base);
+    expect(replyPlan(list, base).remind.map(q => q.id)).toEqual(["q1"]);
+    expect(questionListBlock(list, base)).toContain("Jag kan ha missat att det besvarats, men hur var det med …?");
+
+    const reminded = [...base, { from: "ai", text: "Jag kan ha missat att det besvarats, men hur många uttag gäller det?", time: t(4) },
+      { from: "kund", text: "Tack!", time: t(5) }];
+    list = updateQuestionList(list, [], [], reminded);
+    expect(list.items[0]).toMatchObject({ status: "obesvarad", asked: 2 });
+    expect(craftsmanNotices(list)).toEqual([`Kunden har inte svarat på: ${UTTAG} (frågat 2 gånger)`]);
+    expect(replyPlan(list, reminded).remind).toEqual([]);
+    expect(questionsDone(list)).toBe(true);
+  });
+
+  it("\"does not know\" is never asked again and is shown to the craftsman", () => {
+    const msgs: ListMessage[] = [
+      { from: "kund", text: "Jag vill ha ny belysning", time: t(1) },
+      { from: "ai", text: KABEL, time: t(2) },
+      { from: "kund", text: "Ingen aning tyvärr, vet inte hur det ser ut.", time: t(3) },
+    ];
+    const list = updateQuestionList(null, [KABEL], [{ question_id: "q1", status: "vet_inte", evidence: "vet inte hur det ser ut" }], msgs);
+    expect(list.items[0]!.status).toBe("vet_inte");
+    expect(craftsmanNotices(list)).toEqual([`Kunden vet inte: ${KABEL}`]);
+    expect(repeatedQuestionProblems("Behöver det dras ny kabel?", list, msgs)).toHaveLength(1);
+    expect(questionListBlock(list, msgs)).toContain("Ställ inga prisavgörande följdfrågor i det här svaret.");
+  });
+
+  it("an answered question is not asked again and new questions from the answers are added", () => {
+    const msgs: ListMessage[] = [
+      { from: "kund", text: "Jag vill byta uttag", time: t(1) },
+      { from: "ai", text: UTTAG, time: t(2) },
+      { from: "kund", text: "Fyra uttag, och de sitter i badrummet.", time: t(3) },
+    ];
+    const list = updateQuestionList(null, [UTTAG], [], msgs);
+    const next = updateQuestionList(list, ["Ska de vara jordade för badrum?"], [{ question_id: "q1", status: "besvarad", evidence: "Fyra uttag" }], msgs);
+    expect(next.items.map(q => [q.text, q.status])).toEqual([[UTTAG, "besvarad"], ["Ska de vara jordade för badrum?", "oppen"]]);
+    expect(questionsDone(next)).toBe(false);
+  });
+
+  it("stops wording that makes the customer feel told off", () => {
+    expect(reminderProblems("Du har inte svarat på hur många uttag det är.")).toHaveLength(1);
+    expect(reminderProblems("Som jag frågade tidigare: hur många uttag?")).toHaveLength(1);
+    expect(reminderProblems("Jag kan ha missat att det besvarats, men hur många uttag gäller det?")).toEqual([]);
+  });
+});
+
+describe("wiring helpers and the flag", () => {
+  it("adds the answers field to a tool without changing anything else", async () => {
+    const { withQuestionAnswers, QUESTION_ANSWERS_FIELD } = await import("../../supabase/functions/_shared/question-list");
+    const tool = { name: "x", input_schema: { type: "object", properties: { a: { type: "string" } }, required: ["a"] } };
+    const wrapped = withQuestionAnswers(tool);
+    expect(Object.keys(wrapped.input_schema.properties as object)).toEqual(["a", QUESTION_ANSWERS_FIELD]);
+    expect(wrapped.input_schema.required).toEqual(["a"]);
+    expect(tool.input_schema.properties).toEqual({ a: { type: "string" } });
+  });
+
+  it("parses answers defensively and shows only unanswered questions to the model", async () => {
+    const { parseQuestionAnswers, questionListPrompt } = await import("../../supabase/functions/_shared/question-list");
+    expect(parseQuestionAnswers([{ question_id: "q1", status: "besvarad", evidence: "fyra" }, { question_id: "q2", status: "klar", evidence: "x" }, "nej"]))
+      .toEqual([{ question_id: "q1", status: "besvarad", evidence: "fyra" }]);
+    expect(parseQuestionAnswers(null)).toEqual([]);
+    const prompt = questionListPrompt({ items: [
+      { id: "q1", text: UTTAG, status: "besvarad", asked: 1, asked_at: t(1), evidence: "fyra", likely: false },
+      { id: "q2", text: KABEL, status: "stalld", asked: 1, asked_at: t(1), evidence: null, likely: false },
+    ] });
+    expect(prompt).toContain(`- q2 | ${KABEL}`);
+    expect(prompt).not.toContain(UTTAG);
+  });
+
+  it("QUESTIONS_FIRST asks until the list is done, with a last stop, and keeps today's rule without the list", async () => {
+    const { questionsFirst, QUESTION_SAFETY_ROUNDS, QUESTION_ROUNDS } = await import("../../supabase/functions/_shared/questions-first");
+    const replies = (n: number) => [{ from: "kund", text: "Hej" }, ...Array.from({ length: n }, () => ({ from: "ai", text: "Fråga?" }))];
+    expect(questionsFirst({ on: true, followUps: 0, messages: replies(3), listDone: false })).toBe(true);
+    expect(questionsFirst({ on: true, followUps: 2, messages: replies(1), listDone: true })).toBe(false);
+    expect(questionsFirst({ on: true, followUps: 2, messages: replies(QUESTION_SAFETY_ROUNDS), listDone: false })).toBe(false);
+    expect(questionsFirst({ on: true, followUps: 2, messages: replies(QUESTION_ROUNDS) })).toBe(false);
+    expect(questionsFirst({ on: false, followUps: 2, messages: replies(0), listDone: false })).toBe(false);
+  });
+
+  it("is registered with both channel parts, and the Edge functions read it per channel", async () => {
+    const { FEATURE_FLAGS } = await import("../../supabase/functions/_shared/feature-flag");
+    expect(FEATURE_FLAGS.QUESTION_LIST.parts).toEqual(["email", "whatsapp"]);
+    const { readFileSync } = await import("node:fs");
+    const { resolve } = await import("node:path");
+    for (const fn of ["interpret-request", "write-reply"]) {
+      const src = readFileSync(resolve(__dirname, `../../supabase/functions/${fn}/index.ts`), "utf8");
+      expect(src).toContain('featureChannelsForCompany(flagEnv, db, companyId, "QUESTION_LIST")');
+    }
+    const interpret = readFileSync(resolve(__dirname, "../../supabase/functions/interpret-request/index.ts"), "utf8");
+    expect(interpret).toContain("listOn ? withQuestionAnswers(t) : t");
+  });
+});

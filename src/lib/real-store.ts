@@ -14,6 +14,14 @@ import { whatsappAutoReply } from "./whatsapp-auto";
 import { AUTO_REPLY_TEXTS } from "./channel-autoreply";
 import { isOwnerRole, OWNER_ONLY_SETTING_INDEXES, OWNER_ONLY_TEXT, ownerRuleMessage } from "./owner-ai-settings";
 import { toAttachmentItems } from "./mail-attachments";
+import {
+  newestDecidedAt,
+  portalChoiceBox,
+  portalChoiceOn,
+  refusalOf,
+  type QuoteSaveBase,
+  type QuoteSaveRefusal,
+} from "./portal-choice";
 import { holdBeforeRewrite, holdPart, personDraftKeepOn } from "./person-draft";
 
 // AI steps are injected so the store stays testable without network access.
@@ -359,6 +367,26 @@ export function createRealStore() {
   const activeAi = new Set<string>();
   const pendingAttFlush = new Set<string>();
   const dirtyQuotes = new Set<string>();
+  // PORTAL_CHOICE_VERSION: per quote being edited, the saved version it started from and the newest customer decision
+  // the workspace knew of then (server timestamps). Recorded always; sent only while the flag covers the thread.
+  const quoteBases = new Map<string, QuoteSaveBase>();
+  const savedQuoteRow = (id: string) => data?.quotes.find((q) => q.thread_id === id);
+  const currentBase = (id: string): QuoteSaveBase => ({
+    version: savedQuoteRow(id)?.version ?? null,
+    decidedAt: newestDecidedAt(data?.portalChoices, id),
+  });
+  const markQuoteDirty = (id: string) => {
+    if (!dirtyQuotes.has(id)) quoteBases.set(id, currentBase(id));
+    dirtyQuotes.add(id);
+  };
+  const forgetQuoteEdits = (id: string) => {
+    dirtyQuotes.delete(id);
+    quoteBases.delete(id);
+  };
+  const portalChoiceThread = (id: string) => {
+    const t = state.threads.find((th) => th.id === id);
+    return Boolean(t && portalChoiceOn(data, t.ch));
+  };
   const draftTimers = new Map<string, ReturnType<typeof setTimeout>>();
   const draftRevisions = new Map<string, number>();
   const dirtyDrafts = new Set<string>();
@@ -495,7 +523,7 @@ export function createRealStore() {
   const changeQuote = (fn: (q: Quote) => void) => {
     const id = state.drawer;
     if (!id) return;
-    dirtyQuotes.add(id);
+    markQuoteDirty(id);
     update((s) => {
       const q = s.threads.find((t) => t.id === id)?.q;
       if (q) fn(q);
@@ -605,6 +633,103 @@ export function createRealStore() {
       const d = state.drafts[id];
       if (d && !d.busy) void aiReply(id, d.v);
     } else void actions_runRequest(id);
+  };
+  // The quote write. With PORTAL_CHOICE_VERSION covering the thread it carries the base the edit started from, and a
+  // refusal (a newer version, or the customer decided meanwhile) resolves with nothing saved and the edits kept, so the
+  // drawer or the box can show it and retry. Flag off: today's write, and null.
+  const saveQuoteFor = async (id: string, regenerateReply: boolean): Promise<QuoteSaveRefusal | null> => {
+    if (!dirtyQuotes.has(id) || state.drafts[id]?.busy) return null;
+    const q = state.threads.find((t) => t.id === id)?.q;
+    if (!q) return null;
+    const quote = {
+      ...q,
+      owners: q.owners === 2 ? (2 as const) : (1 as const),
+      prisform: q.prisform === "fast" ? ("fast" as const) : ("ungefar" as const),
+      lines: q.lines.map((l) => ({
+        ...l,
+        typ:
+          l.typ === "arbete"
+            ? ("arbete" as const)
+            : l.typ === "material"
+              ? ("material" as const)
+              : ("resa" as const),
+      })),
+    };
+    const check = portalChoiceThread(id) ? (quoteBases.get(id) ?? currentBase(id)) : null;
+    const out = await persist(check ? { kind: "quote", id, quote, check } : { kind: "quote", id, quote });
+    const refusal = check ? refusalOf(out) : null;
+    if (refusal) return refusal;
+    forgetQuoteEdits(id);
+    try {
+      await reload?.();
+    } catch (error) {
+      dirtyQuotes.add(id);
+      throw error;
+    }
+    // Regenerate the reply with the saved numbers unless the user edited the text by hand.
+    const d = state.drafts[id];
+    if (regenerateReply && ai && d && !d.edited) void aiReply(id, d.v);
+    return null;
+  };
+  /** The quote as last saved (the workspace), for undoing a local change that was not saved. */
+  const savedQuote = (id: string): Quote | null => {
+    const row = savedQuoteRow(id);
+    return row
+      ? {
+          nr: row.nr,
+          owners: row.owners,
+          addOn: row.add_on,
+          prisform: row.prisform,
+          lines: Array.isArray(row.lines) ? (row.lines as unknown as Quote["lines"]) : [],
+        }
+      : null;
+  };
+  /** The box above the draft for one conversation, from the workspace; null when it does not apply. */
+  const portalChoiceFor = (id: string) =>
+    portalChoiceThread(id) ? portalChoiceBox(data?.portalChoices?.find((s) => s.threadId === id), savedQuoteRow(id)) : null;
+  // "Ta med i offerten": the customer's owners and add-on go into the version the person is working on (their unsaved
+  // edits, else the latest saved version) and are saved through the checked save, on top of this decision only. The
+  // reply draft is never touched. A refusal or failure leaves the quote as it was.
+  const applyPortalChoice = async (id: string): Promise<QuoteSaveRefusal | null> => {
+    if (state.drafts[id]?.busy) throw new Error("busy");
+    const info = portalChoiceFor(id);
+    const t = state.threads.find((th) => th.id === id);
+    if (!info || !t?.q) return null;
+    const wasDirty = dirtyQuotes.has(id);
+    const before = { owners: t.q.owners, addOn: t.q.addOn, base: quoteBases.get(id) };
+    markQuoteDirty(id);
+    // The person has seen this decision now: the save may land after it, never after one they have not seen.
+    quoteBases.set(id, { ...(quoteBases.get(id) ?? currentBase(id)), decidedAt: newestDecidedAt(data?.portalChoices, id) });
+    update((s) => {
+      const q = s.threads.find((th) => th.id === id)?.q;
+      if (q) {
+        q.owners = info.choice.owners;
+        q.addOn = info.choice.addOn;
+      }
+    });
+    const undo = () => {
+      if (!dirtyQuotes.has(id)) return;
+      if (!wasDirty) forgetQuoteEdits(id);
+      else if (before.base) quoteBases.set(id, before.base);
+      const restored = wasDirty ? null : savedQuote(id);
+      update((s) => {
+        const th = s.threads.find((x) => x.id === id);
+        if (!th) return;
+        if (!wasDirty) th.q = restored;
+        else if (th.q) {
+          th.q.owners = before.owners;
+          th.q.addOn = before.addOn;
+        }
+      });
+    };
+    try {
+      const refusal = await saveQuoteFor(id, false);
+      if (refusal) undo();
+      return refusal;
+    } catch (error) {
+      undo();
+      throw error;
+    }
   };
   const actions = {
     update,
@@ -755,7 +880,7 @@ export function createRealStore() {
     closeDrawer() {
       const id = state.drawer;
       const wasDirty = Boolean(id && dirtyQuotes.has(id));
-      if (id) dirtyQuotes.delete(id);
+      if (id) forgetQuoteEdits(id);
       if (wasDirty && id && data) {
         const persistedQuote = data.quotes.find((q) => q.thread_id === id);
         const restored: Quote | null = persistedQuote
@@ -908,7 +1033,7 @@ export function createRealStore() {
         });
     },
     toggleAddOn(id: string) {
-      dirtyQuotes.add(id);
+      markQuoteDirty(id);
       update((s) => {
         const q = s.threads.find((t) => t.id === id)?.q;
         if (q) q.addOn = !q.addOn;
@@ -1104,6 +1229,7 @@ export function createRealStore() {
       activeAi.clear();
       pendingAttFlush.clear();
       dirtyQuotes.clear();
+      quoteBases.clear();
       optimistic.clear();
       data = null;
       mutate = undefined;
@@ -1118,40 +1244,33 @@ export function createRealStore() {
       await queue;
       if (writeError) throw new Error("Kunde inte spara.");
     },
-    async saveQuote() {
+    /** The drawer's "Spara". Null when saved (or nothing to save); a refusal only with PORTAL_CHOICE_VERSION. */
+    async saveQuote(): Promise<QuoteSaveRefusal | null> {
       const id = state.drawer;
-      if (!id || !dirtyQuotes.has(id) || state.drafts[id]?.busy) return;
-      const q = state.threads.find((t) => t.id === id)?.q;
-      if (!q) return;
-      const quote = {
-        ...q,
-        owners: q.owners === 2 ? (2 as const) : (1 as const),
-        prisform: q.prisform === "fast" ? ("fast" as const) : ("ungefar" as const),
-        lines: q.lines.map((l) => ({
-          ...l,
-          typ:
-            l.typ === "arbete"
-              ? ("arbete" as const)
-              : l.typ === "material"
-                ? ("material" as const)
-                : ("resa" as const),
-        })),
-      };
-      await persist({ kind: "quote", id, quote });
-      dirtyQuotes.delete(id);
-      try {
-        await reload?.();
-      } catch (error) {
-        dirtyQuotes.add(id);
-        throw error;
-      }
-      // Regenerate the reply with the saved numbers unless the user edited the text by hand.
-      const d = state.drafts[id];
-      if (ai && d && !d.edited) void aiReply(id, d.v);
+      if (!id) return null;
+      return saveQuoteFor(id, true);
+    },
+    /**
+     * PORTAL_CHOICE_VERSION, after a refusal the person has read: read the workspace again, then save the same edits on
+     * top of the version and decisions it now shows. Their edits stay until saved or the drawer is closed.
+     */
+    async retryQuoteSave(): Promise<QuoteSaveRefusal | null> {
+      const id = state.drawer;
+      if (!id || !dirtyQuotes.has(id)) return null;
+      await reload?.();
+      if (!dirtyQuotes.has(id)) return null;
+      quoteBases.set(id, currentBase(id));
+      return saveQuoteFor(id, true);
+    },
+    applyPortalChoice,
+    /** The box's retry after a refusal: read the workspace again, then take the choice in if the box still applies. */
+    async retryPortalChoice(id: string): Promise<QuoteSaveRefusal | null> {
+      await reload?.();
+      return applyPortalChoice(id);
     },
     async createQuote(id: string) {
       await queue;
-      dirtyQuotes.add(id);
+      markQuoteDirty(id);
       const nr = String(Math.max(1000, ...(data?.quotes.map((q) => Number(q.nr)) ?? [])) + 1);
       update((s) => {
         const t = s.threads.find((t) => t.id === id);
