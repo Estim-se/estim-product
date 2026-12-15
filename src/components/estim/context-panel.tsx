@@ -8,6 +8,7 @@ import { useEstim } from "./store-provider";
 import { useWorkspace } from "./workspace-provider";
 import { CustomerMerge } from "./customer-merge";
 import { EmailIdentityCard } from "./email-identity-card";
+import { BORROWED_PREFIX, borrowedDate, borrowedSource, casesOnFor, CASE_TEXT } from "@/lib/case-conversations";
 
 export function qStatus(t: Thread) {
   if (t.status === "vunnen") return ["Godkänd", "chip-sage"];
@@ -52,8 +53,15 @@ export function CustomerCard({ thread: t }: { thread: Thread }) {
   );
 }
 export function ContextPanel({ thread: t }: { thread: Thread }) {
-  const { actions } = useEstim();
-  const real = useWorkspace().mode === "real";
+  const { state, actions } = useEstim();
+  const workspace = useWorkspace();
+  const real = workspace.mode === "real";
+  // CASES (src/lib/case-conversations.ts): facts taken from the customer's earlier cases are shown apart, read-only,
+  // under "Från tidigare ärenden"; with the flag off for the channel there are none and the facts are today's.
+  // threads.interpretation.borrowed_facts, read with the case data (src/lib/case-conversations.ts); the info lines step 3
+  // writes for the same facts are left out of "Uppgifter" while the section shows.
+  const borrowed = real && casesOnFor(workspace, t.ch) ? (t.case?.conversation?.borrowed ?? []) : [];
+  const facts = borrowed.length ? t.facts.filter((f) => !(f[1] ?? "").startsWith(BORROWED_PREFIX)) : t.facts;
   const c = t.q ? calc(t.q) : null,
     a = t.q?.lines.some((l) => l.opt) ? calcAdd(t.q) : null;
   const status = qStatus(t);
@@ -81,11 +89,11 @@ export function ContextPanel({ thread: t }: { thread: Thread }) {
           </div>
         </div>
       )}
-      {(!real || t.facts.length > 0) && (
+      {(!real || facts.length > 0) && (
         <div className="card">
           <h3>{real ? "Uppgifter" : "AI har koll på"}</h3>
           <div className="facts">
-            {t.facts.map((f, i) => (
+            {facts.map((f, i) => (
               <div className={`fact ${f[0] === "warn" ? "warn" : ""}`} key={i}>
                 <Icon name={f[0] ?? ""} />
                 <span>{f[1]}</span>
@@ -93,6 +101,24 @@ export function ContextPanel({ thread: t }: { thread: Thread }) {
             ))}
           </div>
         </div>
+      )}
+      {borrowed.length > 0 && (
+        <section className="card case-from-earlier" aria-label={CASE_TEXT.borrowedTitle}>
+          <h3>{CASE_TEXT.borrowedTitle}</h3>
+          <ul className="facts">
+            {borrowed.map((f) => {
+              const from = [borrowedSource(f, state.threads), borrowedDate(f)].filter(Boolean).join(", ");
+              return (
+                <li className="fact" key={f.id}>
+                  <span>
+                    {f.text}
+                    {from && <span className="xs muted"> {from}</span>}
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
       {c && t.q && (
         <div className="card mini-q">

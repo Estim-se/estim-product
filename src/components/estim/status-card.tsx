@@ -6,6 +6,7 @@ import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
 import { realDelivery } from '@/lib/real-presentation';
 import { useNewUi } from '@/lib/new-ui';
+import { WON_OPEN_TEXT, wonStaysOpen } from '@/lib/case-conversations';
 
 export function StatusCard({ thread: t }: { thread: Thread }) {
   const { actions } = useEstim();
@@ -13,7 +14,9 @@ export function StatusCard({ thread: t }: { thread: Thread }) {
   const newUi=useNewUi();
   if(workspace.mode==='real'&&t.status==='analys')return <div className="statuscard"><div className="row"><span className="spin" /><div><b>AI läser och skriver…</b><div className="small muted">Inget skickas utan ditt godkännande</div></div></div></div>;
   if(workspace.mode==='real'&&t.deliveryError)return <div className="statuscard" role="alert"><b>{t.deliveryError}</b></div>;
-  // The handover brief is demo-only; real won threads get the plain card.
+  // The handover brief is demo-only; real won threads get the plain card. CASES covering the channel: questions stay in
+  // the case and changes become add-ons, so nothing is locked (src/lib/case-conversations.ts).
+  if(workspace.mode==='real'&&wonStaysOpen(workspace,t))return <div className="statuscard"><div><b>Vunnet jobb</b><div className="small muted">{WON_OPEN_TEXT}</div></div></div>;
   if(workspace.mode==='real'&&t.status==='vunnen')return <div className="statuscard"><div><b>Vunnet jobb</b><div className="small muted">Detta jobb är markerat som vunnet. Nya meddelanden från kunden startar en ny förfrågan.</div></div></div>;
   // New look: a confirmed send is announced by the toast; the history shows delivery state.
   if(workspace.mode==='real'&&t.status==='skickad'&&newUi)return null;

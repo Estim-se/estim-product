@@ -3,21 +3,29 @@ import { Message } from './message';
 import { Composer } from './composer';
 import { StatusCard } from './status-card';
 import { useEstim } from './store-provider';
-import { useEffect, useRef, useState, type ReactNode, useCallback, useContext } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, useCallback, useContext } from 'react';
 import { Button } from '@/components/ui/button';
 import { nearConversationBottom, SCROLL_JUMP_THRESHOLD, scrollToEdge } from '@/lib/inbox-layout';
 import { ScrollJump } from './scroll-jump';
 import { ConfirmDialog } from './confirm-dialog';
 import { useHistoryArrived, useLoadOlderOnScroll, useOlderMessagesStart, useShowAfter, useThreadHistory } from './thread-history-hook';
 import { WorkspaceContext } from './workspace-context';
+import { wonStaysOpen, type ConversationMessage } from '@/lib/case-conversations';
+import { CaseChoiceBoxes, CaseHistories, CaseLabels, CaseMessageMenu, ReplyingTo, caseTags, useCaseConversation } from './case-conversation';
 
 export function Conversation({ thread, contained = false, header }: { thread: Thread; contained?: boolean; header?: ReactNode }) {
   const { state, actions } = useEstim();
   const scroll = useRef<HTMLDivElement>(null);
   // LAZY_INBOX: the newest messages are read when the conversation opens, older ones when scrolled up to.
   const historyLoaded = useThreadHistory(thread.id);
+  // CASES (src/components/estim/case-conversation.tsx): every case's messages in time order and the answering case's
+  // draft (rt). Null while off for this thread: everything below is today's.
+  const conv = useCaseConversation(thread);
+  const msgs = useMemo(() => (conv ? conv.messages.map(e => e.message) : thread.msgs), [conv, thread.msgs]);
+  const entryOf = useMemo(() => new Map<unknown, ConversationMessage>(conv?.messages.map(e => [e.message, e]) ?? []), [conv]);
+  const rt = conv?.drafting ?? thread;
   const start = useOlderMessagesStart(thread.id);
-  const shown = start ? thread.msgs.filter(m => (m.sentAt ?? '') >= start) : thread.msgs;
+  const shown = start ? msgs.filter(m => (m.sentAt ?? '') >= start) : msgs;
   const workspace = useContext(WorkspaceContext);
   const loadingOlder = Boolean(workspace?.threadHistoryInfo?.(thread.id).loadingOlder);
   const list = useRef<HTMLDivElement>(null);
@@ -31,11 +39,13 @@ export function Conversation({ thread, contained = false, header }: { thread: Th
   const opened = useRef('');
   const [unseen, setUnseen] = useState(false);
   const [farFromBottom, setFarFromBottom] = useState(false);
-  const draft = state.drafts[thread.id];
-  const pending = Boolean(draft && ['svar', 'oppnad'].includes(thread.status));
-  const lastMsg = thread.msgs[thread.msgs.length - 1];
+  const draft = state.drafts[rt.id];
+  // CASES: a won case is not locked; its draft (a question after the win) opens the composer.
+  const openWon = Boolean(conv) && wonStaysOpen(workspace, rt);
+  const pending = Boolean(draft && (['svar', 'oppnad'].includes(rt.status) || (openWon && (draft.text.trim() || draft.manual || draft.edited))));
+  const lastMsg = msgs[msgs.length - 1];
   // The newest message decides "Nytt meddelande"; older messages read in above it never do.
-  const content = `${lastMsg?.id ?? thread.msgs.length}:${lastMsg?.text.length ?? 0}:${lastMsg?.documents?.length ?? 0}`;
+  const content = `${lastMsg?.id ?? msgs.length}:${lastMsg?.text.length ?? 0}:${lastMsg?.documents?.length ?? 0}`;
   const draftContent = draft?.edited ? 'edited' : draft?.text;
   function goBottom() {
     const el = scroll.current;
@@ -68,10 +78,18 @@ export function Conversation({ thread, contained = false, header }: { thread: Th
   const messages = <>
     <div ref={olderSentinel} aria-hidden="true" />
     {(slowOpen || slowOlder) && <p className="small muted" role="status">{slowOpen ? 'Hämtar meddelanden…' : 'Hämtar tidigare meddelanden…'}</p>}
-    <div ref={list} className="msg-list">{shown.map((message, i) => <Message key={message.id ?? `i:${i}`} message={message} thread={thread} onSplit={canSplit(i) ? () => setSplitKey(message.id ?? `i:${i}`) : undefined} />)}</div>
+    <div ref={list} className="msg-list">{shown.map((message, i) => {
+      // CASES: the case the message is stored in, its tags and the three-dots menu instead of "Flytta till nytt ärende".
+      const e = conv ? entryOf.get(message) : undefined;
+      if (conv && e) return <Message key={message.id ?? `i:${i}`} message={message} thread={e.thread} caseMenu={<CaseMessageMenu view={conv} entry={e} />} caseTags={caseTags(conv, e)} />;
+      return <Message key={message.id ?? `i:${i}`} message={message} thread={thread} onSplit={canSplit(i) ? () => setSplitKey(message.id ?? `i:${i}`) : undefined} />;
+    })}</div>
   </>;
-  const reply = pending ? <Composer thread={thread} /> : <StatusCard thread={thread} />;
-  if (!contained) return <div className="conv">{messages}{reply}</div>;
+  const reply = conv
+    ? <><CaseChoiceBoxes view={conv} /><ReplyingTo view={conv} />{pending ? <Composer thread={rt} /> : <StatusCard thread={rt} />}</>
+    : pending ? <Composer thread={thread} /> : <StatusCard thread={thread} />;
+  const labels = conv ? <><CaseHistories view={conv} openId={thread.id} /><CaseLabels view={conv} threads={state.threads} /></> : null;
+  if (!contained) return <div className="conv">{labels}{messages}{reply}</div>;
   return <div className="contained-conversation">
     <div ref={scroll} className="conv message-scroll" role="region" aria-label="Meddelanden" tabIndex={0} onScroll={() => {
       const el = scroll.current;
@@ -79,7 +97,7 @@ export function Conversation({ thread, contained = false, header }: { thread: Th
       nearBottom.current = nearConversationBottom(el.scrollTop, el.clientHeight, el.scrollHeight);
       if (nearBottom.current) setUnseen(false);
       setFarFromBottom(el.scrollHeight - el.scrollTop - el.clientHeight > SCROLL_JUMP_THRESHOLD);
-    }}>{header}{messages}<div className="reply-dock">{pending && <div className="pending-label small b">Svarsutkast väntar</div>}{reply}</div></div>
+    }}>{header}{labels}{messages}<div className="reply-dock">{pending && <div className="pending-label small b">Svarsutkast väntar</div>}{reply}</div></div>
     {unseen && <Button variant="prototype" className="btn btn-ghost btn-sm new-message" aria-label="Nytt meddelande, gå till senaste meddelandet" onClick={goBottom}>Nytt meddelande ↓</Button>}
     {!unseen && farFromBottom && <ScrollJump direction="down" label="Till slutet av konversationen" onClick={() => scrollToEdge(scroll.current, 'bottom')} />}
     <ConfirmDialog

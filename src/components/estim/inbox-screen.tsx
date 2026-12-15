@@ -18,6 +18,7 @@ import { customerKeyOf, latestActivityOrder, opensCustomerOverview, SCROLL_JUMP_
 import { CustomerHub } from './customer-hub';
 import { SamtalCallDetails, SamtalCallPane, SamtalCallTasks } from './samtal-inbox';
 import { pendingCallThreads, SAMTAL_ITEM, useSamtalCalls } from './samtal-inbox-data';
+import { conversationEntries } from '@/lib/case-conversations';
 
 export function InboxScreen() {
   return useNewUi() ? <InboxV2 /> : <InboxScreenCurrent />;
@@ -48,11 +49,13 @@ function InboxScreenCurrent() {
   const pending = Boolean(current && state.drafts[current.id] && ['svar', 'oppnad'].includes(current.status));
 
   const currentCustomerKey = current ? customerKeyOf(current) : '';
+  // CASES: one overview entry per conversation (src/lib/case-conversations.ts), and the overview opens only for more
+  // than one conversation; without cases the threads as they are and today's rule.
   const currentCustomerThreads = useMemo(() => {
     if (!currentCustomerKey) return [];
-    return orderedThreads.filter(t => customerKeyOf(t) === currentCustomerKey);
+    return conversationEntries(orderedThreads.filter(t => customerKeyOf(t) === currentCustomerKey));
   }, [orderedThreads, currentCustomerKey]);
-  const hasOverview = opensCustomerOverview(currentCustomerThreads);
+  const hasOverview = currentCustomerThreads.some(t => t.case?.conversation) ? currentCustomerThreads.length > 1 : opensCustomerOverview(currentCustomerThreads);
   const showingHub = Boolean(viewingHubKey) && hasOverview;
   const infoScroll = useRef<HTMLDivElement>(null);
   const [infoScrolled, setInfoScrolled] = useState(false);
