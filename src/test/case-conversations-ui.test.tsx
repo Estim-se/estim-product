@@ -69,8 +69,8 @@ const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const OLD = '33333333-3333-4333-8333-333333333333';
 
-type Opts = { parts?: string[]; channel?: 'email' | 'wa'; tables?: boolean; statusA?: string; draftA?: string; choice?: string | null; facts?: string[][] };
-function snapshot({ parts = ['email'], channel = 'email', tables = true, statusA = 'skickad', draftA, choice = 'vantar', facts = [] }: Opts = {}) {
+type Opts = { parts?: string[]; channel?: 'email' | 'wa'; tables?: boolean; statusA?: string; draftA?: string; choice?: string | null; facts?: string[][]; borrowed?: unknown };
+function snapshot({ parts = ['email'], channel = 'email', tables = true, statusA = 'skickad', draftA, choice = 'vantar', facts = [], borrowed }: Opts = {}) {
   const msg = (id: string, tid: string, from: string, text: string, at: string) => ({
     id, thread_id: tid, company_id: 'c1', from, channel, text, sent_at: at, created_at: at, delivery_status: 'sent', attachments: from === 'vv' && id === 'm2' ? [] : [], attachment_files: null,
   });
@@ -106,6 +106,7 @@ function snapshot({ parts = ['email'], channel = 'email', tables = true, statusA
       links: [{ message_id: 'm3', thread_id: A, evidence: ['När kan ni börja med elcentralen?'], linked_by: 'ai' }],
       choices: choice ? [{ thread_id: B, parent_thread_id: A, state: choice }] : [],
       titles: [{ id: A, job_title: 'Byte av elcentral' }, { id: B, job_title: null }],
+      borrowed: borrowed === undefined ? [] : [{ id: B, borrowed }],
     } : null,
     features: parts.length ? { on: [], parts: { CASES: parts }, testCompany: false, testCompanies: true } : undefined,
   };
@@ -284,19 +285,25 @@ describe('the choice box', () => {
 });
 
 describe('facts borrowed from an earlier case', () => {
-  const facts = [
-    ['info', 'Kunden vill ha det klart i januari'],
-    ['info', `${BORROWED_PREFIX}Elcentral av märket Hager`, OLD, 'plats', 'Storgatan 1', '2026-01-10T10:00:00Z'],
-  ];
+  // The info line step 3 writes for a fact it used, and the fact itself in interpretation.borrowed_facts.
+  const facts = [['info', 'Kunden vill ha det klart i januari'], ['info', `${BORROWED_PREFIX}Elcentral av märket Hager`]];
+  const fact = (extra: Record<string, unknown> = {}) => ({
+    id: 'b1', kind: 'installation', scope: 'plats', needed: false, text: 'Elcentral av märket Hager', source: 'hämtat', origin: 'arende',
+    thread_id: OLD, quote_nr: '1004', source_address: 'Storgatan 1', source_place: null, place_key: 'storgatan 1',
+    source_date: '2026-01-10T10:00:00Z', state: 'galler', confirmed_by: null, evidence: null, ...extra,
+  });
+  const borrowed = [fact(), fact({ id: 'b2', text: 'Kunden sa nej till detta', state: 'motsagd' })];
   const laddbox = () => fx.store!.getSnapshot().threads.find(t => t.id === B)!;
+  const region = () => screen.queryByRole('region', { name: 'Från tidigare ärenden' });
 
-  it('flag on: only in the details, read-only, under "Från tidigare ärenden" with source and date; nothing above the draft', () => {
-    setup({ facts });
+  it('flag on: only in the details, read-only, with source and date, shown once; nothing above the draft', () => {
+    setup({ facts, borrowed });
     const out = show(<ContextPanel thread={laddbox()} />);
-    const section = within(screen.getByRole('region', { name: 'Från tidigare ärenden' }));
+    const section = within(region()!);
     expect(section.getByText(/märket Hager/).textContent).toBe('Elcentral av märket Hager från #1004 Uttag och laddbox, 10 jan 2026');
+    expect(section.queryByText(/sa nej/)).toBeNull();
     expect(section.queryByRole('button')).toBeNull();
-    // The ordinary facts no longer carry it.
+    // The info line for the same fact is not shown a second time under "Uppgifter".
     expect(out.container.textContent).toContain('Kunden vill ha det klart i januari');
     expect(out.container.textContent).not.toContain(BORROWED_PREFIX);
     out.unmount();
@@ -305,10 +312,20 @@ describe('facts borrowed from an earlier case', () => {
     expect(screen.queryByText(/märket Hager/)).toBeNull();
   });
 
+  it('a malformed value shows no section, and the facts stay as today', () => {
+    for (const value of [{ b1: fact() }, [{ ...fact(), source: 'okänd' }], 'b1']) {
+      setup({ facts, borrowed: value });
+      const out = show(<ContextPanel thread={laddbox()} />);
+      expect(region(), JSON.stringify(value)).toBeNull();
+      expect(out.container.textContent).toContain(`${BORROWED_PREFIX}Elcentral av märket Hager`);
+      out.unmount();
+    }
+  });
+
   it('flag off: no such section', () => {
-    setup({ facts, parts: [] });
+    setup({ facts, borrowed, parts: [] });
     show(<ContextPanel thread={laddbox()} />);
-    expect(screen.queryByRole('region', { name: 'Från tidigare ärenden' })).toBeNull();
+    expect(region()).toBeNull();
   });
 });
 

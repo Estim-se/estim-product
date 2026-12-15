@@ -7,10 +7,9 @@ import {
   CASE_REFUSAL_TEXT,
   CASE_TEXT,
   WON_OPEN_TEXT,
-  BORROWED_PREFIX,
   activeInList,
   borrowedDate,
-  borrowedFacts,
+  readBorrowedFacts,
   borrowedSource,
   caseActionMessage,
   caseRefusal,
@@ -30,7 +29,7 @@ import { emptyRealState, workspaceState } from '@/lib/real-store';
 
 const conv = (id: string, extra: Partial<NonNullable<ThreadCase['conversation']>> = {}): ThreadCase => ({
   kind: 'huvud', parentId: null, relatedId: null, completedAt: null,
-  conversation: { id, title: null, links: [], choice: null, ...extra },
+  conversation: { id, title: null, links: [], choice: null, borrowed: [], ...extra },
 });
 
 function thread(id: string, extra: Partial<Thread> = {}): Thread {
@@ -144,8 +143,8 @@ describe('flag and data', () => {
 
   it('reads rows into each case: key, title, links and choice', () => {
     const of = conversationIndex(read)!;
-    expect(of('b')).toEqual({ id: 'a', title: null, links: [], choice: { state: 'vantar', parentId: 'a' } });
-    expect(of('a')).toEqual({ id: 'a', title: 'Elcentral', links: [{ messageId: 'm3', linkedBy: 'ai', evidence: ['x'] }], choice: null });
+    expect(of('b')).toEqual({ id: 'a', title: null, links: [], choice: { state: 'vantar', parentId: 'a' }, borrowed: [] });
+    expect(of('a')).toEqual({ id: 'a', title: 'Elcentral', links: [{ messageId: 'm3', linkedBy: 'ai', evidence: ['x'] }], choice: null, borrowed: [] });
     expect(of('z').id).toBe('z');
     expect(conversationIndex(null)).toBeNull();
   });
@@ -182,25 +181,32 @@ describe('flag and data', () => {
   });
 });
 
-describe('facts borrowed from an earlier case', () => {
-  it('lists only facts with the prefix, with their source case and date', () => {
-    const t = thread('b', { facts: [
-      ['info', 'Kunden vill ha det klart i januari'],
-      ['info', `${BORROWED_PREFIX}Elcentral av märket Hager`, 'old', 'plats', 'Storgatan 1', '2026-01-10T10:00:00Z'],
-      ['info', `${BORROWED_PREFIX}Vill bli kontaktad på kvällar`, 'old'],
-      ['warn', `${BORROWED_PREFIX}  `],
-    ] });
-    const facts = borrowedFacts(t);
-    expect(facts).toEqual([
-      { index: 1, text: 'Elcentral av märket Hager', sourceId: 'old', date: '2026-01-10T10:00:00Z' },
-      { index: 2, text: 'Vill bli kontaktad på kvällar', sourceId: 'old', date: null },
-    ]);
-    const old = thread('old', { job: 'Uttag och laddbox', q: { nr: '1004', owners: 1, addOn: false, prisform: 'ungefar', lines: [] } });
-    expect(borrowedSource(facts[0]!, [old])).toBe('från #1004 Uttag och laddbox');
-    expect(borrowedSource({ sourceId: null }, [old])).toBeNull();
-    expect(borrowedDate(facts[0]!)).toBe('10 jan 2026');
-    expect(borrowedDate(facts[1]!)).toBeNull();
-    expect(borrowedFacts(thread('x', { facts: [['info', 'Hämtat utan prefix']] }))).toEqual([]);
+describe('facts borrowed from an earlier case (interpretation.borrowed_facts)', () => {
+  const fact = (extra: Record<string, unknown> = {}) => ({
+    id: 'b1', kind: 'installation', scope: 'plats', needed: false, text: 'Elcentral av märket Hager', source: 'hämtat', origin: 'arende',
+    thread_id: 'old', quote_nr: '1004', source_address: 'Storgatan 1', source_place: 'Villa', place_key: 'storgatan 1',
+    source_date: '2026-01-10T10:00:00Z', state: 'galler', confirmed_by: null, evidence: null, ...extra,
+  });
+
+  it('reads step 3\'s shape, drops malformed entries and never shows a contradicted fact', () => {
+    expect(readBorrowedFacts([fact(), fact({ id: 'b2', state: 'motsagd' }), fact({ id: 'b3', source: 'gissat' }), fact({ id: 'b4', text: '' }),
+      fact({ id: 'b5', quote_nr: 1004 }), 'x', null, fact({ id: 'b6', state: 'kontrollera', origin: 'kundkort', thread_id: null, quote_nr: null, source_date: null })]))
+      .toEqual([
+        { id: 'b1', text: 'Elcentral av märket Hager', threadId: 'old', quoteNr: '1004', origin: 'arende', date: '2026-01-10T10:00:00Z' },
+        { id: 'b6', text: 'Elcentral av märket Hager', threadId: null, quoteNr: null, origin: 'kundkort', date: null },
+      ]);
+    for (const value of [undefined, null, {}, 'b1', 3]) expect(readBorrowedFacts(value)).toEqual([]);
+  });
+
+  it('names its source and date', () => {
+    const [f] = readBorrowedFacts([fact()]);
+    const old = thread('old', { job: 'Uttag och laddbox' });
+    expect(borrowedSource(f!, [old])).toBe('från #1004 Uttag och laddbox');
+    expect(borrowedSource(f!, [])).toBe('från #1004');
+    expect(borrowedSource({ ...f!, quoteNr: null }, [old])).toBe('från Uttag och laddbox');
+    expect(borrowedSource({ ...f!, origin: 'kundkort' }, [old])).toBe('från kundkortet');
+    expect(borrowedDate(f!)).toBe('10 jan 2026');
+    expect(borrowedDate({ date: null })).toBeNull();
   });
 });
 

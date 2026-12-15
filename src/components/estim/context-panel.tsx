@@ -8,7 +8,7 @@ import { useEstim } from "./store-provider";
 import { useWorkspace } from "./workspace-provider";
 import { CustomerMerge } from "./customer-merge";
 import { EmailIdentityCard } from "./email-identity-card";
-import { borrowedDate, borrowedFacts, borrowedSource, casesOnFor, CASE_TEXT } from "@/lib/case-conversations";
+import { BORROWED_PREFIX, borrowedDate, borrowedSource, casesOnFor, CASE_TEXT } from "@/lib/case-conversations";
 
 export function qStatus(t: Thread) {
   if (t.status === "vunnen") return ["Godkänd", "chip-sage"];
@@ -58,8 +58,10 @@ export function ContextPanel({ thread: t }: { thread: Thread }) {
   const real = workspace.mode === "real";
   // CASES (src/lib/case-conversations.ts): facts taken from the customer's earlier cases are shown apart, read-only,
   // under "Från tidigare ärenden"; with the flag off for the channel there are none and the facts are today's.
-  const borrowed = real && casesOnFor(workspace, t.ch) ? borrowedFacts(t) : [];
-  const facts = borrowed.length ? t.facts.filter((_, i) => !borrowed.some((b) => b.index === i)) : t.facts;
+  // threads.interpretation.borrowed_facts, read with the case data (src/lib/case-conversations.ts); the info lines step 3
+  // writes for the same facts are left out of "Uppgifter" while the section shows.
+  const borrowed = real && casesOnFor(workspace, t.ch) ? (t.case?.conversation?.borrowed ?? []) : [];
+  const facts = borrowed.length ? t.facts.filter((f) => !(f[1] ?? "").startsWith(BORROWED_PREFIX)) : t.facts;
   const c = t.q ? calc(t.q) : null,
     a = t.q?.lines.some((l) => l.opt) ? calcAdd(t.q) : null;
   const status = qStatus(t);
@@ -107,7 +109,7 @@ export function ContextPanel({ thread: t }: { thread: Thread }) {
             {borrowed.map((f) => {
               const from = [borrowedSource(f, state.threads), borrowedDate(f)].filter(Boolean).join(", ");
               return (
-                <li className="fact" key={f.index}>
+                <li className="fact" key={f.id}>
                   <span>
                     {f.text}
                     {from && <span className="xs muted"> {from}</span>}

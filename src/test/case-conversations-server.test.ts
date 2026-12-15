@@ -25,7 +25,7 @@ function fakeDb(tables: Record<string, R>, rpcs: Record<string, R> = {}) {
   const builder = (table: string) => {
     const answer = tables[table] ?? { data: [], error: null };
     const b: Record<string, unknown> = {};
-    for (const k of ['select', 'eq', 'in', 'or', 'order', 'limit', 'neq', 'update']) b[k] = () => b;
+    for (const k of ['select', 'eq', 'in', 'or', 'not', 'order', 'limit', 'neq', 'update']) b[k] = () => b;
     b['maybeSingle'] = async () => answer;
     b['then'] = (ok: (v: R) => unknown, bad: (e: unknown) => unknown) => Promise.resolve(answer).then(ok, bad);
     return b;
@@ -53,7 +53,8 @@ describe('readCaseConversations', () => {
     const read = await readCaseConversations(db, 'c1');
     expect(read?.conversations).toEqual([{ thread_id: U, conversation_id: T }]);
     expect(read?.titles).toEqual([{ id: U, job_title: 'Laddbox' }]);
-    expect(reads).toEqual(['case_conversations', 'case_message_links', 'case_choices', 'threads']);
+    // The titles, then step 3's borrowed facts (threads.interpretation->borrowed_facts).
+    expect(reads).toEqual(['case_conversations', 'case_message_links', 'case_choices', 'threads', 'threads']);
   });
 
   it('a missing table means off (null) and no title read', async () => {

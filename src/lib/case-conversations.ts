@@ -17,6 +17,8 @@ export interface CaseLinkRow { message_id: string; thread_id: string; evidence: 
 export interface CaseChoiceRow { thread_id: string; parent_thread_id: string; state: string }
 /** The interpretation's job title of a case that is in a conversation (threads.interpretation->>job_title). */
 export interface CaseTitleRow { id: string; job_title: string | null }
+/** A case's borrowed facts as step 3 saves them (threads.interpretation->borrowed_facts), read raw and checked here. */
+export interface CaseBorrowedRow { id: string; borrowed: unknown }
 
 /** What loadWorkspace reports; null when nothing was read (flag off, a table missing, a failed read). */
 export interface CaseConversationsRead {
@@ -24,6 +26,8 @@ export interface CaseConversationsRead {
   links: CaseLinkRow[];
   choices: CaseChoiceRow[];
   titles: CaseTitleRow[];
+  /** Only cases whose interpretation carries borrowed_facts; missing means none. */
+  borrowed?: CaseBorrowedRow[];
 }
 
 export type CaseChoiceState = 'vantar' | 'fraga' | 'eget';
@@ -39,6 +43,8 @@ export interface CaseConversation {
   links: { messageId: string; linkedBy: CaseLinkedBy; evidence: string[] }[];
   /** A new job after a sent, unanswered quote: the craftsman's choice. */
   choice: { state: CaseChoiceState; parentId: string } | null;
+  /** Facts step 3 borrowed from the customer's earlier cases, checked and without contradicted ones. */
+  borrowed: BorrowedFact[];
 }
 
 const LINKED_BY: readonly string[] = ['rule', 'ai', 'person'];
@@ -56,12 +62,14 @@ export function conversationIndex(read: CaseConversationsRead | null | undefined
     list.push({ messageId: l.message_id, linkedBy: l.linked_by as CaseLinkedBy, evidence: Array.isArray(l.evidence) ? l.evidence.filter(e => typeof e === 'string') : [] });
     links.set(l.thread_id, list);
   }
+  const borrowed = new Map((read.borrowed ?? []).map(r => [r.id, readBorrowedFacts(r.borrowed)]));
   const choices = new Map(read.choices.filter(c => STATES.includes(c.state)).map(c => [c.thread_id, { state: c.state as CaseChoiceState, parentId: c.parent_thread_id }]));
   return (threadId) => ({
     id: conv.get(threadId) ?? threadId,
     title: titles.get(threadId) ?? null,
     links: links.get(threadId) ?? [],
     choice: choices.get(threadId) ?? null,
+    borrowed: borrowed.get(threadId) ?? [],
   });
 }
 
@@ -223,33 +231,45 @@ export function caseTargets(view: ConversationView, entry: ConversationMessage) 
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Facts borrowed from the customer's earlier cases (step 3, supabase/functions/_shared/case-background.ts). Read from the
-// case's facts: a row whose text starts with the prefix, then (optional) [kind, text, source thread id, scope, source
-// place, date (ISO)]. Shown only on demand, read-only, in the case's details ("Från tidigare ärenden"); nothing to act on.
+// Facts borrowed from the customer's earlier cases (step 3, supabase/functions/_shared/case-background.ts, saved in
+// threads.interpretation.borrowed_facts). Shown only on demand, read-only, in the case's details ("Från tidigare
+// ärenden"); nothing to act on. The facts step 3 used also stand as info lines with this prefix in the case's facts;
+// while the section shows, those lines are left out of "Uppgifter" so nothing shows twice.
 
 export const BORROWED_PREFIX = 'Hämtat från tidigare ärende: ';
-export interface BorrowedFact { index: number; text: string; sourceId: string | null; date: string | null }
+export interface BorrowedFact { id: string; text: string; threadId: string | null; quoteNr: string | null; origin: 'arende' | 'kundkort'; date: string | null }
 
-const entry = (row: readonly string[], i: number) => (typeof row[i] === 'string' && row[i]!.trim() ? row[i]!.trim() : null);
+const BORROWED_STATES: readonly string[] = ['galler', 'kontrollera', 'samma_plats', 'motsagd'];
+const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
-/** The case's borrowed facts, in the order stored; `index` is the fact's place in the case's facts. */
-export function borrowedFacts(t: Pick<Thread, 'facts'>): BorrowedFact[] {
+/**
+ * Step 3's borrowed_facts, checked defensively: anything that is not an array gives none, an entry that does not have
+ * step 3's shape is dropped, and a fact the customer contradicted ('motsagd') is never shown.
+ */
+export function readBorrowedFacts(value: unknown): BorrowedFact[] {
+  if (!Array.isArray(value)) return [];
   const out: BorrowedFact[] = [];
-  (t.facts ?? []).forEach((row, index) => {
-    const text = typeof row?.[1] === 'string' ? row[1] : '';
-    if (!text.startsWith(BORROWED_PREFIX)) return;
-    const rest = text.slice(BORROWED_PREFIX.length).trim();
-    if (!rest) return;
-    const date = entry(row, 5);
-    out.push({ index, text: rest, sourceId: entry(row, 2), date: date && Number.isFinite(Date.parse(date)) ? date : null });
-  });
+  for (const v of value) {
+    if (!v || typeof v !== 'object' || Array.isArray(v)) continue;
+    const f = v as Record<string, unknown>;
+    const id = str(f['id']), text = str(f['text']), state = f['state'], origin = f['origin'];
+    if (!id || !text || f['source'] !== 'hämtat' || typeof state !== 'string' || !BORROWED_STATES.includes(state) || state === 'motsagd') continue;
+    if (origin !== 'arende' && origin !== 'kundkort') continue;
+    if (f['scope'] !== 'kund' && f['scope'] !== 'plats') continue;
+    if (['thread_id', 'quote_nr', 'source_date'].some(key => f[key] !== null && f[key] !== undefined && typeof f[key] !== 'string')) continue;
+    const date = str(f['source_date']);
+    out.push({ id, text, threadId: str(f['thread_id']), quoteNr: str(f['quote_nr']), origin: origin as BorrowedFact['origin'], date: date && Number.isFinite(Date.parse(date)) ? date : null });
+  }
   return out;
 }
 
-/** "från #1004 Uttag och laddbox"; null when the source case is unknown or not in the list. */
-export function borrowedSource(fact: Pick<BorrowedFact, 'sourceId'>, threads: readonly Pick<Thread, 'id' | 'job' | 'case' | 'q'>[]): string | null {
-  const source = fact.sourceId ? threads.find(t => t.id === fact.sourceId) : undefined;
-  return source ? `från ${source.q?.nr ? `#${source.q.nr} ` : ''}${caseTitle(source)}` : null;
+/** "från #1004 Uttag och laddbox" (the quote number and/or the source case's title), "från kundkortet", or null. */
+export function borrowedSource(fact: Pick<BorrowedFact, 'threadId' | 'quoteNr' | 'origin'>, threads: readonly Pick<Thread, 'id' | 'job' | 'case' | 'q'>[]): string | null {
+  if (fact.origin === 'kundkort') return 'från kundkortet';
+  const source = fact.threadId ? threads.find(t => t.id === fact.threadId) : undefined;
+  const nr = fact.quoteNr ?? source?.q?.nr ?? null;
+  const parts = [nr ? `#${nr}` : null, source ? caseTitle(source) : null].filter(Boolean);
+  return parts.length ? `från ${parts.join(' ')}` : null;
 }
 
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'maj', 'jun', 'jul', 'aug', 'sep', 'okt', 'nov', 'dec'];
@@ -342,5 +362,4 @@ export const CASE_TEXT = {
   ask: 'Fråga kunden',
   choiceRegion: 'Nytt jobb i konversationen',
   borrowedTitle: 'Från tidigare ärenden',
-  borrowedFailed: 'Det gick inte att spara. Försök igen.',
 } as const;

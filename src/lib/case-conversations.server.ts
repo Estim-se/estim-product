@@ -15,6 +15,7 @@ import {
   CASE_LINK_COLUMNS,
   caseRefusal,
   type CaseActionResult,
+  type CaseBorrowedRow,
   type CaseChoice,
   type CaseChoiceRow,
   type CaseConversationRow,
@@ -61,7 +62,11 @@ export async function readCaseConversations(db: unknown, companyId: string): Pro
       }
       titles.push(...(rows(read) as CaseTitleRow[]));
     }
-    return { conversations: conv, links: rows(links) as CaseLinkRow[], choices: rows(choices) as CaseChoiceRow[], titles };
+    // Step 3's borrowed facts, only for cases that have them; a failed read shows none.
+    const borrowedRead = (await raw.from('threads').select('id,borrowed:interpretation->borrowed_facts').eq('company_id', companyId).not('interpretation->borrowed_facts', 'is', null)) as Result;
+    if (borrowedRead.error) console.warn('[case-conversations]', { stage: 'borrowed', code: borrowedRead.error.code ?? 'read-failed' });
+    const borrowed = borrowedRead.error ? [] : (rows(borrowedRead) as CaseBorrowedRow[]);
+    return { conversations: conv, links: rows(links) as CaseLinkRow[], choices: rows(choices) as CaseChoiceRow[], titles, borrowed };
   } catch {
     return null;
   }
