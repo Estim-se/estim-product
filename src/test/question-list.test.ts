@@ -31,6 +31,9 @@ describe("the list's building blocks", () => {
     expect(readQuestionList({ items: [{ id: "q1", text: UTTAG, status: "hacked", asked: -3 }, { text: 5 }, null] }).items)
       .toEqual([{ id: "q1", text: UTTAG, status: "oppen", asked: 0, asked_at: null, evidence: null, likely: false }]);
     expect(readQuestionList("nonsense")).toEqual({ items: [] });
+    // An estimate is a stored status of its own and is kept as such.
+    expect(readQuestionList({ items: [{ id: "q1", text: UTTAG, status: "uppskattat", evidence: "kanske 5 eller 6" }] }).items[0])
+      .toMatchObject({ status: "uppskattat", evidence: "kanske 5 eller 6", likely: false });
   });
 
   it("the shared similarity rule keeps WhatsApp's repeat check unchanged", () => {
@@ -72,6 +75,28 @@ describe("answers need the customer's own words", () => {
     expect(list.items[0]).toMatchObject({ status: "stalld", likely: true });
     expect(questionListBlock(list, more)).toContain('Jag tolkar det som att kanske fyra, stämmer det?');
   });
+
+  it("an estimate closes the question, is never asked again and is told to the craftsman", () => {
+    const more = [...msgs.slice(0, 2), { from: "kund", text: "Vet inte hur många uttag det är, kanske 5 eller 6.", time: t(3) }];
+    const list = applyAnswers(markAsked(mergeQuestions({ items: [] }, [UTTAG]), more), [{ question_id: "q1", status: "uppskattning", evidence: "kanske 5 eller 6" }], more);
+    expect(list.items[0]).toMatchObject({ status: "uppskattat", evidence: "kanske 5 eller 6", likely: false });
+    expect(replyPlan(list, more).closed.map(q => q.id)).toEqual(["q1"]);
+    expect(replyPlan(list, more).remind).toEqual([]);
+    expect(questionsDone(list)).toBe(true);
+    expect(repeatedQuestionProblems(UTTAG, list, more)).toHaveLength(1);
+    expect(craftsmanNotices(list)).toEqual([`Kunden har angett en uppskattning: ${UTTAG} ("kanske 5 eller 6")`]);
+    // The reply may say what the price builds on, but must not ask again.
+    const block = questionListBlock(list, more);
+    expect(block).toContain('kunden har angett en uppskattning: "kanske 5 eller 6"');
+    expect(block).toContain("Vi räknar med 6 vägguttag");
+    expect(block).not.toContain("FRÅGA NU");
+  });
+
+  it("an estimate without a digit in the quote is only a likely answer", () => {
+    const more = [...msgs.slice(0, 2), { from: "kund", text: "Ungefär hälften av dem vill jag byta.", time: t(3) }];
+    const list = applyAnswers(markAsked(mergeQuestions({ items: [] }, [UTTAG]), more), [{ question_id: "q1", status: "uppskattning", evidence: "ungefär hälften" }], more);
+    expect(list.items[0]).toMatchObject({ status: "stalld", likely: true, evidence: "ungefär hälften" });
+  });
 });
 
 describe("asking, reminding and telling the craftsman", () => {
@@ -102,6 +127,25 @@ describe("asking, reminding and telling the craftsman", () => {
     expect(craftsmanNotices(list)).toEqual([`Kunden har inte svarat på: ${UTTAG} (frågat 2 gånger)`]);
     expect(replyPlan(list, reminded).remind).toEqual([]);
     expect(questionsDone(list)).toBe(true);
+  });
+
+  it("a question the customer met with a likely answer becomes an estimate after two asks, never \"not answered\"", () => {
+    const base: ListMessage[] = [
+      { from: "kund", text: "Jag vill byta uttag", time: t(1) },
+      { from: "ai", text: UTTAG, time: t(2) },
+      { from: "kund", text: "När kan ni komma?", time: t(3) },
+    ];
+    const opened = updateQuestionList(null, [UTTAG], [], base);
+    const answered: ListMessage[] = [...base, { from: "ai", text: "Jag kan ha missat att det besvarats, men hur många uttag gäller det?", time: t(4) },
+      { from: "kund", text: "Vet inte riktigt, kanske 5 eller 6.", time: t(5) }];
+    // The model may still call it only likely: the customer's estimate is kept either way.
+    for (const status of ["trolig", "uppskattning"] as const) {
+      const list = updateQuestionList(opened, [], [{ question_id: "q1", status, evidence: "kanske 5 eller 6" }], answered);
+      expect(list.items[0]).toMatchObject({ status: "uppskattat", asked: 2, evidence: "kanske 5 eller 6", likely: false });
+      expect(craftsmanNotices(list)).toEqual([`Kunden har angett en uppskattning: ${UTTAG} ("kanske 5 eller 6")`]);
+      expect(questionsDone(list)).toBe(true);
+      expect(replyPlan(list, answered).remind).toEqual([]);
+    }
   });
 
   it("\"does not know\" is never asked again and is shown to the craftsman", () => {
@@ -140,11 +184,13 @@ describe("asking, reminding and telling the craftsman", () => {
       items: [
         { id: "q1", text: UTTAG, status: "obesvarad", asked: 2, asked_at: t(4), evidence: null, likely: false },
         { id: "q2", text: "Har ni något dokument eller ritning?", status: "vet_inte", asked: 1, asked_at: t(2), evidence: "vet inte", likely: false },
+        { id: "q3", text: "Hur många vägguttag?", status: "uppskattat", asked: 2, asked_at: t(4), evidence: "kanske 5 eller 6", likely: false },
       ],
     });
     expect(notices).toEqual([
       `Kunden har inte svarat på: ${UTTAG} (frågat 2 gånger)`,
       "Kunden vet inte: Har ni något dokument eller ritning?",
+      'Kunden har angett en uppskattning: Hur många vägguttag? ("kanske 5 eller 6")',
     ]);
     for (const notice of notices) expect(isCraftsmanNotice(notice)).toBe(true);
     expect(withoutCraftsmanNotices(notices)).toEqual([]);
@@ -181,12 +227,17 @@ describe("wiring helpers and the flag", () => {
     expect(Object.keys(wrapped.input_schema.properties as object)).toEqual(["a", QUESTION_ANSWERS_FIELD]);
     expect(wrapped.input_schema.required).toEqual(["a"]);
     expect(tool.input_schema.properties).toEqual({ a: { type: "string" } });
+    // The model may call an answer an estimate; the field is otherwise as before.
+    const answers = (wrapped.input_schema.properties as unknown as Record<string, { items: { properties: { status: { enum: string[] } } } }>)[QUESTION_ANSWERS_FIELD]!;
+    expect(answers.items.properties.status.enum).toEqual(["besvarad", "vet_inte", "trolig", "uppskattning"]);
   });
 
   it("parses answers defensively and shows only unanswered questions to the model", async () => {
     const { parseQuestionAnswers, questionListPrompt } = await import("../../supabase/functions/_shared/question-list");
     expect(parseQuestionAnswers([{ question_id: "q1", status: "besvarad", evidence: "fyra" }, { question_id: "q2", status: "klar", evidence: "x" }, "nej"]))
       .toEqual([{ question_id: "q1", status: "besvarad", evidence: "fyra" }]);
+    expect(parseQuestionAnswers([{ question_id: "q1", status: "uppskattning", evidence: "kanske 5 eller 6" }]))
+      .toEqual([{ question_id: "q1", status: "uppskattning", evidence: "kanske 5 eller 6" }]);
     expect(parseQuestionAnswers(null)).toEqual([]);
     const prompt = questionListPrompt({ items: [
       { id: "q1", text: UTTAG, status: "besvarad", asked: 1, asked_at: t(1), evidence: "fyra", likely: false },
@@ -194,6 +245,7 @@ describe("wiring helpers and the flag", () => {
     ] });
     expect(prompt).toContain(`- q2 | ${KABEL}`);
     expect(prompt).not.toContain(UTTAG);
+    expect(prompt).toContain('"uppskattning" när kunden anger en uppskattning');
   });
 
   it("QUESTIONS_FIRST asks until the list is done, with a last stop, and keeps today's rule without the list", async () => {

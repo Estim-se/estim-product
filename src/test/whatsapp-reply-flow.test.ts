@@ -332,6 +332,24 @@ describe('write-reply: question-list notices do not block approval', () => {
     expect(gateFor('email', result)).toMatchObject({ ok: true, reason: undefined });
   });
 
+  it('an estimate is told to the craftsman as its own notice, shown but not needing review', async () => {
+    noticeHistory();
+    state.env = { JOB_SCOPE: 'email', QUESTION_LIST: 'email' };
+    state.extra = { question_list: { items: [
+      { id: 'q1', text: 'Hur många uttag gäller det?', status: 'uppskattat', asked: 2, asked_at: '2026-11-20T10:03:00Z', evidence: 'kanske 5 eller 6', likely: false },
+      questionListWithNotices().items[1],
+    ] } };
+    state.replies = [response('Ja, vi har ansvarsförsäkring.')];
+    const result = await (await post('email')).json();
+    expect(result.warnings).toEqual([
+      'Kunden har angett en uppskattning: Hur många uttag gäller det? ("kanske 5 eller 6")',
+      'Kunden vet inte: Vilken årsmodell har elcentralen?',
+    ]);
+    expect(state.saved?.['warnings']).toEqual(result.warnings);
+    expect(result.needs_review).toBe(false);
+    expect(gateFor('email', result)).toMatchObject({ ok: true, reason: undefined });
+  });
+
   it('WhatsApp with only question-list notices keeps warnings, sets needs_review=false and lets canSendDraft send without editing', async () => {
     noticeHistory();
     state.env = { QUESTION_LIST: 'whatsapp' };

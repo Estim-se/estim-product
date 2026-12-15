@@ -17,9 +17,25 @@ export const QUESTION_STATUS_TEXT: Record<QuestionStatus, string> = {
   oppen: 'Ej ställd',
   stalld: 'Ställd',
   besvarad: 'Besvarad',
+  uppskattat: 'Uppskattat',
   vet_inte: 'Kunden vet inte',
   obesvarad: 'Obesvarad',
 };
+
+/** The statuses where the customer's words are an answer (an estimate counts as one). */
+const ANSWERED: QuestionStatus[] = ['besvarad', 'uppskattat', 'vet_inte'];
+
+/** The pointer may move this many pixels between press and release and still count as a plain click. */
+export const CLICK_SLOP = 4;
+
+/**
+ * Whether a click on the open box may close it: only a plain click, with no text selected and a pointer that stayed
+ * where it went down. A drag that selects text keeps the box open.
+ */
+export function plainClickCloses(down: { x: number; y: number } | null, up: { x: number; y: number }, selectedText: string | null | undefined): boolean {
+  if (selectedText && selectedText.trim()) return false;
+  return !down || (Math.abs(up.x - down.x) <= CLICK_SLOP && Math.abs(up.y - down.y) <= CLICK_SLOP);
+}
 
 type WorkspaceLike = {
   data?: {
@@ -48,6 +64,7 @@ export function questionListSummary(list: QuestionList): string {
   const n = (s: QuestionStatus) => list.items.filter(q => q.status === s).length;
   const parts = [
     n('besvarad') && count(n('besvarad'), 'besvarad', 'besvarade'),
+    n('uppskattat') && count(n('uppskattat'), 'uppskattad', 'uppskattade'),
     n('stalld') && `${n('stalld')} väntar`,
     n('oppen') && count(n('oppen'), 'ej ställd', 'ej ställda'),
     n('vet_inte') && `${n('vet_inte')} vet kunden inte`,
@@ -61,7 +78,7 @@ export interface QuestionRow {
   text: string;
   status: QuestionStatus;
   statusText: string;
-  /** The customer's own words: the answer, or what they wrote about not knowing. */
+  /** The customer's own words: the answer, the estimate they gave, or what they wrote about not knowing. */
   answer: string | null;
   /** A likely answer the next reply confirms (the question is still asked). */
   likely: string | null;
@@ -74,12 +91,12 @@ export function questionRows(list: QuestionList): QuestionRow[] {
     text: q.text,
     status: q.status,
     statusText: QUESTION_STATUS_TEXT[q.status],
-    answer: (q.status === 'besvarad' || q.status === 'vet_inte') && q.evidence ? q.evidence : null,
-    likely: q.status !== 'besvarad' && q.status !== 'vet_inte' && q.likely && q.evidence ? q.evidence : null,
+    answer: ANSWERED.includes(q.status) && q.evidence ? q.evidence : null,
+    likely: q.status !== 'besvarad' && q.status !== 'vet_inte' && q.status !== 'uppskattat' && q.likely && q.evidence ? q.evidence : null,
   }));
 }
 
-/** What the craftsman needs to know (unanswered after two asks, "does not know"), from the shared module. */
+/** What the craftsman needs to know (an estimate, unanswered after two asks, "does not know"), from the shared module. */
 export function questionNotices(list: QuestionList): string[] {
   return craftsmanNotices(list);
 }

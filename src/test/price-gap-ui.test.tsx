@@ -229,7 +229,7 @@ describe('Composer price box', () => {
     expect(screen.getByRole('form', { name: 'Pris saknas' })).toBeTruthy();
     expect(screen.queryByLabelText('AI-förslag till svar')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Försök igen' })).toBeNull();
-    expect(screen.queryByText(/Ändra texten innan du skickar/)).toBeNull();
+    expect(screen.queryByText(/Se över utkastet/)).toBeNull();
     const save = screen.getByRole('button', { name: 'Spara pris och skriv svar' }) as HTMLButtonElement;
     expect(save.disabled).toBe(true);
     fireEvent.change(screen.getByLabelText(/Arbete/), { target: { value: '2' } });
