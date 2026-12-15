@@ -34,7 +34,7 @@ import { missingPriceItems, priceGapOn, priceGapWarnings } from '../_shared/pric
 import { channelOn, featureChannelsForCompany } from '../_shared/feature-flag.ts';
 import { NO_KEEP, draftKeepPlan, keepPersonDraft, leaveAsSent, quoteSentToCustomer, restoreForThanks } from '../_shared/person-draft.ts';
 import { DECLINE_ALL_FACTS, DECLINE_ALL_LINE, declinedItemsLine, declinedState } from '../_shared/price-decline.ts';
-import { craftsmanNotices, questionListBlock, questionsDone, reminderProblems, repeatedQuestionProblems, updateQuestionList } from '../_shared/question-list.ts';
+import { craftsmanNotices, questionListBlock, questionsDone, reminderProblems, repeatedQuestionProblems, updateQuestionList, withoutCraftsmanNotices } from '../_shared/question-list.ts';
 import { jobRulesOn } from '../_shared/job-scope.ts';
 import { QUESTIONS_FIRST_FACTS_LINE, QUESTIONS_FIRST_PRICE_LINE, QUESTIONS_FIRST_PROBLEM, questionsFirst } from '../_shared/questions-first.ts';
 import { priceChoiceWarnings, priceConflicts, quoteKeepEditsOn } from '../_shared/quote-merge.ts';
@@ -390,6 +390,9 @@ Deno.serve(async (req) => {
     const unverified = Array.isArray(body.interpretation?.unverified_items) ? body.interpretation.unverified_items.filter(n => typeof n === 'string') : [];
     if (unverified.length) problems.push(`Underlag saknas: ${unverified.join(', ')} är inte prissatt eftersom kunden inte har bett om det. Kontrollera innan svaret skickas.`);
     if (auth.jobId) { const job = await db.from('ai_jobs').select('state').eq('id', auth.jobId).single(); if (job.data?.state !== 'running') throw new Error('Job expired'); }
+    // Question-list notices are information for the craftsman, not broken reply rules: keep them in warnings so they
+    // are still shown, but exclude them before deciding whether the draft needs review before sending.
+    const reviewProblems = withoutCraftsmanNotices(problems);
     const result = {
       text: last.data.text,
       why: last.data.why,
@@ -398,7 +401,7 @@ Deno.serve(async (req) => {
       warnings: problems,
       // If the guard still fails after the retry the draft is kept, but blocked from sending.
       // WhatsApp: every rule still broken after the retry needs a person, which also blocks automatic sending.
-      needs_review: channel === 'wa' || emailScope ? whatsappNeedsReview(problems) : problems.some((p) => p.startsWith("Belopp") || p.startsWith("'Fast pris'") || p.includes('okument') || p.startsWith('Materialregel:') || p.startsWith('Samtalsregel:')) || keepWon && (caseReadFailed || caseNeedsReview(problems)),
+      needs_review: channel === 'wa' || emailScope ? whatsappNeedsReview(reviewProblems) : reviewProblems.some((p) => p.startsWith("Belopp") || p.startsWith("'Fast pris'") || p.includes('okument') || p.startsWith('Materialregel:') || p.startsWith('Samtalsregel:')) || keepWon && (caseReadFailed || caseNeedsReview(reviewProblems)),
       ...(docChannel ? { document_ids: selectDocuments(last.data.document_ids, library, used, enabled, requested).map(d => d.id) } : {}),
       attempts,
       ...(autoAttach && quote ? { quote_attached: quoteAttachmentLabel(quote.nr) } : {}),

@@ -168,10 +168,23 @@ export function questionsDone(list: QuestionList): boolean {
   return list.items.every(q => q.status === 'besvarad' || q.status === 'vet_inte' || q.status === 'obesvarad');
 }
 
+const UNANSWERED_NOTICE_PREFIX = 'Kunden har inte svarat på: ';
+const UNKNOWN_NOTICE_PREFIX = 'Kunden vet inte: ';
+
 /** What the craftsman needs to know, shown above the draft. */
 export function craftsmanNotices(list: QuestionList): string[] {
-  return list.items.flatMap(q => q.status === 'obesvarad' ? [`Kunden har inte svarat på: ${q.text} (frågat ${q.asked} gånger)`]
-    : q.status === 'vet_inte' ? [`Kunden vet inte: ${q.text}`] : []);
+  return list.items.flatMap(q => q.status === 'obesvarad' ? [`${UNANSWERED_NOTICE_PREFIX}${q.text} (frågat ${q.asked} gånger)`]
+    : q.status === 'vet_inte' ? [`${UNKNOWN_NOTICE_PREFIX}${q.text}`] : []);
+}
+
+/** True for an informational notice from the question list (shown to the craftsman, not a broken reply rule). */
+export function isCraftsmanNotice(warning: string): boolean {
+  return warning.startsWith(UNANSWERED_NOTICE_PREFIX) || warning.startsWith(UNKNOWN_NOTICE_PREFIX);
+}
+
+/** Filters out informational question-list notices so only broken reply rules count toward needs_review. */
+export function withoutCraftsmanNotices(warnings: readonly string[]): string[] {
+  return warnings.filter(w => !isCraftsmanNotice(w));
 }
 
 /** The block write-reply gives the model in place of the follow-up questions (and, for WhatsApp, the earlier questions). */

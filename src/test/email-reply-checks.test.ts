@@ -37,7 +37,8 @@ describe("write-reply", () => {
 
   it("runs the same checks and review rule, and asks for the same fields as WhatsApp", () => {
     expect(reply).toContain("if (channel === 'wa' || emailScope) problems.push(...whatsappContentProblems(");
-    expect(reply).toContain("needs_review: channel === 'wa' || emailScope ? whatsappNeedsReview(problems) :");
+    expect(reply).toContain("const reviewProblems = withoutCraftsmanNotices(problems);");
+    expect(reply).toContain("needs_review: channel === 'wa' || emailScope ? whatsappNeedsReview(reviewProblems) :");
     expect(reply.match(/\.\.\.JOB_REPLY_FIELDS/g)).toHaveLength(2);
     expect(reply).toMatch(/const JOB_REPLY_FIELDS = \{ material_product_reference: [\s\S]*commitments: /);
   });
