@@ -7,11 +7,20 @@
 // customer's words say so. No Deno or provider import: the caller passes a Claude tool helper (callClaudeTool in
 // anthropic.ts on the Edge, the gateway call in the app), so the app's tests run this module with a fake.
 
-import { CASE_RELATIONS, type CaseAnswer, type CaseRelation, type CustomerCase } from './case-routing.ts';
+import {
+  activeCompanyMessage,
+  CASE_RELATIONS,
+  type CaseAnswer,
+  type CaseRelation,
+  type CustomerCase,
+  type LatestCompanyMessage,
+} from './case-routing.ts';
 
 export const CASE_CLASSIFY_VERSION = 'case-classify-2';
 /** Only the start of the message is shown to the model. */
 export const CASE_MESSAGE_CHARS = 4000;
+/** Only the start of the company's latest message is shown to the model. */
+export const CASE_COMPANY_MESSAGE_CHARS = 1500;
 /** At most this many entries and words per entry are read; each word is 3 to 500 characters (as the SQL checks). */
 export const MAX_CASE_ENTRIES = 10;
 export const MAX_EVIDENCE = 10;
@@ -25,6 +34,10 @@ Ett meddelande kan gälla flera ärenden. Svara med verktyget, en post per ären
 - separate: true bara om kunden själv säger att det nya jobbet är separat eller gäller en annan adress; annars false.
 - evidence: kundens egna ord för just den posten, ordagrant kopierade ur meddelandets text (inte ämnesraden), högst
   200 tecken per citat. Med separate true ska citaten innehålla orden där kunden säger det.
+Om firmans senaste meddelande visas (med vilka ärenden det gällde):
+- Ett kort svar utan egna jobbord (t.ex. "Ja, kör", "Okej", "Tack, det låter bra") gäller det eller de ärenden som firmans senaste meddelande handlade om.
+- Gällde firmans senaste meddelande flera ärenden men ställde en fråga som bara gäller ett av dem, gäller kundens korta svar det ärendet; annars gäller svaret alla ärendena som firmans senaste meddelande handlade om.
+- Välj aldrig ett äldre ärende utanför firmans senaste meddelande för ett kort svar utan egna jobbord.
 Gissa inte. Är du osäker på vilket ärende något gäller, lämna det utanför listan.`;
 
 export const CASE_CLASSIFY_TOOL = {
@@ -73,10 +86,15 @@ export function classifierMessageText(message: CaseMessage): string {
   return `${message.subject ? `Ämne: ${oneLine(message.subject, 200)}\n\n` : ''}${message.text.slice(0, CASE_MESSAGE_CHARS)}`;
 }
 
-/** The prompt: one line per case under a short key (never a database id), then the message. */
-export function caseClassifyPrompt(message: CaseMessage, cases: readonly CustomerCase[]): { content: string; keys: Map<string, string> } {
+/** The prompt: one line per case under a short key (never a database id), optional latest company message, then the message. */
+export function caseClassifyPrompt(
+  message: CaseMessage,
+  cases: readonly CustomerCase[],
+  latestCompany?: LatestCompanyMessage | null,
+): { content: string; keys: Map<string, string> } {
   const keys = new Map<string, string>();
-  const lines = cases.slice(0, KEYS.length).map((c, i) => {
+  const shown = cases.slice(0, KEYS.length);
+  const lines = shown.map((c, i) => {
     const key = KEYS[i]!;
     keys.set(key, c.id);
     const nr = c.quoteNrs.at(-1);
@@ -90,7 +108,25 @@ export function caseClassifyPrompt(message: CaseMessage, cases: readonly Custome
     ].filter(Boolean);
     return parts.join(' | ');
   });
-  return { content: `KUNDENS ÄRENDEN:\n${lines.join('\n')}\n\nNYTT MEDDELANDE:\n${classifierMessageText(message)}`, keys };
+  const active = activeCompanyMessage(latestCompany, shown);
+  let companyBlock = '';
+  if (active) {
+    const idToKey = new Map([...keys].map(([k, id]) => [id, k]));
+    const coveredLabels = active.caseIds
+      .map(id => {
+        const k = idToKey.get(id);
+        if (!k) return null;
+        const c = shown.find(x => x.id === id);
+        const nr = c?.quoteNrs.at(-1);
+        const label = [nr ? `Offert #${nr}` : null, c?.job ? oneLine(c.job, 60) : null].filter(Boolean).join(' – ');
+        return label ? `${k} (${label})` : k;
+      })
+      .filter((v): v is string => v !== null);
+    if (coveredLabels.length) {
+      companyBlock = `\n\nFIRMANS SENASTE MEDDELANDE (gällde: ${coveredLabels.join(', ')}):\n${active.text.trim().slice(0, CASE_COMPANY_MESSAGE_CHARS)}`;
+    }
+  }
+  return { content: `KUNDENS ÄRENDEN:\n${lines.join('\n')}${companyBlock}\n\nNYTT MEDDELANDE:\n${classifierMessageText(message)}`, keys };
 }
 
 const QUOTES = /^[\s"'“”„«»]+|[\s"'“”„«»]+$/g;
@@ -99,10 +135,12 @@ const escape = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /**
  * The verbatim part of `text` a quoted excerpt stands for, or null. Surrounding quote marks are dropped; spacing and
  * letter case may differ, but what is returned is always the message's own text (the SQL checks it with strpos).
+ * A 2-character quote is accepted only when it is the entire trimmed message (e.g. "Ja", "Ok").
  */
 export function verbatimSpan(text: string, quote: string): string | null {
   const q = quote.replace(QUOTES, '');
-  if (q.length < 3 || q.length > 500) return null;
+  const fullShort = q.length >= 2 && text.trim().length === q.length;
+  if ((!fullShort && q.length < 3) || q.length > 500) return null;
   if (text.includes(q)) return q;
   const words = q.split(/\s+/).filter(Boolean);
   if (!words.length) return null;
@@ -151,9 +189,15 @@ export interface CaseClassifyResult {
 }
 
 /** Asks the model about `cases` (none: no call). A failed call gives answers null; refused entries are counted. */
-export async function classifyCase(call: ToolCall, message: CaseMessage, cases: readonly CustomerCase[], model?: string): Promise<CaseClassifyResult> {
+export async function classifyCase(
+  call: ToolCall,
+  message: CaseMessage,
+  cases: readonly CustomerCase[],
+  model?: string,
+  latestCompany?: LatestCompanyMessage | null,
+): Promise<CaseClassifyResult> {
   if (!cases.length) return { answers: null, rejected: 0, log: { accepted: false } };
-  const { content, keys } = caseClassifyPrompt(message, cases);
+  const { content, keys } = caseClassifyPrompt(message, cases, latestCompany);
   try {
     const r = await call({ system: CASE_CLASSIFY_SYSTEM, messages: [{ role: 'user', content }], tool: CASE_CLASSIFY_TOOL, maxTokens: 600, ...(model ? { model } : {}) });
     const { answers, rejected } = acceptCaseAnswers(r.data, message.text, keys);

@@ -33,6 +33,7 @@ import {
   casePlanWarnings,
   type CaseSignals,
   classifierCases,
+  conversationCases,
   type CustomerCase,
   planCase,
   quoteNumbersIn,
@@ -44,6 +45,7 @@ import {
   caseSqlMissing,
   type CaseThreadRow,
   loadCases,
+  loadLatestCompanyMessage,
   recordCasePlan,
 } from "./case-store.ts";
 
@@ -529,14 +531,26 @@ async function routeEmailCase(
   if (load === "retry") return "retry";
   if (load === "missing") return null;
   const shown = classifierCases(signals, load.cases, load.conversations);
+  const convIds = conversationCases(signals, load.cases, load.conversations).map((c) => c.id);
+  const latestCompany = shown.length && convIds.length
+    ? await loadLatestCompanyMessage(db, args.companyId, convIds, load.conversations)
+    : null;
   let result: CaseClassifyResult | null = null;
   if (shown.length && (await args.mayClassify())) {
-    result = await classifyCase(callClaudeTool, { subject: args.subject, text: args.text }, shown, MODELS.fast);
+    result = await classifyCase(
+      callClaudeTool,
+      { subject: args.subject, text: args.text },
+      shown,
+      MODELS.fast,
+      latestCompany,
+    );
     await logCaseClassify(db, args.companyId, result.log, shown.length);
   }
   const plan = planCase(signals, load.cases, result?.answers ?? null, {
     rejected: result?.rejected ?? 0,
     conversations: load.conversations,
+    messageText: args.text,
+    latestCompany,
   });
   return { plan, cases: load.cases };
 }

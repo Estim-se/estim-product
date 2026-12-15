@@ -163,4 +163,72 @@ describe('CASES whatsapp part on: the chat is the conversation', () => {
     expect(calls(db, 'estim_receive')).toEqual([{ cid: 'c1', payload: INPUT }]);
     expect(calls(db, 'estim_case_link_message')).toEqual([]);
   });
+
+  it('short reply after company message about 1 job routes to that job, never an older job', async () => {
+    const db = waDb({
+      ...chat(),
+      threads: [
+        { id: 'w-ljus', company_id: 'c1', channel: 'wa', customer_id: 'cu1', status: 'svar', job: 'Belysning', last_message_at: '2026-12-12T10:00:00Z', created_at: '2026-12-12T08:00:00Z' },
+        { id: 'w-open', company_id: 'c1', channel: 'wa', customer_id: 'cu1', status: 'svar', job: 'Laddbox', last_message_at: '2026-12-10T09:00:00Z', created_at: '2026-12-10T09:00:00Z' },
+        { id: 'w-won', company_id: 'c1', channel: 'wa', customer_id: 'cu1', status: 'vunnen', job: 'Kök', last_message_at: '2026-12-05T09:00:00Z', created_at: '2026-11-05T09:00:00Z' },
+      ],
+      messages: [
+        { id: 'm-old', company_id: 'c1', channel: 'wa', from: 'vv', thread_id: 'w-won', text: 'Klart i köket.', delivery_status: 'sent', sent_at: '2026-12-05T09:00:00Z', created_at: '2026-12-05T09:00:00Z' },
+        { id: 'm-new', company_id: 'c1', channel: 'wa', from: 'vv', thread_id: 'w-ljus', text: 'Vi kör belysningen på måndag.', delivery_status: 'sent', sent_at: '2026-12-12T10:00:00Z', created_at: '2026-12-12T10:00:00Z' },
+      ],
+    });
+    // Classifier wrongly picks C (older won kitchen job):
+    const call = answer({ cases: [{ case: 'C', relation: 'foljdfraga', separate: false, evidence: ['Ja, kör'] }] });
+    await receiveIncoming(db, 'c1', { ...INPUT, text: 'Ja, kör' }, on, call);
+    expect(calls(db, 'estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'w-ljus', mode: 'join' })]);
+    expect(calls(db, 'estim_case_link_message')).toEqual([]);
+    expect(call).toHaveBeenCalledWith(expect.objectContaining({
+      messages: [expect.objectContaining({ content: expect.stringContaining('FIRMANS SENASTE MEDDELANDE') })],
+    }));
+  });
+
+  it('short reply after a joint company reply about 2 jobs routes to both', async () => {
+    const db = waDb({
+      ...chat(),
+      threads: [
+        { id: 'w-ljus', company_id: 'c1', channel: 'wa', customer_id: 'cu1', status: 'svar', job: 'Belysning', last_message_at: '2026-12-12T10:00:00Z', created_at: '2026-12-12T08:00:00Z' },
+        { id: 'w-open', company_id: 'c1', channel: 'wa', customer_id: 'cu1', status: 'svar', job: 'Laddbox', last_message_at: '2026-12-10T09:00:00Z', created_at: '2026-12-10T09:00:00Z' },
+        { id: 'w-won', company_id: 'c1', channel: 'wa', customer_id: 'cu1', status: 'vunnen', job: 'Kök', last_message_at: '2026-12-05T09:00:00Z', created_at: '2026-11-05T09:00:00Z' },
+      ],
+      messages: [
+        { id: 'k-1', company_id: 'c1', channel: 'wa', from: 'kund', thread_id: 'w-ljus', text: 'Belysning och laddbox.', delivery_status: 'sent', sent_at: '2026-12-12T09:00:00Z', created_at: '2026-12-12T09:00:00Z' },
+        { id: 'v-1', company_id: 'c1', channel: 'wa', from: 'ai', thread_id: 'w-ljus', text: 'Vi tar både belysningen och laddboxen på tisdag.', delivery_status: 'sent', sent_at: '2026-12-12T10:00:00Z', created_at: '2026-12-12T10:00:00Z' },
+      ],
+      case_message_links: [
+        { message_id: 'k-1', thread_id: 'w-open', company_id: 'c1', evidence: ['laddbox'], linked_by: 'ai' },
+      ],
+    });
+    const out = await receiveIncoming(db, 'c1', { ...INPUT, text: 'Okej, låter bra' }, on, answer({ cases: [] }));
+    expect(calls(db, 'estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'w-ljus', mode: 'join' })]);
+    expect(calls(db, 'estim_case_link_message')).toEqual([{ cid: 'c1', mid: 'msg1', tid: 'w-open', evidence: ['Okej, låter bra'], linked: 'rule' }]);
+    expect(out.linkedJobs).toEqual(['lj-w-open']);
+  });
+
+  it('short reply answering a question about only 1 of 2 jobs in a joint reply routes only to that job', async () => {
+    const db = waDb({
+      ...chat(),
+      threads: [
+        { id: 'w-ljus', company_id: 'c1', channel: 'wa', customer_id: 'cu1', status: 'svar', job: 'Belysning', last_message_at: '2026-12-12T10:00:00Z', created_at: '2026-12-12T08:00:00Z' },
+        { id: 'w-open', company_id: 'c1', channel: 'wa', customer_id: 'cu1', status: 'svar', job: 'Laddbox', last_message_at: '2026-12-10T09:00:00Z', created_at: '2026-12-10T09:00:00Z' },
+        { id: 'w-won', company_id: 'c1', channel: 'wa', customer_id: 'cu1', status: 'vunnen', job: 'Kök', last_message_at: '2026-12-05T09:00:00Z', created_at: '2026-11-05T09:00:00Z' },
+      ],
+      messages: [
+        { id: 'k-1', company_id: 'c1', channel: 'wa', from: 'kund', thread_id: 'w-ljus', text: 'Belysning och laddbox.', delivery_status: 'sent', sent_at: '2026-12-12T09:00:00Z', created_at: '2026-12-12T09:00:00Z' },
+        { id: 'v-1', company_id: 'c1', channel: 'wa', from: 'vv', thread_id: 'w-ljus', text: 'Vi återkommer med belysningen. Gällande laddboxen, har ni 3-fas?', delivery_status: 'sent', sent_at: '2026-12-12T10:00:00Z', created_at: '2026-12-12T10:00:00Z' },
+      ],
+      case_message_links: [
+        { message_id: 'k-1', thread_id: 'w-open', company_id: 'c1', evidence: ['laddbox'], linked_by: 'ai' },
+      ],
+    });
+    const call = answer({ cases: [{ case: 'B', relation: 'foljdfraga', separate: false, evidence: ['Ja'] }] });
+    const out = await receiveIncoming(db, 'c1', { ...INPUT, text: 'Ja' }, on, call);
+    expect(calls(db, 'estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'w-open', mode: 'join' })]);
+    expect(calls(db, 'estim_case_link_message')).toEqual([]);
+    expect(out.linkedJobs).toEqual([]);
+  });
 });
