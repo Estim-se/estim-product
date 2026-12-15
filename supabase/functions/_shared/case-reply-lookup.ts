@@ -9,6 +9,7 @@ import type { CaseLink } from './case-view.ts';
 import { leaveAsSent, quoteSentToCustomer } from './person-draft.ts';
 
 // deno-lint-ignore no-explicit-any
+// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Edge client and the tests' fakes share this module
 type Db = { from: (table: string) => any };
 type Err = { code?: unknown } | null | undefined;
 
