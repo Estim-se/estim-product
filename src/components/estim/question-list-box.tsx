@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import type { Thread } from '@/data/inbox';
-import { questionListFor, questionListSummary, questionNotices, questionRows } from '@/lib/question-list-box';
+import { questionListFor, questionListShortSummary, questionListSummary, questionNotices, questionRows } from '@/lib/question-list-box';
 import { Icon } from './icon';
 import { useWorkspace } from './workspace-provider';
 
@@ -10,7 +10,7 @@ import { useWorkspace } from './workspace-provider';
  * Read-only: it never changes the draft, starts no AI job and sends nothing. Renders nothing with the flag off, outside
  * the ticked channels or when the conversation has no listed questions.
  */
-export function QuestionListBox({ thread, compact = false }: { thread: Thread; compact?: boolean }) {
+export function QuestionListBox({ thread, compact = false, short = false }: { thread: Thread; compact?: boolean; short?: boolean }) {
   const workspace = useWorkspace();
   const [open, setOpen] = useState(false);
   const panelId = useId();
@@ -19,10 +19,10 @@ export function QuestionListBox({ thread, compact = false }: { thread: Thread; c
   if (!list) return null;
   const notices = questionNotices(list);
 
-  return <section className={`question-list${compact ? ' question-list-compact' : ''}`} aria-label="Frågor till kunden">
+  return <section className={`question-list${compact ? ' question-list-compact' : ''}${short ? ' question-list-short' : ''}`} aria-label="Frågor till kunden">
     <button type="button" className="question-list-head" aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={() => setOpen(o => !o)}>
       <Icon name={notices.length ? 'warn' : 'chatt'} />
-      <span className="question-list-summary">{questionListSummary(list)}</span>
+      <span className="question-list-summary">{short ? questionListShortSummary(list) : questionListSummary(list)}</span>
       <span className={`question-list-chev${open ? ' up' : ''}`} aria-hidden="true"><Icon name="chev" /></span>
     </button>
     {open && <div id={panelId} className="question-list-body">

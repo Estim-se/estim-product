@@ -32,7 +32,7 @@ import { Composer } from '@/components/estim/composer';
 import { MobileThread } from '@/components/estim/mobile-thread';
 import { QuestionListBox } from '@/components/estim/question-list-box';
 import {
-  QUESTION_STATUS_TEXT, questionListFor, questionListSummary, questionNotices, questionRows,
+  QUESTION_STATUS_TEXT, questionListFor, questionListShortSummary, questionListSummary, questionNotices, questionRows,
 } from '@/lib/question-list-box';
 import { QUESTION_LIST_COLUMNS, readQuestionLists } from '@/lib/question-list.server';
 import { mergeThreadHistory } from '@/lib/thread-history';
@@ -129,6 +129,14 @@ describe('statuses, summary and notices', () => {
     expect(questionListSummary(LIST)).toBe('Frågor till kunden: 1 besvarad, 1 väntar, 1 ej ställd, 1 vet kunden inte, 1 obesvarad');
     expect(questionListSummary({ items: [q('a', 'A?', 'besvarad'), q('b', 'B?', 'besvarad'), q('c', 'C?', 'stalld')] })).toBe('Frågor till kunden: 2 besvarade, 1 väntar');
     expect(questionListSummary({ items: [q('a', 'A?', 'oppen'), q('b', 'B?', 'oppen'), q('c', 'C?', 'obesvarad'), q('d', 'D?', 'obesvarad')] })).toBe('Frågor till kunden: 2 ej ställda, 2 obesvarade');
+  });
+
+  it('gives a short single-line summary for Hem ("2 frågor öppna", "1 fråga öppen", "Alla frågor besvarade")', () => {
+    expect(questionListShortSummary(LIST)).toBe('2 frågor öppna');
+    expect(questionListShortSummary({ items: [q('a', 'A?', 'besvarad'), q('b', 'B?', 'stalld')] })).toBe('1 fråga öppen');
+    expect(questionListShortSummary({ items: [q('a', 'A?', 'besvarad'), q('b', 'B?', 'besvarad')] })).toBe('Alla frågor besvarade');
+    expect(questionListShortSummary({ items: [q('a', 'A?', 'besvarad'), q('b', 'B?', 'vet_inte')] })).toBe('1 fråga utan svar');
+    expect(questionListShortSummary({ items: [q('a', 'A?', 'obesvarad'), q('b', 'B?', 'vet_inte')] })).toBe('2 frågor utan svar');
   });
 
   it('quotes the customer only for an answer or "vet inte", and shows a likely answer apart', () => {
@@ -232,11 +240,24 @@ describe('the box above the draft', () => {
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
   });
 
+  it('renders a short expandable row on Hem when short is set', () => {
+    setup();
+    const thread = fx.store!.getSnapshot().threads[0]!;
+    render(<QuestionListBox thread={thread} short />);
+    const btn = within(box()!).getByRole('button', { name: '2 frågor öppna' });
+    expect(box()?.classList.contains('question-list-short')).toBe(true);
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    expect(within(box()!).queryByText('Hur många rum gäller det?')).toBeNull();
+    fireEvent.click(btn);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+    expect(within(box()!).getByText('Hur många rum gäller det?')).toBeTruthy();
+  });
+
   it('is mounted once above the draft in the inbox, the phone view and Hem', () => {
     const mounts: Record<string, string> = {
       'src/components/estim/composer.tsx': '{real&&<PersonDraftBox thread={t} />}{real&&<QuestionListBox thread={t} />}',
-      'src/components/estim/mobile-thread.tsx': '{real&&<QuestionListBox thread={t} compact />}',
-      'src/components/estim/v2/hem-page.tsx': '{real && <QuestionListBox thread={t} />}',
+      'src/components/estim/mobile-thread.tsx': '{real&&<QuestionListBox thread={rt} compact />}',
+      'src/components/estim/v2/hem-page.tsx': '{real && <QuestionListBox thread={rt} short />}',
     };
     for (const [file, mount] of Object.entries(mounts)) {
       const src = readFileSync(file, 'utf8');
