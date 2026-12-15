@@ -18,8 +18,15 @@ export type SupportDenyCode =
   | 'audit_unavailable'
   | 'read_failed'
   | 'not_found'
-  // Phase 4 (SUPPORT_INTEGRATIONS): refusals inside the "Kanaler" tab; none of them closes the view.
+  // Phase 3 (SUPPORT_ADMIN): changes.
+  | 'admin_off'
+  | 'no_session'
+  | 'stale'
+  | 'owner_only'
   | 'invalid'
+  | 'save_failed'
+  | 'upload_failed'
+  // Phase 4 (SUPPORT_INTEGRATIONS): refusals inside the "Kanaler" tab; none of them closes the view ('invalid' above too).
   | 'integrations_off'
   | 'wa_off'
   | 'wa_failed';
@@ -34,7 +41,13 @@ export const SUPPORT_DENY_TEXT: Record<SupportDenyCode, string> = {
   audit_unavailable: 'Supportåtkomsten kan inte loggas just nu, så kundvyn öppnas inte.',
   read_failed: 'Kundvyn kunde inte läsas.',
   not_found: 'Konversationen finns inte i det här företaget.',
-  invalid: 'Ogiltig ändring.',
+  admin_off: 'Ändringar i supportläget är inte påslagna för det här företaget.',
+  no_session: 'Supportsessionen har gått ut. Öppna kundvyn igen.',
+  stale: 'Kunden har ändrat det här sedan du öppnade det. Läs in igen och gör ändringen på nytt.',
+  owner_only: 'Bara företagets ägare kan ändra det här.',
+  invalid: 'Uppgifterna är inte giltiga.',
+  save_failed: 'Ändringen kunde inte sparas.',
+  upload_failed: 'Filen kunde inte laddas upp.',
   integrations_off: 'Kanalhjälpen i supportläget är inte påslagen för det här företaget.',
   wa_off: 'WhatsApp-anslutning är inte aktiverad.',
   wa_failed: 'WhatsApp-ändringen kunde inte sparas. Kontrollera att förfrågan fortfarande är öppen och att numret inte används av ett annat företag.',
