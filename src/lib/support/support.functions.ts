@@ -16,11 +16,30 @@ import {
   type SupportSnapshot,
   type SupportThreadView,
 } from './support-rules';
+import { supportEnv } from './support-preview';
 import type { SupportGateDeps } from './support-gate.server';
 
 type Context = { supabase: SupportGateDeps['userDb']; userId: string };
 
+/**
+ * The settings this request is decided from: process.env, except that SUPPORT_MODE_PREVIEW turns support mode on in
+ * a development build serving this project's preview host (support-preview.ts). The build mode is fixed at build
+ * time; the host comes from the request's own URL, never from a forwarded header. When the host cannot be read,
+ * nothing is overridden.
+ */
+async function requestEnv(): Promise<Record<string, string | undefined>> {
+  let hostname: string | null = null;
+  try {
+    const { getRequest } = await import('@tanstack/react-start/server');
+    hostname = new URL(getRequest().url).hostname;
+  } catch {
+    hostname = null;
+  }
+  return supportEnv(process.env, { mode: import.meta.env.MODE, hostname });
+}
+
 async function gate(context: Context, companyId: string, action: SupportAction, threadId: string | null = null) {
+  const env = await requestEnv();
   const [{ openSupportGate }, { readAccess }, { featureForCompany }] = await Promise.all([
     import('./support-gate.server'),
     import('../access.server'),
@@ -35,7 +54,7 @@ async function gate(context: Context, companyId: string, action: SupportAction, 
     },
     readAccess,
     featureForCompany,
-    env: process.env,
+    env,
   }, companyId, action, threadId);
 }
 
@@ -87,7 +106,8 @@ export const endSupportSession = createServerFn({ method: 'POST' }).middleware([
 export const supportAvailability = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
   .inputValidator((input: { companyIds: string[] }) => { assertBoundedInput(input); return parseCompanyIds(input); })
   .handler(async ({ context, data }): Promise<{ companyIds: string[] }> => {
-    if (!supportFlagPossible(process.env) || data.companyIds.length === 0) return { companyIds: [] };
+    const env = await requestEnv();
+    if (!supportFlagPossible(env) || data.companyIds.length === 0) return { companyIds: [] };
     const { readAccess } = await import('../access.server');
     const access = await readAccess(context.supabase, context.userId);
     if (!access.platform) return { companyIds: [] };
@@ -95,7 +115,7 @@ export const supportAvailability = createServerFn({ method: 'POST' }).middleware
       import('@/integrations/supabase/client.server'),
       import('../test-company.server'),
     ]);
-    const on = await featurePerCompany(supabaseAdmin, data.companyIds, SUPPORT_FLAG);
+    const on = await featurePerCompany(supabaseAdmin, data.companyIds, SUPPORT_FLAG, env);
     const ids = data.companyIds.filter(id => on.get(id) === true);
     if (!ids.length) return { companyIds: [] };
     const active = await supabaseAdmin.from('companies').select('id').in('id', ids).eq('active', true);
