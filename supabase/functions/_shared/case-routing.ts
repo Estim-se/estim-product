@@ -30,9 +30,21 @@
 // Every route the classifier decided, every uncertain one, every message that concerns several cases and every route
 // into a won case is manualOnly: its draft is never sent automatically.
 
+import { stripQuoted } from './mail-quote.ts';
+import { requestSentences } from './whatsapp-reply-policy.ts';
+
 export type CaseKind = 'huvud' | 'tillagg' | 'uppfoljning';
 export type CaseRelation = 'foljdfraga' | 'andring' | 'ny_forfragan';
 export const CASE_RELATIONS: readonly CaseRelation[] = ['foljdfraga', 'andring', 'ny_forfragan'];
+
+/** The company's latest delivered message in the conversation and the cases it covered (the thread where the reply was
+ * stored, first, plus any cases linked via case_message_links to the customer message that preceded it). */
+export interface LatestCompanyMessage {
+  text: string;
+  caseIds: readonly string[];
+  /** ISO timestamp (sent_at / created_at) of the company message, when known. */
+  sentAt?: string | null;
+}
 
 /** Verified signals from a channel adapter. caseId: a case the message replies to (email: In-Reply-To/References
  * pointing at a message of that thread; WhatsApp: the chat's current case); repliedToCompany: that message was one the
@@ -157,6 +169,157 @@ export function classifierCases(signals: CaseSignals, cases: readonly CustomerCa
   return pool.sort(byActivity).slice(0, MAX_CLASSIFIER_CASES);
 }
 
+/* ---------- Short replies without job words: follow the conversation's latest context ---------- */
+
+const EMOJI = /\p{Extended_Pictographic}|\p{Emoji_Modifier}|\u200D|\uFE0F|\u20E3/gu;
+const EMOTICON = /(?:^|\s)[:;=]-?[)(DPp]+(?=\s|$)/g;
+const PURE_CONFIRM_EMOJI = /^[👍👌✅🙏\s\uFE0F\u200D\p{Emoji_Modifier}]+$/u;
+const GREETING = /^(?:hej hej|hejsan|hallå|god morgon|godmorgon|god kväll|tjena|hej)(?:\s+\p{Lu}[\p{L}-]*)?\s*[,!.:\n]+\s*/iu;
+const CLOSING = /(?:^|[\s,.!])(?:mvh|m\.v\.h\.?|med vänliga hälsningar|med vänlig hälsning|vänliga hälsningar|vänlig hälsning|bästa hälsningar|varma hälsningar|hälsningar|kram|skickat från min|sent from my)(?![\p{L}])/iu;
+const SLASH_NAME = /(?:^|\s)\/{1,2}\s*\p{L}[\p{L}\s.-]{0,40}$/u;
+const SENT_FROM = /^[ \t]*(?:skickat från min|sent from my)[^\n]*$/gim;
+const WELL_WISHES = /(?<![\p{L}])ha (?:det|en) (?:så )?(?:bra|gott|fin|fint|trevlig|skön|härlig)(?: (?:dag|kväll|helg|vecka|jul|sommar))?(?![\p{L}])/giu;
+const SIGNATURE_LOWERCASE = new Set(['ab', 'hb', 'kb', 'as', 'aps', 'och', 'av', 'för', 'i', 'på', 'via']);
+const SIGNATURE_ADDRESS = /^\S+@\S+$|^(?:www\.|https?:\/\/)\S+$/i;
+
+const signatureLine = (line: string): boolean => line.split(/\s+/).every(w =>
+  SIGNATURE_ADDRESS.test(w) || SIGNATURE_LOWERCASE.has(w.toLocaleLowerCase('sv')) || !/\p{L}/u.test(w)
+  || w.charAt(0) === w.charAt(0).toLocaleUpperCase('sv'),
+);
+
+function signatureTailOk(tail: string): boolean {
+  if (/[?？\d]/u.test(tail)) return false;
+  const body = tail.replace(SENT_FROM, ' ').replace(CLOSING, ' ').replace(WELL_WISHES, ' ');
+  const lines = body.split('\n').map(l => l.trim()).filter(Boolean);
+  return lines.length <= 6 && lines.every(l => l.split(/\s+/).length <= 8 && signatureLine(l));
+}
+
+// Core words that carry a short reply (affirmation, confirmation, thanks, refusal, or plain scheduling acceptance).
+const SHORT_CORE = new Set([
+  'ja', 'japp', 'jajamän', 'jajamen', 'yes', 'yep', 'absolut', 'självklart', 'visst', 'givetvis', 'gärna',
+  'kör', 'tagen', 'deal', 'beställt', 'godkänner', 'godkänt', 'accepterar', 'bekräftar', 'stämmer', 'precis', 'exakt', 'rätt', 'klart',
+  'ok', 'okej', 'okay', 'oki', 'perfekt', 'toppen', 'kanon', 'kanonbra', 'utmärkt', 'super', 'superbra', 'jättebra', 'toppenbra',
+  'bra', 'fint', 'finfint', 'strålande', 'härligt', 'underbart', 'fantastiskt', 'grymt', 'kalas', 'skönt', 'schysst', 'trevligt', 'kul',
+  'uppfattat', 'noterat', 'låter', 'funkar', 'fungerar', 'passar',
+  'tack', 'tackar', 'jättetack', 'tusentack', 'tacksam', 'tacksamma', 'uppskattat',
+  'nej', 'nä', 'avvaktar', 'väntar', 'behövs', 'hoppar', 'skippar', 'struntar',
+]);
+
+// Plain supporting words that may appear alongside SHORT_CORE in a short reply without naming any job, item or change.
+const SHORT_FILLER = new Set([
+  'det', 'detta', 'den', 'de', 'dem', 'båda', 'bägge', 'allt', 'alla',
+  'jag', 'vi', 'ni', 'du', 'er', 'ert', 'era', 'din', 'ditt', 'dina', 'dig', 'mig', 'oss',
+  'har', 'är', 'blir', 'kan', 'ska', 'gör', 'går', 'tar', 'ser', 'fram', 'emot', 'mot', 'höra', 'ses', 'hörs', 'ha',
+  'på', 'i', 'för', 'med', 'av', 'från', 'igång', 'då', 'nu', 'här', 'där', 'så', 'helt', 'just', 'bara', 'en', 'ett', 'och', 'som', 'att',
+  'inte', 'ej', 'tyvärr', 'ju', 'nog', 'väl', 'redan', 'igen',
+  'stort', 'tusen', 'varmt', 'hjärtligt', 'mycket', 'jättemycket', 'väldigt', 'snällt', 'gott',
+  'svar', 'svaret', 'svaren', 'besked', 'beskedet', 'info', 'infon', 'hjälp', 'hjälpen', 'återkoppling', 'återkopplingen', 'snabbt', 'snabb',
+  'måndag', 'tisdag', 'onsdag', 'torsdag', 'fredag', 'lördag', 'söndag', 'idag', 'imorgon', 'förmiddag', 'eftermiddag', 'dag', 'kväll', 'helg', 'vecka',
+  'hej', 'hejsan', 'hallå', 'tjena', 'hejdå',
+]);
+
+const VERB_FIRST_Q = new Set(['är', 'låter', 'går', 'passar', 'kan', 'ska', 'har']);
+const SUBJ_AFTER_VERB = new Set(['det', 'ni', 'du', 'vi']);
+const SHORT_REPLY_MAX_WORDS = 12;
+
+/**
+ * True when `text` is a short reply without job words (e.g. "Ja, kör", "Okej", "Tack, det låter bra", "Ja, det har vi",
+ * "Tisdag passar bra", "👍"). Any word outside the allowlist (job nouns, rooms, items, "men", "också", "ändra", "lägga",
+ * "vill", "offert", etc.), any digit, quote number or question mark returns false.
+ */
+export function isShortReplyWithoutJobWords(text: string): boolean {
+  const normalized = text.replace(/\r\n?/g, '\n');
+  const unquoted = stripQuoted(normalized);
+  if (!unquoted || quoteNumbersIn(unquoted).length > 0) return false;
+  const cut = unquoted.search(CLOSING);
+  if (cut >= 0 && !signatureTailOk(unquoted.slice(cut))) return false;
+  const main = (cut >= 0 ? unquoted.slice(0, cut) : unquoted).trim().replace(SLASH_NAME, '').replace(GREETING, '').replace(WELL_WISHES, ' ');
+  if (!main || /[?？\d]/u.test(main)) return false;
+  const withoutEmoji = main.replace(EMOJI, ' ').replace(EMOTICON, ' ');
+  const words = withoutEmoji.toLocaleLowerCase('sv').match(/\p{L}+/gu) ?? [];
+  if (!words.length) return PURE_CONFIRM_EMOJI.test(main.trim());
+  if (words.length > SHORT_REPLY_MAX_WORDS) return false;
+  if (VERB_FIRST_Q.has(words[0]!) && SUBJ_AFTER_VERB.has(words[1] ?? '')) return false;
+  if (words.some(w => !SHORT_CORE.has(w) && !SHORT_FILLER.has(w))) return false;
+  return words.some(w => SHORT_CORE.has(w));
+}
+
+/** A verbatim, non-empty substring of `raw` (at most 500 chars) representing the short reply, for estim_case_link_message. */
+export function shortReplyExcerpt(raw: string): string | null {
+  const stripped = stripQuoted(raw).trim().slice(0, 500);
+  if (stripped && raw.includes(stripped)) return stripped;
+  const firstLine = raw.split(/\r?\n/).map(l => l.trim()).find(Boolean)?.slice(0, 500) ?? '';
+  if (firstLine && raw.includes(firstLine)) return firstLine;
+  const trimmed = raw.trim().slice(0, 500);
+  return trimmed && raw.includes(trimmed) ? trimmed : null;
+}
+
+// Generic invitations in a company reply are not questions the customer's short reply answers.
+const COMPANY_INVITATION = /(?:(?:har|om) (?:du|ni) (?:några |fler |andra |ytterligare )?(?:frågor|funderingar))|(?:hör (?:gärna )?av (?:dig|er))|(?:tveka inte)/iu;
+
+/** Question or request sentences in the company's latest message, excluding generic invitations. */
+export function companyQuestions(text: string): string[] {
+  return requestSentences(text).filter(s => !COMPANY_INVITATION.test(s));
+}
+
+const GENERIC_JOB_WORDS = new Set([
+  'offert', 'offerten', 'förfrågan', 'epost', 'mejl', 'mail', 'ärende', 'ärendet', 'jobb', 'jobbet', 'arbete', 'arbetet',
+  'projekt', 'projektet', 'installation', 'montering', 'byte', 'byta', 'renovering', 'renovera', 'service', 'hjälp',
+  'fråga', 'svar', 'hemma', 'huset', 'villan', 'lägenhet', 'lägenheten', 'fastighet', 'fastigheten', 'nytt', 'nya',
+  'separat', 'tillägg', 'extra', 'efter', 'inför', 'gällande', 'angående', 'med', 'och', 'eller', 'för', 'till', 'från',
+]);
+
+const jobWords = (job: string | null | undefined): string[] =>
+  [...new Set((job ?? '').toLocaleLowerCase('sv').match(/\p{L}{4,}/gu) ?? [])].filter(w => !GENERIC_JOB_WORDS.has(w));
+
+const stemMatch = (a: string, b: string): boolean => {
+  if (a === b) return true;
+  if (a.length >= 5 && b.startsWith(a)) return true;
+  if (b.length >= 5 && a.startsWith(b)) return true;
+  const strip = (s: string) => s.replace(/(?:arna|erna|orna|heten|ande|ende|ing|en|et|na|ar|er|or|n|t|s)$/u, '');
+  const sa = strip(a), sb = strip(b);
+  return sa.length >= 4 && sb.length >= 4 && (sa === sb || sa.startsWith(sb) || sb.startsWith(sa));
+};
+
+/**
+ * Which of `covered` the company's question sentences specifically name (by quote number or a job word unique to that
+ * case among `covered`). Empty when the question names none (or only shared words).
+ */
+export function questionTargetCases(questions: readonly string[], covered: readonly CustomerCase[]): CustomerCase[] {
+  if (!questions.length || covered.length < 2) return [];
+  const qText = questions.join(' ');
+  const qNrs = new Set(quoteNumbersIn(qText));
+  const qWords = (qText.toLocaleLowerCase('sv').match(/\p{L}{4,}/gu) ?? []);
+  const wordsPerCase = covered.map(c => jobWords(c.job));
+  return covered.filter((c, i) => {
+    if (c.quoteNrs.some(nr => qNrs.has(nr))) return true;
+    const distinctive = wordsPerCase[i]!.filter(w =>
+      !wordsPerCase.some((other, j) => j !== i && other.some(ow => stemMatch(w, ow))),
+    );
+    return distinctive.some(dw => qWords.some(qw => stemMatch(dw, qw)));
+  });
+}
+
+/**
+ * The company's latest message filtered to `shown` cases, or null when it covers none of them or when a shown case
+ * outside it has activity strictly after `sentAt` (a newer job was discussed after that company message).
+ */
+export function activeCompanyMessage(
+  latestCompany: LatestCompanyMessage | null | undefined,
+  shown: readonly CustomerCase[],
+): LatestCompanyMessage | null {
+  if (!latestCompany || !latestCompany.text.trim()) return null;
+  const shownIds = new Set(shown.map(c => c.id));
+  const coveredIds = [...new Set(latestCompany.caseIds.filter(id => shownIds.has(id)))];
+  if (!coveredIds.length) return null;
+  if (latestCompany.sentAt) {
+    const coveredSet = new Set(coveredIds);
+    const newerOutside = shown.some(c => !coveredSet.has(c.id) && (c.lastActivity ?? '') > latestCompany.sentAt!);
+    if (newerOutside) return null;
+  }
+  return { ...latestCompany, caseIds: coveredIds };
+}
+
 /** An answer entry the rules can use: 'new' only as a new job, a shown case only as a follow-up or change. */
 function usableAnswers(answers: readonly CaseAnswer[] | null, shown: readonly CustomerCase[]): CaseAnswer[] {
   return (answers ?? []).filter(a => a.caseId === 'new'
@@ -184,7 +347,7 @@ export function planCase(
   signals: CaseSignals,
   cases: readonly CustomerCase[],
   answers: readonly CaseAnswer[] | null,
-  opts: { rejected?: number; conversations?: boolean } = {},
+  opts: { rejected?: number; conversations?: boolean; messageText?: string; latestCompany?: LatestCompanyMessage | null } = {},
 ): CasePlan {
   const sql = opts.conversations !== false;
   const found = caseAnchor(signals, cases);
@@ -214,8 +377,73 @@ export function planCase(
       ? [...new Set(involved.filter((id): id is string => Boolean(id) && id !== anchor.id))]
         .filter(id => { const c = cases.find(x => x.id === id); return c ? conversationKey(c) !== conversationKey(anchor) : false; })
       : [];
-    return { route, links, conversationAnchor, joins, choiceParent, unplaced };
+    return { route, links, conversationAnchor, joins, choiceParent, unplaced: rest.unplaced ?? unplaced };
   };
+
+  // Short replies without job words ("Ja, kör", "Okej", "Tack, det låter bra") follow the conversation's latest
+  // context: the case(s) the company's latest message covered (or the single one the company asked a question about),
+  // never an older job after a newer one was discussed.
+  if (shown.length && opts.messageText && isShortReplyWithoutJobWords(opts.messageText)) {
+    const active = activeCompanyMessage(opts.latestCompany, shown);
+    let selected: CustomerCase[];
+    let narrowedByAi = false;
+    if (active) {
+      const covered = active.caseIds.map(id => shown.find(c => c.id === id)).filter((c): c is CustomerCase => c !== undefined);
+      if (covered.length <= 1) {
+        selected = covered;
+      } else {
+        const questions = companyQuestions(active.text);
+        if (questions.length > 0) {
+          const coveredIds = new Set(covered.map(c => c.id));
+          const classifierInCovered: CustomerCase[] = [];
+          for (const a of usable) {
+            if (a.caseId === 'new' || !coveredIds.has(a.caseId) || classifierInCovered.some(c => c.id === a.caseId)) continue;
+            classifierInCovered.push(covered.find(c => c.id === a.caseId)!);
+          }
+          const codeTargets = questionTargetCases(questions, covered);
+          if (classifierInCovered.length >= 1 && classifierInCovered.length < covered.length) {
+            selected = classifierInCovered;
+            narrowedByAi = true;
+          } else if (codeTargets.length >= 1 && codeTargets.length < covered.length) {
+            selected = codeTargets;
+          } else {
+            selected = covered;
+          }
+        } else {
+          selected = covered;
+        }
+      }
+    } else {
+      // No active company message (none yet, or stale before a newer case's activity): follow the latest case(s) in
+      // `shown` (sorted latest activity first), never an older case.
+      const latestActivity = shown[0]!.lastActivity ?? '';
+      const newest = shown.filter(c => (c.lastActivity ?? '') === latestActivity);
+      const newestIds = new Set(newest.map(c => c.id));
+      const classifierInNewest: CustomerCase[] = [];
+      for (const a of usable) {
+        if (a.caseId === 'new' || !newestIds.has(a.caseId) || classifierInNewest.some(c => c.id === a.caseId)) continue;
+        classifierInNewest.push(newest.find(c => c.id === a.caseId)!);
+      }
+      selected = classifierInNewest.length ? classifierInNewest : [shown[0]!];
+    }
+
+    const primary = selected[0]!;
+    const others = selected.slice(1);
+    const fallbackExcerpt = shortReplyExcerpt(opts.messageText) ?? opts.messageText.trim().slice(0, 500);
+    const links = sql
+      ? others.map(c => {
+        const fromAi = usable.filter(a => a.caseId === c.id).flatMap(a => a.evidence);
+        return { caseId: c.id, evidence: fromAi.length ? [...new Set(fromAi)] : [fallbackExcerpt] };
+      })
+      : [];
+    const shortUnplaced = !sql && others.length > 0;
+    const mode = won(primary) ? 'keep_status' : 'join';
+    const several = links.length > 0;
+    const routedBy = narrowedByAi ? 'ai' : 'rule';
+    const confidence = narrowedByAi ? AI_CONFIDENCE : 1;
+    const manualOnly = mode === 'keep_status' || several || narrowedByAi || primary.id !== anchor.id;
+    return plan({ mode, target: primary.id, kind: primary.kind, routedBy, confidence, manualOnly, basis }, { links, unplaced: shortUnplaced });
+  }
 
   if (!usable.length) {
     // No usable answer: as before, inside the conversation. Uncertain when the classifier could have chosen.

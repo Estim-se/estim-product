@@ -22,6 +22,8 @@ export interface SentQuoteSnapshot {
   version: 1;
   quote_nr: string;
   quote_version: number;
+  /** CASES: parent quote number for an add-on quote ("Tillägg till offert #1002"); omitted when not an add-on. */
+  parent_quote_nr?: string | null;
   prisform: 'fast' | 'ungefar';
   owners: number;
   add_on: boolean;

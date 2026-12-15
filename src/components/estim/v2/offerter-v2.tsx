@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type CSSProperties } from 'react';
 import { useNavigate } from '@tanstack/react-router';
 import demo from '@/data/demo.json';
 import { channelIcon } from '@/data/inbox';
@@ -6,7 +6,7 @@ import { formatFullSwedishDateTime } from '@/lib/format-time';
 import { calc, kr } from '@/lib/quote';
 import { quoteUiStatus } from '@/lib/ui-status';
 import { canWithdrawSentQuote } from '@/lib/quote-withdraw';
-import { QUOTE_TABS, QUOTE_TABS_WITH_CLOSED, declinedLabel, filterQuotes, quoteMetaFromData, quoteSummary, quoteTab, sentLabel, tabCounts, withdrawnLabel, type QuoteTab } from '@/lib/quotes-overview';
+import { QUOTE_TABS, QUOTE_TABS_WITH_CLOSED, declinedLabel, filterQuotes, quoteMetaFromData, quoteRows, quoteSummary, quoteTab, sentLabel, tabCounts, withdrawnLabel, type QuoteTab } from '@/lib/quotes-overview';
 import { Icon } from '../icon';
 import { useEstim } from '../store-provider';
 import { useWorkspace } from '../workspace-provider';
@@ -32,6 +32,7 @@ export function OfferterV2() {
   const summary = quoteSummary(state.threads, meta);
   const counts = tabCounts(state.threads);
   const list = filterQuotes(state.threads, tab);
+  const rows = quoteRows(list, state.threads);
   const draftTotal = filterQuotes(state.threads, 'utkast').reduce((sum, t) => sum + calc(t.q).betala, 0);
 
   const toInbox = (id: string) => { actions.select(id); void navigate({ to: '/inkorg' }); };
@@ -59,7 +60,7 @@ export function OfferterV2() {
           <span role="columnheader" className="v2-quote-num">Belopp</span>
           <span role="columnheader"><span className="sr-only">Åtgärder</span></span>
         </div>
-        {list.map(t => {
+        {rows.map(({ thread: t, depth, addOnLabel, totals }) => {
           const status = quoteUiStatus(t, t.sentQuote?.decision);
           const group = quoteTab(t);
           const sent = group !== 'utkast';
@@ -68,14 +69,22 @@ export function OfferterV2() {
           const reason = closed && !withdrawn ? t.sentQuote?.reason : null;
           // "Dra in offert" (QUOTE_PORTAL): the latest sent version, while it still waits for the customer's answer.
           const sentMessageId = portal && group === 'skickade' ? t.sentQuote?.messageId : undefined;
-          return <article key={t.id} role="row" className="v2-quote-row" data-testid="quote-card" onClick={() => actions.openDrawer(t.id)}>
+          const rowStyle = depth > 0 ? ({ '--quote-depth': Math.min(depth, 3) } as CSSProperties) : undefined;
+          return <article key={t.id} role="row" className={`v2-quote-row${depth > 0 ? ' v2-quote-addon' : ''}`} data-depth={depth > 0 ? depth : undefined} style={rowStyle} data-testid="quote-card" onClick={() => actions.openDrawer(t.id)}>
             <span role="cell" className="v2-quote-nr">#{t.q.nr}</span>
-            <span role="cell" className="v2-quote-what"><h3 className="v2-quote-job">{t.job}</h3><span className="v2-quote-who">{t.place || '–'}</span></span>
+            <span role="cell" className="v2-quote-what">
+              <h3 className="v2-quote-job">{t.job}</h3>
+              {addOnLabel && <span className="v2-quote-addon-label">{addOnLabel}</span>}
+              <span className="v2-quote-who">{t.place || '–'}</span>
+            </span>
             <span role="cell" className="v2-quote-customer">{t.name}</span>
             <span role="cell" className="v2-quote-ch"><Icon name={channelIcon(t.ch)} />{channelName(t.ch)}</span>
             <span role="cell" className="v2-quote-status"><Pill tone={status.tone}>{status.label}</Pill></span>
             <span role="cell" className="v2-quote-when">{closed ? <>{withdrawn ? withdrawnLabel(t.sentQuote?.decidedAt) : declinedLabel(t.sentQuote?.decidedAt)}{reason && <span className="v2-quote-reason" title={reason}>{reason}</span>}</> : sent ? sentLabel(t, meta.get(t.id)) : t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</span>
-            <span role="cell" className="v2-quote-total v2-quote-num">{kr(calc(t.q).betala)}</span>
+            <span role="cell" className="v2-quote-total v2-quote-num">
+              {kr(totals ? totals.own : calc(t.q).betala)}
+              {totals && totals.withAddOns !== totals.own && <span className="v2-quote-total-sub">Totalt med tillägg: {kr(totals.withAddOns)}</span>}
+            </span>
             <span role="cell" className="v2-quote-actions" onClick={e => e.stopPropagation()}>
               {sentMessageId && <WithdrawQuoteButton v2 messageId={sentMessageId} show={canWithdrawSentQuote(t.sentQuote)} label={`${t.q.prisform !== 'fast' ? 'prisuppskattning' : 'offert'} #${t.sentQuote?.nr ?? t.q.nr}`} />}
               {(group === 'skickade' || closed) && <Btn variant="tonal" onClick={() => toInbox(t.id)}>Följ upp</Btn>}

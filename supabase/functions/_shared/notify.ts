@@ -21,7 +21,8 @@ import { sendReply } from "./mail-provider.ts";
 import { escapeHtml } from "./mail-format.ts";
 import { cardMailHtml, cardMailText } from "./email-card.ts";
 import { priceGapNames, priceGapOn } from "./price-gap.ts";
-import { featureChannelsForCompany } from "./feature-flag.ts";
+import { channelOn, featureChannelsForCompany } from "./feature-flag.ts";
+import { hasCaseChoiceWait } from "./case-reply.ts";
 import { handPriceText, listPriceText, priceChoiceNames, priceChoiceSums, priceConflicts, priceSum, quoteKeepEditsOn,
   type PriceChoiceSums } from "./quote-merge.ts";
 import { parseFromAddress, resendEnabled, resendFromAddress, sendResendEmail } from "./resend.ts";
@@ -172,6 +173,39 @@ function priceChoiceCopy(firm: string, threadUrl: string, appUrl: string, brande
   };
 }
 
+// Case choice (CASES covers email): the AI finished without a draft and the choice box asks how to handle a new job
+// after a sent, unanswered quote. No customer text; the button opens the conversation, where the box is.
+function caseChoiceCopy(firm: string, threadUrl: string, appUrl: string, branded: boolean): { subject: string; html: string; text: string } {
+  const subject = "Välj hur ett nytt jobb ska hanteras i estim";
+  const what = "En kund nämner ett nytt jobb i en konversation hos";
+  const rest = "medan en tidigare offert fortfarande är obesvarad. Välj i estim: Lägg i samma offert, Eget ärende eller Fråga kunden.";
+  const note = "Inget svar skickas till kunden förrän du har valt och godkänt svaret.";
+  const text = `${what} ${firm} ${rest}\n\nÖppna och välj: ${threadUrl}\n\n${note}`;
+  if (branded) {
+    return {
+      subject,
+      html: cardMailHtml({
+        preheader: "Kunden nämner ett nytt jobb medan en offert är obesvarad. Välj i estim hur det ska hanteras.",
+        pill: { text: "Nytt jobb", tone: "amber" },
+        heading: "Välj hur det nya jobbet ska hanteras",
+        intro: [`${what} **${firm.replaceAll("*", "")}** ${rest}`],
+        sections: [],
+        button: { label: "Öppna och välj", url: threadUrl },
+        buttonNote: note,
+        fallbackLink: true,
+        footer: [`Du får det här mejlet eftersom du är användare i ${firm} i estim.`, "estim · estim.se"],
+        appUrl,
+      }),
+      text,
+    };
+  }
+  return {
+    subject,
+    html: `<div style="font-family:Arial,sans-serif;font-size:15px"><p>${what} ${escapeHtml(firm)} ${rest}</p><p><a href="${escapeHtml(threadUrl)}">Öppna och välj</a></p><p style="color:#666">${note}</p></div>`,
+    text,
+  };
+}
+
 /**
  * INBOX_NOTIFY=true and the inbox worker (src/lib/inbox-notify-worker.server.ts) ran in the last 5 minutes: it sends
  * one notice per conversation after the AI, so this pipeline sends none. Flag off: no database read at all. A missing
@@ -242,18 +276,22 @@ export async function notifyDraftReady(
   const gapOn = opts?.kind === undefined && priceGapOn(new Set(await featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX")), "email");
   // QUOTE_KEEP_EDITS covering email: the same for the empty draft saved for the price choice box.
   const choiceOn = opts?.kind === undefined && quoteKeepEditsOn(new Set(await featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS")), "email");
+  // CASES covering email: the same for the empty draft saved while the choice box waits for a new job.
+  const casesOn = opts?.kind === undefined && channelOn(await featureChannelsForCompany(flagEnv, db, companyId, "CASES"), "email");
   const draft = await db
     .from("drafts")
-    .select(gapOn || choiceOn ? "text,warnings,edited" : "text")
+    .select(gapOn || choiceOn || casesOn ? "text,warnings,edited" : "text")
     .eq("thread_id", threadId)
     .eq("company_id", companyId)
     .maybeSingle();
   const draftRow = draft.data as { text?: string | null; warnings?: unknown; edited?: boolean | null } | null;
+  let caseChoice = false;
   let priceGap = false;
   let priceChoice: string[] = [];
   if (!draftRow?.text?.trim()) {
     if (!draftRow || draftRow.edited || !Array.isArray(draftRow.warnings)) return;
-    if (gapOn && priceGapNames(draftRow.warnings).length) priceGap = true;
+    if (casesOn && hasCaseChoiceWait(draftRow.warnings)) caseChoice = true;
+    else if (gapOn && priceGapNames(draftRow.warnings).length) priceGap = true;
     else if (choiceOn && priceChoiceNames(draftRow.warnings).length) priceChoice = priceChoiceNames(draftRow.warnings);
     else return;
   }
@@ -276,7 +314,7 @@ export async function notifyDraftReady(
   const after = {
     thread_id: threadId, key,
     ...(useResend ? { transport: "resend" } : {}),
-    ...(priceGap ? { kind: "price_gap" } : priceChoice.length ? { kind: "price_choice" } : {}),
+    ...(caseChoice ? { kind: "case_choice" } : priceGap ? { kind: "price_gap" } : priceChoice.length ? { kind: "price_choice" } : {}),
   };
   const claim = await db
     .from("audit_log")
@@ -294,11 +332,13 @@ export async function notifyDraftReady(
       .filter((c) => wanted.has(c.name.toLowerCase())).map(priceChoiceSums);
   }
   const threadUrl = `${appUrl}/inkorg?konversation=${encodeURIComponent(threadId)}`;
-  const copy = priceGap
-    ? priceGapCopy(firm, `${threadUrl}&pris=1`, appUrl, useResend)
-    : priceChoice.length
-      ? priceChoiceCopy(firm, threadUrl, appUrl, useResend, choiceRows)
-      : draftCopy(kind, firm, appUrl, useResend);
+  const copy = caseChoice
+    ? caseChoiceCopy(firm, threadUrl, appUrl, useResend)
+    : priceGap
+      ? priceGapCopy(firm, `${threadUrl}&pris=1`, appUrl, useResend)
+      : priceChoice.length
+        ? priceChoiceCopy(firm, threadUrl, appUrl, useResend, choiceRows)
+        : draftCopy(kind, firm, appUrl, useResend);
 
   for (const [idx, to] of emails.entries()) {
     try {

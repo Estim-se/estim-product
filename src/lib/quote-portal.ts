@@ -28,6 +28,8 @@ export interface PortalQuoteView {
   id: string;
   quote_nr: string;
   quote_version: number;
+  /** CASES: parent quote number for an add-on quote ("Tillägg till offert #1002"); omitted when absent. */
+  parent_quote_nr?: string | null;
   prisform: 'fast' | 'ungefar';
   owners: 1 | 2;
   add_on: boolean;
@@ -149,6 +151,8 @@ export function sanitizePortalLookup(raw: unknown): { status: 'invalid' } | { st
     });
   }
 
+  const parentQuoteNr = typeof snap.parent_quote_nr === 'string' && snap.parent_quote_nr.trim() ? snap.parent_quote_nr.trim() : null;
+
   return {
     status: 'ok',
     view: {
@@ -156,6 +160,7 @@ export function sanitizePortalLookup(raw: unknown): { status: 'invalid' } | { st
       id: String(r['id'] ?? ''),
       quote_nr: String(r['quote_nr'] ?? snap.quote_nr ?? ''),
       quote_version: Number(r['quote_version'] ?? snap.quote_version ?? 1),
+      ...(parentQuoteNr ? { parent_quote_nr: parentQuoteNr } : {}),
       prisform,
       owners: snap.owners === 2 ? 2 : 1,
       add_on: Boolean(snap.add_on),

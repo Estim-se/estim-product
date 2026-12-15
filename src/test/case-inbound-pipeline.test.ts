@@ -559,3 +559,90 @@ describe('CASES on for email: one mail thread is one conversation with separate 
     expect(rpcCalls('estim_case_link_message')).toEqual([]);
   });
 });
+
+describe('CASES on for email: short replies follow the company\'s latest message', () => {
+  const threeCases = (extraMessages: Row[], extraLinks: Row[] = []) => ({
+    customers: [{ id: 'cu1', company_id: 'c1', email: 'kund@example.com' }],
+    threads: [
+      { id: 'kok', company_id: 'c1', channel: 'email', customer_id: 'cu1', status: 'svar', job: 'Köksrenovering', last_message_at: '2026-12-01T09:00:00Z' },
+      { id: 'ladd', company_id: 'c1', channel: 'email', customer_id: 'cu1', status: 'svar', job: 'Laddbox', last_message_at: '2026-12-10T09:00:00Z' },
+      { id: 'ljus', company_id: 'c1', channel: 'email', customer_id: 'cu1', status: 'svar', job: 'Belysning', last_message_at: '2026-12-12T09:00:00Z' },
+    ],
+    quotes: [
+      { thread_id: 'kok', company_id: 'c1', nr: '1001', version: 1 },
+      { thread_id: 'ladd', company_id: 'c1', nr: '1010', version: 1 },
+      { thread_id: 'ljus', company_id: 'c1', nr: '1011', version: 1 },
+    ],
+    case_conversations: [
+      { thread_id: 'kok', company_id: 'c1', conversation_id: 'kok' },
+      { thread_id: 'ladd', company_id: 'c1', conversation_id: 'kok' },
+      { thread_id: 'ljus', company_id: 'c1', conversation_id: 'kok' },
+    ],
+    messages: [
+      { id: 'o-kok', company_id: 'c1', channel: 'email', from: 'vv', thread_id: 'kok', text: 'Offert för köket.', delivery_status: 'sent', rfc_message_id: 'out-kok@foretag.se', provider_message_id: 'p-out-kok', sent_at: '2026-12-01T09:00:00Z', created_at: '2026-12-01T09:00:00Z' },
+      ...extraMessages,
+    ],
+    case_message_links: extraLinks,
+  });
+
+  it('short reply after a company message about 1 job routes to that job and never the older job', async () => {
+    caseOn();
+    db = pipelineDb(threeCases([
+      { id: 'k-ljus', company_id: 'c1', channel: 'email', from: 'kund', thread_id: 'ljus', text: 'Vi vill ha 5 spotlights.', delivery_status: 'sent', sent_at: '2026-12-12T08:00:00Z', created_at: '2026-12-12T08:00:00Z' },
+      { id: 'o-ljus', company_id: 'c1', channel: 'email', from: 'vv', thread_id: 'ljus', text: 'Vi kan installera belysningen på måndag.', delivery_status: 'sent', rfc_message_id: 'out-ljus@foretag.se', provider_message_id: 'p-out-ljus', sent_at: '2026-12-12T09:00:00Z', created_at: '2026-12-12T09:00:00Z' },
+    ]));
+    // Even if customer replied to the old email header and classifier wrongly chose the older job (C = kok):
+    model.answer = said('C', 'foljdfraga', 'Ja, kör');
+    await run(mail({ messageKey: 'm-short-1', text: 'Ja, kör', headers: replyTo('out-kok@foretag.se') }));
+    expect(model.prompts[0]).toContain('FIRMANS SENASTE MEDDELANDE (gällde: A (Offert #1011 – Belysning)):');
+    expect(rpcArgs('estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'ljus', mode: 'join' })]);
+    expect(rpcCalls('estim_case_link_message')).toEqual([]);
+  });
+
+  it('short reply after a joint company reply about 2 jobs routes to both, never the older job', async () => {
+    caseOn();
+    db = pipelineDb(threeCases(
+      [
+        { id: 'k-both', company_id: 'c1', channel: 'email', from: 'kund', thread_id: 'ljus', text: '5 spotlights och en laddbox.', delivery_status: 'sent', sent_at: '2026-12-12T08:00:00Z', created_at: '2026-12-12T08:00:00Z' },
+        { id: 'o-both', company_id: 'c1', channel: 'email', from: 'vv', thread_id: 'ljus', text: 'Vi tar både belysningen och laddboxen på måndag.', delivery_status: 'sent', rfc_message_id: 'out-both@foretag.se', provider_message_id: 'p-out-both', sent_at: '2026-12-12T09:00:00Z', created_at: '2026-12-12T09:00:00Z' },
+      ],
+      [{ message_id: 'k-both', thread_id: 'ladd', company_id: 'c1', evidence: ['en laddbox'], linked_by: 'ai' }],
+    ));
+    model.answer = said('C', 'foljdfraga', 'Tack, det låter bra');
+    await run(mail({ messageKey: 'm-short-2', text: 'Tack, det låter bra', headers: replyTo('out-both@foretag.se') }));
+    expect(model.prompts[0]).toContain('FIRMANS SENASTE MEDDELANDE (gällde: A (Offert #1011 – Belysning), B (Offert #1010 – Laddbox)):');
+    expect(rpcArgs('estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'ljus', mode: 'join' })]);
+    const mid = db.rows('messages').find(m => m['provider_message_id'] === 'm-short-2')!['id'];
+    expect(rpcArgs('estim_case_link_message')).toEqual([{ cid: 'c1', mid, tid: 'ladd', evidence: ['Tack, det låter bra'], linked: 'rule' }]);
+    expect(rpcArgs('estim_case_queue_job')).toEqual([{ cid: 'c1', tid: 'ladd', mid }]);
+    expect(db.calls.filter(c => c === 'fetch /functions/v1/interpret-request')).toHaveLength(2);
+  });
+
+  it('short reply answering a question about only 1 of 2 jobs in a joint reply routes only to that job', async () => {
+    caseOn();
+    db = pipelineDb(threeCases(
+      [
+        { id: 'k-both', company_id: 'c1', channel: 'email', from: 'kund', thread_id: 'ljus', text: '5 spotlights och en laddbox.', delivery_status: 'sent', sent_at: '2026-12-12T08:00:00Z', created_at: '2026-12-12T08:00:00Z' },
+        { id: 'o-q', company_id: 'c1', channel: 'email', from: 'vv', thread_id: 'ljus', text: 'Vi återkommer om belysningen. Gällande laddboxen, har ni 3-fas i garaget?', delivery_status: 'sent', rfc_message_id: 'out-q@foretag.se', provider_message_id: 'p-out-q', sent_at: '2026-12-12T09:00:00Z', created_at: '2026-12-12T09:00:00Z' },
+      ],
+      [{ message_id: 'k-both', thread_id: 'ladd', company_id: 'c1', evidence: ['en laddbox'], linked_by: 'ai' }],
+    ));
+    // Classifier sees the question is only about B (ladd):
+    model.answer = said('B', 'foljdfraga', 'Ja, det har vi');
+    await run(mail({ messageKey: 'm-short-3', text: 'Ja, det har vi', headers: replyTo('out-q@foretag.se') }));
+    expect(rpcArgs('estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'ladd', mode: 'join' })]);
+    expect(rpcCalls('estim_case_link_message')).toEqual([]);
+  });
+
+  it('degrades gracefully when the optional latest-company-message lookup fails', async () => {
+    caseOn();
+    db = pipelineDb(threeCases([
+      { id: 'o-ljus', company_id: 'c1', channel: 'email', from: 'vv', thread_id: 'ljus', text: 'Vi kör måndag.', delivery_status: 'sent', rfc_message_id: 'out-ljus@foretag.se', provider_message_id: 'p-out-ljus', sent_at: '2026-12-12T09:00:00Z', created_at: '2026-12-12T09:00:00Z' },
+    ]));
+    db.fail('messages.select(id,thread_id,text,sent_at,created_at)', { code: '57014', message: 'timeout' });
+    model.answer = said('C', 'foljdfraga', 'Okej');
+    await run(mail({ messageKey: 'm-short-4', text: 'Okej', headers: replyTo('out-kok@foretag.se') }));
+    // Still succeeds and picks the latest case (ljus), never the older kok:
+    expect(rpcArgs('estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'ljus', mode: 'join' })]);
+  });
+});

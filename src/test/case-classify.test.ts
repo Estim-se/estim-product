@@ -32,6 +32,22 @@ describe('the prompt', () => {
     expect(CASE_CLASSIFY_TOOL.input_schema.required).toEqual(['cases']);
     expect(CASE_CLASSIFY_TOOL.input_schema.properties.cases.items.required).toEqual(['case', 'relation', 'separate', 'evidence']);
   });
+  it('shows the company\'s latest message and which shown cases it covered, never database ids', () => {
+    const latest = {
+      text: 'Vi skickar offert för belysningen. Gällande laddboxen, har ni 3-fas i garaget?',
+      caseIds: ['thread-sent', 'thread-open'],
+      sentAt: '2026-12-11T10:00:00Z',
+    };
+    const { content } = caseClassifyPrompt({ subject: '', text: 'Ja, det har vi' }, cases, latest);
+    expect(content).toContain('FIRMANS SENASTE MEDDELANDE (gällde: C (Offert #1004 – Belysning), A (Offert #1002 – Uttag och laddbox)):');
+    expect(content).toContain('har ni 3-fas i garaget?');
+    expect(content).not.toContain('thread-');
+  });
+  it('omits a stale company message when a newer case outside it was active after it', () => {
+    const stale = { text: 'Passar måndag?', caseIds: ['thread-won'], sentAt: '2026-12-01T10:00:00Z' };
+    const { content } = caseClassifyPrompt({ subject: '', text: 'Okej' }, cases, stale);
+    expect(content).not.toContain('FIRMANS SENASTE MEDDELANDE');
+  });
 });
 
 describe('verbatim words', () => {
@@ -43,6 +59,10 @@ describe('verbatim words', () => {
     ['too short', 'ka', null],
   ])('%s', (_name, quote, expected) => {
     expect(verbatimSpan(text, quote)).toBe(expected);
+  });
+  it('accepts a 2-character quote when it is the entire trimmed message', () => {
+    expect(verbatimSpan('Ja', 'Ja')).toBe('Ja');
+    expect(verbatimSpan('  Ok  ', 'ok')).toBe('Ok');
   });
 });
 
@@ -115,5 +135,14 @@ describe('the call', () => {
     expect(rejected.rejected).toBe(1);
     const failing: ToolCall = vi.fn(async () => { throw new TypeError('network'); });
     expect(await classifyCase(failing, message, cases)).toEqual({ answers: null, rejected: 0, log: { accepted: false, error: 'TypeError' } });
+  });
+  it('passes latestCompany into the prompt sent to the model', async () => {
+    const call = fake({ cases: [entry({ case: 'A', relation: 'foljdfraga', evidence: ['Ja, kör'] })] });
+    const latest = { text: 'Kan vi börja på tisdag?', caseIds: ['thread-open'], sentAt: '2026-12-11T10:00:00Z' };
+    const result = await classifyCase(call, { subject: '', text: 'Ja, kör' }, cases, 'small-model', latest);
+    expect(result.answers).toEqual([{ caseId: 'thread-open', relation: 'foljdfraga', separate: false, evidence: ['Ja, kör'] }]);
+    expect(call).toHaveBeenCalledWith(expect.objectContaining({
+      messages: [expect.objectContaining({ content: expect.stringContaining('FIRMANS SENASTE MEDDELANDE') })],
+    }));
   });
 });

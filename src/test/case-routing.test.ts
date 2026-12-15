@@ -3,8 +3,10 @@
 // Synthetic data only.
 import { describe, expect, it } from 'vitest';
 import {
-  AI_CONFIDENCE, caseAnchor, type CaseAnswer, type CasePlan, casePlanWarnings, caseRouteWarning, type CaseRoute, type CaseSignals,
-  CASE_UNPLACED_WARNING, classifierCases, conversationCases, type CustomerCase, FALLBACK_CONFIDENCE, planCase, quoteNumbersIn,
+  activeCompanyMessage, AI_CONFIDENCE, caseAnchor, type CaseAnswer, type CasePlan, casePlanWarnings, caseRouteWarning,
+  type CaseRoute, type CaseSignals, CASE_UNPLACED_WARNING, classifierCases, companyQuestions, conversationCases,
+  type CustomerCase, FALLBACK_CONFIDENCE, isShortReplyWithoutJobWords, type LatestCompanyMessage, planCase,
+  questionTargetCases, quoteNumbersIn,
 } from '../../supabase/functions/_shared/case-routing.ts';
 
 const kase = (id: string, o: Partial<CustomerCase> = {}): CustomerCase =>
@@ -236,5 +238,175 @@ describe('the notices on the draft', () => {
   it('tells the craftsman when part of the message could not be placed', () => {
     expect(casePlanWarnings(planCase(reply('c-open'), [C_OPEN], [], { rejected: 2 }), [C_OPEN])).toEqual([CASE_UNPLACED_WARNING]);
     expect(casePlanWarnings(planCase(reply('c-open'), [C_OPEN], [said('c-open', 'andring')]), [C_OPEN])).toEqual([]);
+  });
+});
+
+describe('short replies without job words: detection', () => {
+  it.each([
+    ['Ja, kör'],
+    ['Okej'],
+    ['Tack, det låter bra'],
+    ['Låter bra!'],
+    ['Japp'],
+    ['Perfekt'],
+    ['Absolut'],
+    ['Ja tack'],
+    ['Kör på!'],
+    ['Nej, det behövs inte'],
+    ['Ja, det har vi'],
+    ['Tisdag passar bra'],
+    ['👍'],
+    ['Hej!\n\nJa, kör på!\n\nMvh\nAnna\n\n> Den 10 dec 2026 kl 10:00 skrev Firma AB:\n> Kan vi köra på måndag?'],
+  ])('recognizes %j as a short reply without job words', (text) => {
+    expect(isShortReplyWithoutJobWords(text)).toBe(true);
+  });
+
+  it.each([
+    ['Ja, kör på laddboxen'],
+    ['Okej för köket'],
+    ['Ja, kör på offert #1002'],
+    ['Kan ni också lägga till en diskmaskin?'],
+    ['Vi vill ha två handfat i stället.'],
+    ['5 spotlights i badrummet'],
+    ['När kommer ni på måndag?'],
+    ['Är det okej på måndag'],
+    ['Okej, men ändra antalet uttag'],
+    ['Hej!'],
+    ['Okej!\nMvh Anna\nPS. Kan ni också byta elcentralen?'],
+  ])('does not hijack %j as a short reply', (text) => {
+    expect(isShortReplyWithoutJobWords(text)).toBe(false);
+  });
+});
+
+describe('short replies follow the conversation\'s latest context', () => {
+  const OLD_JOB = inConv(kase('old-job', { quoteNrs: ['3001'], job: 'Köksrenovering', lastActivity: '2026-12-01T09:00:00Z' }));
+  const JOB_A = inConv(kase('job-a', { quoteNrs: ['3002'], job: 'Belysning i badrummet', lastActivity: '2026-12-10T09:00:00Z' }));
+  const JOB_B = inConv(kase('job-b', { quoteNrs: ['3003'], job: 'Laddbox i garaget', lastActivity: '2026-12-12T09:00:00Z' }));
+  const CONV = [OLD_JOB, JOB_A, JOB_B];
+
+  it('1. short reply after company message about 1 job routes to that job, never an older job', () => {
+    const latestCompany: LatestCompanyMessage = {
+      text: 'Hej! Vi kan installera laddboxen på måndag. Låter det bra?',
+      caseIds: ['job-b'],
+      sentAt: '2026-12-12T10:00:00Z',
+    };
+    // Even if In-Reply-To anchored on the older job and the classifier wrongly picked the older job (or failed).
+    for (const answers of [null, [], [said('old-job', 'foljdfraga', ['Ja, kör'])], [said('new', 'ny_forfragan', ['Ja, kör'])]]) {
+      const plan = planCase(reply('old-job'), CONV, answers, { messageText: 'Ja, kör', latestCompany });
+      expect(plan.route.mode).toBe('join');
+      expect(plan.route.target).toBe('job-b');
+      expect(plan.route.routedBy).toBe('rule');
+      expect(plan.route.confidence).toBe(1);
+      expect(plan.links).toEqual([]);
+      expect(plan.unplaced).toBe(false);
+    }
+  });
+
+  it('2. short reply after a joint company reply about 2 jobs routes to both jobs, never the older job', () => {
+    const latestCompany: LatestCompanyMessage = {
+      text: 'Hej! Vi skickar offerter för belysningen i badrummet och laddboxen i garaget på måndag.',
+      caseIds: ['job-b', 'job-a'],
+      sentAt: '2026-12-12T10:00:00Z',
+    };
+    // Even if classifier only picked 1 of them, picked the older job, or returned null (no question was asked!).
+    for (const answers of [null, [said('job-b', 'foljdfraga', ['Tack, det låter bra'])], [said('old-job', 'foljdfraga', ['Tack, det låter bra'])]]) {
+      const plan = planCase(reply('job-b'), CONV, answers, { messageText: 'Tack, det låter bra', latestCompany });
+      expect(plan.route.mode).toBe('join');
+      expect(plan.route.target).toBe('job-b');
+      expect(plan.route.routedBy).toBe('rule');
+      expect(plan.route.manualOnly).toBe(true);
+      expect(plan.links).toEqual([{ caseId: 'job-a', evidence: ['Tack, det låter bra'] }]);
+      expect(plan.unplaced).toBe(false);
+    }
+  });
+
+  it('3. short reply answering a question about only 1 of 2 jobs in a joint reply routes only to that job', () => {
+    const latestCompany: LatestCompanyMessage = {
+      text: 'Vi återkommer med offert för belysningen. Gällande laddboxen i garaget, passar tisdag?',
+      caseIds: ['job-a', 'job-b'],
+      sentAt: '2026-12-12T10:00:00Z',
+    };
+    // Classifier identifies job-b inside the covered set:
+    const viaAi = planCase(reply('job-a'), CONV, [said('job-b', 'foljdfraga', ['Ja, det passar'])], {
+      messageText: 'Ja, det passar', latestCompany,
+    });
+    expect(viaAi.route.target).toBe('job-b');
+    expect(viaAi.route.routedBy).toBe('ai');
+    expect(viaAi.route.manualOnly).toBe(true);
+    expect(viaAi.links).toEqual([]);
+
+    // Pure code rule also catches it if the classifier fails or returns both:
+    const viaCode = planCase(reply('job-a'), CONV, null, { messageText: 'Ja, det passar', latestCompany });
+    expect(viaCode.route.target).toBe('job-b');
+    expect(viaCode.route.routedBy).toBe('rule');
+    expect(viaCode.links).toEqual([]);
+
+    // Classifier narrows on a question that does not repeat the job word ("Har ni 3-fas?"):
+    const implicitQ: LatestCompanyMessage = {
+      text: 'Vi återkommer med offert för belysningen. Har ni 3-fas framdraget?',
+      caseIds: ['job-a', 'job-b'],
+      sentAt: '2026-12-12T10:00:00Z',
+    };
+    const viaImplicitAi = planCase(reply('job-a'), CONV, [said('job-b', 'foljdfraga', ['Ja, det har vi'])], {
+      messageText: 'Ja, det har vi', latestCompany: implicitQ,
+    });
+    expect(viaImplicitAi.route.target).toBe('job-b');
+    expect(viaImplicitAi.links).toEqual([]);
+  });
+
+  it('4. older job is never chosen after a newer job was discussed (including stale company reply or no company reply)', () => {
+    // Stale company message from old-job before job-b was active: dropped by activeCompanyMessage.
+    const staleCompany: LatestCompanyMessage = {
+      text: 'Passar måndag för köket?',
+      caseIds: ['old-job'],
+      sentAt: '2026-12-01T10:00:00Z',
+    };
+    expect(activeCompanyMessage(staleCompany, CONV)).toBeNull();
+    const withStale = planCase(reply('old-job'), CONV, [said('old-job', 'foljdfraga', ['Okej'])], {
+      messageText: 'Okej', latestCompany: staleCompany,
+    });
+    expect(withStale.route.target).toBe('job-b');
+    expect(withStale.links).toEqual([]);
+
+    // No company message at all: still never picks old-job over job-b.
+    const withNone = planCase(reply('old-job'), CONV, [said('old-job', 'foljdfraga', ['Okej'])], {
+      messageText: 'Okej', latestCompany: null,
+    });
+    expect(withNone.route.target).toBe('job-b');
+    expect(withNone.links).toEqual([]);
+  });
+
+  it('does not hijack messages that explicitly name an older job or lack a verified signal', () => {
+    const latestCompany: LatestCompanyMessage = {
+      text: 'Vi fixar laddboxen på måndag.',
+      caseIds: ['job-b'],
+      sentAt: '2026-12-12T10:00:00Z',
+    };
+    const explicit = planCase(reply('job-b'), CONV, [said('old-job', 'foljdfraga', ['köket'])], {
+      messageText: 'Ja, kör på köket istället', latestCompany,
+    });
+    expect(explicit.route.target).toBe('old-job');
+
+    const noSig = planCase({}, CONV, null, { messageText: 'Ja, kör', latestCompany });
+    expect(noSig.route.mode).toBe('new');
+  });
+
+  it('short reply on a won case stays keep_status (never tillagg) and stays manualOnly', () => {
+    const wonLatest = inConv(kase('won-new', { status: 'vunnen', quoteNrs: ['3010'], job: 'Laddbox', lastActivity: '2026-12-12T09:00:00Z' }));
+    const latestCompany: LatestCompanyMessage = { text: 'Vi kommer måndag kl 8.', caseIds: ['won-new'], sentAt: '2026-12-12T10:00:00Z' };
+    const plan = planCase(reply('won-new'), [OLD_JOB, wonLatest], [said('won-new', 'andring', ['Okej, perfekt'])], {
+      messageText: 'Okej, perfekt', latestCompany,
+    });
+    expect(plan.route.mode).toBe('keep_status');
+    expect(plan.route.target).toBe('won-new');
+    expect(plan.route.manualOnly).toBe(true);
+  });
+
+  it('ignores generic invitations in companyQuestions and shared subject words in questionTargetCases', () => {
+    expect(companyQuestions('Vi återkommer på måndag. Hör gärna av dig om du har några frågor!')).toEqual([]);
+    expect(companyQuestions('Vi återkommer. Passar tisdag för laddboxen?')).toEqual(['Passar tisdag för laddboxen?']);
+    const sharedA = inConv(kase('sa', { job: 'Re: Uttag och laddbox' }));
+    const sharedB = inConv(kase('sb', { job: 'Uttag och laddbox' }));
+    expect(questionTargetCases(['Passar tisdag för laddboxen?'], [sharedA, sharedB])).toEqual([]);
   });
 });

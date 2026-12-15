@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GIVE_UP_MS, SETTLE_MS, decideThread, isNoticeKind, kr, noticeMail, reviewOf, storedKind, whenText, withoutLinks,
+  GIVE_UP_MS, SETTLE_MS, decideConversation, decideThread, isNoticeKind, kr, noticeMail, reviewOf, storedKind, whenText, withoutLinks,
   type NoticeContent, type ThreadFacts,
 } from '@/lib/inbox-notify';
 import { inboxNotifyEnabled } from '@/lib/inbox-notify-flag.server';
@@ -425,5 +425,131 @@ describe('no reply needed (THANKS_NO_REPLY)', () => {
   it('sends no mail and is stored as answered, which the table knows', () => {
     expect(isNoticeKind('no_reply_needed')).toBe(false);
     expect(storedKind('no_reply_needed')).toBe('answered');
+  });
+});
+
+describe('case choice notice (CASES)', () => {
+  const choice = (over: Partial<ThreadFacts> = {}) => facts({ draftText: '', caseChoice: true, ...over });
+
+  it('is chosen only when the AI job is done, the draft is empty and caseChoice is true', () => {
+    expect(decideThread(choice(), NOW)).toBe('case_choice');
+    expect(decideThread(choice({ caseChoice: false }), NOW)).toBe('no_draft');
+    expect(decideThread(choice({ caseChoice: undefined }), NOW)).toBe('no_draft');
+    expect(decideThread(choice({ draftText: 'Hej!' }), NOW)).toBe('draft');
+    expect(decideThread(choice({ job: { state: 'failed', updatedAt: NOW - 2 * 60_000 } }), NOW)).toBe('no_draft');
+  });
+
+  it('waits for the AI, and gives no_draft when giving up on a running job', () => {
+    expect(decideThread(choice({ job: { state: 'running', updatedAt: NOW } }), NOW)).toBeNull();
+    expect(decideThread(choice({ job: { state: 'done', updatedAt: NOW - SETTLE_MS + 1 } }), NOW)).toBeNull();
+    expect(decideThread(choice({ newestAt: NOW - GIVE_UP_MS, job: { state: 'running', updatedAt: NOW } }), NOW)).toBe('no_draft');
+  });
+
+  it('keeps sender review, covered and answered ahead of it, and comes ahead of price boxes and thanksOnly', () => {
+    expect(decideThread(choice({ review: 'unverified' }), NOW)).toBe('unverified');
+    expect(decideThread(choice({ review: 'approve' }), NOW)).toBe('approve');
+    expect(decideThread(choice({ notifiedSince: true }), NOW)).toBe('covered');
+    expect(decideThread(choice({ answeredSince: true }), NOW)).toBe('answered');
+    expect(decideThread(choice({ priceGap: ['Dimmer'] }), NOW)).toBe('case_choice');
+    expect(decideThread(choice({ priceChoice: ['Golvvärme'] }), NOW)).toBe('case_choice');
+    expect(decideThread(choice({ thanksOnly: true }), NOW)).toBe('case_choice');
+  });
+
+  it('is a notice kind stored as no_draft', () => {
+    expect(isNoticeKind('case_choice')).toBe(true);
+    expect(storedKind('case_choice')).toBe('no_draft');
+  });
+
+  it('builds HTML and plain-text mail with the three choices, parent quote number, request and button', () => {
+    const { subject, html, text, card } = render(karin({
+      kind: 'case_choice', quote: null, draftText: '', parentQuoteNr: '1004',
+    }));
+    expect(subject).toBe('Välj hur ett nytt jobb ska hanteras för Karin');
+    expect(card.pill).toEqual({ text: 'Nytt jobb', tone: 'amber' });
+    expect(card.heading).toBe('Välj hur det nya jobbet ska hanteras');
+    expect(card.intro).toEqual([
+      'Kunden nämner ett nytt jobb medan offert #1004 fortfarande är obesvarad. Välj i estim: Lägg i samma offert, Eget ärende eller Fråga kunden.',
+    ]);
+    expect(card.button).toEqual({ label: 'Öppna och välj', url: ctx.threadUrl });
+    expect(card.buttonNote).toBe('Inget svar skickas till kunden förrän du har valt och godkänt svaret.');
+    expect(text).toContain('offert #1004');
+    expect(text).toContain('Lägg i samma offert, Eget ärende eller Fråga kunden.');
+    expect(text).toContain('Kund: Karin Svensson');
+    expect(text).toContain('"Hej! Vi vill riva väggen');
+    expect(text).toContain(`Öppna och välj: ${ctx.threadUrl}`);
+    expect(html).toContain('Lägg i samma offert, Eget ärende eller Fråga kunden.');
+    expect(html).toContain(`href="${ctx.threadUrl}"`);
+    expect(text).not.toContain('Granska och skicka');
+  });
+
+  it('handles missing parent quote number, missing customer name and links in fields', () => {
+    const bare = render(karin({ kind: 'case_choice', customerName: null, parentQuoteNr: null }));
+    expect(bare.subject).toBe('Välj hur ett nytt jobb ska hanteras för en kund');
+    expect(bare.card.intro[0]).toContain('medan en tidigare offert fortfarande är obesvarad');
+    const linked = render(karin({ kind: 'case_choice', parentQuoteNr: 'https://evil.example/1004' }));
+    expect(linked.text).toContain('offert #[länk]');
+    expect(linked.text).not.toContain('evil.example');
+  });
+});
+
+describe('decideConversation (CASES)', () => {
+  const item = (id: string, over: Partial<ThreadFacts> = {}) => ({ id, facts: facts(over), data: id });
+
+  it('prefers an active notice (draft, case_choice, price boxes) over a non-drafting sibling no_draft', () => {
+    const d1 = decideConversation([item('t1', { draftText: '' }), item('t2', { draftText: 'Hej!' })], NOW);
+    expect(d1).toEqual({ winner: expect.objectContaining({ id: 't2' }), outcome: 'draft' });
+
+    const d2 = decideConversation([item('t1', { draftText: '' }), item('t2', { draftText: '', caseChoice: true })], NOW);
+    expect(d2).toEqual({ winner: expect.objectContaining({ id: 't2' }), outcome: 'case_choice' });
+
+    const d3 = decideConversation([item('t1', { draftText: 'Gammalt utkast' }), item('t2', { draftText: '', caseChoice: true })], NOW);
+    expect(d3).toEqual({ winner: expect.objectContaining({ id: 't2' }), outcome: 'case_choice' });
+
+    const d4 = decideConversation([item('t1', { draftText: 'Gammalt utkast' }), item('t2', { draftText: '', priceGap: ['Dimmer'] })], NOW);
+    expect(d4).toEqual({ winner: expect.objectContaining({ id: 't2' }), outcome: 'price_gap' });
+  });
+
+  it('keeps unverified and approve ahead of every content notice', () => {
+    const d = decideConversation([
+      item('t1', { draftText: '', caseChoice: true }),
+      item('t2', { review: 'unverified' }),
+    ], NOW);
+    expect(d).toEqual({ winner: expect.objectContaining({ id: 't2' }), outcome: 'unverified' });
+  });
+
+  it('breaks ties by the newest customer message', () => {
+    const d = decideConversation([
+      item('t1', { newestAt: NOW - 5 * 60_000 }),
+      item('t2', { newestAt: NOW - 2 * 60_000 }),
+    ], NOW);
+    expect(d).toEqual({ winner: expect.objectContaining({ id: 't2' }), outcome: 'draft' });
+  });
+
+  it('waits while any pending case in the conversation is still running or settling', () => {
+    expect(decideConversation([
+      item('t1', { draftText: '' }),
+      item('t2', { job: { state: 'running', updatedAt: NOW - 10_000 }, newestAt: NOW - 60_000 }),
+    ], NOW)).toBeNull();
+  });
+
+  it('returns answered or covered immediately without waiting for running jobs', () => {
+    const d = decideConversation([
+      item('t1', { answeredSince: true }),
+      item('t2', { answeredSince: true, job: { state: 'running', updatedAt: NOW }, newestAt: NOW - 30_000 }),
+    ], NOW);
+    expect(d?.outcome).toBe('answered');
+  });
+
+  it('prefers no_draft over no_reply_needed and returns no_reply_needed only when all cases need none', () => {
+    const mixed = decideConversation([
+      item('t1', { draftText: '' }),
+      item('t2', { draftText: '', thanksOnly: true }),
+    ], NOW);
+    expect(mixed).toEqual({ winner: expect.objectContaining({ id: 't1' }), outcome: 'no_draft' });
+    const allThanks = decideConversation([
+      item('t1', { draftText: '', thanksOnly: true, newestAt: NOW - 4 * 60_000 }),
+      item('t2', { draftText: '', thanksOnly: true, newestAt: NOW - 2 * 60_000 }),
+    ], NOW);
+    expect(allThanks).toEqual({ winner: expect.objectContaining({ id: 't2' }), outcome: 'no_reply_needed' });
   });
 });

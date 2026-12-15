@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createRealtimeRefreshScheduler, pollIntervalMs, REALTIME_TABLES, realtimeLiveAfter, shouldSubscribeToRealtime } from '@/lib/realtime-refresh';
+import {
+  CASES_REALTIME_TABLES,
+  createRealtimeRefreshScheduler,
+  pollIntervalMs,
+  REALTIME_TABLES,
+  realtimeLiveAfter,
+  shouldSubscribeToCasesRealtime,
+  shouldSubscribeToRealtime,
+} from '@/lib/realtime-refresh';
 
 describe('shouldSubscribeToRealtime',()=>{
   it('defaults off and requires an authenticated real workspace',()=>{
@@ -52,5 +60,31 @@ describe('realtime fallback',()=>{
   });
   it('subscribes only to company-scoped tables a member can read',()=>{
     expect(REALTIME_TABLES).not.toContain('ai_jobs');
+  });
+});
+
+describe('cases realtime',()=>{
+  it('lists all four company-scoped case tables separately from the main workspace channel',()=>{
+    expect([...CASES_REALTIME_TABLES].sort()).toEqual([
+      'case_choices',
+      'case_conversations',
+      'case_message_links',
+      'thread_cases',
+    ]);
+    for(const table of CASES_REALTIME_TABLES){
+      expect(REALTIME_TABLES).not.toContain(table);
+    }
+    expect(CASES_REALTIME_TABLES).not.toContain('ai_jobs');
+  });
+
+  it('requires VITE_INBOX_REALTIME, an authenticated real workspace with companyId, and CASES enabled',()=>{
+    expect(shouldSubscribeToCasesRealtime('true','real',true,'company-1',false)).toBe(false);
+    expect(shouldSubscribeToCasesRealtime(undefined,'real',true,'company-1',true)).toBe(false);
+    expect(shouldSubscribeToCasesRealtime('false','real',true,'company-1',true)).toBe(false);
+    expect(shouldSubscribeToCasesRealtime('true','demo',true,'company-1',true)).toBe(false);
+    expect(shouldSubscribeToCasesRealtime('true','real',false,'company-1',true)).toBe(false);
+    expect(shouldSubscribeToCasesRealtime('true','real',true,undefined,true)).toBe(false);
+    expect(shouldSubscribeToCasesRealtime('true','real',true,'',true)).toBe(false);
+    expect(shouldSubscribeToCasesRealtime('true','real',true,'company-1',true)).toBe(true);
   });
 });

@@ -32,7 +32,7 @@ import { Composer } from '@/components/estim/composer';
 import { MobileThread } from '@/components/estim/mobile-thread';
 import { QuestionListBox } from '@/components/estim/question-list-box';
 import {
-  QUESTION_STATUS_TEXT, questionListFor, questionListShortSummary, questionListSummary, questionNotices, questionRows,
+  CLICK_SLOP, QUESTION_STATUS_TEXT, plainClickCloses, questionListFor, questionListShortSummary, questionListSummary, questionNotices, questionRows,
 } from '@/lib/question-list-box';
 import { QUESTION_LIST_COLUMNS, readQuestionLists } from '@/lib/question-list.server';
 import { mergeThreadHistory } from '@/lib/thread-history';
@@ -122,7 +122,31 @@ describe('when the box is shown', () => {
 
 describe('statuses, summary and notices', () => {
   it('names every status in Swedish', () => {
-    expect(QUESTION_STATUS_TEXT).toEqual({ oppen: 'Ej ställd', stalld: 'Ställd', besvarad: 'Besvarad', vet_inte: 'Kunden vet inte', obesvarad: 'Obesvarad' });
+    expect(QUESTION_STATUS_TEXT).toEqual({ oppen: 'Ej ställd', stalld: 'Ställd', besvarad: 'Besvarad', uppskattat: 'Uppskattat', vet_inte: 'Kunden vet inte', obesvarad: 'Obesvarad' });
+  });
+
+  it('shows an estimate as answered: "Uppskattat" with the customer\'s words and a notice of its own', () => {
+    const ESTIMATED: QuestionList = { items: [
+      q('q1', 'Hur många uttag gäller det?', 'uppskattat', { asked: 2, evidence: 'kanske 5 eller 6' }),
+      q('q2', 'Vilket märke?', 'besvarad', { evidence: 'Schneider' }),
+    ] };
+    expect(questionListSummary(ESTIMATED)).toBe('Frågor till kunden: 1 besvarad, 1 uppskattad');
+    expect(questionListSummary({ items: [q('a', 'A?', 'uppskattat'), q('b', 'B?', 'uppskattat')] })).toBe('Frågor till kunden: 2 uppskattade');
+    expect(questionRows(ESTIMATED).map(r => [r.statusText, r.answer, r.likely])).toEqual([
+      ['Uppskattat', 'kanske 5 eller 6', null],
+      ['Besvarad', 'Schneider', null],
+    ]);
+    expect(questionNotices(ESTIMATED)).toEqual(['Kunden har angett en uppskattning: Hur många uttag gäller det? ("kanske 5 eller 6")']);
+  });
+
+  it('closes the open box only on a plain click: no selected text, and the pointer where it went down', () => {
+    expect(plainClickCloses(null, { x: 0, y: 0 }, '')).toBe(true);
+    expect(plainClickCloses(null, { x: 0, y: 0 }, undefined)).toBe(true);
+    expect(plainClickCloses({ x: 10, y: 10 }, { x: 10 + CLICK_SLOP, y: 10 + CLICK_SLOP }, '   ')).toBe(true);
+    expect(plainClickCloses({ x: 10, y: 10 }, { x: 10 + CLICK_SLOP + 1, y: 10 }, '')).toBe(false);
+    expect(plainClickCloses({ x: 10, y: 10 }, { x: 10, y: 10 + CLICK_SLOP + 1 }, '')).toBe(false);
+    expect(plainClickCloses({ x: 10, y: 10 }, { x: 90, y: 12 }, '')).toBe(false);
+    expect(plainClickCloses(null, { x: 0, y: 0 }, 'markerad text')).toBe(false);
   });
 
   it('summarises the list in one line', () => {
@@ -205,6 +229,61 @@ describe('the box above the draft', () => {
     fireEvent.click(toggle());
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
     expect(within(box()!).queryByText('Hur många rum gäller det?')).toBeNull();
+  });
+
+  it('renders an estimated question with its status and the customer\'s words, and the estimate as a notice', () => {
+    setup({ lists: { [TID]: { items: [q('q1', 'Hur många uttag gäller det?', 'uppskattat', { asked: 2, evidence: 'kanske 5 eller 6' })] } } });
+    render(<Live />);
+    fireEvent.click(toggle());
+    const items = within(box()!).getAllByRole('listitem').filter(li => li.classList.contains('question-list-item'));
+    expect(items).toHaveLength(1);
+    expect(items[0]!.querySelector('.question-list-status')?.textContent).toBe('Uppskattat');
+    expect(items[0]!.textContent).toContain('Kunden: "kanske 5 eller 6"');
+    expect(items[0]!.textContent).not.toContain('Troligt svar');
+    expect(within(box()!).getByRole('list', { name: 'Att veta inför offerten' }).textContent)
+      .toContain('Kunden har angett en uppskattning: Hur många uttag gäller det? ("kanske 5 eller 6")');
+    expect(toggle().textContent).toContain('Frågor till kunden: 1 uppskattad');
+  });
+
+  it('closes the open box on a plain click anywhere in it; the header still toggles once per click', () => {
+    setup();
+    render(<Live />);
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(within(box()!).getByText('Hur många rum gäller det?'));
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+    expect(within(box()!).queryByText('Hur många rum gäller det?')).toBeNull();
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(toggle());
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('stays open when the pointer moved before the click, as when text is selected', () => {
+    setup();
+    render(<Live />);
+    fireEvent.click(toggle());
+    const question = within(box()!).getByText('Hur många rum gäller det?');
+    const press = (x: number, y: number) => fireEvent(question, new MouseEvent('pointerdown', { bubbles: true, clientX: x, clientY: y }));
+    press(10, 10);
+    fireEvent.click(question, { clientX: 90, clientY: 12 });
+    expect(toggle().getAttribute('aria-expanded')).toBe('true');
+    // A few pixels of jitter is still a plain click.
+    press(10, 10);
+    fireEvent.click(question, { clientX: 12, clientY: 13 });
+    expect(toggle().getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('shows the review warning row with "Se över utkastet." for a draft that needs review', () => {
+    const { store } = setup();
+    const base = snapshot();
+    const data = { ...base, drafts: [{ ...base.drafts[0]!, warnings: ['Åtaganderegel: ange underlaget för varje tid, datum eller åtagande i commitments'], needs_review: true }] };
+    store.hydrate(data as never);
+    fx.data = data;
+    render(<Live />);
+    const row = screen.getByText(/Se över utkastet\./);
+    expect(row.textContent).toBe('Åtaganderegel: ange underlaget för varje tid, datum eller åtagande i commitments. Se över utkastet.');
+    expect(screen.queryByText(/Ändra texten innan du skickar/)).toBeNull();
   });
 
   it('never writes the draft, starts an AI job or sends', () => {

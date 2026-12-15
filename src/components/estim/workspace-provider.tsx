@@ -25,12 +25,16 @@ import { keepDraftHold } from "@/lib/person-draft.functions";
 import { companyRemoval, isSessionRecovery } from "@/lib/auth-events";
 import { REMOVED_NOTICE, SIGNED_OUT_NOTICE, setSignOutNotice } from "@/lib/auth-notice";
 import {
+  CASES_REALTIME_TABLES,
   createRealtimeRefreshScheduler,
   pollIntervalMs,
   REALTIME_TABLES,
   realtimeLiveAfter,
+  shouldSubscribeToCasesRealtime,
   shouldSubscribeToRealtime,
 } from "@/lib/realtime-refresh";
+import { featurePartVisible } from "@/lib/feature-flag";
+import { FEATURE_FLAGS } from "../../../supabase/functions/_shared/feature-flag";
 import {
   createWorkspaceVersionGate,
   readWorkspaceVersion,
@@ -399,6 +403,34 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       void supabase.removeChannel(channel);
     };
   }, [mode, signedIn, companyId, realtimeFlag, serialRefresh]);
+
+  // Cases realtime (flags VITE_INBOX_REALTIME and CASES): separate channel so the main workspace channel still
+  // reaches SUBSCRIBED even before docs/realtime/cases-publication.sql is applied, and CASES off adds no channel.
+  const casesRealtimeOn = FEATURE_FLAGS.CASES.parts.some((part) => featurePartVisible({ data }, "CASES", part));
+  useEffect(() => {
+    if (!shouldSubscribeToCasesRealtime(realtimeFlag, mode, signedIn, companyId, casesRealtimeOn)) return;
+    const scheduler = createRealtimeRefreshScheduler(() => {
+      void serialRefresh(false);
+    });
+    const channel = supabase.channel(`workspace-cases:${companyId}`);
+    for (const table of CASES_REALTIME_TABLES) {
+      channel.on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table,
+          filter: `company_id=eq.${companyId}`,
+        },
+        () => scheduler.schedule(),
+      );
+    }
+    channel.subscribe();
+    return () => {
+      scheduler.cancel();
+      void supabase.removeChannel(channel);
+    };
+  }, [mode, signedIn, companyId, realtimeFlag, casesRealtimeOn, serialRefresh]);
 
   // Cheap poll (flag VITE_WORKSPACE_VERSION, off by default): a scheduled poll first reads the workspace
   // fingerprint under the user's own session and skips the full read when nothing changed. Explicit refreshes after

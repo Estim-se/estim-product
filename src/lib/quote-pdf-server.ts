@@ -3,6 +3,7 @@
 import { createHash } from 'node:crypto';
 import { PDFDocument, StandardFonts, rgb, type PDFFont, type PDFImage, type PDFPage } from 'pdf-lib';
 import type { SentQuoteSnapshot } from './quote-delivery-flag';
+import { addOnQuoteLabel } from './thread-cases';
 
 const W = 595.28;
 const H = 841.89;
@@ -164,7 +165,14 @@ export async function generateQuotePdf(
   y += 42;
 
   drawText(docTitle, M, y, 22, true, INK);
-  y += 30;
+  const addOnLabel = addOnQuoteLabel(snapshot.parent_quote_nr);
+  if (addOnLabel) {
+    y += 26;
+    drawText(addOnLabel, M, y, 10.5, true, MUTED);
+    y += 20;
+  } else {
+    y += 30;
+  }
 
   // Meta + Parties block
   const colW = (CW - 24) / 2;

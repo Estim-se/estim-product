@@ -22,6 +22,7 @@ import {
   type MailHeader,
   parseThreadHeaders,
   type ThreadHeaders,
+  TRIAGE_OTHER_KEPT_WARNING,
   withDraftWarning,
 } from "./mail-identity.ts";
 import { normalizeMessageId } from "./unipile.ts";
@@ -33,6 +34,7 @@ import {
   casePlanWarnings,
   type CaseSignals,
   classifierCases,
+  conversationCases,
   type CustomerCase,
   planCase,
   quoteNumbersIn,
@@ -44,6 +46,7 @@ import {
   caseSqlMissing,
   type CaseThreadRow,
   loadCases,
+  loadLatestCompanyMessage,
   recordCasePlan,
 } from "./case-store.ts";
 
@@ -529,14 +532,26 @@ async function routeEmailCase(
   if (load === "retry") return "retry";
   if (load === "missing") return null;
   const shown = classifierCases(signals, load.cases, load.conversations);
+  const convIds = conversationCases(signals, load.cases, load.conversations).map((c) => c.id);
+  const latestCompany = shown.length && convIds.length
+    ? await loadLatestCompanyMessage(db, args.companyId, convIds, load.conversations)
+    : null;
   let result: CaseClassifyResult | null = null;
   if (shown.length && (await args.mayClassify())) {
-    result = await classifyCase(callClaudeTool, { subject: args.subject, text: args.text }, shown, MODELS.fast);
+    result = await classifyCase(
+      callClaudeTool,
+      { subject: args.subject, text: args.text },
+      shown,
+      MODELS.fast,
+      latestCompany,
+    );
     await logCaseClassify(db, args.companyId, result.log, shown.length);
   }
   const plan = planCase(signals, load.cases, result?.answers ?? null, {
     rejected: result?.rejected ?? 0,
     conversations: load.conversations,
+    messageText: args.text,
+    latestCompany,
   });
   return { plan, cases: load.cases };
 }
@@ -608,14 +623,16 @@ export async function ingestMail(
   let known: boolean;
 
   let levelCandidates: CandidateMessage[] | null = null;
+  let openByFrom: string | null = null;
   if (level >= 2) {
     const candidates = replyIds.length ? await lookupThreadCandidates(db, companyId, replyIds) : [];
     if (candidates === null) return { retry: true };
     levelCandidates = candidates;
-    const openByFrom = noReply
+    const foundOpen = noReply
       ? null
       : await findOpenEmailThreadByEmail(db, companyId, mail.fromEmail);
-    if (openByFrom === "error") return { retry: true };
+    if (foundOpen === "error") return { retry: true };
+    openByFrom = foundOpen;
     threadMatch = decideThreadMatch({
       replyIds,
       candidates,
@@ -633,6 +650,7 @@ export async function ingestMail(
   let customer: { email?: string; name?: string; phone?: string } = {};
   let isFormMail = false;
   let extracted: { name?: string | null; email?: string | null; phone?: string | null } = {};
+  let triageOtherThreadId: string | null = null;
   const skipTriage =
     level >= 2
       ? threadMatch!.kind === "join" && !noReply && !unverified
@@ -650,19 +668,25 @@ export async function ingestMail(
         60_000,
       );
       if (triage.category === "ovrigt") {
-        console.info(`[${tag}] skipped message: triage_other`);
-        if (level >= 3) await auditSkip(db, companyId, "triage_other", tag);
-        return {};
-      }
-      isFormMail = triage.is_form_mail === true;
-      extracted = triage.customer ?? {};
-      const found = triage.customer?.email?.trim().toLowerCase();
-      if ((isFormMail || noReply) && found && EMAIL_RE.test(found)) {
-        customer = {
-          email: found,
-          ...(triage.customer.name ? { name: triage.customer.name } : {}),
-          ...(triage.customer.phone ? { phone: triage.customer.phone } : {}),
-        };
+        if (level >= 2 && !noReply && !unverified && openByFrom) {
+          triageOtherThreadId = openByFrom;
+          console.info(`[${tag}] kept message without ai: triage_other_known_customer`);
+        } else {
+          console.info(`[${tag}] skipped message: triage_other`);
+          if (level >= 3) await auditSkip(db, companyId, "triage_other", tag);
+          return {};
+        }
+      } else {
+        isFormMail = triage.is_form_mail === true;
+        extracted = triage.customer ?? {};
+        const found = triage.customer?.email?.trim().toLowerCase();
+        if ((isFormMail || noReply) && found && EMAIL_RE.test(found)) {
+          customer = {
+            email: found,
+            ...(triage.customer.name ? { name: triage.customer.name } : {}),
+            ...(triage.customer.phone ? { phone: triage.customer.phone } : {}),
+          };
+        }
       }
     } catch {
       /* triage unavailable: keep the mail rather than lose a customer */
@@ -731,7 +755,7 @@ export async function ingestMail(
   // CASES (email part): route the mail to its case before it is stored (see routeEmailCase). Flag off (or TEST_COMPANY
   // off with CASES unset): no read and no call, so today's call list is unchanged.
   let caseRouting: CaseRouting | null = null;
-  if (!quarantine.quarantine && !unverified) {
+  if (!quarantine.quarantine && !unverified && !triageOtherThreadId) {
     const caseChannels = await featureChannelsForCompany((n) => Deno.env.get(n), db, companyId, "CASES");
     if (caseChannels.includes("email")) {
       const caseHeaders = th ?? parseThreadHeaders(mail.headers ?? []);
@@ -826,10 +850,11 @@ export async function ingestMail(
     stored = await db.rpc("estim_receive_email", {
       cid: companyId,
       payload:
-        threadMatch.kind === "join"
+        threadMatch.kind === "join" || triageOtherThreadId
           ? {
               mode: "join_thread",
-              target_thread_id: threadMatch.threadId,
+              target_thread_id:
+                triageOtherThreadId ?? (threadMatch.kind === "join" ? threadMatch.threadId : ""),
               text: cleanText,
               provider_message_id: mail.messageKey,
               ...(sentAt ? { sent_at: sentAt } : {}),
@@ -953,13 +978,24 @@ export async function ingestMail(
     if (audit.error) console.error(`[${tag}] could not log unverified sender`);
   }
 
+  // EMAIL_INBOUND_LEVEL >= 3: audit when a known customer's "ovrigt" mail was kept without AI (no PII/content).
+  if (triageOtherThreadId && level >= 3) {
+    const audit = await db.from("audit_log").insert({
+      company_id: companyId,
+      event: "Mejl sparat utan AI",
+      after: { thread_id: threadId, reason: "triage_other", provider: tag },
+    });
+    if (audit.error) console.error(`[${tag}] could not log kept mail`);
+  }
+
   // CHANNEL_AUTOREPLY lists email: persist durable sender verification evidence bound to the exact stored message.
   // Missing/failed proof safely fails closed to human approval. Flag off keeps the golden call list unchanged.
   // CASES: an uncertain route, one the classifier decided or one into a won case records no proof, so its draft is
   // never sent automatically.
   if (
     parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes("email") &&
-    !caseRouting?.plan.route.manualOnly
+    !caseRouting?.plan.route.manualOnly &&
+    !triageOtherThreadId
   ) {
     const storedMsg = await db
       .from("messages")
@@ -991,6 +1027,10 @@ export async function ingestMail(
   const runAi = async (): Promise<"done" | "other"> => {
     if (flood === "store_no_ai") {
       await failJob(db, companyId, threadId, jobId, FLOOD_WARNING, keepWon);
+      return "other";
+    }
+    if (triageOtherThreadId) {
+      await failJob(db, companyId, threadId, jobId, TRIAGE_OTHER_KEPT_WARNING, keepWon);
       return "other";
     }
     if (!(await aiAllowed(db, companyId, known))) {

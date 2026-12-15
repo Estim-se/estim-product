@@ -2,14 +2,13 @@
 // conversation, a customer message can concern several cases of it (with the customer's own words), a member can
 // move, relink or split off one message at a time, and a new job after a sent quote waits for the craftsman's choice.
 // Nothing names a channel: the same rules hold for a WhatsApp conversation. Everything stays within its company and
-// the rollback removes it all.
-// Synthetic data only. Kept outside default discovery until the SQL is applied (`bun run test:channel-proposals`).
+// the rollback removes it all. Synthetic data only.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
 
-const root = resolve(__dirname, "../../..");
+const root = resolve(__dirname, "../..");
 const file = (path: string) => readFileSync(resolve(root, path), "utf8").replace(/\r\n/g, "\n");
 const sql = file("docs/channels/case-conversations.sql");
 const undo = file("docs/channels/case-conversations-rollback.sql");

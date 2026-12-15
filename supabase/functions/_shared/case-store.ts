@@ -12,6 +12,7 @@ import {
   type CaseSignals,
   conversationKey,
   type CustomerCase,
+  type LatestCompanyMessage,
 } from './case-routing.ts';
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Edge client, the app's client and the tests' fakes share this module
@@ -120,6 +121,81 @@ export async function loadCases(
   return { cases, conversations: true };
 }
 
+const msgStr = (v: unknown): string => (typeof v === 'string' ? v : '');
+const msgTime = (m: { sent_at: string; created_at: string }): string => m.sent_at || m.created_at;
+const isBefore = (
+  a: { sent_at: string; created_at: string; id: string },
+  b: { sent_at: string; created_at: string; id: string },
+): boolean => (msgTime(a).localeCompare(msgTime(b)) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id)) < 0;
+
+/**
+ * The company's latest delivered message across the conversation's cases (`from` in 'vv' | 'ai', `delivery_status` =
+ * 'sent') and which cases it covered: the thread where it was stored plus any other conversation cases linked via
+ * `case_message_links` to the customer message in that thread that preceded it. Optional context: a missing table or
+ * read error degrades gracefully to null (or the stored thread alone if only links fail) and never fails ingestion.
+ */
+export async function loadLatestCompanyMessage(
+  db: Db,
+  companyId: string,
+  conversationThreadIds: readonly string[],
+  conversations = true,
+): Promise<LatestCompanyMessage | null> {
+  const ids = [...new Set(conversationThreadIds.filter(Boolean))];
+  if (!ids.length) return null;
+  try {
+    const latest = await db.from('messages')
+      .select('id,thread_id,text,sent_at,created_at')
+      .eq('company_id', companyId)
+      .in('thread_id', ids)
+      .eq('delivery_status', 'sent')
+      .in('from', ['vv', 'ai'])
+      .order('sent_at', { ascending: false })
+      .order('created_at', { ascending: false })
+      .order('id', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (latest.error || !latest.data) return null;
+    const msg = latest.data as { id?: unknown; thread_id?: unknown; text?: unknown; sent_at?: unknown; created_at?: unknown };
+    if (typeof msg.id !== 'string' || typeof msg.thread_id !== 'string' || typeof msg.text !== 'string' || !msg.text.trim()) return null;
+
+    const replyAt = { sent_at: msgStr(msg.sent_at), created_at: msgStr(msg.created_at), id: msg.id };
+    const covered: string[] = [msg.thread_id];
+    if (conversations && ids.length > 1) {
+      const custRes = await db.from('messages')
+        .select('id,sent_at,created_at')
+        .eq('company_id', companyId)
+        .eq('thread_id', msg.thread_id)
+        .eq('delivery_status', 'sent')
+        .eq('from', 'kund')
+        .order('sent_at', { ascending: false })
+        .order('created_at', { ascending: false })
+        .order('id', { ascending: false })
+        .limit(20);
+      if (!custRes.error && Array.isArray(custRes.data)) {
+        const preceding = (custRes.data as { id?: unknown; sent_at?: unknown; created_at?: unknown }[]).find(m =>
+          typeof m.id === 'string' && isBefore({ sent_at: msgStr(m.sent_at), created_at: msgStr(m.created_at), id: m.id }, replyAt),
+        );
+        if (preceding && typeof preceding.id === 'string') {
+          const linkRes = await db.from('case_message_links')
+            .select('thread_id')
+            .eq('company_id', companyId)
+            .eq('message_id', preceding.id);
+          if (!linkRes.error && Array.isArray(linkRes.data)) {
+            for (const row of linkRes.data as { thread_id?: unknown }[]) {
+              if (typeof row.thread_id === 'string' && ids.includes(row.thread_id) && !covered.includes(row.thread_id)) {
+                covered.push(row.thread_id);
+              }
+            }
+          }
+        }
+      }
+    }
+    return { text: msg.text, caseIds: covered, sentAt: msgTime(replyAt) || null };
+  } catch {
+    return null;
+  }
+}
+
 /** Shown when another case the message concerns got no AI job (estim_case_queue_job missing or refused). */
 export const CASE_NOT_UPDATED_WARNING = 'Meddelandet gäller också ett annat ärende som inte uppdaterades, kontrollera det ärendet';
 /** What recording a plan did: AI jobs queued for linked cases, a link that could not be written (unlinked), a linked
@@ -172,7 +248,7 @@ export async function recordCasePlan(
     return { ...out, unlinked: true };
   }
   for (const link of links) {
-    const res = await db.rpc('estim_case_link_message', { cid, mid, tid: link.caseId, evidence: link.evidence, linked: 'ai' });
+    const res = await db.rpc('estim_case_link_message', { cid, mid, tid: link.caseId, evidence: link.evidence, linked: route.routedBy });
     if (res.error) {
       fail('link message to case');
       out.unlinked = true;

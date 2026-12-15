@@ -8,6 +8,7 @@ async function assertRejects(fn: () => Promise<unknown>, includes: string) {
 }
 import { asClient, FakeDb, type Row } from "./test-db.ts";
 import { notifyDraftReady } from "./notify.ts";
+import { CASE_CHOICE_WAIT } from "./case-reply.ts";
 import { downloadAttachment as nylasDownload, MAX_ATTACHMENT_BYTES, readBounded } from "./nylas.ts";
 import { downloadAttachment as unipileDownload } from "./unipile.ts";
 
@@ -230,4 +231,49 @@ Deno.test("notify: price choice notice only when QUOTE_KEEP_EDITS covers email a
   assertEquals((await run(choiceDraft({ warnings: ["Kontrollera adressen"] }), { QUOTE_KEEP_EDITS: "email" })).mails.length, 0);
   const both = await run(choiceDraft({ warnings: ["Pris saknas: Dimmer", "Välj pris: Golvvärme"] }), { QUOTE_KEEP_EDITS: "email", PRICE_GAP_BOX: "email" });
   assertEquals(both.mails.map((m) => m.subject), ["estim efterfrågar ett pris för att kunna svara på en förfrågan"]);
+});
+
+/* ---------- case choice (CASES) ---------- */
+
+Deno.test("notify: case choice notice only when CASES covers email and the empty draft is the choice box", async () => {
+  const choiceDraft = (over: Row = {}): Row[] => [{ thread_id: "t1", company_id: "c1", text: "", warnings: [CASE_CHOICE_WAIT], edited: false, ...over }];
+  const run = async (drafts: Row[], vars: Record<string, string>, opts?: { kind?: "form_quarantine" }) => {
+    const db = notifyDb({ drafts });
+    const bodies: string[] = [];
+    const before = { CASES: Deno.env.get("CASES"), PRICE_GAP_BOX: Deno.env.get("PRICE_GAP_BOX") };
+    Deno.env.delete("CASES"); Deno.env.delete("PRICE_GAP_BOX");
+    try {
+      await withFetch((_url, init) => { bodies.push(String(init?.body)); return Response.json({ data: { id: "s1" } }); },
+        () => notifyDraftReady(asClient(db), "c1", "t1", "j1", opts), vars);
+    } finally { for (const [n, v] of Object.entries(before)) { if (v === undefined) Deno.env.delete(n); else Deno.env.set(n, v); } }
+    return { db, mails: bodies.map((b) => JSON.parse(b) as { subject: string; body: string }) };
+  };
+  const SUBJECT = "Välj hur ett nytt jobb ska hanteras i estim";
+
+  // Flag unset, off or WhatsApp only: an empty draft sends nothing and the draft read is the old one.
+  for (const vars of [{}, { CASES: "off" }, { CASES: "whatsapp" }] as Record<string, string>[]) {
+    const r = await run(choiceDraft(), vars);
+    assertEquals(r.mails.length, 0, JSON.stringify(vars));
+    assert(r.db.calls.some((c) => c.startsWith("drafts.select(text)")), "old draft read");
+  }
+  // A real draft keeps today's notice with the flag on.
+  const ready = await run([{ thread_id: "t1", company_id: "c1", text: "Utkast", warnings: [], edited: false }], { CASES: "email" });
+  assertEquals(ready.mails.map((m) => m.subject), ["Nytt svarsutkast väntar på dig"]);
+
+  for (const flag of ["email", "email,whatsapp"]) {
+    const r = await run(choiceDraft(), { CASES: flag });
+    assertEquals(r.mails.map((m) => m.subject), [SUBJECT], flag);
+    const html = r.mails[0]!.body;
+    assert(html.includes('href="https://app.example/inkorg?konversation=t1"'), "link opens the conversation");
+    assert(html.includes(">Öppna och välj<"), "button label");
+    assert(html.includes("Lägg i samma offert, Eget ärende eller Fråga kunden."), "names the three choices");
+    const event = r.db.tables["audit_log"]!.find((a) => a["event"] === "Notis skickad")!;
+    assertEquals((event["after"] as Row)["kind"], "case_choice");
+  }
+  // Not the choice box: touched by a person, another warning, or form quarantine. Case choice comes ahead of price gap.
+  assertEquals((await run(choiceDraft({ edited: true }), { CASES: "email" })).mails.length, 0);
+  assertEquals((await run(choiceDraft({ warnings: ["Kontrollera adressen"] }), { CASES: "email" })).mails.length, 0);
+  assertEquals((await run(choiceDraft(), { CASES: "email" }, { kind: "form_quarantine" })).mails.length, 0);
+  const both = await run(choiceDraft({ warnings: [CASE_CHOICE_WAIT, "Pris saknas: Dimmer"] }), { CASES: "email", PRICE_GAP_BOX: "email" });
+  assertEquals(both.mails.map((m) => m.subject), [SUBJECT]);
 });
