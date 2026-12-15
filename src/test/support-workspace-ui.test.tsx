@@ -4,7 +4,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { ReactNode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fx = vi.hoisted(() => ({
   load: vi.fn(),
@@ -12,16 +12,28 @@ const fx = vi.hoisted(() => ({
   end: vi.fn(async () => ({ ok: true })),
   check: vi.fn(async () => ({ ok: true })),
   navigate: vi.fn(async () => {}),
+  admin: vi.fn(),
+  saveCompany: vi.fn(async () => ({ ok: true })),
+  saveMoment: vi.fn(async () => ({ ok: true, id: 'm2' })),
+  prepare: vi.fn(async () => ({ uploadId: '01937a4e-0000-7000-8000-000000000001', signedUrl: 'https://storage.example.test/upload?token=t', expiresAt: '' })),
+  confirm: vi.fn(async () => ({ ok: true, id: 'doc2' })),
+  updateDoc: vi.fn(async () => ({ ok: true })),
   diagnostics: vi.fn(),
   threadDiagnostics: vi.fn(),
 }));
 vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => fx.navigate }));
-vi.mock('@/lib/support/support.functions', () => ({ loadSupportWorkspace: fx.load, loadSupportThread: fx.thread, endSupportSession: fx.end, checkSupportAccess: fx.check, loadSupportDiagnostics: fx.diagnostics, loadSupportThreadDiagnostics: fx.threadDiagnostics }));
+vi.mock('@/lib/support/support.functions', () => ({
+  loadSupportWorkspace: fx.load, loadSupportThread: fx.thread, endSupportSession: fx.end, checkSupportAccess: fx.check,
+  loadSupportAdmin: fx.admin, supportSaveCompany: fx.saveCompany, supportSaveMoment: fx.saveMoment, supportPrepareDocument: fx.prepare,
+  supportConfirmDocument: fx.confirm, supportUpdateDocument: fx.updateDoc,
+  loadSupportDiagnostics: fx.diagnostics, loadSupportThreadDiagnostics: fx.threadDiagnostics,
+}));
 vi.mock('@/lib/new-ui', () => ({ useNewUi: () => true }));
 
 import { SupportWorkspace } from '@/components/estim/support/support-workspace';
 import { supportDenyMessage, type SupportSnapshot } from '@/lib/support/support-rules';
+import type { SupportAdminView } from '@/components/estim/support/use-support-admin';
 import type { CompanyDiagnostics, ThreadDiagnostics } from '@/lib/support/support-diagnostics-rules';
 
 const COMPANY = '00000000-0000-4000-8000-0000000000c1';
@@ -40,7 +52,9 @@ const snapshot: SupportSnapshot = {
   readAt: '2026-12-15T09:00:00Z',
 };
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
+// SUPPORT_ADMIN is off unless a test says otherwise: the view stays read-only.
+beforeEach(() => { fx.admin.mockRejectedValue(new Error(supportDenyMessage('admin_off'))); });
 
 function setup() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -145,6 +159,92 @@ describe('support workspace', () => {
     expect(supportKeys(client)).toEqual([]);
   });
 
+  it('stays read-only while SUPPORT_ADMIN is off for the company', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    setup();
+    await ready();
+    await waitFor(() => expect(fx.admin).toHaveBeenCalledWith({ data: { companyId: COMPANY } }));
+    expect(screen.getByText(/Endast läsning/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Företag' }));
+    expect(screen.queryByRole('button', { name: /Ändra/ })).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Dokument' }));
+    expect(screen.queryByRole('button', { name: /Lägg till dokument|Ta bort/ })).toBeNull();
+  });
+
+  it('edits company details by sending only the changed field with the value seen', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    fx.admin.mockResolvedValue(adminView);
+    setup();
+    await ready();
+    expect(await screen.findByText(/Ändringar du sparar gäller direkt hos kunden/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Företag' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ändra företagsuppgifter' }));
+    fireEvent.change(screen.getByLabelText('Timpris exkl. moms'), { target: { value: '700' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Spara hos kunden' }));
+    await waitFor(() => expect(fx.saveCompany).toHaveBeenCalledWith({ data: { companyId: COMPANY, changes: { hourly_rate_ex_vat: { from: 650, to: 700 } } } }));
+    expect(await screen.findByText('Företagsuppgifterna är sparade.')).toBeInTheDocument();
+    // Owner-only settings are not offered.
+    expect(screen.queryByLabelText(/dokument ur biblioteket|automatiskt/i)).toBeNull();
+  });
+
+  it('shows a stale refusal in place and keeps the view open', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    fx.admin.mockResolvedValue(adminView);
+    fx.saveMoment.mockRejectedValueOnce(new Error(supportDenyMessage('stale')));
+    setup();
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Företag' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Ändra Byta element' }));
+    fireEvent.click(screen.getByLabelText('Aktiv'));
+    fireEvent.click(screen.getByRole('button', { name: 'Spara hos kunden' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Kunden har ändrat det här');
+    expect(fx.saveMoment).toHaveBeenCalledWith({ data: { companyId: COMPANY, momentId: 'm1', changes: { active: { from: true, to: false } } } });
+    expect(screen.getByText(/Ändringar du sparar/)).toHaveTextContent('Kund AB');
+  });
+
+  it('warns before adding a document the AI may attach, and asks before removing one', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    fx.admin.mockResolvedValue(adminView);
+    const put = vi.fn(async () => ({ ok: true }));
+    vi.stubGlobal('fetch', put);
+    setup();
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Dokument' }));
+    expect(await screen.findByText(/kan därför bifogas i framtida svar/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Lägg till dokument' }));
+    fireEvent.change(screen.getByLabelText('Namn'), { target: { value: 'Försäkringsbrev' } });
+    const file = new File(['%PDF-1.7'], 'brev.pdf', { type: 'application/pdf' });
+    fireEvent.change(screen.getByLabelText(/Fil \(PDF/), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ladda upp hos kunden' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Bekräfta att dokumentet får bifogas');
+    expect(fx.prepare).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText(/Jag förstår/));
+    fireEvent.click(screen.getByRole('button', { name: 'Ladda upp hos kunden' }));
+    await waitFor(() => expect(fx.confirm).toHaveBeenCalled());
+    expect(fx.prepare).toHaveBeenCalledWith({ data: { companyId: COMPANY, fileName: 'brev.pdf', type: 'application/pdf', size: file.size, docType: 'forsakring' } });
+    expect(put).toHaveBeenCalledWith('https://storage.example.test/upload?token=t', expect.objectContaining({ method: 'PUT' }));
+    expect(fx.confirm).toHaveBeenCalledWith({ data: { companyId: COMPANY, uploadId: '01937a4e-0000-7000-8000-000000000001', fileName: 'brev.pdf', name: 'Försäkringsbrev', docType: 'forsakring', description: '' } });
+
+    // Deleting stays with the company's owner.
+    expect(screen.queryByRole('button', { name: /Ta bort/ })).toBeNull();
+  });
+
+  it('closes the view when the editors\' read is refused for access, and drops their data on exit', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    fx.admin.mockResolvedValue(adminView);
+    const client = setup();
+    await ready();
+    await screen.findByText(/Ändringar du sparar/);
+    expect(supportKeys(client)).toContain('support-admin');
+    fireEvent.click(screen.getByRole('button', { name: 'Avsluta supportläge' }));
+    await waitFor(() => expect(fx.navigate).toHaveBeenCalled());
+    expect(supportKeys(client)).toEqual([]);
+    cleanup();
+    fx.admin.mockRejectedValue(new Error(supportDenyMessage('not_admin')));
+    setup();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Du saknar behörighet.');
+  });
+
   it('shows company diagnostics only when the tab opens, without actions, and drops them on exit', async () => {
     fx.load.mockResolvedValue(snapshot);
     fx.diagnostics.mockResolvedValue(companyDiagnostics);
@@ -193,6 +293,15 @@ describe('support workspace', () => {
   });
 });
 
+const adminView: SupportAdminView = {
+  ready: true,
+  readAt: '2026-12-15T09:00:00Z',
+  company: { name: 'Kund AB', signature: 'Hälsningar', reply_to_email: null, hourly_rate_ex_vat: 650, travel_fee: 450 },
+  moments: [{ id: 'm1', name: 'Byta element', unit: 'st', hours_per_unit: 2, material_per_unit_ex_vat: 900, role: 'elektriker', rot_eligible: true, active: true }],
+  documents: [{ id: 'doc1', name: 'Villkor', doc_type: 'ovrigt', description: '', file_name: 'villkor.pdf', uploaded_at: '2026-12-01T00:00:00Z' }],
+  documentsAttached: { whatsapp: true, email: true },
+  changes: [],
+};
 const companyDiagnostics: CompanyDiagnostics = {
   readAt: '2026-12-15T12:00:00Z',
   sending: { whatsappSendConfigured: true },

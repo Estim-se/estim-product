@@ -22,7 +22,11 @@ vi.mock('@/integrations/supabase/client.server', () => {
 });
 vi.mock('@/lib/access.server', () => ({ readAccess: fx.readAccess }));
 
-import { checkSupportAccess, endSupportSession, loadSupportDiagnostics, loadSupportThread, loadSupportThreadDiagnostics, loadSupportWorkspace, supportAvailability } from '@/lib/support/support.functions';
+import {
+  checkSupportAccess, endSupportSession, loadSupportAdmin, loadSupportDiagnostics, loadSupportThread, loadSupportThreadDiagnostics,
+  loadSupportWorkspace, supportAvailability, supportConfirmDocument, supportPrepareDocument, supportSaveCompany, supportSaveMoment,
+  supportUpdateDocument,
+} from '@/lib/support/support.functions';
 import { parseCompanyId, parseCompanyIds, parseThreadRequest, supportDenyCode } from '@/lib/support/support-rules';
 
 const untouchable = new Proxy({}, { get: (_t, key) => { throw new Error(`database touched: ${String(key)}`); } });
@@ -69,6 +73,51 @@ describe('support server functions for someone who is not a platform admin', () 
     expect(await code(loadSupportWorkspace({ data: { companyId: COMPANY }, context } as never))).toBe('session');
     fx.readAccess.mockRejectedValueOnce(new Error('Logga in igen.'));
     expect(await code(checkSupportAccess({ data: { companyId: COMPANY }, context } as never))).toBe('session');
+  });
+});
+
+// Phase 3: every change function refuses before anything is touched while either flag is off, and before the
+// service-role client is used for someone who is not a platform admin.
+const DOC = '00000000-0000-4000-8000-0000000000d1';
+const UPLOAD = '01937a4e-0000-7000-8000-000000000001';
+// Started one at a time, so a failed expectation leaves no other call's refusal unhandled.
+const changeCalls = (): (() => unknown)[] => [
+  () => loadSupportAdmin({ data: { companyId: COMPANY }, context } as never),
+  () => supportSaveCompany({ data: { companyId: COMPANY, changes: { name: { from: 'A', to: 'B' } } }, context } as never),
+  () => supportSaveMoment({ data: { companyId: COMPANY, momentId: null, changes: { name: { to: 'X' } } }, context } as never),
+  () => supportPrepareDocument({ data: { companyId: COMPANY, fileName: 'a.pdf', type: 'application/pdf', size: 10, docType: 'ovrigt' }, context } as never),
+  () => supportConfirmDocument({ data: { companyId: COMPANY, uploadId: UPLOAD, fileName: 'a.pdf', name: 'A', docType: 'ovrigt', description: '' }, context } as never),
+  () => supportUpdateDocument({ data: { companyId: COMPANY, documentId: DOC, changes: { name: { from: 'A', to: 'B' } } }, context } as never),
+];
+
+describe('support change functions', () => {
+  it('refuse with SUPPORT_MODE off, whatever SUPPORT_ADMIN says', async () => {
+    vi.stubEnv('SUPPORT_MODE', 'off');
+    vi.stubEnv('SUPPORT_ADMIN', 'live');
+    for (const call of changeCalls()) expect(await code(call())).toBe('flag_off');
+    expect(fx.readAccess).not.toHaveBeenCalled();
+    expect(fx.adminLoaded).not.toHaveBeenCalled();
+  });
+
+  it('refuse with SUPPORT_ADMIN off before any read', async () => {
+    vi.stubEnv('SUPPORT_MODE', 'live');
+    for (const value of ['', 'off', 'test']) {
+      vi.stubEnv('SUPPORT_ADMIN', value);
+      vi.stubEnv('TEST_COMPANY', '');
+      for (const call of changeCalls()) expect(await code(call())).toBe('admin_off');
+    }
+    expect(fx.readAccess).not.toHaveBeenCalled();
+    expect(fx.adminLoaded).not.toHaveBeenCalled();
+  });
+
+  it('refuse someone who is not a platform admin before the service-role client is used', async () => {
+    vi.stubEnv('SUPPORT_MODE', 'live');
+    vi.stubEnv('SUPPORT_ADMIN', 'live');
+    // Explicit, so nothing queued by an earlier test decides the answer.
+    fx.readAccess.mockReset();
+    fx.readAccess.mockResolvedValue({ platform: false, membership: null });
+    for (const call of changeCalls()) expect(await code(call())).toBe('not_admin');
+    expect(fx.readAccess).toHaveBeenCalled();
   });
 });
 

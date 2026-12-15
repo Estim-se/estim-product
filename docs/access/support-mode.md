@@ -2,7 +2,8 @@
 
 A platform admin opens a customer company's workspace in a read-only "kundvy" to help with support questions.
 Phases 1 (view) and 2 (diagnostics) are read-only: nothing in the view writes company data, queues an AI job, calls
-the AI or sends a message.
+the AI or sends a message. Phase 3 (flag `SUPPORT_ADMIN`, below) adds changes to what every member of the company may
+change; still nothing is sent and no AI job is queued.
 
 ## How to turn it on (not done yet)
 
@@ -69,11 +70,48 @@ in `DIAGNOSTIC_COLUMNS` (`src/lib/support/support-diagnostics-rules.ts`) and eve
   key-like strings) and are cut to 400 characters. The two heartbeat tables are global (one time, no company data).
 - A table that does not exist yet is listed as missing instead of shown as empty; any other failed read refuses.
 
+## Customer administration (phase 3, flag `SUPPORT_ADMIN`, off by default)
+
+With `SUPPORT_ADMIN` on for the company as well (same flag rules; `SUPPORT_MODE` must be on too) the view can change
+what every member of the company may change (docs/channels/owner-only-ai-settings.md):
+
+- Företag: name, signature, e-mail on quotes, hourly rate, travel fee; the price list (add an item, change any field,
+  switch an item off; items are not deleted).
+- Dokument: add a document (PDF or image, 10 MB), change its name, type and description. While the AI may
+  attach library documents (the owner's switches `settings[3]`/`[7]`, shown read-only) the editor warns that a new
+  document can be attached to future replies, and the admin must confirm that before the upload starts.
+- Not offered: removing a document (deleting stays with the company's owner, decision 2026-12-15), the document
+  switches, automatic replies (company, channel, conversation), light prices and the quote
+  profile (all owner-only), anything in channels, conversations, drafts or quotes.
+
+How a change is authorized:
+
+1. `SUPPORT_MODE` and `SUPPORT_ADMIN` possible from the secrets (no read otherwise), the support gate (session,
+   platform admin now, flag for the company, active company, access record as `refresh`), then `SUPPORT_ADMIN` for
+   the company (`featureForCompany`).
+2. One explicitly authorized database function per kind of change (`docs/access/support-admin-changes.sql`,
+   service role only): it checks again that the actor is a platform admin, the company is active and the actor's
+   latest access record for the company is an `open`/`refresh` from the last 20 minutes and not an `exit`; refuses
+   unknown fields and bad values; compares every changed field with the value the admin saw and refuses a stale
+   change (so a customer's own edit meanwhile is never overwritten); and, in the same transaction, appends a row to
+   `support_change_events` (actor, company, operation, target, field names; no values) and a row to `audit_log` with
+   `user_id` = the admin, so the change shows in the customer's "Händelser" as "Supportläge: …" under the admin's
+   real name (the existing trigger fills the name from the admin's profile; field names only, no values; decision
+   2026-12-15). No table is written directly.
+3. Uploads: the server chooses `<company>/support/<upload id>-<name>` in the private `company-documents` bucket and
+   returns a signed upload link for exactly that path; after the upload it checks age (10 minutes), size and real file
+   type (same rules as onboarding uploads) before registering the file, and removes it on any refusal. Uploads that
+   were never confirmed are removed after 20 minutes, the next time an upload is prepared for that company.
+
+`support_change_events` is internal like `support_access_events` (not visible to customers, append-only, deleted with
+the company); the customer sees the same changes through its own `audit_log` rows. The view lists the latest 50
+changes. Until the SQL is applied the editors say so and nothing can be changed.
+
 ## Isolation from the admin's own workspace
 
 The view (`src/components/estim/support/support-workspace.tsx`) never uses `useWorkspace`, the real store, the
 customer-side server functions or the browser Supabase client (`src/test/support-isolation.test.ts` walks the
-imports). It mounts only `v2/layout`, `v2/controls`, `v2/scope`, `Icon` and its own `support-diagnostics.tsx`. Its data lives only in this tab's query cache
+imports). It mounts only `v2/layout`, `v2/controls`, `v2/scope`, `Icon` and its own `support-admin.tsx` and `support-diagnostics.tsx`. Its data lives only in this tab's query cache
 under `support-*` keys (`gcTime` 0, no browser storage); a refusal or an exit unmounts the live view and removes them,
 leaving the route removes them, and the view closes at once when its data leaves the cache by any other path
 (sign-out clears the whole cache). The view checks its access every 15 seconds without reading data and re-reads the
