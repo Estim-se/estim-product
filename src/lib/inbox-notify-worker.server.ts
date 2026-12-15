@@ -8,19 +8,23 @@ import { cardMailHtml, cardMailText } from './email-card';
 import {
   NOTIFY_CHANNELS,
   WINDOW_MS,
-  decideThread,
+  decideConversation,
   isNoticeKind,
   noticeMail,
   reviewOf,
   storedKind,
+  type ConversationCase,
   type NoticeContent,
   type NoticeKind,
   type QuoteLine,
+  type ThreadFacts,
   type ThreadOutcome,
 } from './inbox-notify';
 import { missingPriceItems, priceGapNames, priceGapOn } from '../../supabase/functions/_shared/price-gap';
 import { REPLY_NEEDED_FIELD } from '../../supabase/functions/_shared/thanks-only';
 import { priceChoiceNames, quoteKeepEditsOn } from '../../supabase/functions/_shared/quote-merge';
+import { hasCaseChoiceWait } from '../../supabase/functions/_shared/case-reply';
+import { channelOn } from '../../supabase/functions/_shared/feature-flag';
 import { featureChannelsPerCompany, featurePerCompany } from './test-company.server';
 import { priceChoiceRows } from './price-choice';
 import { isResendEnabled, parseResendFromAddress, sendResendSystemEmail, type SystemEmailInput } from './resend.server';
@@ -82,6 +86,69 @@ function checkOf(interpretation: unknown): string | null {
 function noReplyNeeded(interpretation: unknown, messageId: string): boolean {
   const answer = interpretation && typeof interpretation === 'object' ? (interpretation as Record<string, unknown>)[REPLY_NEEDED_FIELD] : null;
   return !!answer && typeof answer === 'object' && (answer as Record<string, unknown>)['needed'] === false && (answer as Record<string, unknown>)['message_id'] === messageId;
+}
+
+type CaseConvMap = { convKeyOf: Map<string, string>; membersOf: Map<string, string[]>; siblingThreadIds: string[] };
+
+/**
+ * CASES: reads case_conversations for the pending threads whose (company, channel) has CASES on, plus all sibling
+ * thread IDs of those conversations so replies/notices on sibling cases are seen. Zero reads when no pending thread is
+ * covered by CASES; missing table (SQL not applied) or failed read falls back cleanly to per-thread behaviour.
+ */
+async function loadCaseConversations(
+  db: Db,
+  pending: readonly { companyId: string; threadId: string }[],
+  allPendingThreadIds: ReadonlySet<string>,
+): Promise<CaseConvMap> {
+  const convKeyOf = new Map<string, string>();
+  const membersOf = new Map<string, string[]>();
+  const siblingThreadIds: string[] = [];
+  if (!pending.length) return { convKeyOf, membersOf, siblingThreadIds };
+  const companyIds = [...new Set(pending.map(p => p.companyId))];
+  const threadIds = [...new Set(pending.map(p => p.threadId))];
+  const expectedCompany = new Map(pending.map(p => [p.threadId, p.companyId]));
+  const first = await db.from('case_conversations')
+    .select('thread_id,company_id,conversation_id')
+    .in('company_id', companyIds)
+    .in('thread_id', threadIds);
+  if (first.error) {
+    if (!missingTable(first.error)) console.warn('[inbox-notify]', { code: 'case-conversations-read-failed' });
+    return { convKeyOf, membersOf, siblingThreadIds };
+  }
+  const matched = ((first.data ?? []) as { thread_id?: unknown; company_id?: unknown; conversation_id?: unknown }[])
+    .filter((r): r is { thread_id: string; company_id: string; conversation_id: string } =>
+      typeof r.thread_id === 'string' && typeof r.company_id === 'string' && typeof r.conversation_id === 'string'
+      && expectedCompany.get(r.thread_id) === r.company_id);
+  if (!matched.length) return { convKeyOf, membersOf, siblingThreadIds };
+
+  const convCompanies = [...new Set(matched.map(r => r.company_id))];
+  const convIds = [...new Set(matched.map(r => r.conversation_id))];
+  const allRes = await db.from('case_conversations')
+    .select('thread_id,company_id,conversation_id')
+    .in('company_id', convCompanies)
+    .in('conversation_id', convIds);
+  const memberRows = (!allRes.error && Array.isArray(allRes.data))
+    ? (allRes.data as { thread_id?: unknown; company_id?: unknown; conversation_id?: unknown }[])
+      .filter((r): r is { thread_id: string; company_id: string; conversation_id: string } =>
+        typeof r.thread_id === 'string' && typeof r.company_id === 'string' && typeof r.conversation_id === 'string')
+    : matched;
+  if (allRes.error && !missingTable(allRes.error)) console.warn('[inbox-notify]', { code: 'case-conversations-read-failed' });
+
+  const matchedKeys = new Set(matched.map(r => `${r.company_id}:${r.conversation_id}`));
+  for (const r of matched) convKeyOf.set(`${r.company_id}:${r.thread_id}`, `${r.company_id}:${r.conversation_id}`);
+  const seenSiblings = new Set<string>();
+  for (const r of memberRows) {
+    const key = `${r.company_id}:${r.conversation_id}`;
+    if (!matchedKeys.has(key)) continue;
+    const list = membersOf.get(key) ?? [];
+    if (!list.includes(r.thread_id)) list.push(r.thread_id);
+    membersOf.set(key, list);
+    if (!allPendingThreadIds.has(r.thread_id) && !seenSiblings.has(r.thread_id)) {
+      seenSiblings.add(r.thread_id);
+      siblingThreadIds.push(r.thread_id);
+    }
+  }
+  return { convKeyOf, membersOf, siblingThreadIds };
 }
 
 function defaultUserEmails(db: Db) {
@@ -146,21 +213,30 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
   const companyIds = [...new Set(candidates.map(m => m.company_id))];
 
   // PRICE_GAP_BOX (channel list, empty by default): only then are the draft's warnings read, to tell a price box from
-  // an ordinary empty draft. QUOTE_KEEP_EDITS: the same, to tell a price choice box from an ordinary empty draft. Per
-  // company: the live channels, plus those ticked on the page "Tester" for a chosen company (one read, only while
-  // TEST_COMPANY is on and a channel is left to the page). Unset: the reads below are exactly as before.
+  // an ordinary empty draft. QUOTE_KEEP_EDITS: the same, to tell a price choice box from an ordinary empty draft.
+  // CASES: the same, to tell a waiting case-choice box and to group cases of one conversation into one notice mail. Per
+  // company: the live channels, plus those ticked on the page "Tester" (one read, only while TEST_COMPANY is on and a
+  // channel is left to the page). Unset: the reads below are exactly as before.
   // PRICE_NOTICE_SHORT (test mode): the companies whose price notices get the short heading; no read while it is off.
-  const [gapByCompany, choiceByCompany, shortHeading] = await Promise.all([
+  const [gapByCompany, choiceByCompany, casesByCompany, shortHeading] = await Promise.all([
     featureChannelsPerCompany(db, companyIds, 'PRICE_GAP_BOX', env),
     featureChannelsPerCompany(db, companyIds, 'QUOTE_KEEP_EDITS', env),
+    featureChannelsPerCompany(db, companyIds, 'CASES', env),
     featurePerCompany(db, companyIds, 'PRICE_NOTICE_SHORT', env),
   ]);
-  const anyBox = [...gapByCompany.values(), ...choiceByCompany.values()].some(list => list.length > 0);
+  const casesOn = (companyId: string, channel: string) => channelOn(casesByCompany.get(companyId) ?? [], channel);
+  const casePending = threadIds.flatMap(tid => {
+    const m = newest.get(tid)!;
+    return casesOn(m.company_id, m.channel) ? [{ companyId: m.company_id, threadId: tid }] : [];
+  });
+  const anyBox = casePending.length > 0 || [...gapByCompany.values(), ...choiceByCompany.values()].some(list => list.length > 0);
+  const caseConvs = await loadCaseConversations(db, casePending, new Set(threadIds));
+  const replyThreadIds = caseConvs.siblingThreadIds.length ? [...new Set([...threadIds, ...caseConvs.siblingThreadIds])] : threadIds;
   const [threads, drafts, jobs, replies, audits] = await Promise.all([
     db.from('threads').select('id,company_id,customer_id,job,place,pending_sender,interpretation').in('id', threadIds),
     db.from('drafts').select(anyBox ? 'thread_id,text,warnings,edited' : 'thread_id,text').in('thread_id', threadIds),
     db.from('ai_jobs').select('incoming_message_id,state,updated_at').in('incoming_message_id', [...newest.values()].map(m => m.id)),
-    db.from('messages').select('thread_id,created_at').in('thread_id', threadIds).in('from', ['vv', 'ai']).gte('created_at', oldestIso),
+    db.from('messages').select('thread_id,created_at').in('thread_id', replyThreadIds).in('from', ['vv', 'ai']).gte('created_at', oldestIso),
     db.from('audit_log').select('company_id,event,created_at,after').in('company_id', companyIds)
       .in('event', [NOTICE_EVENT, UNVERIFIED_EVENT]).gte('created_at', new Date(ms(oldestIso) - 60_000).toISOString()),
   ]);
@@ -173,35 +249,67 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
   const gapNames = new Map(draftRows.map(d => [d.thread_id, !(d.text ?? '').trim() && !d.edited && Array.isArray(d.warnings) ? priceGapNames(d.warnings) : []]));
   // The names the price choice box asks about, under the same conditions.
   const choiceNames = new Map(draftRows.map(d => [d.thread_id, !(d.text ?? '').trim() && !d.edited && Array.isArray(d.warnings) ? priceChoiceNames(d.warnings) : []]));
+  // CASES: the empty untouched draft write-reply saved while the choice box waits for a new job.
+  const caseChoiceWait = new Map(draftRows.map(d => [d.thread_id, !(d.text ?? '').trim() && !d.edited && Array.isArray(d.warnings) && hasCaseChoiceWait(d.warnings)]));
   const jobOf = new Map(((jobs.data ?? []) as { incoming_message_id: string; state: string; updated_at: string }[])
     .map(j => [j.incoming_message_id, { state: j.state, updatedAt: ms(j.updated_at) }]));
   const replyList = (replies.data ?? []) as { thread_id: string; created_at: string }[];
   const auditList = (audits.data ?? []) as Audit[];
 
   // 3. Decide per conversation. It belongs to the company that owns the thread (never taken from the message alone).
-  type Decided = { thread: ThreadRow; outcome: ThreadOutcome; messages: Msg[] };
-  const decided: Decided[] = [];
+  // Under CASES, threads sharing case_conversations.conversation_id are grouped so one mail is sent per conversation
+  // and all of its customer messages are recorded in inbox_notices together.
+  type PendingThread = { thread: ThreadRow; messages: Msg[]; oldestAt: number; newestMsg: Msg; newestAt: number; memberIds: string[] };
+  const groups = new Map<string, PendingThread[]>();
   for (const [threadId, list] of byThread) {
     const thread = threadRow.get(threadId);
     if (!thread || list.some(m => m.company_id !== thread.company_id)) continue;
     const oldestAt = ms(list[0]!.created_at), newestMsg = list[list.length - 1]!, newestAt = ms(newestMsg.created_at);
-    const providerIds = new Set(list.map(m => m.provider_message_id).filter(Boolean));
-    const threadAudits = auditList.filter(a => a.company_id === thread.company_id && a.after?.['thread_id'] === threadId);
-    const outcome = decideThread({
-      oldestAt,
-      newestAt,
-      job: jobOf.get(newestMsg.id) ?? null,
-      draftText: draftText.get(threadId) ?? '',
-      review: reviewOf(thread.pending_sender, threadAudits.some(a => a.event === UNVERIFIED_EVENT && providerIds.has(a.after?.['provider_message_id'] as string))),
-      notifiedSince: threadAudits.some(a => a.event === NOTICE_EVENT && a.after?.['source'] !== 'inbox_notify' && ms(a.created_at) >= oldestAt),
-      answeredSince: replyList.some(r => r.thread_id === threadId && ms(r.created_at) > newestAt),
-      priceGap: priceGapOn(new Set(gapByCompany.get(thread.company_id) ?? []), newestMsg.channel) ? gapNames.get(threadId) ?? [] : [],
-      priceChoice: quoteKeepEditsOn(new Set(choiceByCompany.get(thread.company_id) ?? []), newestMsg.channel) ? choiceNames.get(threadId) ?? [] : [],
-      // THANKS_NO_REPLY: write-reply wrote nothing for a message that only thanks after a quote was sent, so the draft
-      // is empty; no mail asks the company to answer it.
-      thanksOnly: jobOf.get(newestMsg.id)?.state === 'done' && !(draftText.get(threadId) ?? '').trim() && noReplyNeeded(thread.interpretation, newestMsg.id),
-    }, now);
-    if (outcome) decided.push({ thread, outcome, messages: list });
+    const convKey = casesOn(thread.company_id, newestMsg.channel) ? caseConvs.convKeyOf.get(`${thread.company_id}:${threadId}`) : undefined;
+    const groupKey = convKey ?? `t:${thread.company_id}:${threadId}`;
+    const memberIds = convKey ? [...new Set([threadId, ...(caseConvs.membersOf.get(convKey) ?? [])])] : [threadId];
+    groups.set(groupKey, [...(groups.get(groupKey) ?? []), { thread, messages: list, oldestAt, newestMsg, newestAt, memberIds }]);
+  }
+
+  type Decided = { thread: ThreadRow; outcome: ThreadOutcome; messages: Msg[]; allMessages: Msg[]; memberIds: string[] };
+  const decided: Decided[] = [];
+  for (const items of groups.values()) {
+    const companyId = items[0]!.thread.company_id;
+    const memberIds = [...new Set(items.flatMap(i => i.memberIds))];
+    const memberSet = new Set(memberIds);
+    const convOldestAt = Math.min(...items.map(i => i.oldestAt));
+    const convNewestAt = Math.max(...items.map(i => i.newestAt));
+    const convNotifiedSince = auditList.some(a =>
+      a.company_id === companyId && a.event === NOTICE_EVENT && a.after?.['source'] !== 'inbox_notify'
+      && typeof a.after?.['thread_id'] === 'string' && memberSet.has(a.after['thread_id']) && ms(a.created_at) >= convOldestAt);
+    const convAnsweredSince = replyList.some(r => memberSet.has(r.thread_id) && ms(r.created_at) > convNewestAt);
+    const caseItems: ConversationCase<PendingThread>[] = items.map(item => {
+      const threadId = item.thread.id;
+      const providerIds = new Set(item.messages.map(m => m.provider_message_id).filter(Boolean));
+      const threadAudits = auditList.filter(a => a.company_id === companyId && a.after?.['thread_id'] === threadId);
+      const ch = item.newestMsg.channel;
+      const facts: ThreadFacts = {
+        oldestAt: item.oldestAt,
+        newestAt: item.newestAt,
+        job: jobOf.get(item.newestMsg.id) ?? null,
+        draftText: draftText.get(threadId) ?? '',
+        review: reviewOf(item.thread.pending_sender, threadAudits.some(a => a.event === UNVERIFIED_EVENT && providerIds.has(a.after?.['provider_message_id'] as string))),
+        notifiedSince: convNotifiedSince,
+        answeredSince: convAnsweredSince,
+        caseChoice: casesOn(companyId, ch) && (caseChoiceWait.get(threadId) ?? false),
+        priceGap: priceGapOn(new Set(gapByCompany.get(companyId) ?? []), ch) ? gapNames.get(threadId) ?? [] : [],
+        priceChoice: quoteKeepEditsOn(new Set(choiceByCompany.get(companyId) ?? []), ch) ? choiceNames.get(threadId) ?? [] : [],
+        // THANKS_NO_REPLY: write-reply wrote nothing for a message that only thanks after a quote was sent, so the draft
+        // is empty; no mail asks the company to answer it.
+        thanksOnly: jobOf.get(item.newestMsg.id)?.state === 'done' && !(draftText.get(threadId) ?? '').trim() && noReplyNeeded(item.thread.interpretation, item.newestMsg.id),
+      };
+      return { id: threadId, facts, data: item };
+    });
+    const decision = decideConversation(caseItems, now);
+    if (decision) {
+      const allMessages = items.flatMap(i => i.messages).sort((a, b) => ms(a.created_at) - ms(b.created_at) || a.id.localeCompare(b.id));
+      decided.push({ thread: decision.winner.data.thread, outcome: decision.outcome, messages: decision.winner.data.messages, allMessages, memberIds });
+    }
   }
 
   // 4. Per company: respect the hourly cap (shared with the email pipeline), claim, then one mail per conversation.
@@ -221,25 +329,26 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
     }
 
     // Claim before sending: a message another run already recorded is not sent again.
-    const rows = [...silent, ...notices].flatMap(d => d.messages.map(m => ({ company_id: companyId, thread_id: d.thread.id, message_id: m.id, kind: storedKind(d.outcome) })));
+    const rows = [...silent, ...notices].flatMap(d => d.allMessages.map(m => ({ company_id: companyId, thread_id: m.thread_id, message_id: m.id, kind: storedKind(d.outcome) })));
     if (!rows.length) continue;
     const claim = await db.from('inbox_notices').upsert(rows, { onConflict: 'message_id', ignoreDuplicates: true }).select('message_id');
     if (claim.error) { console.error('[inbox-notify]', { code: 'claim-failed' }); continue; }
     const claimed = new Set(((claim.data ?? []) as { message_id: string }[]).map(r => r.message_id));
-    result.recorded += silent.reduce((n, d) => n + d.messages.filter(m => claimed.has(m.id)).length, 0);
-    const toSend = notices.filter(d => d.messages.some(m => claimed.has(m.id)));
+    result.recorded += silent.reduce((n, d) => n + d.allMessages.filter(m => claimed.has(m.id)).length, 0);
+    const toSend = notices.filter(d => d.allMessages.some(m => claimed.has(m.id)));
     if (!toSend.length) continue;
 
-    // Content: company, recipients with their role, and for draft, no-draft and price notices the customer, quote and history.
-    const withContent = toSend.filter(d => d.outcome === 'draft' || d.outcome === 'no_draft' || d.outcome === 'price_gap' || d.outcome === 'price_choice');
+    // Content: company, recipients with their role, and for draft, no-draft, case-choice and price notices the customer, quote and history.
+    const withContent = toSend.filter(d => d.outcome === 'draft' || d.outcome === 'no_draft' || d.outcome === 'price_gap' || d.outcome === 'price_choice' || d.outcome === 'case_choice');
     const contentIds = withContent.map(d => d.thread.id);
+    const earlierIds = [...new Set(withContent.flatMap(d => d.memberIds))];
     const customerIds = [...new Set(withContent.map(d => d.thread.customer_id).filter((x): x is string => !!x))];
     const [company, members, customers, quotes, earlier] = await Promise.all([
       db.from('companies').select('name').eq('id', companyId).maybeSingle(),
       db.from('company_members').select('user_id,role').eq('company_id', companyId),
       customerIds.length ? db.from('customers').select('id,name,address,place').eq('company_id', companyId).in('id', customerIds) : Promise.resolve({ data: [], error: null }),
       contentIds.length ? db.from('quotes').select('thread_id,lines,add_on,owners,version').eq('company_id', companyId).in('thread_id', contentIds) : Promise.resolve({ data: [], error: null }),
-      contentIds.length ? db.from('messages').select('thread_id,created_at').eq('company_id', companyId).in('thread_id', contentIds).eq('from', 'kund').lt('created_at', latestFirstIso) : Promise.resolve({ data: [], error: null }),
+      earlierIds.length ? db.from('messages').select('thread_id,created_at').eq('company_id', companyId).in('thread_id', earlierIds).eq('from', 'kund').lt('created_at', latestFirstIso) : Promise.resolve({ data: [], error: null }),
     ]);
     if (members.error) { console.error('[inbox-notify]', { code: 'members-read-failed' }); continue; }
     const memberRows = ((members.data ?? []) as { user_id: string; role: string }[]).slice(0, MAX_RECIPIENTS);
@@ -260,6 +369,38 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
     const earlierList = (earlier.data ?? []) as { thread_id: string; created_at: string }[];
     const companyName = (company.data as { name?: string } | null)?.name;
 
+    // Optional enrichment for case_choice mails: the parent case's unanswered quote number. Missing table or failed
+    // read leaves the number out and still sends the mail.
+    const caseChoiceIds = toSend.filter(d => d.outcome === 'case_choice').map(d => d.thread.id);
+    const parentQuoteNr = new Map<string, string>();
+    if (caseChoiceIds.length) {
+      const chRes = await db.from('case_choices').select('thread_id,parent_thread_id').eq('company_id', companyId).in('thread_id', caseChoiceIds);
+      if (!chRes.error && Array.isArray(chRes.data)) {
+        const parentOf = new Map<string, string>();
+        for (const r of chRes.data as { thread_id?: unknown; parent_thread_id?: unknown }[]) {
+          if (typeof r.thread_id === 'string' && typeof r.parent_thread_id === 'string') parentOf.set(r.thread_id, r.parent_thread_id);
+        }
+        const parentIds = [...new Set(parentOf.values())];
+        if (parentIds.length) {
+          const pq = await db.from('quotes').select('thread_id,nr,version').eq('company_id', companyId).in('thread_id', parentIds);
+          if (!pq.error && Array.isArray(pq.data)) {
+            const best = new Map<string, { nr: string; version: number }>();
+            for (const q of pq.data as { thread_id?: unknown; nr?: unknown; version?: unknown }[]) {
+              if (typeof q.thread_id !== 'string' || typeof q.nr !== 'string' || !q.nr.trim() || typeof q.version !== 'number') continue;
+              const prev = best.get(q.thread_id);
+              if (!prev || q.version > prev.version) best.set(q.thread_id, { nr: q.nr.trim(), version: q.version });
+            }
+            for (const [tid, pid] of parentOf) {
+              const nr = best.get(pid)?.nr;
+              if (nr) parentQuoteNr.set(tid, nr);
+            }
+          }
+        }
+      } else if (chRes.error && !missingTable(chRes.error)) {
+        console.warn('[inbox-notify]', { code: 'case-choices-read-failed' });
+      }
+    }
+
     for (const d of toSend) {
       const audit = await db.from('audit_log').insert({
         company_id: companyId, event: NOTICE_EVENT,
@@ -271,11 +412,12 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
       const newestMsg = d.messages[d.messages.length - 1]!;
       const customer = d.thread.customer_id ? customerOf.get(d.thread.customer_id) : undefined;
       const quote = latestQuote.get(d.thread.id);
+      const memberSet = new Set(d.memberIds);
       const content: NoticeContent = {
         kind: d.outcome as NoticeKind,
         ...(shortHeading.get(d.thread.company_id) ? { shortHeading: true } : {}),
         channel: newestMsg.channel,
-        firstContact: !earlierList.some(e => e.thread_id === d.thread.id && ms(e.created_at) < ms(d.messages[0]!.created_at)),
+        firstContact: !earlierList.some(e => memberSet.has(e.thread_id) && ms(e.created_at) < ms(d.allMessages[0]!.created_at)),
         customerName: customer?.name ?? null,
         address: customer?.address || d.thread.place || customer?.place || null,
         job: d.thread.job,
@@ -284,6 +426,7 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
         draftText: draftText.get(d.thread.id) ?? '',
         check: checkOf(d.thread.interpretation),
       };
+      if (d.outcome === 'case_choice') content.parentQuoteNr = parentQuoteNr.get(d.thread.id) ?? null;
       if (d.outcome === 'price_gap') {
         const items = missingPriceItems(d.thread.interpretation);
         const same = (a: string, b: string) => a.trim().toLowerCase().replace(/\s+/g, ' ') === b.trim().toLowerCase().replace(/\s+/g, ' ');
