@@ -1,6 +1,6 @@
 // Cases (#362 step 3): what one case sees of a message (supabase/functions/_shared/case-view.ts). Synthetic data only.
 import { describe, expect, it } from 'vitest';
-import { caseItems, caseMessageParts, caseMessageText, type CaseLink, EXCERPT_JOIN, readCaseLinks } from '../../supabase/functions/_shared/case-view.ts';
+import { caseItems, caseMessageParts, caseMessageText, type CaseLink, EXCERPT_JOIN, readCaseLinks, sharedReplies } from '../../supabase/functions/_shared/case-view.ts';
 import { buildCaseBackground } from '../../supabase/functions/_shared/case-background.ts';
 
 const text = 'Vi tar 6 uttag i köket. Laddboxen ska sitta i garaget, 11 kW. Tack!';
@@ -131,5 +131,33 @@ describe('caseItems', () => {
   it('the company\'s messages never ground an item', () => {
     const company = [{ from: 'vv', text: 'Laddboxen ska sitta i garaget', other: [] }, ...view('A')];
     expect(caseItems([laddbox], company).elsewhere).toEqual(['Laddbox']);
+  });
+});
+
+describe('sharedReplies: the one company reply is seen by the case it answered', () => {
+  const at = (id: string, thread: string, from: string, time: string) => ({ id, thread_id: thread, from, sent_at: `2026-12-01T${time}:00Z`, created_at: `2026-12-01T${time}:00Z` });
+  const conversation = [
+    at('a1', 'A', 'kund', '09:00'), at('a2', 'A', 'vv', '09:10'), at('b1', 'B', 'kund', '09:20'), at('b2', 'B', 'vv', '09:25'),
+    at('a3', 'A', 'kund', '10:00'), at('a4', 'A', 'ai', '10:10'), at('a5', 'A', 'kund', '11:00'), at('a6', 'A', 'vv', '11:10'),
+  ];
+  const links = [link({ message_id: 'a3', thread_id: 'B', evidence: ['laddboxen'] })];
+
+  it('the reply in A to a message linked to B is B\'s too', () => {
+    expect(sharedReplies('B', conversation, links).map(m => m.id)).toEqual(['a4']);
+  });
+
+  it('a reply in A that answers only A\'s messages is not B\'s: before the link, or after A\'s next customer message', () => {
+    const ids = sharedReplies('B', conversation, links).map(m => m.id);
+    expect(ids).not.toContain('a2');
+    expect(ids).not.toContain('a6');
+    expect(sharedReplies('B', conversation, [])).toEqual([]);
+    // A's own messages are never "shared" with A, and B's reply b2 answered B's own message, not one stored in A.
+    expect(sharedReplies('A', conversation, links)).toEqual([]);
+  });
+
+  it('a person link anchors too, and a message stored in the case counts as about it', () => {
+    expect(sharedReplies('B', conversation, [link({ message_id: 'a5', thread_id: 'B', linked_by: 'person' })]).map(m => m.id)).toEqual(['a6']);
+    // b1 (stored in B) is followed by A's reply a4 only after A's own a3 came in: not B's.
+    expect(sharedReplies('B', conversation.filter(m => m.id !== 'b2'), []).map(m => m.id)).toEqual([]);
   });
 });

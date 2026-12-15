@@ -58,6 +58,11 @@ function respond(q: Query, one: boolean): { data: unknown; error: unknown } {
     }
     case 'feature_tests': return { data: one ? null : [], error: null };
     case 'messages': {
+      // The messages of the cases that store messages linked to this one (shared replies).
+      if (!one) {
+        const threads = filter(q, 'thread_id') as string[];
+        return { data: state.messages.filter(m => threads.includes(m.thread_id)), error: null };
+      }
       // The latest customer message of a case: the age of its facts.
       const latest = state.messages.filter(m => m.thread_id === filter(q, 'thread_id') && m.from === 'kund').sort((a, b) => b.sent_at.localeCompare(a.sent_at))[0];
       return { data: latest ? { sent_at: latest.sent_at } : null, error: null };
@@ -266,6 +271,23 @@ describe.each(CASE_CHANNELS)('CASES on (%s): a reply about two cases', channel =
     state.threads['A']!['interpretation'] = { items: [], question_list: list('2026-12-01T09:10:00+00:00') };
     const off = await run('A', { ...casesOff(channel), QUESTION_LIST: channel === 'wa' ? 'whatsapp' : 'email' }, answer);
     expect((off.saved!.interpretation['question_list'] as { items: { status: string }[] }).items[0]!.status).toBe('besvarad');
+  });
+
+  it('the shared reply stored in A counts in B when it answers a message linked to B; A\'s own replies do not', async () => {
+    conversation(channel);
+    state.messages.push(msg('a5', 'A', 'vv', 'Tack! Vilken ampere har huvudsäkringen för laddboxen?', '10:10'));
+    const list = { items: [{ id: 'q1', text: 'Vilken ampere har huvudsäkringen för laddboxen?', status: 'oppen', asked: 0, asked_at: null, evidence: null, likely: false }] };
+    state.threads['B']!['interpretation'] = { items: [], question_list: list };
+    const env = { ...casesOn(channel), QUESTION_LIST: channel === 'wa' ? 'whatsapp' : 'email' };
+    const b = await run('B', env, { job_relation: 'foljdfraga', items: [] });
+    expect(b.prompt).toContain('vv: Tack! Vilken ampere har huvudsäkringen för laddboxen?');
+    // A's reply to its own first message (a2) is not B's.
+    expect(b.prompt).not.toContain('vv: Tack! Hur långt är det till elcentralen?');
+    expect((b.saved!.interpretation['question_list'] as { items: { status: string; asked: number }[] }).items[0]).toMatchObject({ status: 'stalld', asked: 1 });
+    // With CASES off B reads only its own messages: the question is not asked there.
+    const off = await run('B', { ...casesOff(channel), QUESTION_LIST: channel === 'wa' ? 'whatsapp' : 'email' }, { job_relation: 'foljdfraga', items: [] });
+    expect(off.prompt).not.toContain('vv: Tack! Vilken ampere');
+    expect((off.saved!.interpretation['question_list'] as { items: { status: string }[] }).items[0]!.status).toBe('oppen');
   });
 
   it('a person link shows the whole message to the linked case', async () => {

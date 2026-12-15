@@ -132,3 +132,25 @@ export function caseItems<T extends { moment_name: string; evidence?: unknown }>
   }
   return { items: kept, elsewhere, borrowed: fromBorrowed };
 }
+
+/** A message of the conversation, for sharedReplies. */
+export type ConversationEntry = { id: string; thread_id: string; from: string; sent_at: string; created_at?: string | null };
+
+const COMPANY = new Set(['vv', 'ai']);
+const before = (a: ConversationEntry, b: ConversationEntry) =>
+  (a.sent_at.localeCompare(b.sent_at) || (a.created_at ?? '').localeCompare(b.created_at ?? '') || a.id.localeCompare(b.id)) < 0;
+
+/**
+ * The one company reply of a conversation is stored only in the case that drafted it. A case also sees a company
+ * message stored in ANOTHER case of the conversation when it was sent after a customer message that concerns this case
+ * (stored in it, or linked to it) and before that other case's next customer message: it is the reply to a message
+ * about this case. Questions asked there for this case then count here (the question list, repeated questions); like
+ * every company message it is never evidence for an item. `conversation` is every message known (this case's and the
+ * other cases'); the result is those company messages of other cases, in the order given.
+ */
+export function sharedReplies<T extends ConversationEntry>(caseId: string, conversation: readonly T[], links: readonly CaseLink[]): T[] {
+  const linkedHere = new Set(links.filter(l => l && l.thread_id === caseId).map(l => l.message_id));
+  const anchors = conversation.filter(m => m.from === 'kund' && (m.thread_id === caseId || linkedHere.has(m.id)));
+  return conversation.filter(c => COMPANY.has(c.from) && c.thread_id !== caseId && anchors.some(m => before(m, c)
+    && !conversation.some(x => x.thread_id === c.thread_id && x.from === 'kund' && before(m, x) && before(x, c))));
+}

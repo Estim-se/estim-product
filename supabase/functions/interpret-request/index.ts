@@ -29,7 +29,7 @@ import { QUESTION_ANSWERS_FIELD, parseQuestionAnswers, questionListPrompt, readQ
 import { REPLY_NEEDED_RULE, replyNeededAnswer, withReplyNeededIf } from '../_shared/thanks-only.ts';
 import { aiQuoteLines, mergeQuoteLines, parsePriceChoice, priceChoices, priceConflicts, priceKept, quoteKeepEditsOn, WON_QUOTE_FACT,
   type MergeLine, type PriceConflict } from '../_shared/quote-merge.ts';
-import { caseItems, caseMessageParts, readCaseLinks, type CaseViewMessage } from '../_shared/case-view.ts';
+import { caseItems, caseMessageParts, readCaseLinks, sharedReplies, type CaseViewMessage } from '../_shared/case-view.ts';
 import { BORROWED_CHECK_FIELD, borrowedFactLine, borrowedFactsValue, buildCaseBackground, caseBackgroundBlock, confirmedFactLines,
   evaluateBackground, evidenceSource, MAX_BACKGROUND_CASES, parseBorrowedCheck, readBorrowedFacts, readPlaceDecisions, withBorrowedCheck,
   withoutBorrowedEvidence, type BackgroundFact, type CaseBackgroundInput, type PriorCase } from '../_shared/case-background.ts';
@@ -346,12 +346,28 @@ async function loadCaseView(db: Db, companyId: string, threadId: string, own: Co
     if (m['from'] !== 'kund' || m['delivery_status'] !== 'sent' || typeof m['text'] !== 'string') continue;
     linked.set(m['id'], { id: m['id'], thread_id: m['thread_id'], from: 'kund', text: m['text'], sent_at: String(m['sent_at'] ?? ''), created_at: String(m['created_at'] ?? '') });
   }
-  const all: (ConversationMessage & { thread_id: string })[] = [...own.map((m) => ({ ...m, thread_id: threadId })), ...linked.values()];
+  const ownRows = own.map((m) => ({ ...m, thread_id: threadId }));
+  // The company's one reply is stored in the case that drafted it: the replies to messages linked here are this case's
+  // too (sharedReplies), read from the cases that store those messages. A failed read is never taken for "none".
+  let shared: (ConversationMessage & { thread_id: string })[] = [];
+  const stores = [...new Set([...linked.values()].map((m) => m.thread_id))];
+  if (stores.length) {
+    const other = await (db.from('messages').select('id,thread_id,from,text,sent_at,created_at').eq('company_id', companyId).in('thread_id', stores)
+      .eq('delivery_status', 'sent').in('from', ['kund', 'vv', 'ai']).order('sent_at').order('created_at').order('id').limit(2000) as unknown as Promise<Rows>);
+    if (other.error) return 'failed';
+    const rows = rowsOf(other).filter((m) => typeof m['id'] === 'string' && typeof m['thread_id'] === 'string' && m['thread_id'] !== threadId
+      && typeof m['from'] === 'string' && typeof m['text'] === 'string')
+      .map((m) => ({ id: m['id'] as string, thread_id: m['thread_id'] as string, from: m['from'] as string, text: m['text'] as string,
+        sent_at: String(m['sent_at'] ?? ''), created_at: String(m['created_at'] ?? '') }));
+    shared = sharedReplies(threadId, [...ownRows, ...rows], links);
+  }
+  const sharedIds = new Set(shared.map((m) => m.id));
+  const all: (ConversationMessage & { thread_id: string })[] = [...ownRows, ...linked.values(), ...shared];
   // The loader's order (sent_at, created_at, id); without linked messages the order is the loader's own.
   if (linked.size) all.sort((a, b) => a.sent_at.localeCompare(b.sent_at) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
   const messages: ConversationMessage[] = [], parts: CaseViewMessage[] = [];
   for (const m of all) {
-    const view = caseMessageParts(m, threadId, links);
+    const view = sharedIds.has(m.id) ? { seen: m.text, other: [] } : caseMessageParts(m, threadId, links);
     if (view.seen === null) continue;
     messages.push({ id: m.id, from: m.from, text: view.seen, sent_at: m.sent_at, created_at: m.created_at });
     parts.push({ from: m.from, text: view.seen, other: view.other });
