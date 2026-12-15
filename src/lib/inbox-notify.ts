@@ -21,10 +21,11 @@ export const HEARTBEAT_FRESH_MS = 5 * 60_000;
 /**
  * 'price_gap' (flag PRICE_GAP_BOX): the AI finished, wrote no draft and asks for a price in the price box.
  * 'price_choice' (flag QUOTE_KEEP_EDITS): the same, asking which of two prices applies in the price choice box.
+ * 'case_choice' (flag CASES): the same, asking in the choice box how a new job after a sent, unanswered quote should be handled.
  * 'no_reply_needed' (flag THANKS_NO_REPLY): the customer only thanked or confirmed after a quote had been sent;
  * write-reply wrote nothing, so no notice goes out and the message is only recorded.
  */
-export type NoticeKind = 'draft' | 'no_draft' | 'unverified' | 'approve' | 'price_gap' | 'price_choice';
+export type NoticeKind = 'draft' | 'no_draft' | 'unverified' | 'approve' | 'price_gap' | 'price_choice' | 'case_choice';
 /** What the worker records for a conversation: a notice to send, or a reason to send none. */
 export type ThreadOutcome = NoticeKind | 'covered' | 'answered' | 'no_reply_needed';
 
@@ -42,6 +43,8 @@ export interface ThreadFacts {
   notifiedSince: boolean;
   /** Someone (a person or the auto-reply) already answered after newestAt. */
   answeredSince: boolean;
+  /** CASES: the finished job left an empty draft waiting for the choice box (CASE_CHOICE_WAIT). */
+  caseChoice?: boolean | undefined;
   /** Item names the price box asks for; set only when PRICE_GAP_BOX covers the conversation's channel. */
   priceGap?: readonly string[] | undefined;
   /** Item names the price choice box asks about; set only when QUOTE_KEEP_EDITS covers the conversation's channel. */
@@ -59,7 +62,8 @@ export function decideThread(f: ThreadFacts, now: number): ThreadOutcome | null 
   if (!ready) return null;
   if (f.review) return f.review;
   if (f.job?.state === 'done' && f.draftText.trim()) return 'draft';
-  // Only a finished job: by then write-reply has saved the empty draft the price box shows in.
+  // Only a finished job: by then write-reply has saved the empty draft the choice / price boxes show in.
+  if (f.job?.state === 'done' && f.caseChoice) return 'case_choice';
   if (f.job?.state === 'done' && f.priceGap?.length) return 'price_gap';
   if (f.job?.state === 'done' && f.priceChoice?.length) return 'price_choice';
   // THANKS_NO_REPLY: the customer only thanked or confirmed after a quote was sent; nothing is written and no mail asks for an answer.
@@ -68,12 +72,65 @@ export function decideThread(f: ThreadFacts, now: number): ThreadOutcome | null 
 }
 
 /**
- * The kind stored in inbox_notices, whose check constraint knows neither 'price_gap', 'price_choice' nor
- * 'no_reply_needed': the first two are stored as 'no_draft' and the last as 'answered' (a message that needs no mail).
- * The row only claims the message (one notice per message); the audit event keeps the real kind.
+ * One case inside a conversation (CASES): its own facts and whatever extra caller data (thread row, messages)
+ * travels with it. `decideConversation` picks the one case that represents the conversation, or returns null while
+ * any case in the conversation still waits for its AI job.
  */
-export function storedKind(o: ThreadOutcome): Exclude<ThreadOutcome, 'price_gap' | 'price_choice' | 'no_reply_needed'> {
-  if (o === 'price_gap' || o === 'price_choice') return 'no_draft';
+export interface ConversationCase<T = unknown> {
+  id: string;
+  facts: ThreadFacts;
+  data: T;
+}
+
+const OUTCOME_PRIORITY: Record<ThreadOutcome, number> = {
+  covered: 0,
+  answered: 1,
+  unverified: 2,
+  approve: 3,
+  case_choice: 4,
+  price_gap: 5,
+  price_choice: 6,
+  draft: 7,
+  no_draft: 8,
+  no_reply_needed: 9,
+};
+
+/**
+ * One decision for a conversation of one or more cases (CASES).
+ * - If any case reports covered or answered (computed across the whole conversation), returns immediately without
+ *   waiting for running jobs.
+ * - Otherwise waits (returns null) while any pending case in the conversation is still waiting for its AI job.
+ * - Otherwise picks the single highest-priority case (sender review > choice/price boxes > draft > no_draft >
+ *   no_reply_needed), breaking ties by newest customer message (then id), so a non-drafting sibling case that wrote
+ *   nothing never triggers a second or spurious no-draft mail.
+ */
+export function decideConversation<T>(
+  cases: readonly ConversationCase<T>[],
+  now: number,
+): { winner: ConversationCase<T>; outcome: ThreadOutcome } | null {
+  if (!cases.length) return null;
+  const outcomes = cases.map(c => ({ c, outcome: decideThread(c.facts, now) }));
+  const covered = outcomes.find(x => x.outcome === 'covered');
+  if (covered) return { winner: covered.c, outcome: 'covered' };
+  const answered = outcomes.find(x => x.outcome === 'answered');
+  if (answered) return { winner: answered.c, outcome: 'answered' };
+  if (outcomes.some(x => x.outcome === null)) return null;
+  const ready = outcomes as { c: ConversationCase<T>; outcome: ThreadOutcome }[];
+  ready.sort((a, b) =>
+    OUTCOME_PRIORITY[a.outcome] - OUTCOME_PRIORITY[b.outcome]
+    || b.c.facts.newestAt - a.c.facts.newestAt
+    || a.c.id.localeCompare(b.c.id),
+  );
+  return { winner: ready[0]!.c, outcome: ready[0]!.outcome };
+}
+
+/**
+ * The kind stored in inbox_notices, whose check constraint knows none of 'price_gap', 'price_choice', 'case_choice'
+ * nor 'no_reply_needed': the first three are stored as 'no_draft' and the last as 'answered' (a message that needs no
+ * mail). The row only claims the message (one notice per message); the audit event keeps the real kind.
+ */
+export function storedKind(o: ThreadOutcome): Exclude<ThreadOutcome, 'price_gap' | 'price_choice' | 'case_choice' | 'no_reply_needed'> {
+  if (o === 'price_gap' || o === 'price_choice' || o === 'case_choice') return 'no_draft';
   return o === 'no_reply_needed' ? 'answered' : o;
 }
 
@@ -115,6 +172,8 @@ export interface NoticeContent {
   missing?: { name: string; quantity?: number | undefined; unit?: string | undefined }[];
   /** price_choice only: per item the person's own price and the price list's, excl. VAT. */
   choices?: PriceChoiceSums[];
+  /** case_choice only: the sent, unanswered quote's number, if available. */
+  parentQuoteNr?: string | null;
 }
 
 const VIA: Record<string, string> = { email: 'e-post', wa: 'WhatsApp', form: 'webbformulär' };
@@ -281,6 +340,26 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
 
   const first = clean(c.customerName, 80).split(' ')[0] ?? '';
   const whose = first ? `${/[sxz]$/i.test(first) ? first : `${first}s`} förfrågan` : 'en förfrågan';
+
+  if (c.kind === 'case_choice') {
+    const parentNr = clean(c.parentQuoteNr, 40);
+    const existingQuote = parentNr ? `offert #${parentNr}` : 'en tidigare offert';
+    return {
+      subject: `Välj hur ett nytt jobb ska hanteras för ${first || 'en kund'}`,
+      card: {
+        preheader: 'Kunden nämner ett nytt jobb medan en offert är obesvarad. Välj i estim hur det ska hanteras.',
+        pill: { text: 'Nytt jobb', tone: 'amber' },
+        heading: 'Välj hur det nya jobbet ska hanteras',
+        intro: [
+          `Kunden nämner ett nytt jobb medan ${existingQuote} fortfarande är obesvarad. Välj i estim: Lägg i samma offert, Eget ärende eller Fråga kunden.`,
+        ],
+        sections,
+        button: button('Öppna och välj'),
+        buttonNote: 'Inget svar skickas till kunden förrän du har valt och godkänt svaret.',
+        footer,
+      },
+    };
+  }
 
   if (c.kind === 'price_choice') {
     const choices = c.choices ?? [];

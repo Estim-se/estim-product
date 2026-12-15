@@ -193,6 +193,11 @@ export function caseNeedsReview(problems: readonly string[]): boolean {
 /** The draft notice while the choice waits; the same words the choice box uses. */
 export const CASE_CHOICE_WAIT = 'Kunden nämner ett nytt jobb: välj Lägg i samma offert, Eget ärende eller Fråga kunden.';
 
+/** Whether a draft's saved warnings carry the waiting-choice notice written by write-reply. */
+export function hasCaseChoiceWait(warnings: readonly unknown[] | undefined | null): boolean {
+  return Array.isArray(warnings) && warnings.some(w => w === CASE_CHOICE_WAIT);
+}
+
 /**
  * 'vantar': the reply would carry a price (the questions are done and a price is due for a priced quote), so no price
  * draft is written and the craftsman chooses first. While questions are asked, or without a priced quote, the reply is

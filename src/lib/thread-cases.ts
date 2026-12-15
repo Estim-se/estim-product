@@ -83,6 +83,20 @@ export const canCompleteCase = (t: CaseThread) => Boolean(t.case) && t.status ==
 /** The add-on's parent thread id, or null for anything else. */
 export const addOnParentId = (t: { case?: ThreadCase | undefined }) => (t.case?.kind === 'tillagg' ? t.case.parentId : null);
 
+/** The parent's quote number for an add-on thread in the browser, or null. */
+export function addOnParentQuoteNr(t: { case?: ThreadCase | undefined }, threads: ReadonlyArray<CaseThread>): string | null {
+  const id = addOnParentId(t);
+  if (!id) return null;
+  const nr = threads.find(x => x.id === id)?.q?.nr;
+  return typeof nr === 'string' && nr.trim() ? nr.trim() : null;
+}
+
+/** "Tillägg till offert #1002" for an add-on quote's PDF, portal and mail card; null when absent. */
+export function addOnQuoteLabel(parentQuoteNr: string | null | undefined): string | null {
+  const nr = typeof parentQuoteNr === 'string' ? parentQuoteNr.trim() : '';
+  return nr ? `Tillägg till offert #${nr}` : null;
+}
+
 /**
  * "Tillägg till #1002" (an add-on, the parent's quote number) or "Gäller tidigare jobb #1007" (a new job about a
  * completed one), with the thread it links to. Without a number (no quote) the words stand alone; a linked thread

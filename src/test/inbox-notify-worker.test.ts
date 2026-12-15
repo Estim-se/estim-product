@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { runInboxNotify } from '@/lib/inbox-notify-worker.server';
 import type { SystemEmailInput } from '@/lib/resend.server';
+import { CASE_CHOICE_WAIT } from '../../supabase/functions/_shared/case-reply';
 
 type Row = Record<string, unknown>;
 const NOW = Date.parse('2026-12-08T10:00:00Z');
@@ -12,7 +13,7 @@ const SECRET = 'Svartbäcksgatan 18';
 class FakeDb {
   tables: Record<string, Row[]> = {
     inbox_notices: [], inbox_notify_heartbeat: [], messages: [], threads: [], drafts: [], ai_jobs: [], audit_log: [],
-    quotes: [], customers: [],
+    quotes: [], customers: [], case_conversations: [], case_choices: [],
     companies: [{ id: 'c1', name: 'Hjo Installation' }, { id: 'c2', name: 'Bygg AB' }],
     company_members: [
       { company_id: 'c1', user_id: 'u1', role: 'ägare' }, { company_id: 'c1', user_id: 'u2', role: 'användare' },
@@ -412,5 +413,208 @@ describe('runInboxNotify thanks (THANKS_NO_REPLY)', () => {
   it('keeps the sender check first: an unverified sender gets its review notice', async () => {
     const { sent } = await run({ reply: thanks(), pending: { source: 'unverified' } });
     expect(sent[0]!.subject).toBe('Nytt meddelande att granska i estim');
+  });
+});
+
+describe('runInboxNotify case choice and one mail per conversation (CASES)', () => {
+  const spyReads = (db: FakeDb) => {
+    const reads: string[] = [];
+    const from = db.from;
+    db.from = (table: string) => {
+      const q = from(table) as { select: (c?: string, o?: never) => unknown };
+      const select = q.select;
+      q.select = (c?: string, opts?: never) => { reads.push(`${table} ${String(c)}`); return select(c, opts); };
+      return q as never;
+    };
+    return reads;
+  };
+
+  const choiceThread = (db: FakeDb, id: string, channel: string, over: Row = {}) => {
+    db.thread(id, { channel, draft: '' });
+    Object.assign(db.tables['drafts']!.find(d => d['thread_id'] === id)!, { warnings: [CASE_CHOICE_WAIT], edited: false, ...over });
+  };
+
+  const CHOICE_SUBJECT = 'Välj hur ett nytt jobb ska hanteras för Karin';
+
+  it.each([
+    [undefined, 'email', false], [undefined, 'wa', false], ['off', 'email', false], ['off', 'wa', false],
+    ['email', 'email', true], ['email', 'wa', false], ['whatsapp', 'wa', true], ['whatsapp', 'email', false],
+    ['email,whatsapp', 'email', true], ['email,whatsapp', 'wa', true], ['email,whatsapp', 'form', false],
+  ] as const)('flag %s, channel %s: case choice notice %s', async (flag, channel, expected) => {
+    const { db, sent, deps } = setup();
+    choiceThread(db, 't1', channel);
+    const reads = spyReads(db);
+    await runInboxNotify({ ...deps, env: flag === undefined ? ENV : { ...ENV, CASES: flag } });
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.subject === CHOICE_SUBJECT).toBe(expected);
+    if (!expected) {
+      expect(sent[0]!.subject).toContain('inget utkast');
+      // CASES off for this channel: zero extra DB reads.
+      expect(reads.filter(r => r.startsWith('case_'))).toEqual([]);
+      expect(reads.filter(r => r.startsWith('drafts '))).toEqual(['drafts thread_id,text']);
+    }
+  });
+
+  it('stores case_choice claim as no_draft, records case_choice in audit_log, includes parent quote nr and opens the conversation', async () => {
+    const { db, sent, deps } = setup();
+    db.tables['quotes']!.push({ thread_id: 'parent', company_id: 'c1', version: 2, nr: '1004', add_on: false, lines: [] });
+    choiceThread(db, 't2', 'email');
+    db.tables['case_conversations']!.push(
+      { thread_id: 'parent', company_id: 'c1', conversation_id: 'parent' },
+      { thread_id: 't2', company_id: 'c1', conversation_id: 'parent' },
+    );
+    db.tables['case_choices']!.push({ thread_id: 't2', company_id: 'c1', parent_thread_id: 'parent', state: 'vantar' });
+    const env = { ...ENV, CASES: 'email' };
+
+    expect(await runInboxNotify({ ...deps, env })).toMatchObject({ ready: true, notified: 1, mails: 2 });
+    expect(db.tables['inbox_notices']!.map(r => [r['message_id'], r['kind']])).toEqual([['m-t2', 'no_draft']]);
+    expect(db.tables['audit_log']!.map(r => (r['after'] as Row)['kind'])).toEqual(['case_choice']);
+    expect(sent[0]!.subject).toBe(CHOICE_SUBJECT);
+    expect(sent[0]!.text).toContain('offert #1004');
+    expect(sent[0]!.text).toContain('Lägg i samma offert, Eget ärende eller Fråga kunden.');
+    expect(sent[0]!.text).toContain(`Öppna och välj: ${ENV.APP_URL}/inkorg?konversation=t2`);
+    expect(sent[0]!.html).toContain(`href="${ENV.APP_URL}/inkorg?konversation=t2"`);
+
+    // Sent once: a second run sends nothing.
+    expect(await runInboxNotify({ ...deps, env })).toMatchObject({ notified: 0, mails: 0 });
+    expect(sent).toHaveLength(2);
+  });
+
+  it('gives the ordinary no-draft notice when a person touched the draft, another warning is saved, or the AI failed', async () => {
+    for (const over of [{ edited: true }, { warnings: ['Kontrollera adressen'] }]) {
+      const { db, sent, deps } = setup();
+      choiceThread(db, 't1', 'email', over);
+      await runInboxNotify({ ...deps, env: { ...ENV, CASES: 'email' } });
+      expect(sent[0]!.subject).toContain('inget utkast');
+    }
+    const { db, sent, deps } = setup();
+    choiceThread(db, 't1', 'email');
+    db.tables['ai_jobs']![0]!['state'] = 'failed';
+    await runInboxNotify({ ...deps, env: { ...ENV, CASES: 'email' } });
+    expect(sent[0]!.subject).toContain('inget utkast');
+  });
+
+  it('keeps sender review ahead of case_choice', async () => {
+    const { db, sent, deps } = setup();
+    choiceThread(db, 't1', 'email');
+    db.tables['threads']![0]!['pending_sender'] = { source: 'unverified' };
+    await runInboxNotify({ ...deps, env: { ...ENV, CASES: 'email' } });
+    expect(sent[0]!.subject).toBe('Nytt meddelande att granska i estim');
+    expect(sent[0]!.text).not.toContain('Karin');
+  });
+
+  it('sends ONE email per conversation when two cases share conversation_id, skips non-drafting sibling and records all message IDs', async () => {
+    const { db, sent, deps } = setup();
+    // t1 is the non-drafting sibling (empty draft); t2 holds the newest customer message and the draft.
+    db.thread('t1', { channel: 'email', at: 6, jobAt: 4, draft: '' });
+    db.thread('t2', { channel: 'email', at: 5, jobAt: 3, draft: 'Hej Karin! Här är vårt svar för båda jobben.' });
+    db.tables['case_conversations']!.push(
+      { thread_id: 't1', company_id: 'c1', conversation_id: 'conv-1' },
+      { thread_id: 't2', company_id: 'c1', conversation_id: 'conv-1' },
+    );
+    const env = { ...ENV, CASES: 'email' };
+
+    expect(await runInboxNotify({ ...deps, env })).toMatchObject({ ready: true, notified: 1, mails: 2 });
+    // Exactly 1 email per recipient (2 recipients = 2 mails total), never a spurious no_draft for t1.
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.subject).not.toContain('inget utkast');
+    expect(sent[0]!.html).toContain('konversation=t2');
+    // Both messages recorded with their own thread_id so the next tick sends nothing.
+    expect(db.tables['inbox_notices']!.map(r => [r['thread_id'], r['message_id'], r['kind']])).toEqual([
+      ['t1', 'm-t1', 'draft'],
+      ['t2', 'm-t2', 'draft'],
+    ]);
+    expect(db.tables['audit_log']).toHaveLength(1);
+    expect(await runInboxNotify({ ...deps, env })).toMatchObject({ notified: 0, mails: 0 });
+    expect(sent).toHaveLength(2);
+  });
+
+  it('sends ONE case_choice email when a sibling wrote nothing and the new case waits for the choice box', async () => {
+    const { db, sent, deps } = setup();
+    db.thread('t1', { channel: 'wa', at: 6, jobAt: 4, draft: '' });
+    choiceThread(db, 't2', 'wa');
+    db.tables['case_conversations']!.push(
+      { thread_id: 't1', company_id: 'c1', conversation_id: 'conv-wa' },
+      { thread_id: 't2', company_id: 'c1', conversation_id: 'conv-wa' },
+    );
+    const env = { ...ENV, CASES: 'whatsapp' };
+
+    expect(await runInboxNotify({ ...deps, env })).toMatchObject({ ready: true, notified: 1, mails: 2 });
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.subject).toBe(CHOICE_SUBJECT);
+    expect(sent[0]!.html).toContain('konversation=t2');
+    expect(db.tables['inbox_notices']!.map(r => [r['message_id'], r['kind']]).sort()).toEqual([
+      ['m-t1', 'no_draft'],
+      ['m-t2', 'no_draft'],
+    ]);
+    expect(db.tables['audit_log']!.map(r => (r['after'] as Row)['kind'])).toEqual(['case_choice']);
+  });
+
+  it('waits while a sibling case in the same conversation is still running, avoiding a premature no_draft mail', async () => {
+    const { db, sent, deps } = setup();
+    db.thread('t1', { channel: 'email', at: 5, jobAt: 3, draft: '' });
+    db.thread('t2', { channel: 'email', at: 2, job: 'running', jobAt: 0, draft: '' });
+    db.tables['case_conversations']!.push(
+      { thread_id: 't1', company_id: 'c1', conversation_id: 'conv-1' },
+      { thread_id: 't2', company_id: 'c1', conversation_id: 'conv-1' },
+    );
+    const env = { ...ENV, CASES: 'email' };
+
+    expect(await runInboxNotify({ ...deps, env })).toMatchObject({ ready: true, notified: 0, mails: 0 });
+    expect(db.tables['inbox_notices']).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+
+    // Once t2 finishes with its draft, one email goes out and both messages are claimed.
+    const job2 = db.tables['ai_jobs']!.find(j => j['incoming_message_id'] === 'm-t2')!;
+    job2['state'] = 'done';
+    job2['updated_at'] = ago(2);
+    db.tables['drafts']!.find(d => d['thread_id'] === 't2')!['text'] = 'Hej Karin! Klart nu.';
+    expect(await runInboxNotify({ ...deps, env })).toMatchObject({ ready: true, notified: 1, mails: 2 });
+    expect(sent[0]!.html).toContain('konversation=t2');
+    expect(db.tables['inbox_notices']!.map(r => r['message_id']).sort()).toEqual(['m-t1', 'm-t2']);
+  });
+
+  it('sends no mail and marks all conversation messages answered when any sibling case answered after the latest customer message', async () => {
+    const { db, sent, deps } = setup();
+    // Only t1 has an unhandled customer message; sibling t2 (not in pending batch) already sent a reply after m-t1.
+    db.thread('t1', { channel: 'email', at: 5, jobAt: 3 });
+    db.tables['case_conversations']!.push(
+      { thread_id: 't1', company_id: 'c1', conversation_id: 'conv-1' },
+      { thread_id: 't2', company_id: 'c1', conversation_id: 'conv-1' },
+    );
+    db.tables['messages']!.push({ id: 'out-2', company_id: 'c1', thread_id: 't2', channel: 'email', from: 'vv', created_at: ago(1) });
+    const env = { ...ENV, CASES: 'email' };
+
+    expect(await runInboxNotify({ ...deps, env })).toMatchObject({ ready: true, notified: 0, mails: 0, recorded: 1 });
+    expect(sent).toHaveLength(0);
+    expect(db.tables['inbox_notices']!.map(r => [r['message_id'], r['kind']])).toEqual([['m-t1', 'answered']]);
+  });
+
+  it('keeps sending two independent mails with zero extra DB reads when CASES is off', async () => {
+    const { db, sent, deps } = setup();
+    db.thread('t1', { channel: 'email', at: 6, jobAt: 4, draft: '' });
+    db.thread('t2', { channel: 'email', at: 5, jobAt: 3, draft: 'Hej Karin!' });
+    db.tables['case_conversations']!.push(
+      { thread_id: 't1', company_id: 'c1', conversation_id: 'conv-1' },
+      { thread_id: 't2', company_id: 'c1', conversation_id: 'conv-1' },
+    );
+    const reads = spyReads(db);
+
+    expect(await runInboxNotify(deps)).toMatchObject({ ready: true, notified: 2, mails: 4 });
+    expect(reads.filter(r => r.startsWith('case_'))).toEqual([]);
+    expect(sent.filter(m => m.to === 'u1@kund.se')).toHaveLength(2);
+  });
+
+  it('falls back cleanly when case_conversations or case_choices tables are missing', async () => {
+    const { db, sent, deps } = setup();
+    choiceThread(db, 't1', 'email');
+    db.thread('t2', { channel: 'email' });
+    db.missing.add('case_conversations');
+    db.missing.add('case_choices');
+
+    expect(await runInboxNotify({ ...deps, env: { ...ENV, CASES: 'email' } })).toMatchObject({ ready: true, notified: 2, mails: 4 });
+    const toOwner = sent.filter(m => m.to === 'u1@kund.se');
+    expect(toOwner.map(m => m.subject)).toContain(CHOICE_SUBJECT);
+    expect(toOwner.find(m => m.subject === CHOICE_SUBJECT)!.text).toContain('en tidigare offert');
   });
 });

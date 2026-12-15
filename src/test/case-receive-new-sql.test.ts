@@ -1,13 +1,13 @@
 // Real PostgreSQL (PGlite) checks of docs/channels/case-receive-new.sql on top of thread-cases.sql and
 // case-conversations.sql: a message becomes a new case in an existing case's conversation (any channel, here a
 // WhatsApp chat), and a linked case's AI job is bound to the linked message in the same transaction. Synthetic data
-// only. Kept outside default discovery until the SQL is applied (`bun run test:channel-proposals`).
+// only.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
 
-const root = resolve(__dirname, "../../..");
+const root = resolve(__dirname, "../..");
 const file = (path: string) => readFileSync(resolve(root, path), "utf8").replace(/\r\n/g, "\n");
 const sql = file("docs/channels/case-receive-new.sql");
 const undo = file("docs/channels/case-receive-new-rollback.sql");
