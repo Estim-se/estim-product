@@ -142,6 +142,7 @@ describe('support view isolation', () => {
       'src/lib/workspace-columns.ts',
       'src/lib/whatsapp-onboarding.ts',
       'src/lib/onboarding.ts',
+      'supabase/functions/_shared/feature-flag.ts',
     ]);
     for (const file of readdirSync(supportLib).map(f => resolve(supportLib, f))) {
       const outside = imports(file).map(spec => resolveImport(file, spec)).filter((f): f is string => Boolean(f)).map(rel)
