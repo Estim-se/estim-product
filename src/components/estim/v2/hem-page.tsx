@@ -181,8 +181,8 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
   // review always says why, also when only the question list's notices were left.
   const shownWarn = warningLines(choiceWait ? withoutCaseChoiceWait(rawWarn) : rawWarn);
   const warn = shownWarn.length || !(real && d?.review && !d.edited) ? shownWarn : [GENERIC_WARNING];
-  // With SEND_WITH_WARNINGS on for this channel nothing is locked for a draft that waits for review: the list ends with
-  // what the person may do and what the AI never does (the same line as in the Composer's box).
+  // With SEND_WITH_WARNINGS on for this channel a person may send a draft that waits for review as it is: the list ends
+  // with the line that says the reply waits for them (the same line as in the Composer's box).
   const warnLines = d && reviewedMaySend && d.review && !d.edited && warn.length ? [...warn, SEND_WITH_WARNINGS_TEXT.open] : warn;
   const quoteAttIndex = d?.att.findIndex(a => a.startsWith('Offert')) ?? -1;
   const withQuote = Boolean(rt.q && quoteAttIndex >= 0);

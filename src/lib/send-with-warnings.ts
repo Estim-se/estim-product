@@ -7,8 +7,9 @@ import { threadChannel } from '../../supabase/functions/_shared/feature-flag';
 
 /** Everything the box says in this mode (Swedish, no en dash). */
 export const SEND_WITH_WARNINGS_TEXT = {
-  // Ends the warning lines where nothing is locked: what the person may do, and what the AI never does.
-  open: 'Inget är låst. Skicka när du har kontrollerat punkterna. AI:n skickar aldrig det här svaret själv.',
+  // Ends the warning lines where a person may send the draft as it is. The lines above say what to check, not that the
+  // reply waits for the person, so this says that: it is written for someone who never saw a locked button.
+  open: 'Det här svaret skickas inte automatiskt. Skicka det själv när du har kontrollerat punkterna ovan.',
 } as const;
 
 /** True when a person may send a draft that waits for review in this conversation: the flag's part for its channel. */

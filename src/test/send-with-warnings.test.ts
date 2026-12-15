@@ -46,8 +46,10 @@ describe('send with warnings: the flag', () => {
     expect(sendWithWarningsOn(null, 'email')).toBe(false);
   });
 
-  it('says that nothing is locked and that the AI never sends the reply itself', () => {
-    expect(SEND_WITH_WARNINGS_TEXT.open).toBe('Inget är låst. Skicka när du har kontrollerat punkterna. AI:n skickar aldrig det här svaret själv.');
+  it('ends the lines with a reply that is not sent automatically, written for someone who never saw a lock', () => {
+    expect(SEND_WITH_WARNINGS_TEXT.open).toBe('Det här svaret skickas inte automatiskt. Skicka det själv när du har kontrollerat punkterna ovan.');
+    // The person decides whether to send, and nothing recalls the lock this flag lifts.
+    for (const word of ['låst', 'lås', 'AI:n']) expect(SEND_WITH_WARNINGS_TEXT.open.includes(word)).toBe(false);
     expect(SEND_WITH_WARNINGS_TEXT.open).not.toContain('–');
   });
 });

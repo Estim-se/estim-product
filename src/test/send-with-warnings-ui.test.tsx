@@ -1,7 +1,8 @@
 // Send with warnings (flag SEND_WITH_WARNINGS, parts email and whatsapp) in the Inbox and the phone view: a draft that
 // waits for review keeps its plain-Swedish lines. With the part on for the thread's channel the button is free for a
-// person and the box ends with "Inget är låst …" instead of "Se över utkastet."; with the part off everything is as
-// before. Hem has its own test in hem.test.tsx; the send itself is checked in send-with-warnings.test.ts and on the SQL.
+// person and the box ends with "Det här svaret skickas inte automatiskt. …" instead of "Se över utkastet."; with the
+// part off everything is as before. Hem has its own test in hem.test.tsx; the send itself is checked in
+// send-with-warnings.test.ts and on the SQL.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/react';
 import { useSyncExternalStore } from 'react';
@@ -96,7 +97,7 @@ describe('send with warnings in the Inbox', () => {
     }
   });
 
-  it('frees the button for a person with the part on for the channel; the lines stay and the box says nothing is locked', () => {
+  it('frees the button for a person with the part on for the channel; the lines stay and the box says the reply is not sent automatically', () => {
     setup({ SEND_WITH_WARNINGS: ['email'] });
     render(<Live />);
     expect(button().disabled).toBe(false);
@@ -157,7 +158,7 @@ describe('send with warnings in the phone view', () => {
     expect(screen.queryByText(PLAIN_LINES[0]!)).toBeNull();
   });
 
-  it('shows the lines and that nothing is locked with the part on for the channel', () => {
+  it('shows the lines and that the reply is not sent automatically with the part on for the channel', () => {
     setup({ SEND_WITH_WARNINGS: ['email'] });
     render(<Live mobile />);
     expect(button(true).disabled).toBe(false);

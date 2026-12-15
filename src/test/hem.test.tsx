@@ -123,7 +123,7 @@ describe('Hem: Svarsutkast', () => {
   const expand = () => fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
   const warnLines = () => Array.from(document.querySelectorAll('.v2-hem-review-warn li')).map(li => li.textContent);
 
-  it('frees Skicka when SEND_WITH_WARNINGS is on for the channel: the lines to check, then "Inget är låst …"', () => {
+  it('frees Skicka when SEND_WITH_WARNINGS is on for the channel: the lines to check, then that the reply is not sent automatically', () => {
     withFeatures({ SEND_WITH_WARNINGS: ['email'] });
     show(thread(), waiting);
     expect(sendButton().disabled).toBe(false);
@@ -164,7 +164,7 @@ describe('Hem: Svarsutkast', () => {
     expect(warnLines()).toHaveLength(3);
   });
 
-  it('shows no "Inget är låst" for a draft a person edited', () => {
+  it('shows no line about automatic sending for a draft a person edited', () => {
     withFeatures({ SEND_WITH_WARNINGS: ['email'] });
     show(thread(), { ...waiting, edited: true });
     expect(sendButton().disabled).toBe(false);

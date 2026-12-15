@@ -25,7 +25,7 @@ import { QuestionListBox } from './question-list-box';
 import { conversationTitle, hasWaitingChoice, WON_OPEN_TEXT, wonStaysOpen } from '@/lib/case-conversations';
 import { CaseChoiceBoxes, CaseHistories, CaseLabels, CaseMessageMenu, ReplyingTo, caseTags, useCaseConversation } from './case-conversation';
 
-/** The lines above the phone's "Godkänn och skicka" for a draft that waits for review, only where nothing is locked. */
+/** The lines above the phone's "Godkänn och skicka" for a draft that waits for review and may be sent as it is. */
 function phoneReviewLines(draft: Draft | undefined, real: boolean, reviewedMaySend: boolean): string[] {
   if (!real || !draft || !reviewedMaySend || !draft.review || draft.edited) return [];
   const lines = warningLines(draft.warn);
@@ -57,8 +57,8 @@ export function MobileThread({ thread: t }: { thread: Thread }) {
   const deliveryError = rt.deliveryError ?? t.deliveryError;
   const hideEmptyChoiceDraft = choiceWait && !draft?.text.trim() && !state.m.editing && gap.length === 0 && choice.length === 0;
   // SEND_WITH_WARNINGS: with the part on for the channel, "Godkänn och skicka" sends also a draft that waits for review,
-  // so the person sees the lines to check and that nothing is locked (the Composer's box). With the part off the phone
-  // view shows nothing here, as before.
+  // so the person sees the lines to check and that the reply waits for them (the Composer's box). With the part off the
+  // phone view shows nothing here, as before.
   const reviewLines = gap.length === 0 && choice.length === 0 && !hideEmptyChoiceDraft
     ? phoneReviewLines(draft, real, sendWithWarningsOn(workspace, rt.ch)) : [];
   return <div className="mapp"><div className="mtop"><Button variant="prototype" className="link small" onClick={() => actions.mobileGo('list')}><Icon name="back" /> Inkorg</Button><div className="row between mt8"><div className="grow"><h3 className="mobile-thread-name">{t.name}</h3><div className="xs muted mobile-channel"><Icon name={channelIcon(t.ch)} /> {channel(t.ch)} · {conv ? conversationTitle(conv.cases, rt) : t.job}</div></div>{real?(tel&&<Button asChild variant="prototype" className="xbtn"><a href={tel} aria-label={`Ring ${t.name}`} title={`Ring ${t.name}`}><Icon name="phone" /></a></Button>):<Button variant="prototype" className="xbtn" aria-label={`Ring ${t.name}`} title={`Ring ${t.name}`} onClick={() => actions.toast(`Ringer ${t.phone} (simulerat)`)}><Icon name="phone" /></Button>}</div></div>
