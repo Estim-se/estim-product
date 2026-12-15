@@ -202,7 +202,7 @@ export function QuotePortalPage({ token }: { token: string }) {
           )}
           {view.status === 'expired' && (
             <div className="mt-5 rounded-xl bg-[#F7EEDC] p-4 text-sm text-[#7A5A1E]" role="status">
-              <b>Giltighetstiden har gått ut ({svDate(view.expires_at)}).</b> Svara direkt på mejlet om du vill ha en uppdaterad offert.
+              <b>Giltighetstiden har gått ut ({svDate(view.expires_at)}).</b> Svara direkt på meddelandet om du vill ha en uppdaterad offert.
             </div>
           )}
           {view.status === 'accepted' && (
@@ -212,7 +212,7 @@ export function QuotePortalPage({ token }: { token: string }) {
           )}
           {view.status === 'proceeded' && (
             <div className="mt-5 rounded-xl bg-[#E8F1EA] p-4 text-sm text-[#3C6E4A]" role="status">
-              <b>Tack {view.decided_name}!</b> {view.company.name} har fått besked att du vill gå vidare med prisuppskattningen och återkommer för nästa steg eller platsbesök.
+              <b>Tack {view.decided_name}!</b> {view.company.name} har fått besked att du vill gå vidare med prisuppskattningen och återkommer om nästa steg.
             </div>
           )}
           {view.status === 'withdrawn' && (
@@ -388,7 +388,7 @@ export function QuotePortalPage({ token }: { token: string }) {
               </h2>
               <p className="mt-1 text-xs text-[#7B7486]">
                 {estimate
-                  ? 'Inte bindande — företaget får besked att prisnivån känns bra och återkommer för nästa steg eller platsbesök.'
+                  ? 'Inte bindande — företaget får besked att prisnivån känns bra och återkommer om nästa steg.'
                   : 'Fyll i ditt namn och bekräfta för att godkänna offerten. En kopia skickas till din e-post.'}
               </p>
 
@@ -407,14 +407,14 @@ export function QuotePortalPage({ token }: { token: string }) {
 
                 {estimate ? (
                   <label className="block text-xs font-medium text-[#4A4458]">
-                    Meddelande eller förslag på tid (valfritt)
+                    Meddelande (valfritt)
                     <textarea
                       rows={2}
                       maxLength={1000}
                       value={comment}
                       disabled={busy}
                       onChange={(e) => setComment(e.target.value)}
-                      placeholder="T.ex. passar bra nästa vecka för platsbesök"
+                      placeholder="Något du vill att vi ska veta"
                       className="mt-1 w-full rounded-lg border border-[#EBE9E4] px-3 py-2 text-sm text-[#2B2539]"
                     />
                   </label>
@@ -542,7 +542,7 @@ export function QuotePortalPage({ token }: { token: string }) {
 
           {/* Footer */}
           <footer className="mt-6 border-t border-[#EBE9E4] pt-4 text-xs text-[#7B7486]">
-            <p>Har du frågor? Svara direkt på mejlet eller WhatsApp-meddelandet från {view.company.name}.</p>
+            <p>Har du frågor? Svara direkt på meddelandet från {view.company.name}.</p>
             <p className="mt-1">
               {[
                 view.company.name,
