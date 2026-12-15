@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import { useServerFn } from '@tanstack/react-start';
 import { Button } from '@/components/ui/button';
 import { kr } from '@/lib/quote';
+import { addOnQuoteLabel } from '@/lib/thread-cases';
 import { decidePortalQuote, getPortalQuote } from '@/lib/quote-portal.functions';
 import {
   computePortalTotals,
@@ -115,6 +116,7 @@ export function QuotePortalPage({ token }: { token: string }) {
   }
 
   const estimate = view.prisform !== 'fast';
+  const addOnLabel = addOnQuoteLabel(view.parent_quote_nr);
   const isOpen = view.status === 'open';
   const showAddOns = hasOptionalLines(view.lines);
   const showRotSwitch = hasRotEligibleWork(view.lines);
@@ -232,6 +234,9 @@ export function QuotePortalPage({ token }: { token: string }) {
             <h1 className="text-2xl font-normal text-[#2B2539]">
               {estimate ? `Prisuppskattning #${view.quote_nr}` : `Offert #${view.quote_nr}`}
             </h1>
+            {addOnLabel && (
+              <p className="mt-1 text-sm font-medium text-[#7B7486]">{addOnLabel}</p>
+            )}
             <p className="mt-2 text-sm text-[#4A4458]">{view.job}</p>
             <dl className="mt-4 grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl bg-[#F3F2EF] p-4 text-sm">
               <div>

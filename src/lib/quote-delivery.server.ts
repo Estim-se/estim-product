@@ -10,6 +10,7 @@ import {
   type SentQuoteSnapshot,
 } from './quote-delivery-flag';
 import { generateQuotePdf } from './quote-pdf-server';
+import { caseParentQuoteNr } from './thread-cases.server';
 
 export const QUOTE_PDF_BUCKET = 'quote-pdfs';
 const DEFAULT_VALIDITY_DAYS = 30;
@@ -80,6 +81,7 @@ async function loadCompanyLogo(admin: SupabaseClient, companyId: string): Promis
 export async function prepareSentQuoteDelivery(
   admin: SupabaseClient,
   input: { companyId: string; threadId: string; messageId: string; attachments: unknown; channel: string },
+  env: Record<string, string | undefined> = process.env,
 ): Promise<PrepareSentQuoteResult | PrepareSentQuoteFailure> {
   if (!hasAttachedQuote(input.attachments) || (input.channel !== 'email' && input.channel !== 'wa')) {
     return { ok: true, skipped: true };
@@ -87,12 +89,13 @@ export async function prepareSentQuoteDelivery(
   const fail = (error = 'Offert-PDF:en kunde inte skapas. Svaret skickades inte.'): PrepareSentQuoteFailure => ({ ok: false, error });
 
   const untyped = admin as unknown as UntypedAdmin;
-  const [threadRes, quoteRes, companyRes, profileRes, emailConnRes] = await Promise.all([
+  const [threadRes, quoteRes, companyRes, profileRes, emailConnRes, parentQuoteNr] = await Promise.all([
     admin.from('threads').select('id,job,place,customer_id').eq('id', input.threadId).eq('company_id', input.companyId).maybeSingle(),
     admin.from('quotes').select('id,nr,version,owners,add_on,prisform,lines').eq('thread_id', input.threadId).eq('company_id', input.companyId).order('version', { ascending: false }).limit(1).maybeSingle(),
     admin.from('companies').select('id,name,reply_to_email').eq('id', input.companyId).maybeSingle(),
     untyped.from('company_quote_settings').select('org_nr,phone,address,validity_days,terms_text').eq('company_id', input.companyId).maybeSingle(),
     admin.from('email_connections').select('email,status').eq('company_id', input.companyId).maybeSingle(),
+    caseParentQuoteNr(admin, input.companyId, input.threadId, input.channel, env),
   ]);
 
   if (threadRes.error || !threadRes.data || quoteRes.error || !quoteRes.data || companyRes.error || !companyRes.data) {
@@ -133,6 +136,7 @@ export async function prepareSentQuoteDelivery(
     version: 1,
     quote_nr: quoteRes.data.nr,
     quote_version: quoteRes.data.version,
+    ...(parentQuoteNr ? { parent_quote_nr: parentQuoteNr } : {}),
     prisform,
     owners,
     add_on: addOn,

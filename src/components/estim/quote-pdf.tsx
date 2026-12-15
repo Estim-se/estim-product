@@ -1,9 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@/components/ui/button';
 import demo from '@/data/demo.json';
 import type { Thread } from '@/data/inbox';
 import { calc, kr } from '@/lib/quote';
+import { addOnParentQuoteNr, addOnQuoteLabel } from '@/lib/thread-cases';
+import { EstimContext } from './estim-context';
 import { useWorkspace } from './workspace-provider';
 import { useQuery } from '@tanstack/react-query';
 import { getEmailConnection } from '@/lib/email-client';
@@ -12,8 +14,10 @@ import { connectedMailboxAddress } from '@/lib/connected-mailbox';
 // Printable quote document modelled on the customer's template. Company details come
 // from the signed-in company (demo company in demo mode); customer details from the thread.
 // "Ladda ner PDF" uses the browser's print dialog so the PDF matches the preview exactly.
-export function QuotePdf({ thread, onClose }: { thread: Thread; onClose: () => void }) {
+export function QuotePdf({ thread, threads, parentQuoteNr, onClose }: { thread: Thread; threads?: readonly Thread[]; parentQuoteNr?: string | null; onClose: () => void }) {
   const ws = useWorkspace();
+  const store = useContext(EstimContext);
+  const allThreads = threads ?? (store ? (ws.mode === 'real' ? ws.realStore.getSnapshot().threads : store.getSnapshot().threads) : []);
   // Quotes show the company's chosen address, falling back to the connected mailbox.
   const mailbox = useQuery({ queryKey: ['email-connection'], queryFn: () => getEmailConnection(), enabled: ws.mode === 'real', retry: false, staleTime: 30_000 });
   const panelRef = useRef<HTMLElement>(null);
@@ -68,6 +72,7 @@ export function QuotePdf({ thread, onClose }: { thread: Thread; onClose: () => v
   const date = (d: Date) => d.toLocaleDateString('sv-SE', { day: 'numeric', month: 'short', year: 'numeric' });
   const num = (n: number) => Math.round(n).toLocaleString('sv-SE');
   const estimate = q.prisform !== 'fast';
+  const addOnLabel = addOnQuoteLabel(parentQuoteNr ?? addOnParentQuoteNr(thread, allThreads));
 
   return createPortal(<div className="ov pdf-overlay" onClick={onClose}>
     <section ref={panelRef} className="md pdf-panel" role="dialog" aria-modal="true" aria-label={`Offert #${q.nr}`} tabIndex={-1} onClick={e => e.stopPropagation()}>
@@ -84,6 +89,7 @@ export function QuotePdf({ thread, onClose }: { thread: Thread; onClose: () => v
         <div>
           <div className="pdf-co">{company.name}</div>
           <div className="pdf-nr">Offert {q.nr}</div>
+          {addOnLabel && <div className="pdf-addon">{addOnLabel}</div>}
           <dl className="pdf-meta">
             <dt>Offertdatum</dt><dd>{date(today)}</dd>
             <dt>Giltig till</dt><dd>{date(valid)}</dd>
