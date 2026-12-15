@@ -51,6 +51,7 @@ const rel = (file: string) => relative(root, file).replace(/\\/g, '/');
 const route = resolve(src, 'routes/kundvy.$companyId.tsx');
 const view = resolve(src, 'components/estim/support/support-workspace.tsx');
 const entry = resolve(src, 'components/estim/support/use-support-entry.ts');
+const diagnostics = resolve(src, 'components/estim/support/support-diagnostics.tsx');
 const supportLib = resolve(src, 'lib/support');
 
 // The customer workspace's data, store, mutations, AI, sending and browser Supabase client.
@@ -71,7 +72,7 @@ const SERVER_ONLY = (file: string) => /\.server\.ts$/.test(file) || file.endsWit
 
 describe('support view isolation', () => {
   it('never reaches the customer workspace, its store, mutations, AI, sending or the browser client', () => {
-    for (const start of [route, view, entry]) {
+    for (const start of [route, view, entry, diagnostics]) {
       const reached = closure(start, SERVER_ONLY);
       for (const forbidden of FORBIDDEN) {
         expect(reached.has(resolve(root, forbidden)), `${rel(start)} reaches ${forbidden} via ${reached.get(resolve(root, forbidden))}`).toBe(false);
@@ -93,6 +94,7 @@ describe('support view isolation', () => {
     const allowed = new Set([
       'src/components/estim/support/support-workspace.tsx',
       'src/components/estim/support/use-support-entry.ts',
+      'src/components/estim/support/support-diagnostics.tsx',
       'src/components/estim/v2/layout.tsx',
       'src/components/estim/v2/controls.tsx',
       'src/components/estim/v2/scope.tsx',
@@ -103,7 +105,7 @@ describe('support view isolation', () => {
   });
 
   it('keeps support data out of browser storage and other tabs', () => {
-    for (const file of [view, entry, route]) {
+    for (const file of [view, entry, route, diagnostics]) {
       const text = read(file);
       for (const word of ['localStorage', 'sessionStorage', 'BroadcastChannel', 'indexedDB', 'postMessage', 'dangerouslySetInnerHTML', 'createSignedUrl']) {
         expect(text.includes(word), `${rel(file)} uses ${word}`).toBe(false);
@@ -115,9 +117,16 @@ describe('support view isolation', () => {
     const files = readdirSync(supportLib).map(f => resolve(supportLib, f));
     for (const file of files) {
       const text = read(file);
-      for (const write of ['.update(', '.delete(', '.upsert(', '.rpc(', '.storage', 'functions.invoke', 'fetch(']) {
+      for (const write of ['.update(', '.delete(', '.upsert(', '.storage', 'functions.invoke', 'fetch(']) {
         expect(text.includes(write), `${rel(file)} contains ${write}`).toBe(false);
       }
+      // The only database function: the IMMUTABLE price-guard rule (docs/channels/autoreply-reply-safety.sql), which
+      // reads only its arguments. Any other rpc, or an rpc whose name is not written out, fails here.
+      const rpcs = [...text.matchAll(/\.rpc\b/g)].length;
+      const named = [...text.matchAll(/\.rpc\(\s*'([a-z_]+)'/g)].map(m => m[1]);
+      expect(named.length, `${rel(file)} calls an rpc without a literal name`).toBe(rpcs);
+      expect(named.every(name => name === 'estim_autoreply_block_reason'), `${rel(file)} calls ${named.join(',')}`).toBe(true);
+      if (named.length) expect(rel(file)).toBe('src/lib/support/support-diagnostics.server.ts');
       const inserts = [...text.matchAll(/from\('([a-z_]+)'\)\.insert\(/g)].map(m => m[1]);
       expect(inserts.every(t => t === 'support_access_events'), `${rel(file)} inserts into ${inserts.join(',')}`).toBe(true);
       if (file.endsWith('support-snapshot.server.ts')) expect(text.includes('.insert(')).toBe(false);
