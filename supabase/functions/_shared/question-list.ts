@@ -1,7 +1,7 @@
 // Saved question list (flag QUESTION_LIST, parts email and whatsapp; docs/feature-flags.md). One list per thread, kept
 // in threads.interpretation.question_list and carried between interpretations by interpret-request. It replaces
 // guessing from the conversation: every price-deciding question the interpretation raised is tracked as open, asked,
-// answered, "does not know" or unanswered, so write-reply asks what is still open, reminds once without annoying the
+// answered, estimated, "does not know" or unanswered, so write-reply asks what is still open, reminds once without annoying the
 // customer, never asks again what was answered, and the craftsman sees what is missing.
 //
 // Channel-independent and pure (no I/O): the same list serves email now and WhatsApp when its part is switched on.
@@ -10,7 +10,8 @@
 
 import { requestSentences, sameQuestion } from './whatsapp-reply-policy.ts';
 
-export type QuestionStatus = 'oppen' | 'stalld' | 'besvarad' | 'vet_inte' | 'obesvarad';
+/** 'uppskattat': the customer gave an estimate (a range or an unsure number); closed like an answer, never asked again. */
+export type QuestionStatus = 'oppen' | 'stalld' | 'besvarad' | 'vet_inte' | 'obesvarad' | 'uppskattat';
 
 export interface TrackedQuestion {
   id: string;
@@ -20,7 +21,7 @@ export interface TrackedQuestion {
   asked: number;
   /** Time of the latest company message that asked it. */
   asked_at: string | null;
-  /** The customer's words that answered it ('besvarad', 'vet_inte'), or a likely answer to confirm ('stalld'). */
+  /** The customer's words that answered it ('besvarad', 'vet_inte', 'uppskattat'), or a likely answer to confirm ('stalld'). */
   evidence: string | null;
   /** True when evidence is only a likely answer that the next reply should confirm. */
   likely: boolean;
@@ -45,7 +46,7 @@ const timeOf = (m: ListMessage, i: number) => m.time ?? String(i).padStart(12, '
 /** Reads a stored list defensively: anything malformed is dropped, never trusted. */
 export function readQuestionList(value: unknown): QuestionList {
   const raw = value && typeof value === 'object' && Array.isArray((value as { items?: unknown }).items) ? (value as { items: unknown[] }).items : [];
-  const statuses: QuestionStatus[] = ['oppen', 'stalld', 'besvarad', 'vet_inte', 'obesvarad'];
+  const statuses: QuestionStatus[] = ['oppen', 'stalld', 'besvarad', 'vet_inte', 'obesvarad', 'uppskattat'];
   const items: TrackedQuestion[] = [];
   for (const r of raw) {
     if (!r || typeof r !== 'object') continue;
@@ -95,24 +96,31 @@ export function markAsked(list: QuestionList, messages: readonly ListMessage[]):
   };
 }
 
-export interface QuestionAnswer { question_id: string; status: 'besvarad' | 'vet_inte' | 'trolig'; evidence: string }
+/** What the model calls an answer. 'uppskattning' becomes the list status 'uppskattat'; the others keep their name. */
+export type AnswerStatus = 'besvarad' | 'vet_inte' | 'trolig' | 'uppskattning';
+
+export interface QuestionAnswer { question_id: string; status: AnswerStatus; evidence: string }
+
+const ANSWER_STATUSES: AnswerStatus[] = ['besvarad', 'vet_inte', 'trolig', 'uppskattning'];
 
 /**
  * Applies the model's answers. Each needs the customer's own words: the quote must appear in a customer message (after
  * the question was first asked, when it was asked). 'trolig' keeps the question open but lets the next reply confirm it.
- * Anything else is ignored, so a model can never mark a question answered on its own say.
+ * 'uppskattning' (a range or an unsure number) closes the question as 'uppskattat'; without a digit in the quote it is
+ * only a likely answer. Anything else is ignored, so a model can never mark a question answered on its own say.
  */
 export function applyAnswers(list: QuestionList, answers: readonly QuestionAnswer[], messages: readonly ListMessage[]): QuestionList {
   return {
     items: list.items.map(q => {
-      if (q.status === 'besvarad' || q.status === 'vet_inte') return q;
+      if (q.status === 'besvarad' || q.status === 'vet_inte' || q.status === 'uppskattat') return q;
       const a = answers.find(x => x && x.question_id === q.id);
       const quote = a && typeof a.evidence === 'string' ? norm(a.evidence) : '';
-      if (!a || quote.length < 2 || !['besvarad', 'vet_inte', 'trolig'].includes(a.status)) return q;
+      if (!a || quote.length < 2 || !ANSWER_STATUSES.includes(a.status)) return q;
       const found = messages.some((m, i) => m.from === 'kund' && (!q.asked_at || timeOf(m, i) > firstAsk(q, messages)) && norm(m.text).includes(quote));
       if (!found) return q;
       const evidence = a.evidence.trim().slice(0, MAX_EVIDENCE);
-      return a.status === 'trolig' ? { ...q, evidence, likely: true } : { ...q, status: a.status, evidence, likely: false };
+      const kind: AnswerStatus = a.status === 'uppskattning' && !/\d/u.test(evidence) ? 'trolig' : a.status;
+      return kind === 'trolig' ? { ...q, evidence, likely: true } : { ...q, status: kind === 'uppskattning' ? 'uppskattat' : kind, evidence, likely: false };
     }),
   };
 }
@@ -130,10 +138,16 @@ function customerWroteSince(q: TrackedQuestion, messages: readonly ListMessage[]
   return Boolean(q.asked_at) && messages.some((m, i) => m.from === 'kund' && timeOf(m, i) > q.asked_at!);
 }
 
-/** Marks questions asked MAX_ASKS times that the customer still left unanswered after writing again. */
+/**
+ * Marks questions asked MAX_ASKS times that the customer still left unanswered after writing again. One the customer
+ * met with only a likely answer is an estimate instead: closed like an answer, never "not answered".
+ */
 export function settleUnanswered(list: QuestionList, messages: readonly ListMessage[]): QuestionList {
   return {
-    items: list.items.map(q => q.status === 'stalld' && q.asked >= MAX_ASKS && customerWroteSince(q, messages) ? { ...q, status: 'obesvarad' } : q),
+    items: list.items.map(q => {
+      if (q.status !== 'stalld' || q.asked < MAX_ASKS || !customerWroteSince(q, messages)) return q;
+      return q.likely && q.evidence ? { ...q, status: 'uppskattat', likely: false } : { ...q, status: 'obesvarad' };
+    }),
   };
 }
 
@@ -143,12 +157,14 @@ export function updateQuestionList(stored: unknown, followUps: readonly string[]
   return settleUnanswered(applyAnswers(merged, answers, messages), messages);
 }
 
+const CLOSED_STATUSES: QuestionStatus[] = ['besvarad', 'uppskattat', 'vet_inte', 'obesvarad'];
+
 export interface ReplyPlan {
   /** Never asked: may be asked now. */
   ask: TrackedQuestion[];
   /** Asked once, the customer wrote since without answering: remind once, gently. */
   remind: TrackedQuestion[];
-  /** Answered, "does not know" or unanswered after two asks: never asked again. */
+  /** Answered, an estimate, "does not know" or unanswered after two asks: never asked again. */
   closed: TrackedQuestion[];
   /** Asked, the customer has not written since: wait. */
   waiting: TrackedQuestion[];
@@ -158,28 +174,30 @@ export interface ReplyPlan {
 export function replyPlan(list: QuestionList, messages: readonly ListMessage[]): ReplyPlan {
   const remind = list.items.filter(q => q.status === 'stalld' && q.asked < MAX_ASKS && customerWroteSince(q, messages)).slice(0, QUESTIONS_PER_REPLY);
   const ask = list.items.filter(q => q.status === 'oppen').slice(0, Math.max(0, QUESTIONS_PER_REPLY - remind.length));
-  const closed = list.items.filter(q => q.status === 'besvarad' || q.status === 'vet_inte' || q.status === 'obesvarad');
+  const closed = list.items.filter(q => CLOSED_STATUSES.includes(q.status));
   const waiting = list.items.filter(q => q.status === 'stalld' && !remind.includes(q));
   return { ask, remind, closed, waiting };
 }
 
-/** True when nothing is left to ask or wait for: every question is answered, unknown or settled as unanswered. */
+/** True when nothing is left to ask or wait for: every question is answered, estimated, unknown or settled as unanswered. */
 export function questionsDone(list: QuestionList): boolean {
-  return list.items.every(q => q.status === 'besvarad' || q.status === 'vet_inte' || q.status === 'obesvarad');
+  return list.items.every(q => CLOSED_STATUSES.includes(q.status));
 }
 
 const UNANSWERED_NOTICE_PREFIX = 'Kunden har inte svarat på: ';
 const UNKNOWN_NOTICE_PREFIX = 'Kunden vet inte: ';
+const ESTIMATE_NOTICE_PREFIX = 'Kunden har angett en uppskattning: ';
 
 /** What the craftsman needs to know, shown above the draft. */
 export function craftsmanNotices(list: QuestionList): string[] {
   return list.items.flatMap(q => q.status === 'obesvarad' ? [`${UNANSWERED_NOTICE_PREFIX}${q.text} (frågat ${q.asked} gånger)`]
-    : q.status === 'vet_inte' ? [`${UNKNOWN_NOTICE_PREFIX}${q.text}`] : []);
+    : q.status === 'vet_inte' ? [`${UNKNOWN_NOTICE_PREFIX}${q.text}`]
+    : q.status === 'uppskattat' ? [`${ESTIMATE_NOTICE_PREFIX}${q.text}${q.evidence ? ` ("${q.evidence}")` : ''}`] : []);
 }
 
 /** True for an informational notice from the question list (shown to the craftsman, not a broken reply rule). */
 export function isCraftsmanNotice(warning: string): boolean {
-  return warning.startsWith(UNANSWERED_NOTICE_PREFIX) || warning.startsWith(UNKNOWN_NOTICE_PREFIX);
+  return [UNANSWERED_NOTICE_PREFIX, UNKNOWN_NOTICE_PREFIX, ESTIMATE_NOTICE_PREFIX].some(prefix => warning.startsWith(prefix));
 }
 
 /** Filters out informational question-list notices so only broken reply rules count toward needs_review. */
@@ -207,7 +225,9 @@ export function questionListBlock(list: QuestionList, messages: readonly ListMes
   }
   if (plan.closed.length) {
     lines.push('KLART (fråga aldrig igen):');
-    for (const q of plan.closed) lines.push(`- ${q.text} (${q.status === 'besvarad' ? 'besvarad' : q.status === 'vet_inte' ? 'kunden vet inte' : 'obesvarad, hantverkaren tar det'})`);
+    for (const q of plan.closed) lines.push(`- ${q.text} (${q.status === 'besvarad' ? 'besvarad' : q.status === 'vet_inte' ? 'kunden vet inte'
+      : q.status === 'uppskattat' ? `kunden har angett en uppskattning: "${q.evidence ?? ''}"` : 'obesvarad, hantverkaren tar det'})`);
+    if (plan.closed.some(q => q.status === 'uppskattat')) lines.push('Uppskattningar är kundens svar: fråga inte om dem igen, men säg gärna vad priset bygger på (t.ex. "Vi räknar med 6 vägguttag").');
   }
   if (!plan.ask.length && !plan.remind.length) lines.push('Ställ inga prisavgörande följdfrågor i det här svaret.');
   lines.push(`Högst ${QUESTIONS_PER_REPLY} frågor totalt. Säg aldrig att kunden inte svarat, och skriv inte "som jag frågade", "igen" eller "påminner".`);
@@ -248,7 +268,7 @@ export function withQuestionAnswers<T extends { input_schema: Record<string, unk
             type: 'object',
             properties: {
               question_id: { type: 'string' },
-              status: { type: 'string', enum: ['besvarad', 'vet_inte', 'trolig'] },
+              status: { type: 'string', enum: [...ANSWER_STATUSES], description: 'besvarad, vet_inte, trolig (troligen svarat men inte tydligt) eller uppskattning (kunden anger ett intervall eller en osäker siffra)' },
               evidence: { type: 'string', description: 'Ordagrant utdrag ur kundens meddelande' },
             },
             required: ['question_id', 'status', 'evidence'],
@@ -265,7 +285,8 @@ export function questionListPrompt(list: QuestionList): string {
   const lines = open.length ? open.map(q => `- ${q.id} | ${q.text}`) : ['- inga'];
   return `FRÅGELISTA (id | fråga), frågor som ännu inte är besvarade:\n${lines.join('\n')}\n`
     + 'Ange i question_answers varje fråga i listan som kunden har besvarat: status "besvarad" med kundens ordagranna svar som evidence, '
-    + '"vet_inte" när kunden skriver att den inte vet eller inte kan svara, och "trolig" när kunden troligen svarat men inte tydligt. '
+    + '"vet_inte" när kunden skriver att den inte vet eller inte kan svara, "trolig" när kunden troligen svarat men inte tydligt, '
+    + 'och "uppskattning" när kunden anger en uppskattning, ett intervall eller en osäker siffra (t.ex. "kanske 5 eller 6", "runt tio"). '
     + 'Evidence måste stå ordagrant i ett kundmeddelande. Lägg bara nya, obesvarade prisavgörande frågor i follow_up_questions; upprepa inte frågorna i listan där.';
 }
 
@@ -275,7 +296,7 @@ export function parseQuestionAnswers(raw: unknown): QuestionAnswer[] {
   return raw.flatMap(a => {
     if (!a || typeof a !== 'object') return [];
     const r = a as Record<string, unknown>;
-    if (typeof r['question_id'] !== 'string' || typeof r['evidence'] !== 'string' || !['besvarad', 'vet_inte', 'trolig'].includes(r['status'] as string)) return [];
-    return [{ question_id: r['question_id'], status: r['status'] as QuestionAnswer['status'], evidence: r['evidence'] }];
+    if (typeof r['question_id'] !== 'string' || typeof r['evidence'] !== 'string' || !ANSWER_STATUSES.includes(r['status'] as AnswerStatus)) return [];
+    return [{ question_id: r['question_id'], status: r['status'] as AnswerStatus, evidence: r['evidence'] }];
   }).slice(0, MAX_ITEMS);
 }
