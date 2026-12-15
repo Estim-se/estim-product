@@ -16,6 +16,8 @@ export interface QuoteCardLine {
 export interface QuoteEmailCardSnapshot {
   quote_nr: string;
   quote_version: number;
+  /** CASES: parent quote number for an add-on quote ("Tillägg till offert #1002"); omitted when not an add-on. */
+  parent_quote_nr?: string | null;
   prisform: "fast" | "ungefar";
   owners: number;
   add_on: boolean;
@@ -119,6 +121,11 @@ function renderQuotedParent(quotedText: string | null | undefined): string {
   );
 }
 
+function addOnLabelFor(parentQuoteNr: string | null | undefined): string | null {
+  const nr = typeof parentQuoteNr === "string" ? parentQuoteNr.trim() : "";
+  return nr ? `Tillägg till offert #${nr}` : null;
+}
+
 /** Renders the full card-layout quote email (artisan branding, reply text, all quote lines, totals, terms). */
 export function renderQuoteCardEmailHtml(input: QuoteCardEmailInput): string {
   const s = input.snapshot;
@@ -126,7 +133,11 @@ export function renderQuoteCardEmailHtml(input: QuoteCardEmailInput): string {
   const pillColor = estimate ? PILL.amber : PILL.green;
   const pillText = estimate ? "Prisuppskattning · Ej slutgiltig" : "Slutgiltig offert · Fast pris";
   const heading = estimate ? `Prisuppskattning #${s.quote_nr}` : `Offert #${s.quote_nr}`;
-  const preheader = `${heading} från ${s.company.name} — ${svKr(s.totals.betala)} ${s.totals.av > 0 ? "efter ROT" : "inkl. moms"}`;
+  const addOnLabel = addOnLabelFor(s.parent_quote_nr);
+  const preheader = `${heading}${addOnLabel ? ` (${addOnLabel})` : ""} från ${s.company.name} — ${svKr(s.totals.betala)} ${s.totals.av > 0 ? "efter ROT" : "inkl. moms"}`;
+  const addOnHtml = addOnLabel
+    ? `\n              <p style="margin:6px 0 0 0;${FONT}font-size:14px;font-weight:600;color:${MUTED};">${escapeHtml(addOnLabel)}</p>`
+    : "";
 
   const infoRows: [string, string][] = [
     ["Uppdrag", s.job || "—"],
@@ -254,7 +265,7 @@ export function renderQuoteCardEmailHtml(input: QuoteCardEmailInput): string {
                   <td style="padding:6px 12px;background-color:${pillColor.bg};border-radius:999px;${FONT}font-size:12px;color:${pillColor.fg};"><span style="color:${pillColor.dot};">&#9679;</span>&nbsp; ${escapeHtml(pillText)}</td>
                 </tr>
               </table>
-              <h1 style="margin:14px 0 0 0;${FONT}font-size:26px;line-height:1.25;font-weight:400;color:${INK};">${escapeHtml(heading)}</h1>
+              <h1 style="margin:14px 0 0 0;${FONT}font-size:26px;line-height:1.25;font-weight:400;color:${INK};">${escapeHtml(heading)}</h1>${addOnHtml}
               ${renderReplyParagraphs(input.replyText)}
               ${sectionLabel("Översikt")}
               ${infoHtml}
@@ -274,4 +285,30 @@ export function renderQuoteCardEmailHtml(input: QuoteCardEmailInput): string {
   </table>
 </body>
 </html>`;
+}
+
+/** Plain-text counterpart of the quote email card (heading, optional add-on label, reply, summary and totals). */
+export function renderQuoteCardEmailText(input: QuoteCardEmailInput): string {
+  const s = input.snapshot;
+  const estimate = s.prisform !== "fast";
+  const heading = estimate ? `Prisuppskattning #${s.quote_nr}` : `Offert #${s.quote_nr}`;
+  const addOnLabel = addOnLabelFor(s.parent_quote_nr);
+  const totalLabel = `${s.totals.av > 0 ? "Att betala efter ROT" : "Totalt inkl. moms"}${estimate ? " (ca)" : ""}`;
+  const blocks = [
+    s.company.name,
+    heading,
+    ...(addOnLabel ? [addOnLabel] : []),
+    "",
+    input.replyText.replace(/\r\n/g, "\n").trim(),
+    "",
+    `Uppdrag: ${s.job || "—"}`,
+    `Prisform: ${estimate ? "Prisuppskattning (ej slutgiltig)" : "Fast pris"}`,
+    `Giltig till: ${svDate(s.expires_at)}`,
+    "",
+    ...s.lines.map((l) => `- ${l.t}: ${svNum(l.q)} ${l.u} × ${svNum(l.p)} kr = ${svKr(l.q * l.p)}`),
+    "",
+    `${totalLabel}: ${svKr(s.totals.betala)}`,
+    ...(input.portalUrl ? ["", input.portalUrl] : []),
+  ];
+  return blocks.join("\n").trim();
 }
