@@ -38,7 +38,14 @@ import {
   quoteNumbersIn,
 } from "./case-routing.ts";
 import { CASE_CLASSIFY_VERSION, type CaseClassifyResult, classifyCase } from "./case-classify.ts";
-import { CASE_THREAD_COLUMNS, caseSqlMissing, type CaseThreadRow, loadCases, recordCasePlan } from "./case-store.ts";
+import {
+  CASE_NOT_UPDATED_WARNING,
+  CASE_THREAD_COLUMNS,
+  caseSqlMissing,
+  type CaseThreadRow,
+  loadCases,
+  recordCasePlan,
+} from "./case-store.ts";
 
 export { caseSqlMissing };
 
@@ -751,6 +758,9 @@ export async function ingestMail(
     const irt = caseReplyIds[0] ?? null;
     const { route } = caseRouting.plan;
     if (route.mode === "new") {
+      // A new case is made by estim_receive_email (customer matching by the sender's address, name, Message-ID
+      // fields, as before) and joined to the conversation afterwards (case-store.ts), not by estim_case_receive_new,
+      // which takes the anchor's customer.
       const name = customer.name ?? cleanFromName;
       stored = await db.rpc("estim_receive_email", {
         cid: companyId,
@@ -896,6 +906,7 @@ export async function ingestMail(
     caseJobs = recorded.jobs;
     caseWarnings.push(...casePlanWarnings(caseRouting.plan, caseRouting.cases));
     if (recorded.unlinked && !caseWarnings.includes(CASE_UNPLACED_WARNING)) caseWarnings.push(CASE_UNPLACED_WARNING);
+    if (recorded.notUpdated) caseWarnings.push(CASE_NOT_UPDATED_WARNING);
   }
   const keepWon = caseRouting?.plan.route.mode === "keep_status";
 

@@ -158,9 +158,11 @@ async function routeWhatsApp(db: Db, companyId: string, input: IncomingMessage, 
 async function storeWhatsApp(db: Db, companyId: string, input: IncomingMessage, plan: CasePlan, rows: readonly ChatRow[]): Promise<ReceiveResult> {
   const known = rows.map(r => r.id);
   const { route } = plan;
+  // The keys estim_case_receive and estim_case_receive_new read; the customer is the thread's (the anchor's).
+  const payload = { channel: 'wa', text: input.text, provider_message_id: input.provider_message_id, ...(input.sent_at ? { sent_at: input.sent_at } : {}) };
   let saved: RpcResult;
+  let joined = false;
   if (route.mode !== 'new') {
-    const payload = { channel: 'wa', text: input.text, provider_message_id: input.provider_message_id, ...(input.sent_at ? { sent_at: input.sent_at } : {}) };
     saved = await db.rpc('estim_case_receive', { cid: companyId, payload, target_thread: route.target, mode: route.mode });
     if (saved.error) {
       if (!caseSqlMissing(saved.error)) console.error('[receive-message] case receive refused, stored as today');
@@ -171,19 +173,21 @@ async function storeWhatsApp(db: Db, companyId: string, input: IncomingMessage, 
     saved = await db.rpc('estim_receive', { cid: companyId, payload: input });
     if (saved.error) return { saved, linkedJobs: [], keepWon: false };
   } else {
-    // An open thread exists, so estim_receive would join it: a new case of the chat is created next to it
-    // (estim_case_receive_new, proposed for docs/channels/case-conversations.sql; missing: today's path).
+    // An open thread exists, so estim_receive would join it: the new case is made next to it, already in the anchor's
+    // conversation (estim_case_receive_new, docs/channels/case-receive-new.sql; missing or refused: today's path).
     if (!plan.conversationAnchor) return today(db, companyId, input);
-    saved = await db.rpc('estim_case_receive_new', { cid: companyId, payload: input, anchor: plan.conversationAnchor });
+    saved = await db.rpc('estim_case_receive_new', { cid: companyId, payload, anchor: plan.conversationAnchor });
     if (saved.error) {
       if (!caseSqlMissing(saved.error)) console.error('[receive-message] new case refused, stored as today');
       return today(db, companyId, input);
     }
+    joined = true;
   }
   const result = saved.data as { duplicate?: boolean; id?: string; job_id?: string } | null;
   if (!result || result.duplicate || !result.id) return { saved, linkedJobs: [], keepWon: false };
   // A new case must be a new thread: if the receive joined one of the chat's threads, nothing is recorded.
   if (route.mode === 'new' && known.includes(result.id)) return { saved, linkedJobs: [], keepWon: false };
-  const recorded = await recordCasePlan(db, { companyId, plan, threadId: result.id, channel: 'wa', providerMessageId: input.provider_message_id, tag: 'receive-message' });
+  const recorded = await recordCasePlan(db, { companyId, plan, threadId: result.id, channel: 'wa', providerMessageId: input.provider_message_id, tag: 'receive-message', joined });
+  // WhatsApp's route does not wait for the AI, so a linked case left without a job (recorded.notUpdated) is only logged.
   return { saved, linkedJobs: recorded.jobs, keepWon: route.mode === 'keep_status' };
 }

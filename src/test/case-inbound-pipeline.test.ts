@@ -131,6 +131,12 @@ function pipelineDb(extra: Record<string, Row[]> = {}): TestDb {
     (fake.tables['case_message_links'] ??= []).push({ message_id: args['mid'], thread_id: args['tid'], evidence: args['evidence'], linked_by: args['linked'] });
     return { data: { message_id: args['mid'], thread_id: args['tid'] }, error: null };
   };
+  // docs/channels/case-receive-new.sql: the linked case's job, bound to the linked message, in one step.
+  fake.rpcs['estim_case_queue_job'] = args => {
+    const id = `lj-${String(args['tid'])}`;
+    fake.tables['ai_jobs'] = [...fake.rows('ai_jobs'), { id, company_id: args['cid'], thread_id: args['tid'], interpret: true, incoming_message_id: args['mid'], state: 'queued' }];
+    return { data: { thread_id: args['tid'], job_id: id }, error: null };
+  };
   fake.rpcs['estim_case_choice_open'] = args => {
     (fake.tables['case_choices'] ??= []).push({ thread_id: args['tid'], parent_thread_id: args['parent'], state: 'vantar' });
     return { data: { thread_id: args['tid'], state: 'vantar' }, error: null };
@@ -478,7 +484,8 @@ describe('CASES on for email: one mail thread is one conversation with separate 
     // The linked case's job is bound to the linked message itself (stored in another case), so no automatic sender
     // (estim_prepare_auto_send, the channel auto-reply) can match it and send an old draft of that case.
     expect(db.rows('ai_jobs').filter(j => j['thread_id'] === 'ladd')).toEqual([expect.objectContaining({ company_id: 'c1', thread_id: 'ladd', interpret: true, incoming_message_id: mid })]);
-    expect(db.calls).toContainEqual(expect.stringMatching(/^ai_jobs.insert\(\{"company_id":"c1","thread_id":"ladd","interpret":true,"state":"failed"\}\)/));
+    expect(rpcArgs('estim_case_queue_job')).toEqual([{ cid: 'c1', tid: 'ladd', mid }]);
+    expect(db.calls.some(c => c.startsWith('ai_jobs.insert'))).toBe(false);
     expect(db.calls.filter(c => c === 'fetch /functions/v1/interpret-request')).toHaveLength(2);
     expect(rpcCalls('estim_record_email_sender_proof')).toEqual([]); // a message about two cases is for a person
     expect(rpcCalls('estim_case_conversation_join')).toEqual([]); // both are already in the conversation
@@ -521,6 +528,24 @@ describe('CASES on for email: one mail thread is one conversation with separate 
     expect(rpcArgs('estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'ljus', mode: 'join' })]);
     expect(db.rows('ai_jobs').filter(j => j['thread_id'] === 'ladd')).toEqual([]);
     expect(draftWarnings('ljus')).toEqual(['En del av meddelandet kunde inte knytas till ett ärende, kontrollera']);
+  });
+
+  it('without estim_case_queue_job the linked case gets no job (never a plain insert) and the draft says so', async () => {
+    caseOn();
+    db = pipelineDb({ ...laddbox(), threads: [...laddbox().threads,
+      { id: 'ljus', company_id: 'c1', channel: 'email', customer_id: 'cu1', status: 'svar', job: 'Belysning', last_message_at: '2026-12-12T09:00:00Z' }],
+      case_conversations: [{ thread_id: 'ladd', company_id: 'c1', conversation_id: 'ladd' }, { thread_id: 'ljus', company_id: 'c1', conversation_id: 'ladd' }] });
+    db.fail('rpc.estim_case_queue_job', { code: 'PGRST202', message: 'Could not find the function' });
+    model.answer = { cases: [
+      { case: 'A', relation: 'foljdfraga', separate: false, evidence: ['5 spotlights'] },
+      { case: 'B', relation: 'foljdfraga', separate: false, evidence: ['märke på laddbox'] },
+    ] };
+    await run(mail({ text: BOTH, headers: replyTo('out-ladd@foretag.se') }));
+    expect(rpcCalls('estim_case_link_message')).toHaveLength(1);
+    expect(db.rows('ai_jobs').filter(j => j['thread_id'] === 'ladd')).toEqual([]);
+    expect(db.calls.some(c => c.startsWith('ai_jobs.insert'))).toBe(false);
+    expect(db.calls.filter(c => c === 'fetch /functions/v1/interpret-request')).toHaveLength(1);
+    expect(draftWarnings('ljus')).toEqual(['Meddelandet gäller också ett annat ärende som inte uppdaterades, kontrollera det ärendet']);
   });
 
   it('without docs/channels/case-conversations.sql a separate job is a new case offered as merge, as before', async () => {

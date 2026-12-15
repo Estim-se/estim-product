@@ -37,6 +37,11 @@ function waDb(extra: Record<string, Row[]> = {}): TestDb {
   fake.rpcs['estim_receive'] = args => create(args['payload'] as Row);
   fake.rpcs['estim_case_receive_new'] = args => create(args['payload'] as Row);
   fake.rpcs['estim_case_receive'] = args => store(String(args['target_thread']), args['payload'] as Row);
+  fake.rpcs['estim_case_queue_job'] = args => {
+    const id = `lj-${String(args['tid'])}`;
+    fake.tables['ai_jobs'] = [...fake.rows('ai_jobs'), { id, thread_id: args['tid'], interpret: true, incoming_message_id: args['mid'], state: 'queued' }];
+    return { data: { thread_id: args['tid'], job_id: id }, error: null };
+  };
   return fake;
 }
 const calls = (db: TestDb, name: string) => db.calls.filter(c => c.startsWith(`rpc.${name}(`)).map(c => JSON.parse(c.slice(`rpc.${name}(`.length, -1)) as Row);
@@ -94,6 +99,7 @@ describe('CASES whatsapp part on: the chat is the conversation', () => {
     // The won thread was not yet recorded in the chat's conversation: it joins first, then the link.
     expect(calls(db, 'estim_case_conversation_join')).toEqual([{ cid: 'c1', tid: 'w-won', anchor: 'w-open' }]);
     expect(calls(db, 'estim_case_link_message')).toEqual([{ cid: 'c1', mid: 'msg1', tid: 'w-won', evidence: ['märke på laddbox'], linked: 'ai' }]);
+    expect(calls(db, 'estim_case_queue_job')).toEqual([{ cid: 'c1', tid: 'w-won', mid: 'msg1' }]);
     const job = db.rows('ai_jobs').find(j => j['thread_id'] === 'w-won')!;
     expect(job).toEqual(expect.objectContaining({ interpret: true, incoming_message_id: 'msg1', state: 'queued' }));
     expect(out.linkedJobs).toEqual([job['id']]);
@@ -115,9 +121,9 @@ describe('CASES whatsapp part on: the chat is the conversation', () => {
     await receiveIncoming(db, 'c1', { ...INPUT, text }, on,
       answer({ cases: [{ case: 'new', relation: 'ny_forfragan', separate: false, evidence: ['byta alla uttag i garaget'] }] }));
     expect(calls(db, 'estim_receive')).toEqual([]);
-    expect(calls(db, 'estim_case_receive_new')).toEqual([{ cid: 'c1', payload: { ...INPUT, text }, anchor: 'w-open' }]);
+    expect(calls(db, 'estim_case_receive_new')).toEqual([{ cid: 'c1', payload: { channel: 'wa', text, provider_message_id: 'wamid.1' }, anchor: 'w-open' }]);
     expect(calls(db, 'estim_case_route')).toEqual([{ cid: 'c1', tid: 'new1', target: null, case_kind: 'huvud', routed: 'ai', confidence: 0.8 }]);
-    expect(calls(db, 'estim_case_conversation_join')).toEqual([{ cid: 'c1', tid: 'new1', anchor: 'w-open' }]);
+    expect(calls(db, 'estim_case_conversation_join')).toEqual([]); // estim_case_receive_new joins it itself
     expect(calls(db, 'estim_case_choice_open')).toEqual([{ cid: 'c1', tid: 'new1', parent: 'w-open' }]);
   });
 

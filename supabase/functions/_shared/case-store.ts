@@ -120,22 +120,26 @@ export async function loadCases(
   return { cases, conversations: true };
 }
 
-/** What recording a plan did: AI jobs queued for linked cases, and whether a link could not be written. */
-export interface CaseRecord { jobs: string[]; unlinked: boolean }
+/** Shown when another case the message concerns got no AI job (estim_case_queue_job missing or refused). */
+export const CASE_NOT_UPDATED_WARNING = 'Meddelandet gäller också ett annat ärende som inte uppdaterades, kontrollera det ärendet';
+/** What recording a plan did: AI jobs queued for linked cases, a link that could not be written (unlinked), a linked
+ * case that got no AI job (notUpdated). */
+export interface CaseRecord { jobs: string[]; unlinked: boolean; notUpdated: boolean }
 
 /**
  * Records a plan after the message was stored in `threadId` (the primary case): the new case's route
- * (estim_case_route), the conversation (estim_case_conversation_join for the cases not yet in it, then the new case),
- * the waiting choice (estim_case_choice_open) and the links (estim_case_link_message, then an AI job per linked case).
+ * (estim_case_route), the conversation (estim_case_conversation_join for the cases not yet in it, then the new case
+ * unless the receive already put it there: `joined`, estim_case_receive_new),
+ * the waiting choice (estim_case_choice_open) and the links (estim_case_link_message, then estim_case_queue_job).
  * Failures are logged without content and leave an ordinary conversation; a link that fails is reported (unlinked).
  */
 export async function recordCasePlan(
   db: Db,
-  args: { companyId: string; plan: CasePlan; threadId: string; channel: string; providerMessageId: string; tag: string },
+  args: { companyId: string; plan: CasePlan; threadId: string; channel: string; providerMessageId: string; tag: string; joined?: boolean },
 ): Promise<CaseRecord> {
   const { companyId: cid, plan, threadId, tag } = args;
   const { route } = plan;
-  const out: CaseRecord = { jobs: [], unlinked: false };
+  const out: CaseRecord = { jobs: [], unlinked: false, notUpdated: false };
   const fail = (what: string) => console.error(`[${tag}] could not ${what}`);
   if (route.mode === 'new') {
     const linked = await db.rpc('estim_case_route', {
@@ -149,7 +153,7 @@ export async function recordCasePlan(
       const joined = await db.rpc('estim_case_conversation_join', { cid, tid, anchor });
       if (joined.error) fail('join case conversation');
     }
-    if (route.mode === 'new' && threadId !== anchor) {
+    if (route.mode === 'new' && threadId !== anchor && !args.joined) {
       const joined = await db.rpc('estim_case_conversation_join', { cid, tid: threadId, anchor });
       if (joined.error) fail('join case conversation');
     }
@@ -174,22 +178,17 @@ export async function recordCasePlan(
       out.unlinked = true;
       continue;
     }
-    // The linked case gets its own AI job (contract rule 2); the adapter starts it. The job must never send anything
-    // automatically: the insert trigger binds a job to its thread's own latest customer message, and both automatic
-    // senders (estim_prepare_auto_send, estim_channel_autoreply_source) answer only a job whose incoming message is
-    // a customer message of the job's own thread. So the job is inserted as not runnable ('failed', which no claim
-    // takes) and then, in one update, bound to the linked message itself (stored in another case) and queued, as
-    // estim_case_new_from_message restores its message. Neither sender can then match it; an old draft is never sent.
-    const job = await db.from('ai_jobs').insert({ company_id: cid, thread_id: link.caseId, interpret: true, state: 'failed' }).select('id').maybeSingle();
-    const jid = (job.data as { id?: string } | null)?.id;
+    // The linked case gets its own AI job (contract rule 2); the adapter starts it. estim_case_queue_job binds the job
+    // to the linked message itself (stored in another case) in one transaction, so neither automatic sender
+    // (estim_prepare_auto_send, estim_channel_autoreply_source: both need a customer message of the job's own thread)
+    // can match it and an old draft of that case is never sent. Without the function no job is queued (never a plain
+    // insert, which the trigger would bind to that case's own latest message); the draft says the case was not updated.
+    const job = await db.rpc('estim_case_queue_job', { cid, tid: link.caseId, mid });
+    const jid = (job.data as { job_id?: string } | null)?.job_id;
     if (job.error || !jid) {
       fail('queue AI job for linked case');
-      continue;
-    }
-    const bound = await db.from('ai_jobs').update({ incoming_message_id: mid, state: 'queued' }).eq('id', jid).eq('company_id', cid)
-      .eq('state', 'failed').select('id').maybeSingle();
-    if (bound.error || !(bound.data as { id?: string } | null)?.id) fail('bind AI job for linked case');
-    else out.jobs.push(jid);
+      out.notUpdated = true;
+    } else out.jobs.push(jid);
   }
   return out;
 }
