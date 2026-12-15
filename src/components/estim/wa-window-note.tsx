@@ -22,7 +22,7 @@ function WaWindowText() {
   </>;
 }
 
-/** A disabled send control (the button says "Skicka", except on Hem in the mobile view) can still explain the window and offer a clickable settings link. */
+/** A disabled send control (the button says "Skicka") can still explain the window and offer a clickable settings link. */
 export function SendHelp({ children, whatsapp, reason }: { children: ReactNode; whatsapp: boolean; reason: string | undefined }) {
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);

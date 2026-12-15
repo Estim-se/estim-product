@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { Thread } from '@/data/inbox';
 import type { Draft } from '@/lib/estim-store';
 import { canSendDraft } from '@/lib/can-send-draft';
@@ -33,25 +33,54 @@ const show = (t: Thread, d: Draft) => { fx.state = { threads: [t], drafts: { [t.
 afterEach(() => { cleanup(); vi.clearAllMocks(); window.innerWidth = 1024; fx.ws = { drafts: [], documentLibrary: [], features: undefined }; });
 
 describe('Hem: Svarsutkast', () => {
-  it('sends nothing without a click, and exactly once per click on Skicka (one tap on the computer)', () => {
+  it('sends nothing without a click, and exactly once per click on Skicka (one tap on the computer, no dialog)', () => {
     show(thread(), draft());
     expect(fx.send).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: /Godkänn till Anna Berg/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg' }));
     expect(fx.send).toHaveBeenCalledTimes(1);
     expect(fx.send).toHaveBeenCalledWith('t1');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 
-  it('keeps the two taps on Hem in the mobile view: Godkänn first, then Skicka', async () => {
+  // Plan item 3, the user's decision of 2026-12-15: on Hem in the mobile view "Skicka" first asks; the two-tap button
+  // is gone everywhere.
+  it('asks first on Hem in the mobile view: the confirmation names the customer, and only its Skicka sends', () => {
     window.innerWidth = 390;
     show(thread(), draft());
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg' }));
     expect(fx.send).not.toHaveBeenCalled();
-    // The width is read after the first render, as everywhere the app tells a phone from a computer.
-    const approve = await screen.findByRole('button', { name: 'Godkänn till Anna Berg' });
-    fireEvent.click(approve);
+    const dialog = screen.getByRole('alertdialog', { name: 'Skicka svaret till Anna Berg?' });
+    expect(dialog.textContent).toContain('Vill du läsa igenom svaret först? Välj Avbryt och tryck på Granska.');
+    // Avbryt closes it and sends nothing.
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Avbryt' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
     expect(fx.send).not.toHaveBeenCalled();
+    // Again: the confirmation's Skicka sends once.
+    fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Skicka' }));
+    expect(fx.send).toHaveBeenCalledExactlyOnceWith('t1');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('asks only on a phone: from the mobile breakpoint and above, Hem sends with one tap', () => {
+    window.innerWidth = 768;
+    show(thread(), draft());
+    expect(screen.queryByRole('button', { name: /Godkänn till Anna Berg/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg' }));
     expect(fx.send).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('still asks in the mobile view from the expanded review, whose Skicka (granskat) sends once confirmed', () => {
+    window.innerWidth = 390;
+    show(thread(), draft());
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg (granskat)' }));
+    expect(fx.send).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Skicka' }));
+    expect(fx.send).toHaveBeenCalledExactlyOnceWith('t1');
   });
 
   it('Granska expands the draft; only "Inkorgen" opens Inkorg, nothing is sent', () => {

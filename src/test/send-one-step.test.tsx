@@ -1,6 +1,6 @@
 // The send button sends with one tap (plan item 3): in the inbox's composer the button says "Skicka", on the computer
-// and on the phone, with the same blocks as before. The two taps (Godkänn, then Skicka) remain only on Hem in the
-// mobile view; that is checked in hem.test.tsx.
+// and on the phone, with the same blocks as before. Only Hem in the mobile view asks first, with the app's
+// confirmation; that is checked in hem.test.tsx.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useSyncExternalStore } from 'react';
@@ -64,6 +64,8 @@ describe.each([['the computer', 1280], ['the phone', 390]] as const)('the send b
     await tap();
     expect(delivery).toHaveBeenCalledTimes(1);
     expect(delivery).toHaveBeenCalledWith(TID);
+    // The inbox never asks first; only Hem in the mobile view does.
+    expect(screen.queryByRole('alertdialog')).toBeNull();
   });
 });
 
