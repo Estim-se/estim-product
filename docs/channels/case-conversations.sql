@@ -69,7 +69,10 @@ CREATE TABLE IF NOT EXISTS public.case_choices (
 );
 CREATE INDEX IF NOT EXISTS case_choices_parent_idx ON public.case_choices(parent_thread_id);
 
--- Read within the company; written only through the functions below.
+-- Read within the company; written only through the functions below. Grants come before the policies.
+REVOKE ALL ON public.case_conversations, public.case_message_links, public.case_choices FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.case_conversations, public.case_message_links, public.case_choices TO authenticated;
+GRANT ALL ON public.case_conversations, public.case_message_links, public.case_choices TO service_role;
 ALTER TABLE public.case_conversations ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.case_message_links ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.case_choices ENABLE ROW LEVEL SECURITY;
@@ -79,9 +82,6 @@ DROP POLICY IF EXISTS case_choices_company_read ON public.case_choices;
 CREATE POLICY case_conversations_company_read ON public.case_conversations FOR SELECT TO authenticated USING (company_id = public.my_company());
 CREATE POLICY case_message_links_company_read ON public.case_message_links FOR SELECT TO authenticated USING (company_id = public.my_company());
 CREATE POLICY case_choices_company_read ON public.case_choices FOR SELECT TO authenticated USING (company_id = public.my_company());
-REVOKE ALL ON public.case_conversations, public.case_message_links, public.case_choices FROM PUBLIC, anon, authenticated;
-GRANT SELECT ON public.case_conversations, public.case_message_links, public.case_choices TO authenticated;
-GRANT ALL ON public.case_conversations, public.case_message_links, public.case_choices TO service_role;
 
 -- Internal: the conversation key of a thread (its row, else the thread itself).
 CREATE OR REPLACE FUNCTION public.estim_case_conversation_of(tid uuid)
