@@ -7,6 +7,7 @@ import demo from '@/data/demo.json';
 import { channelIcon, type Thread } from '@/data/inbox';
 import { canSendDraft } from '@/lib/can-send-draft';
 import { GENERIC_WARNING, warningLines } from '@/lib/warning-text';
+import { SEND_WITH_WARNINGS_TEXT, sendWithWarningsOn } from '@/lib/send-with-warnings';
 import { waHoursLeft } from '@/lib/channel-rules';
 import { isRowTap, pendingDraftThreads, quoteDraftThreads, ROW_TAP_IGNORE, unreadThreads } from '@/lib/hem';
 import { calc, kr } from '@/lib/quote';
@@ -167,7 +168,9 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
   const rt = conv?.drafting ?? t;
   const d = state.drafts[rt.id];
   const convMsgs = useMemo(() => (conv ? conv.messages.map(e => e.message) : rt.msgs), [conv, rt.msgs]);
-  const gate = canSendDraft(rt, d, real);
+  // SEND_WITH_WARNINGS: with the part on for the conversation's channel, a draft that waits for review does not lock the button.
+  const reviewedMaySend = real && sendWithWarningsOn(workspace, rt.ch);
+  const gate = canSendDraft(rt, d, real, reviewedMaySend);
   // Price box (PRICE_GAP_BOX): empty with the flag off, so the review is unchanged.
   const gap = real && canUseAiDraft(convMsgs) ? priceGapVisible(workspace.data?.priceGapChannels, rt.ch, d) : [];
   // Price choice (QUOTE_KEEP_EDITS): empty with the flag off.
@@ -178,6 +181,9 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
   // review always says why, also when only the question list's notices were left.
   const shownWarn = warningLines(choiceWait ? withoutCaseChoiceWait(rawWarn) : rawWarn);
   const warn = shownWarn.length || !(real && d?.review && !d.edited) ? shownWarn : [GENERIC_WARNING];
+  // With SEND_WITH_WARNINGS on for this channel a person may send a draft that waits for review as it is: the list ends
+  // with the line that says the reply waits for them (the same line as in the Composer's box).
+  const warnLines = d && reviewedMaySend && d.review && !d.edited && warn.length ? [...warn, SEND_WITH_WARNINGS_TEXT.open] : warn;
   const quoteAttIndex = d?.att.findIndex(a => a.startsWith('Offert')) ?? -1;
   const withQuote = Boolean(rt.q && quoteAttIndex >= 0);
   const otherAtts = (d?.att ?? []).map((label, index) => ({ label, index })).filter(({ index }) => !(withQuote && index === quoteAttIndex));
@@ -280,7 +286,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
         </div>
       </div>}
       {real && d && <DraftAttachments threadId={rt.id} channel={d.ch} look="hem" readOnly />}
-      {warn.length ? <ul className="v2-hem-review-warn">{warn.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
+      {warnLines.length ? <ul className="v2-hem-review-warn">{warnLines.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
       </>}
       </>}
       {!inEditor && <div className="v2-hem-review-foot">

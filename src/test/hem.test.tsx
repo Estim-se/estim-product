@@ -5,7 +5,8 @@ import type { Draft } from '@/lib/estim-store';
 import { canSendDraft } from '@/lib/can-send-draft';
 import { daysSinceQuoteSent, isRowTap, quoteDraftThreads, sentAgoText, unreadThreads } from '@/lib/hem';
 
-const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), editDraft: vi.fn(), delAtt: vi.fn(), openDrawer: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> }, ws: { drafts: [] as unknown[], documentLibrary: [] as unknown[] } }));
+// `features` is the workspace's flag view (send-with-warnings.test.tsx in this file); absent everywhere else.
+const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), editDraft: vi.fn(), delAtt: vi.fn(), openDrawer: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> }, ws: { drafts: [] as unknown[], documentLibrary: [] as unknown[] } as { drafts: unknown[]; documentLibrary: unknown[]; features?: unknown } }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => fx.navigate,
   Link: ({ to, children, className }: React.PropsWithChildren<{ to: string; className?: string }>) => <a href={to} className={className}>{children}</a>,
@@ -16,9 +17,10 @@ vi.mock('@tanstack/react-query', async () => ({ useQuery: () => ({ data: [] }), 
 vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: fx.state, actions: { send: fx.send, select: fx.select, editDraft: fx.editDraft, delAtt: fx.delAtt, openDrawer: fx.openDrawer } }) }));
 // Hem exists only in the new look; its embedded composer must render that look whatever VITE_NEW_UI the run has.
 vi.mock('@/lib/new-ui', async orig => ({ ...(await orig<typeof import('@/lib/new-ui')>()), useNewUi: () => true }));
-vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [], drafts: fx.ws.drafts, documentLibrary: fx.ws.documentLibrary } }) }));
+vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [], drafts: fx.ws.drafts, documentLibrary: fx.ws.documentLibrary, features: fx.ws.features } }) }));
 
 import { HemPage } from '@/components/estim/v2/hem-page';
+import { SEND_WITH_WARNINGS_TEXT } from '@/lib/send-with-warnings';
 
 const thread = (o: Partial<Thread> = {}): Thread => ({
   id: 't1', name: 'Anna Berg', ini: 'AB', ch: 'email', chs: ['email'], time: '16:08', place: '', addr: '', phone: '', email: 'a@b.se',
@@ -27,7 +29,7 @@ const thread = (o: Partial<Thread> = {}): Thread => ({
 const draft = (o: Partial<Draft> = {}): Draft => ({ text: 'Hej!', v: 'std', ch: 'email', att: [], edited: false, ...o });
 const show = (t: Thread, d: Draft) => { fx.state = { threads: [t], drafts: { [t.id]: d } }; return render(<HemPage />); };
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); fx.ws = { drafts: [], documentLibrary: [] }; });
+afterEach(() => { cleanup(); vi.clearAllMocks(); fx.ws = { drafts: [], documentLibrary: [], features: undefined }; });
 
 describe('Hem: Svarsutkast', () => {
   it('sends nothing without a click, and exactly once per click on Skicka', () => {
@@ -111,6 +113,64 @@ describe('Hem: Svarsutkast', () => {
     expect(canSendDraft(thread({ waWin: false }), draft({ ch: 'email' }), true).ok).toBe(true);
     expect(wa.note).toContain('Utanför 24 h');
     expect(wa.reason).toContain('24 timmar');
+  });
+
+  // SEND_WITH_WARNINGS: with the part on for the thread's channel a person may send a draft that waits for review.
+  const waiting = draft({ review: true, warn: ['Åtaganderegel: ange underlaget för varje tid, datum eller åtagande i commitments', 'Dokumentvalet är inte tillåtet'] });
+  const withFeatures = (parts: Record<string, string[]>) => { fx.ws = { drafts: [], documentLibrary: [], features: { on: [], parts, testCompany: false, testCompanies: true } }; };
+  // The row's button; the expanded review has a second one with the same name.
+  const sendButton = () => screen.getAllByRole('button', { name: /^Godkänn till Anna Berg/ })[0] as HTMLButtonElement;
+  const expand = () => fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+  const warnLines = () => Array.from(document.querySelectorAll('.v2-hem-review-warn li')).map(li => li.textContent);
+
+  it('frees Skicka when SEND_WITH_WARNINGS is on for the channel: the lines to check, then that the reply is not sent automatically', () => {
+    withFeatures({ SEND_WITH_WARNINGS: ['email'] });
+    show(thread(), waiting);
+    expect(sendButton().disabled).toBe(false);
+    expand();
+    expect(warnLines()).toEqual([
+      'Utkastet nämner en tid eller något firman lovat. Kontrollera att det stämmer med samtalet.',
+      'Ett dokument som AI:n valde kunde inte bifogas.',
+      SEND_WITH_WARNINGS_TEXT.open,
+    ]);
+    expect(screen.queryByText(/Se över utkastet/)).toBeNull();
+    fireEvent.click(sendButton());
+    expect(fx.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Skicka till Anna Berg' })[0]!);
+    expect(fx.send).toHaveBeenCalledExactlyOnceWith('t1');
+  });
+
+  it('keeps Skicka locked when the part is off, also for a WhatsApp thread with only the email part', () => {
+    withFeatures({ QUESTION_LIST: ['email'] });
+    show(thread(), waiting);
+    expect(sendButton().disabled).toBe(true);
+    expand();
+    expect(warnLines()).toEqual([
+      'Utkastet nämner en tid eller något firman lovat. Kontrollera att det stämmer med samtalet.',
+      'Ett dokument som AI:n valde kunde inte bifogas.',
+    ]);
+    expect(screen.queryByText(SEND_WITH_WARNINGS_TEXT.open)).toBeNull();
+    cleanup();
+    withFeatures({ SEND_WITH_WARNINGS: ['email'] });
+    show(thread({ ch: 'wa', chs: ['wa'] }), { ...waiting, ch: 'wa' });
+    expect(sendButton().disabled).toBe(true);
+    expand();
+    expect(screen.queryByText(SEND_WITH_WARNINGS_TEXT.open)).toBeNull();
+    cleanup();
+    withFeatures({ SEND_WITH_WARNINGS: ['whatsapp'] });
+    show(thread({ ch: 'wa', chs: ['wa'] }), { ...waiting, ch: 'wa' });
+    expect(sendButton().disabled).toBe(false);
+    expand();
+    expect(warnLines()).toHaveLength(3);
+  });
+
+  it('shows no line about automatic sending for a draft a person edited', () => {
+    withFeatures({ SEND_WITH_WARNINGS: ['email'] });
+    show(thread(), { ...waiting, edited: true });
+    expect(sendButton().disabled).toBe(false);
+    expand();
+    expect(warnLines()).toHaveLength(2);
+    expect(screen.queryByText(SEND_WITH_WARNINGS_TEXT.open)).toBeNull();
   });
 
   it('explains why sending is off, and gives no reason when it is allowed', () => {

@@ -84,6 +84,11 @@ export const FEATURE_FLAGS = {
   // interpret-request asks whether a reply is needed and write-reply keeps the waiting draft without a model call when
   // the customer only thanks or confirms (_shared/thanks-only.ts, _shared/person-draft.ts).
   THANKS_NO_REPLY: { label: 'Inget nytt AI-svar när kunden bara tackar eller bekräftar', group: 'Inkorgen', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // A draft that waits for review (needs_review with warnings) no longer locks Skicka for a person, who approves the
+  // reply by sending it (src/lib/can-send-draft.ts, src/lib/send-with-warnings.ts, src/lib/send-with-warnings.server.ts;
+  // SQL in docs/channels/send-with-warnings.sql, and without it today's lock). The AI still never sends such a reply
+  // itself: the functions that reserve an automatic send are unchanged. The part is the thread's channel.
+  SEND_WITH_WARNINGS: { label: 'Varningar låser inte Skicka: en person får skicka, AI:n skickar aldrig själv', group: 'Inkorgen', added: '2026-12-15', parts: ['email', 'whatsapp'] },
   // Admin Support Mode (src/lib/support/): a platform admin opens a company's customer view read-only. Checked per
   // target company with featureForCompany by the support gateway; every access is recorded in support_access_events
   // (docs/access/support-access-events.sql), and without that table the view does not open.
