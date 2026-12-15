@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 import {
-  applyAnswers, craftsmanNotices, markAsked, mergeQuestions, questionListBlock, questionsDone, readQuestionList, reminderProblems,
-  repeatedQuestionProblems, replyPlan, updateQuestionList, type ListMessage,
+  applyAnswers, craftsmanNotices, isCraftsmanNotice, markAsked, mergeQuestions, questionListBlock, questionsDone, readQuestionList, reminderProblems,
+  repeatedQuestionProblems, replyPlan, updateQuestionList, withoutCraftsmanNotices, type ListMessage,
 } from "../../supabase/functions/_shared/question-list";
-import { sameQuestion, whatsappContentProblems } from "../../supabase/functions/_shared/whatsapp-reply-policy";
+import { sameQuestion, whatsappContentProblems, whatsappNeedsReview } from "../../supabase/functions/_shared/whatsapp-reply-policy";
+import { canSendDraft } from "@/lib/can-send-draft";
 
 const t = (n: number) => `2026-12-14T10:${String(n).padStart(2, "0")}:00Z`;
 const UTTAG = "Hur många uttag gäller det?";
@@ -132,6 +133,43 @@ describe("asking, reminding and telling the craftsman", () => {
     expect(reminderProblems("Du har inte svarat på hur många uttag det är.")).toHaveLength(1);
     expect(reminderProblems("Som jag frågade tidigare: hur många uttag?")).toHaveLength(1);
     expect(reminderProblems("Jag kan ha missat att det besvarats, men hur många uttag gäller det?")).toEqual([]);
+  });
+
+  it("filters out informational craftsman notices without hiding real review warnings", () => {
+    const notices = craftsmanNotices({
+      items: [
+        { id: "q1", text: UTTAG, status: "obesvarad", asked: 2, asked_at: t(4), evidence: null, likely: false },
+        { id: "q2", text: "Har ni något dokument eller ritning?", status: "vet_inte", asked: 1, asked_at: t(2), evidence: "vet inte", likely: false },
+      ],
+    });
+    expect(notices).toEqual([
+      `Kunden har inte svarat på: ${UTTAG} (frågat 2 gånger)`,
+      "Kunden vet inte: Har ni något dokument eller ritning?",
+    ]);
+    for (const notice of notices) expect(isCraftsmanNotice(notice)).toBe(true);
+    expect(withoutCraftsmanNotices(notices)).toEqual([]);
+    expect(whatsappNeedsReview(withoutCraftsmanNotices(notices))).toBe(false);
+
+    // Real rule violations (including question-list reply rules) are never treated as notices.
+    const realWarnings = [
+      ...reminderProblems("Du har inte svarat på frågan."),
+      "Åtagenderegel: ange underlaget för varje tid, datum eller åtagande i commitments",
+      "Materialregel: säg inte att material ingår utan exakt produkt angiven av kunden",
+      "Belopp som inte finns i kalkylen: 9999 kr",
+      "Dokumentregel: lova inga dokument som inte väljs för utskick",
+      "Underlag saknas: Dimmer är inte prissatt eftersom kunden inte har bett om det. Kontrollera innan svaret skickas.",
+    ];
+    for (const warning of realWarnings) expect(isCraftsmanNotice(warning)).toBe(false);
+    expect(withoutCraftsmanNotices([...notices, ...realWarnings])).toEqual(realWarnings);
+    expect(whatsappNeedsReview(withoutCraftsmanNotices([...notices, realWarnings[1]!]))).toBe(true);
+
+    // A draft with only notices has needs_review=false and can be approved without editing; a real warning blocks until edited.
+    const thread = { pendingSender: null, waWin: true };
+    const noticeOnlyDraft = { text: "Hej, här är svaret.", v: "std" as const, ch: "email" as const, att: [], edited: false, warn: notices, review: false };
+    expect(canSendDraft(thread, noticeOnlyDraft, true)).toMatchObject({ ok: true, reason: undefined });
+    const blockedDraft = { ...noticeOnlyDraft, warn: [...notices, realWarnings[1]!], review: true };
+    expect(canSendDraft(thread, blockedDraft, true).ok).toBe(false);
+    expect(canSendDraft(thread, { ...blockedDraft, edited: true }, true).ok).toBe(true);
   });
 });
 
