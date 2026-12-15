@@ -198,6 +198,131 @@ export type Database = {
           },
         ]
       }
+      case_choices: {
+        Row: {
+          chosen_at: string | null
+          chosen_by: string | null
+          company_id: string
+          created_at: string
+          parent_thread_id: string
+          state: string
+          thread_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          chosen_at?: string | null
+          chosen_by?: string | null
+          company_id: string
+          created_at?: string
+          parent_thread_id: string
+          state?: string
+          thread_id: string
+          updated_at?: string
+        }
+        Update: {
+          chosen_at?: string | null
+          chosen_by?: string | null
+          company_id?: string
+          created_at?: string
+          parent_thread_id?: string
+          state?: string
+          thread_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "case_choices_company_id_parent_thread_id_fkey"
+            columns: ["company_id", "parent_thread_id"]
+            isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["company_id", "id"]
+          },
+          {
+            foreignKeyName: "case_choices_company_id_thread_id_fkey"
+            columns: ["company_id", "thread_id"]
+            isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["company_id", "id"]
+          },
+        ]
+      }
+      case_conversations: {
+        Row: {
+          company_id: string
+          conversation_id: string
+          created_at: string
+          thread_id: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          conversation_id: string
+          created_at?: string
+          thread_id: string
+          updated_at?: string
+        }
+        Update: {
+          company_id?: string
+          conversation_id?: string
+          created_at?: string
+          thread_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "case_conversations_company_id_thread_id_fkey"
+            columns: ["company_id", "thread_id"]
+            isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["company_id", "id"]
+          },
+        ]
+      }
+      case_message_links: {
+        Row: {
+          company_id: string
+          created_at: string
+          evidence: string[]
+          linked_by: string
+          message_id: string
+          thread_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          created_at?: string
+          evidence?: string[]
+          linked_by: string
+          message_id: string
+          thread_id: string
+        }
+        Update: {
+          company_id?: string
+          created_at?: string
+          evidence?: string[]
+          linked_by?: string
+          message_id?: string
+          thread_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "case_message_links_company_id_thread_id_fkey"
+            columns: ["company_id", "thread_id"]
+            isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["company_id", "id"]
+          },
+          {
+            foreignKeyName: "case_message_links_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       channel_autoreply_jobs: {
         Row: {
           attempts: number
@@ -5004,7 +5129,58 @@ export type Database = {
         Args: { request_id: string }
         Returns: undefined
       }
+      estim_case_choice_open: {
+        Args: { cid: string; parent: string; tid: string }
+        Returns: Json
+      }
+      estim_case_choose: {
+        Args: { choice: string; tid: string }
+        Returns: Json
+      }
       estim_case_complete: { Args: { tid: string }; Returns: Json }
+      estim_case_conversation_join: {
+        Args: { anchor: string; cid: string; tid: string }
+        Returns: Json
+      }
+      estim_case_conversation_of: { Args: { tid: string }; Returns: string }
+      estim_case_conversation_put: {
+        Args: { anchor: string; cid: string; tid: string }
+        Returns: string
+      }
+      estim_case_link_check: {
+        Args: {
+          cid: string
+          m: Omit<
+            Database["public"]["Tables"]["messages"]["Row"],
+            Database["public"]["Tables"]["messages"]["ComputedFields"]
+          >
+          tid: string
+        }
+        Returns: undefined
+      }
+      estim_case_link_message: {
+        Args: {
+          cid: string
+          evidence: string[]
+          linked?: string
+          mid: string
+          tid: string
+        }
+        Returns: Json
+      }
+      estim_case_merge: {
+        Args: { actor: string; cid: string; src: string; target: string }
+        Returns: Json
+      }
+      estim_case_move_message: {
+        Args: { mid: string; target: string }
+        Returns: Json
+      }
+      estim_case_new_from_message: { Args: { mid: string }; Returns: Json }
+      estim_case_person_link: {
+        Args: { link_on: boolean; mid: string; tid: string }
+        Returns: Json
+      }
       estim_case_receive: {
         Args: {
           cid: string
