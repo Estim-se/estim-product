@@ -31,12 +31,13 @@ import { Btn, EmptyState, Pill } from '../v2/controls';
 import { Loading, StatePage } from '../v2/scope';
 import { CompanyEditor, DocumentsEditor, MomentsEditor, SupportAdminNotice, SupportChanges } from './support-admin';
 import { useSupportAdmin, type SupportAdminView } from './use-support-admin';
+import { CompanyDiagnosticsPanel, ThreadDiagnosticsPanel } from './support-diagnostics';
 
 
-type Tab = 'oversikt' | 'inkorg' | 'offerter' | 'foretag' | 'dokument';
-const TABS: [Tab, string][] = [['oversikt', 'Översikt'], ['inkorg', 'Inkorg'], ['offerter', 'Offerter'], ['foretag', 'Företag'], ['dokument', 'Dokument']];
+type Tab = 'oversikt' | 'inkorg' | 'offerter' | 'foretag' | 'dokument' | 'diagnostik';
+const TABS: [Tab, string][] = [['oversikt', 'Översikt'], ['inkorg', 'Inkorg'], ['offerter', 'Offerter'], ['foretag', 'Företag'], ['dokument', 'Dokument'], ['diagnostik', 'Diagnostik']];
 // Every query key the support view uses; all are removed on exit, on a refusal and when the route unmounts.
-const SUPPORT_KEYS = ['support-workspace', 'support-thread', 'support-check', 'support-admin'] as const;
+const SUPPORT_KEYS = ['support-workspace', 'support-thread', 'support-check', 'support-admin', 'support-diagnostics', 'support-thread-diagnostics'] as const;
 
 const when = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' }) : '–';
 const text = (value: unknown) => typeof value === 'string' ? value : '';
@@ -147,6 +148,7 @@ function LiveSupportView({ companyId, onRefused, onExit, exiting }: { companyId:
         {tab === 'offerter' && <Quotes snapshot={snapshot} />}
         {tab === 'foretag' && <Company snapshot={snapshot} companyId={companyId} admin={admin} />}
         {tab === 'dokument' && (admin ? <Card><SupportAdminNotice admin={admin} /><DocumentsEditor companyId={companyId} admin={admin} /></Card> : <Documents snapshot={snapshot} />)}
+        {tab === 'diagnostik' && <CompanyDiagnosticsPanel companyId={companyId} />}
       </div>
     </Page>
   </div>;
@@ -169,6 +171,7 @@ function Overview({ snapshot }: { snapshot: SupportSnapshot }) {
 
 function Inbox({ snapshot, companyId }: { snapshot: SupportSnapshot; companyId: string }) {
   const [selected, setSelected] = useState<string | null>(null);
+  const [diagnostics, setDiagnostics] = useState(false);
   const customers = useMemo(() => new Map(snapshot.customers.map(c => [c.id, c])), [snapshot.customers]);
   if (!snapshot.threads.length) return <EmptyState title="Inga konversationer" />;
   const thread = snapshot.threads.find(t => t.id === selected) ?? null;
@@ -178,7 +181,7 @@ function Inbox({ snapshot, companyId }: { snapshot: SupportSnapshot; companyId: 
         const customer = t.customer_id ? customers.get(t.customer_id) : undefined;
         const status = threadUiStatus(t.status);
         return <li key={t.id}>
-          <button type="button" aria-current={t.id === selected} onClick={() => setSelected(t.id)} className={`support-thread${t.id === selected ? ' on' : ''}`} style={{ width: '100%', textAlign: 'left', padding: '8px 10px', borderRadius: 8, background: t.id === selected ? 'rgba(0,0,0,.06)' : 'transparent' }}>
+          <button type="button" aria-current={t.id === selected} onClick={() => { setSelected(t.id); setDiagnostics(false); }} className={`support-thread${t.id === selected ? ' on' : ''}`} style={{ width: '100%', textAlign: 'left', padding: '8px 10px', borderRadius: 8, background: t.id === selected ? 'rgba(0,0,0,.06)' : 'transparent' }}>
             <strong>{customer?.name || customer?.email || customer?.phone || 'Okänd kund'}</strong>
             <span className="muted small"> · {t.channel}</span>
             <div className="small">{t.job || 'Ingen jobbtitel'}</div>
@@ -187,7 +190,14 @@ function Inbox({ snapshot, companyId }: { snapshot: SupportSnapshot; companyId: 
         </li>;
       })}
     </ul>
-    <div>{thread ? <Conversation snapshot={snapshot} companyId={companyId} threadId={thread.id} /> : <EmptyState title="Välj en konversation" />}</div>
+    <div>{thread ? <>
+      <Conversation snapshot={snapshot} companyId={companyId} threadId={thread.id} />
+      <Section id="support-thread-diagnostics" label="Diagnostik">
+        {/* Read only while open: why the draft, quote and automatic reply look as they do. Nothing reruns or sends. */}
+        <Btn variant="light" onClick={() => setDiagnostics(open => !open)} aria-expanded={diagnostics}>{diagnostics ? 'Dölj diagnostik' : 'Visa diagnostik'}</Btn>
+        {diagnostics && <ThreadDiagnosticsPanel key={thread.id} companyId={companyId} threadId={thread.id} />}
+      </Section>
+    </> : <EmptyState title="Välj en konversation" />}</div>
   </div>;
 }
 

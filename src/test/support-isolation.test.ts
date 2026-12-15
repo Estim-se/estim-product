@@ -53,6 +53,7 @@ const view = resolve(src, 'components/estim/support/support-workspace.tsx');
 const entry = resolve(src, 'components/estim/support/use-support-entry.ts');
 const editors = resolve(src, 'components/estim/support/support-admin.tsx');
 const adminHook = resolve(src, 'components/estim/support/use-support-admin.ts');
+const diagnostics = resolve(src, 'components/estim/support/support-diagnostics.tsx');
 const supportLib = resolve(src, 'lib/support');
 
 // The customer workspace's data, store, mutations, AI, sending and browser Supabase client.
@@ -73,7 +74,7 @@ const SERVER_ONLY = (file: string) => /\.server\.ts$/.test(file) || file.endsWit
 
 describe('support view isolation', () => {
   it('never reaches the customer workspace, its store, mutations, AI, sending or the browser client', () => {
-    for (const start of [route, view, entry, editors, adminHook]) {
+    for (const start of [route, view, entry, editors, adminHook, diagnostics]) {
       const reached = closure(start, SERVER_ONLY);
       for (const forbidden of FORBIDDEN) {
         expect(reached.has(resolve(root, forbidden)), `${rel(start)} reaches ${forbidden} via ${reached.get(resolve(root, forbidden))}`).toBe(false);
@@ -97,6 +98,7 @@ describe('support view isolation', () => {
       'src/components/estim/support/use-support-entry.ts',
       'src/components/estim/support/support-admin.tsx',
       'src/components/estim/support/use-support-admin.ts',
+      'src/components/estim/support/support-diagnostics.tsx',
       'src/components/estim/v2/layout.tsx',
       'src/components/estim/v2/controls.tsx',
       'src/components/estim/v2/scope.tsx',
@@ -107,7 +109,7 @@ describe('support view isolation', () => {
   });
 
   it('keeps support data out of browser storage and other tabs', () => {
-    for (const file of [view, entry, route, editors, adminHook]) {
+    for (const file of [view, entry, route, editors, adminHook, diagnostics]) {
       const text = read(file);
       for (const word of ['localStorage', 'sessionStorage', 'BroadcastChannel', 'indexedDB', 'postMessage', 'dangerouslySetInnerHTML', 'createSignedUrl']) {
         expect(text.includes(word), `${rel(file)} uses ${word}`).toBe(false);
@@ -125,12 +127,15 @@ describe('support view isolation', () => {
       for (const write of ['.update(', '.delete(', '.upsert(', 'functions.invoke', 'fetch(']) {
         expect(text.includes(write), `${rel(file)} contains ${write}`).toBe(false);
       }
-      // Every rpc names its function literally, and only the change functions, only in the change module.
+      // Every rpc names its function literally. The diagnostics reader may call only the IMMUTABLE price-guard rule
+      // (docs/channels/autoreply-reply-safety.sql), which reads only its arguments; the change module only the named
+      // change functions; every other support file none.
       const rpcs = [...text.matchAll(/\.rpc\b/g)].length;
       const named = [...text.matchAll(/\.rpc\(\s*'([a-z_]+)'/g)].map(m => m[1]!);
       expect(named.length, `${rel(file)} calls an rpc without a literal name`).toBe(rpcs);
-      if (rel(file) !== ADMIN_FILE) expect(named, rel(file)).toEqual([]);
-      expect(named.filter(n => !ADMIN_FUNCTIONS.includes(n)), rel(file)).toEqual([]);
+      const allowedRpcs = rel(file) === ADMIN_FILE ? ADMIN_FUNCTIONS
+        : rel(file) === 'src/lib/support/support-diagnostics.server.ts' ? ['estim_autoreply_block_reason'] : [];
+      expect(named.filter(n => !allowedRpcs.includes(n)), rel(file)).toEqual([]);
       // Storage only in the change module, only the document library bucket.
       if (rel(file) !== ADMIN_FILE) expect(text.includes('.storage'), `${rel(file)} uses storage`).toBe(false);
       else {

@@ -1,10 +1,10 @@
 // Admin Support Mode (flags SUPPORT_MODE and, for changes, SUPPORT_ADMIN; both off by default): the only server
 // functions the support view calls. Each one runs the gate in support-gate.server.ts (session, platform admin, flag for
 // the target company, active company, access record) before anything else. Reads go through
-// support-snapshot.server.ts; changes (phase 3) also need SUPPORT_ADMIN for the company and go only through the
-// explicitly authorized database functions behind support-admin.server.ts. Nothing here queues a job, calls the AI or
-// sends a message; the customer workspace's own functions (loadWorkspace, mutateWorkspace and the rest) are never
-// called for a support view.
+// support-snapshot.server.ts and, for diagnostics (phase 2), support-diagnostics.server.ts; changes (phase 3) also
+// need SUPPORT_ADMIN for the company and go only through the explicitly authorized database functions behind
+// support-admin.server.ts. Nothing here queues a job, calls the AI or sends a message; the customer workspace's own
+// functions (loadWorkspace, mutateWorkspace and the rest) are never called for a support view.
 import { createServerFn } from '@tanstack/react-start';
 import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
 import { assertBoundedInput } from '../input-limits';
@@ -38,6 +38,7 @@ import {
   type MomentField,
   type SupportAdminData,
 } from './support-admin-rules';
+import type { CompanyDiagnostics, ThreadDiagnostics } from './support-diagnostics-rules';
 
 type Context = { supabase: SupportGateDeps['userDb']; userId: string };
 
@@ -79,6 +80,27 @@ export const loadSupportThread = createServerFn({ method: 'POST' }).middleware([
     const { adminDb } = await gate(context, data.companyId, 'thread', data.threadId);
     const { readSupportThread } = await import('./support-snapshot.server');
     return readSupportThread(adminDb, data.companyId, data.threadId);
+  });
+
+/**
+ * Phase 2: the company's diagnostics (channel status, automatic replies, AI jobs and errors, delivery errors). Same
+ * gate as a refresh; read only (support-diagnostics.server.ts), no credentials, nothing queued or sent.
+ */
+export const loadSupportDiagnostics = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator((input: { companyId: string }) => { assertBoundedInput(input); return parseCompanyId(input); })
+  .handler(async ({ context, data }): Promise<CompanyDiagnostics> => {
+    const { adminDb } = await gate(context, data.companyId, 'refresh');
+    const { readCompanyDiagnostics } = await import('./support-diagnostics.server');
+    return readCompanyDiagnostics(adminDb, data.companyId, process.env);
+  });
+
+/** Phase 2: why one conversation's reply and quote look the way they do. Same gate as opening the conversation. */
+export const loadSupportThreadDiagnostics = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator((input: { companyId: string; threadId: string }) => { assertBoundedInput(input); return parseThreadRequest(input); })
+  .handler(async ({ context, data }): Promise<ThreadDiagnostics> => {
+    const { adminDb } = await gate(context, data.companyId, 'thread', data.threadId);
+    const { readThreadDiagnostics } = await import('./support-diagnostics.server');
+    return readThreadDiagnostics(adminDb, data.companyId, data.threadId);
   });
 
 /**

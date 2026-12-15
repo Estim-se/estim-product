@@ -23,8 +23,9 @@ vi.mock('@/integrations/supabase/client.server', () => {
 vi.mock('@/lib/access.server', () => ({ readAccess: fx.readAccess }));
 
 import {
-  checkSupportAccess, endSupportSession, loadSupportAdmin, loadSupportThread, loadSupportWorkspace, supportAvailability,
-  supportConfirmDocument, supportPrepareDocument, supportSaveCompany, supportSaveMoment, supportUpdateDocument,
+  checkSupportAccess, endSupportSession, loadSupportAdmin, loadSupportDiagnostics, loadSupportThread, loadSupportThreadDiagnostics,
+  loadSupportWorkspace, supportAvailability, supportConfirmDocument, supportPrepareDocument, supportSaveCompany, supportSaveMoment,
+  supportUpdateDocument,
 } from '@/lib/support/support.functions';
 import { parseCompanyId, parseCompanyIds, parseThreadRequest, supportDenyCode } from '@/lib/support/support-rules';
 
@@ -45,6 +46,8 @@ describe('support server functions with SUPPORT_MODE off', () => {
       expect(await code(loadSupportThread({ data: { companyId: COMPANY, threadId: THREAD }, context } as never))).toBe('flag_off');
       expect(await code(endSupportSession({ data: { companyId: COMPANY }, context } as never))).toBe('flag_off');
       expect(await code(checkSupportAccess({ data: { companyId: COMPANY }, context } as never))).toBe('flag_off');
+      expect(await code(loadSupportDiagnostics({ data: { companyId: COMPANY }, context } as never))).toBe('flag_off');
+      expect(await code(loadSupportThreadDiagnostics({ data: { companyId: COMPANY, threadId: THREAD }, context } as never))).toBe('flag_off');
       expect(await supportAvailability({ data: { companyIds: [COMPANY] }, context } as never)).toEqual({ companyIds: [] });
       expect(fx.readAccess).not.toHaveBeenCalled();
       expect(fx.adminLoaded).not.toHaveBeenCalled();
@@ -58,6 +61,8 @@ describe('support server functions for someone who is not a platform admin', () 
     expect(await code(loadSupportWorkspace({ data: { companyId: COMPANY }, context } as never))).toBe('not_admin');
     expect(await code(loadSupportThread({ data: { companyId: COMPANY, threadId: THREAD }, context } as never))).toBe('not_admin');
     expect(await code(checkSupportAccess({ data: { companyId: COMPANY }, context } as never))).toBe('not_admin');
+    expect(await code(loadSupportDiagnostics({ data: { companyId: COMPANY }, context } as never))).toBe('not_admin');
+    expect(await code(loadSupportThreadDiagnostics({ data: { companyId: COMPANY, threadId: THREAD }, context } as never))).toBe('not_admin');
     expect(await supportAvailability({ data: { companyIds: [COMPANY] }, context } as never)).toEqual({ companyIds: [] });
     expect(fx.readAccess).toHaveBeenCalled();
   });

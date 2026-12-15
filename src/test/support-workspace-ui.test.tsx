@@ -1,4 +1,4 @@
-// Admin Support Mode, phase 1: the read-only customer view (src/components/estim/support/support-workspace.tsx).
+// Admin Support Mode, phases 1-2: the read-only customer view (src/components/estim/support/support-workspace.tsx).
 // It shows the banner with the company name and exit, the company's data read through the support functions only,
 // no action that writes or sends, and it drops every support query on a refusal and on exit. Synthetic data.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -18,6 +18,8 @@ const fx = vi.hoisted(() => ({
   prepare: vi.fn(async () => ({ uploadId: '01937a4e-0000-7000-8000-000000000001', signedUrl: 'https://storage.example.test/upload?token=t', expiresAt: '' })),
   confirm: vi.fn(async () => ({ ok: true, id: 'doc2' })),
   updateDoc: vi.fn(async () => ({ ok: true })),
+  diagnostics: vi.fn(),
+  threadDiagnostics: vi.fn(),
 }));
 vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => fx.navigate }));
@@ -25,12 +27,14 @@ vi.mock('@/lib/support/support.functions', () => ({
   loadSupportWorkspace: fx.load, loadSupportThread: fx.thread, endSupportSession: fx.end, checkSupportAccess: fx.check,
   loadSupportAdmin: fx.admin, supportSaveCompany: fx.saveCompany, supportSaveMoment: fx.saveMoment, supportPrepareDocument: fx.prepare,
   supportConfirmDocument: fx.confirm, supportUpdateDocument: fx.updateDoc,
+  loadSupportDiagnostics: fx.diagnostics, loadSupportThreadDiagnostics: fx.threadDiagnostics,
 }));
 vi.mock('@/lib/new-ui', () => ({ useNewUi: () => true }));
 
 import { SupportWorkspace } from '@/components/estim/support/support-workspace';
 import { supportDenyMessage, type SupportSnapshot } from '@/lib/support/support-rules';
 import type { SupportAdminView } from '@/components/estim/support/use-support-admin';
+import type { CompanyDiagnostics, ThreadDiagnostics } from '@/lib/support/support-diagnostics-rules';
 
 const COMPANY = '00000000-0000-4000-8000-0000000000c1';
 const THREAD = '00000000-0000-4000-8000-0000000000a1';
@@ -240,6 +244,53 @@ describe('support workspace', () => {
     setup();
     expect(await screen.findByRole('alert')).toHaveTextContent('Du saknar behörighet.');
   });
+
+  it('shows company diagnostics only when the tab opens, without actions, and drops them on exit', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    fx.diagnostics.mockResolvedValue(companyDiagnostics);
+    const client = setup();
+    await ready();
+    expect(fx.diagnostics).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('tab', { name: 'Diagnostik' }));
+    expect(await screen.findByText(/nummer-id …3210/)).toBeInTheDocument();
+    expect(fx.diagnostics).toHaveBeenCalledWith({ data: { companyId: COMPANY } });
+    expect(screen.getByText(/1 fastnade/)).toBeInTheDocument();
+    expect(screen.getByText('[dold] leverans nekad')).toBeInTheDocument();
+    expect(screen.getByText(/Tabeller som saknas.*company_autoreply_price/)).toBeInTheDocument();
+    for (const name of [/skicka/i, /kör om/i, /försök igen/i, /starta/i, /spara/i, /koppla/i]) expect(screen.queryByRole('button', { name })).toBeNull();
+    expect(supportKeys(client)).toContain('support-diagnostics');
+    fireEvent.click(screen.getByRole('button', { name: 'Avsluta supportläge' }));
+    await waitFor(() => expect(fx.navigate).toHaveBeenCalled());
+    expect(supportKeys(client)).toEqual([]);
+  });
+
+  it('closes the view when a diagnostics read is refused', async () => {
+    fx.load.mockResolvedValueOnce(snapshot).mockRejectedValue(new Error(supportDenyMessage('not_admin')));
+    fx.diagnostics.mockRejectedValue(new Error(supportDenyMessage('not_admin')));
+    const client = setup();
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Diagnostik' }));
+    await waitFor(() => expect(screen.queryByText('Kund AB')).toBeNull());
+    expect(await screen.findByRole('alert')).toHaveTextContent('Du saknar behörighet.');
+    await waitFor(() => expect(supportKeys(client)).toEqual([]));
+  });
+
+  it('explains a conversation\'s draft and automatic reply on request', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    fx.thread.mockResolvedValue({ threadId: THREAD, truncated: false, messages: [] });
+    fx.threadDiagnostics.mockResolvedValue(threadDiagnostics);
+    setup();
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Inkorg' }));
+    fireEvent.click(screen.getByRole('button', { name: /Anna Kund/ }));
+    expect(fx.threadDiagnostics).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByRole('button', { name: 'Visa diagnostik' }));
+    expect(await screen.findByText(/inte säker nog/)).toBeInTheDocument();
+    expect(fx.threadDiagnostics).toHaveBeenCalledWith({ data: { companyId: COMPANY, threadId: THREAD } });
+    expect(screen.getByText('automatiskt')).toBeInTheDocument();
+    expect(screen.getByText(/#1002 v2/)).toBeInTheDocument();
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
 });
 
 const adminView: SupportAdminView = {
@@ -250,4 +301,38 @@ const adminView: SupportAdminView = {
   documents: [{ id: 'doc1', name: 'Villkor', doc_type: 'ovrigt', description: '', file_name: 'villkor.pdf', uploaded_at: '2026-12-01T00:00:00Z' }],
   documentsAttached: { whatsapp: true, email: true },
   changes: [],
+};
+const companyDiagnostics: CompanyDiagnostics = {
+  readAt: '2026-12-15T12:00:00Z',
+  sending: { whatsappSendConfigured: true },
+  channels: [{ type: 'whatsapp', number: '…3210', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' }],
+  email: [{ provider: 'unipile', status: 'active', email: 'info@kund.test', watchAddress: null, lastEventAt: '2026-12-15T11:00:00Z', createdAt: '2026-12-01T00:00:00Z', updatedAt: '2026-12-01T00:00:00Z' }],
+  whatsappRequests: [],
+  autoReply: { companyWhatsappAutoReply: true, moduleChannels: ['email'], workerLastRunAt: '2026-12-15T11:58:00Z', workerLive: true, channelSettings: [], lightPrices: [] },
+  inboxNotifyLastRunAt: null,
+  documentSettings: null,
+  features: [{ name: 'SUPPORT_MODE', label: 'Supportläge', on: true, parts: [] }],
+  aiJobs: [{ id: 'j1', threadId: THREAD, state: 'queued', interpret: true, createdAt: '2026-12-15T11:00:00Z', updatedAt: '2026-12-15T11:00:00Z', stuck: true }],
+  aiErrors: [],
+  autoreplyJobs: [],
+  deliveryErrors: [{ threadId: THREAD, channel: 'email', status: 'failed', error: '[dold] leverans nekad', createdAt: '2026-12-15T10:00:00Z' }],
+  missing: ['company_autoreply_price'],
+  truncated: [],
+};
+const threadDiagnostics: ThreadDiagnostics = {
+  readAt: '2026-12-15T12:00:00Z',
+  thread: { id: THREAD, channel: 'email', status: 'svar', autopilot: false, whatsappAutoOverride: null, moduleOverride: null, suggestedMerge: false, lastMessageAt: '2026-12-15T11:00:00Z' },
+  interpretation: { confidence: 'låg' },
+  drafts: [{ id: 'd1', channel: 'email', text: 'Hej', edited: false, needsReview: true, warnings: [], attachmentCount: 0, variant: null, updatedAt: '2026-12-15T11:00:00Z', safetyKind: null, safetyRecord: null, blockReason: 'confidence', blockText: 'Spärrad: tolkningen är inte säker nog (inte hög/medel) och svaret är inte verifierat som en ren fråga eller kvittens.', holdReasons: ['Utkastet är markerat för granskning.'] }],
+  lightPrices: false,
+  personHold: null,
+  quoteVersions: [{ id: 'q1', nr: '1002', version: 2, status: 'utkast', lines: [], owners: 1, addOn: false, prisform: 'fast', createdAt: '2026-12-15T10:00:00Z' }],
+  sentQuotes: [],
+  aiJobs: [],
+  autoreplyJobs: [],
+  messages: [{ id: 'm2', from: 'ai', channel: 'email', status: 'sent', error: null, approvedByPerson: false, createdAt: '2026-12-15T11:00:00Z', sentAt: '2026-12-15T11:00:00Z' }],
+  audit: [],
+  notices: [],
+  missing: [],
+  truncated: [],
 };
