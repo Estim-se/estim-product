@@ -26,7 +26,9 @@ export const Route = createFileRoute('/api/public/receive-message')({
         return Response.json({ error: 'Kanalen är inte ansluten.', reason: { stage, kind: 'channel_not_found' } }, { status: 404 });
       }
       stage = 'ingestion';
-      const saved = await db.rpc('estim_receive', { cid: channel.data.company_id, payload: input });
+      // estim_receive with today's arguments; only CASES' whatsapp part routes a WhatsApp message to its case first.
+      const { receiveIncoming } = await import('@/lib/case-whatsapp.server');
+      const { saved, linkedJobs, keepWon } = await receiveIncoming(db, channel.data.company_id, input);
       if (saved.error) throw saved.error;
       const result = saved.data as { duplicate?: boolean; job_id?: string; id?: string };
       if (result.job_id) {
@@ -34,7 +36,12 @@ export const Route = createFileRoute('/api/public/receive-message')({
         try { await dispatchAiJob(result.job_id); }
         catch { await db.from('ai_jobs').update({ state: 'failed' }).eq('id', result.job_id);
           await db.from('drafts').update({ text: '', warnings: ['AI kunde inte svara just nu'], needs_review: true }).eq('thread_id', result.id ?? '').eq('company_id', channel.data.company_id);
-          await db.from('threads').update({ status: 'svar' }).eq('id', result.id ?? '').eq('company_id', channel.data.company_id); }
+          const svar = db.from('threads').update({ status: 'svar' }).eq('id', result.id ?? '').eq('company_id', channel.data.company_id);
+          await (keepWon ? svar.neq('status', 'vunnen') : svar); }
+        // CASES: the other cases the message concerns get their own AI run; one that cannot start is marked failed.
+        for (const jobId of linkedJobs) {
+          try { await dispatchAiJob(jobId); } catch { await db.from('ai_jobs').update({ state: 'failed' }).eq('id', jobId); }
+        }
       }
       return Response.json({ ok: true, duplicate: Boolean(result.duplicate) });
     } catch (error) {

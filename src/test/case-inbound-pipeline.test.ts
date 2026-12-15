@@ -26,7 +26,7 @@ const BASE_ENV = {
   SUPABASE_URL: 'https://fake.supabase.test', INTERNAL_FUNCTION_KEY: 'DUMMY_internal', ESTIM_AI_JOB_SECRET: 'DUMMY_job',
   APP_URL: 'https://app.example.test', NYLAS_API_KEY: 'DUMMY_nylas', ANTHROPIC_API_KEY: 'DUMMY_anthropic',
 };
-const model = { answer: null as unknown, calls: 0 };
+const model = { answer: null as unknown, calls: 0, prompts: [] as string[] };
 vi.stubGlobal('Deno', { env: { get: (name: string) => env[name] } });
 
 // Edge-only modules are loaded at runtime so their Deno types stay out of the app's TypeScript program.
@@ -50,11 +50,13 @@ beforeEach(() => {
   Object.assign(env, BASE_ENV);
   model.answer = null;
   model.calls = 0;
+  model.prompts = [];
   vi.stubGlobal('Deno', { env: { get: (name: string) => env[name] } });
-  vi.stubGlobal('fetch', async (input: string | URL | Request) => {
+  vi.stubGlobal('fetch', async (input: string | URL | Request, init?: RequestInit) => {
     const url = new URL(String(input instanceof Request ? input.url : input));
     if (url.hostname === 'api.anthropic.com') {
       model.calls++;
+      model.prompts.push(String((JSON.parse(String(init?.body ?? '{}')) as { messages?: { content?: string }[] }).messages?.[0]?.content ?? ''));
       db.note('fetch model');
       return Response.json({ model: 'fake-model', usage: { input_tokens: 1, output_tokens: 1 },
         content: [{ type: 'tool_use', name: 'sortera_arende', input: model.answer }] });
@@ -101,7 +103,8 @@ function pipelineDb(extra: Record<string, Row[]> = {}): TestDb {
     n++;
     const payload = args['payload'] as Row;
     fake.tables['threads'] = [...fake.rows('threads'), { id: `t${n}`, company_id: 'c1', channel: 'email', status: 'analys',
-      suggested_merge_thread_id: payload['suggested_merge_thread_id'] ?? null }];
+      suggested_merge_thread_id: payload['suggested_merge_thread_id'] ?? null, customer_id: fake.rows('customers')[0]?.['id'] ?? null,
+      job: payload['job'] ?? null, last_message_at: new Date().toISOString() }];
     addMessage(`t${n}`, payload);
     return { data: { id: `t${n}`, job_id: `j${n}`, duplicate: false }, error: null };
   };
@@ -113,8 +116,37 @@ function pipelineDb(extra: Record<string, Row[]> = {}): TestDb {
     return { data: { id: thread['id'], job_id: `j${n}`, duplicate: false }, error: null };
   };
   fake.rpcs['estim_case_route'] = () => ({ data: {}, error: null });
+  // docs/channels/case-conversations.sql: the conversation key is the anchor's (its row, else its own id).
+  fake.rpcs['estim_case_conversation_join'] = args => {
+    const rows = (fake.tables['case_conversations'] ??= []);
+    const anchor = String(args['anchor']), tid = String(args['tid']);
+    const conv = String(rows.find(r => r['thread_id'] === anchor)?.['conversation_id'] ?? anchor);
+    if (!rows.some(r => r['thread_id'] === anchor)) rows.push({ thread_id: anchor, company_id: 'c1', conversation_id: conv });
+    const own = rows.find(r => r['thread_id'] === tid);
+    if (own) own['conversation_id'] = conv;
+    else rows.push({ thread_id: tid, company_id: 'c1', conversation_id: conv });
+    return { data: { thread_id: tid, conversation_id: conv }, error: null };
+  };
+  fake.rpcs['estim_case_link_message'] = args => {
+    (fake.tables['case_message_links'] ??= []).push({ message_id: args['mid'], thread_id: args['tid'], evidence: args['evidence'], linked_by: args['linked'] });
+    return { data: { message_id: args['mid'], thread_id: args['tid'] }, error: null };
+  };
+  // docs/channels/case-receive-new.sql: the linked case's job, bound to the linked message, in one step.
+  fake.rpcs['estim_case_queue_job'] = args => {
+    const id = `lj-${String(args['tid'])}`;
+    fake.tables['ai_jobs'] = [...fake.rows('ai_jobs'), { id, company_id: args['cid'], thread_id: args['tid'], interpret: true, incoming_message_id: args['mid'], state: 'queued' }];
+    return { data: { thread_id: args['tid'], job_id: id }, error: null };
+  };
+  fake.rpcs['estim_case_choice_open'] = args => {
+    (fake.tables['case_choices'] ??= []).push({ thread_id: args['tid'], parent_thread_id: args['parent'], state: 'vantar' });
+    return { data: { thread_id: args['tid'], state: 'vantar' }, error: null };
+  };
   return fake;
 }
+
+/** A classifier answer with one entry. */
+const said = (key: string, relation: string, evidence: string, separate = false) =>
+  ({ cases: [{ case: key, relation, separate, evidence: [evidence] }] });
 
 const mail = (over: Partial<Mail> = {}): Mail => ({
   companyId: 'c1', messageKey: 'm1', fromEmail: 'kund@example.com', fromName: 'Kund', subject: 'Offert badrum',
@@ -216,7 +248,7 @@ describe('CASES on for email: same mail thread', () => {
   it('a follow-up question on a won case stays in it with keep_status and records no auto-send proof', async () => {
     caseOn();
     db = pipelineDb(customerCases());
-    model.answer = { case_id: 'A', relation: 'foljdfraga', evidence: 'när kommer ni' };
+    model.answer = said('A', 'foljdfraga', 'när kommer ni');
     await run(mail({ text: 'Hej! När kommer ni på måndag?', headers: replyTo('out-1@foretag.se') }));
     expect(rpcArgs('estim_case_receive')).toEqual([expect.objectContaining({ cid: 'c1', target_thread: 'won', mode: 'keep_status',
       payload: expect.objectContaining({ channel: 'email', rfc_message_id: 'new-1@example.com', in_reply_to: 'out-1@foretag.se' }) })]);
@@ -228,13 +260,13 @@ describe('CASES on for email: same mail thread', () => {
     expect(draftWarnings('won')).toEqual([]);
     expect(model.calls).toBe(1);
     // The classifier call is logged under the mail-sorting step without content.
-    expect(db.rows('ai_calls')).toEqual([expect.objectContaining({ step: 'triage-email', prompt_version: 'case-classify-1', input: { cases: 1 }, output: { accepted: true } })]);
+    expect(db.rows('ai_calls')).toEqual([expect.objectContaining({ step: 'triage-email', prompt_version: 'case-classify-2', input: { cases: 1 }, output: { accepted: true, entries: 1, rejected: 0 } })]);
   });
 
   it('a change on a won case becomes a new add-on thread linked as tillagg, with a notice to check', async () => {
     caseOn();
     db = pipelineDb(customerCases());
-    model.answer = { case_id: 'A', relation: 'andring', evidence: 'lägga till en diskmaskin' };
+    model.answer = said('A', 'andring', 'lägga till en diskmaskin');
     await run(mail({ text: 'Kan ni också lägga till en diskmaskin?', headers: replyTo('out-1@foretag.se') }));
     expect(rpcCalls('estim_case_receive')).toEqual([]);
     const [created] = rpcArgs('estim_receive_email');
@@ -242,6 +274,8 @@ describe('CASES on for email: same mail thread', () => {
     expect((created!['payload'] as Row)['suggested_merge_thread_id']).toBeUndefined();
     const newThread = db.rows('threads').at(-1)!['id'];
     expect(rpcArgs('estim_case_route')).toEqual([{ cid: 'c1', tid: newThread, target: 'won', case_kind: 'tillagg', routed: 'ai', confidence: 0.8 }]);
+    // The add-on joins the won case's conversation (the same mail thread).
+    expect(rpcArgs('estim_case_conversation_join')).toEqual([{ cid: 'c1', tid: newThread, anchor: 'won' }]);
     expect(draftWarnings(String(newThread))).toEqual(['Sorterat som tillägg till #1003, kontrollera']);
     expect(db.rows('threads').find(t => t['id'] === 'won')!['status']).toBe('vunnen');
   });
@@ -249,7 +283,7 @@ describe('CASES on for email: same mail thread', () => {
   it('a reply in an open case stays in it (join) and may be sent automatically', async () => {
     caseOn();
     db = pipelineDb(customerCases());
-    model.answer = { case_id: 'A', relation: 'andring', evidence: 'två handfat' };
+    model.answer = said('A', 'andring', 'två handfat');
     await run(mail({ text: 'Vi vill ha två handfat i stället.', headers: replyTo('in-1@example.com') }));
     expect(rpcArgs('estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'open', mode: 'join' })]);
     expect(rpcCalls('estim_record_email_sender_proof')).toHaveLength(1);
@@ -258,7 +292,7 @@ describe('CASES on for email: same mail thread', () => {
   it('a customer Message-ID from another address is no signal', async () => {
     caseOn();
     db = pipelineDb(customerCases());
-    model.answer = { case_id: 'new', relation: 'ny_forfragan', evidence: 'två handfat' };
+    model.answer = said('new', 'ny_forfragan', 'två handfat');
     await run(mail({ fromEmail: 'annan@example.com', text: 'Vi vill ha två handfat i stället.', headers: replyTo('in-1@example.com') }));
     expect(rpcCalls('estim_case_receive')).toEqual([]);
     expect(rpcArgs('estim_receive_email')).toEqual([expect.objectContaining({ payload: expect.objectContaining({ customer_email: 'annan@example.com' }) })]);
@@ -280,7 +314,7 @@ describe('CASES on for email: a new mail thread', () => {
   it('a quote number of the customer\'s open case joins it', async () => {
     caseOn();
     db = pipelineDb(customerCases());
-    model.answer = { case_id: 'A', relation: 'foljdfraga', evidence: 'offert 1002' };
+    model.answer = said('A', 'foljdfraga', 'offert 1002');
     await run(mail({ text: 'Hej, en fråga om offert 1002: ingår rivning?' }));
     expect(rpcArgs('estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'open', mode: 'join' })]);
   });
@@ -288,7 +322,7 @@ describe('CASES on for email: a new mail thread', () => {
   it('without a safe signal the classifier\'s guess is only a merge suggestion, never sent automatically', async () => {
     caseOn();
     db = pipelineDb(customerCases());
-    model.answer = { case_id: 'A', relation: 'foljdfraga', evidence: 'badrummet' };
+    model.answer = said('A', 'foljdfraga', 'badrummet');
     await run(mail({ text: 'Hej igen, hur blir det med badrummet?' }));
     expect(rpcCalls('estim_case_receive')).toEqual([]);
     expect(rpcArgs('estim_receive_email')).toEqual([expect.objectContaining({ payload: expect.objectContaining({ mode: 'new_thread', suggested_merge_thread_id: 'open' }) })]);
@@ -301,7 +335,7 @@ describe('CASES on for email: a new mail thread', () => {
   it('the classifier says a new job while the customer has cases: a new case that is never sent automatically', async () => {
     caseOn();
     db = pipelineDb(customerCases());
-    model.answer = { case_id: 'new', relation: 'ny_forfragan', evidence: 'carport' };
+    model.answer = said('new', 'ny_forfragan', 'carport');
     await run(mail({ text: 'Hej, vi funderar också på att bygga en carport.' }));
     const [created] = rpcArgs('estim_receive_email');
     expect(created).toEqual(expect.objectContaining({ cid: 'c1', payload: expect.objectContaining({ mode: 'new_thread', customer_email: 'kund@example.com' }) }));
@@ -314,12 +348,12 @@ describe('CASES on for email: a new mail thread', () => {
   it('an answer whose evidence is not in the message is rejected: the latest open case is offered by rule', async () => {
     caseOn();
     db = pipelineDb(customerCases());
-    model.answer = { case_id: 'A', relation: 'foljdfraga', evidence: 'påhittat citat' };
+    model.answer = said('A', 'foljdfraga', 'påhittat citat');
     await run(mail({ text: 'Hej igen, hur blir det med badrummet?' }));
     const newThread = String(db.rows('threads').at(-1)!['id']);
     expect(rpcArgs('estim_case_route')).toEqual([{ cid: 'c1', tid: newThread, target: null, case_kind: 'huvud', routed: 'rule', confidence: 0.5 }]);
     expect(rpcArgs('estim_receive_email')[0]!['payload']).toEqual(expect.objectContaining({ suggested_merge_thread_id: 'open' }));
-    expect(db.rows('ai_calls')).toEqual([expect.objectContaining({ output: { accepted: false } })]);
+    expect(db.rows('ai_calls')).toEqual([expect.objectContaining({ output: { accepted: false, entries: 0, rejected: 1 } })]);
   });
 
   it('a new customer gets a new case recorded by rule, without a model call', async () => {
@@ -349,7 +383,7 @@ describe('CASES on for email: fallbacks', () => {
     caseOn();
     db = pipelineDb(customerCases());
     db.fail('rpc.estim_case_receive', { code: 'PGRST202', message: 'Could not find the function' });
-    model.answer = { case_id: 'A', relation: 'andring', evidence: 'två handfat' };
+    model.answer = said('A', 'andring', 'två handfat');
     await run(mail({ text: 'Vi vill ha två handfat i stället.', headers: replyTo('in-1@example.com') }));
     expect(rpcCalls('estim_case_receive')).toHaveLength(1);
     expect(rpcCalls('estim_receive')).toHaveLength(1);
@@ -359,7 +393,7 @@ describe('CASES on for email: fallbacks', () => {
     caseOn();
     db = pipelineDb(customerCases());
     db.fail('rpc.estim_case_receive', { code: 'P0001', message: 'Case completed' });
-    model.answer = { case_id: 'A', relation: 'foljdfraga', evidence: 'när kommer ni' };
+    model.answer = said('A', 'foljdfraga', 'när kommer ni');
     const out = await ingestMail(asClient(db), mail({ text: 'När kommer ni?', headers: replyTo('out-1@foretag.se') }), 'nylas');
     expect(out.retry).toBe(true);
   });
@@ -390,5 +424,138 @@ describe('CASES on for email: fallbacks', () => {
     expect(db.calls).toContain('threads.update({"status":"svar"}).eq(id,won).eq(company_id,c1).neq(status,vunnen)');
     expect(db.rows('threads').find(t => t['id'] === 'won')!['status']).toBe('vunnen');
     expect(draftWarnings('won')).toEqual(['AI kunde inte svara just nu', 'Gäller eventuellt en ändring av #1003, kontrollera']);
+  });
+});
+
+// The test from #362, replayed: a laddbox case, then "a separate job" in the same mail thread, then one reply about both.
+const laddbox = (extra: { status?: string; sent?: Row[] } = {}) => ({
+  customers: [{ id: 'cu1', company_id: 'c1', email: 'kund@example.com' }],
+  threads: [{ id: 'ladd', company_id: 'c1', channel: 'email', customer_id: 'cu1', status: extra.status ?? 'svar', job: 'Uttag och laddbox',
+    last_message_at: '2026-12-10T09:00:00Z' }],
+  quotes: [{ thread_id: 'ladd', company_id: 'c1', nr: '1010', version: 1 }],
+  sent_quotes: extra.sent ?? [],
+  messages: [
+    { id: 'o-ladd', company_id: 'c1', channel: 'email', from: 'vv', thread_id: 'ladd', rfc_message_id: 'out-ladd@foretag.se', provider_message_id: 'p-out-ladd', created_at: '2026-12-10T09:00:00Z' },
+  ],
+});
+const SEPARATE = 'Vi vill också ha ny belysning i badrummet, men det är ett separat jobb.';
+const BOTH = 'Kan du ge info om vad ni använder för märke på laddbox? Jag tänker mig 5 spotlights.';
+
+describe('CASES on for email: one mail thread is one conversation with separate cases', () => {
+  it('replays the test: a separate job becomes a new case in the conversation, a reply about both reaches both', async () => {
+    caseOn();
+    db = pipelineDb(laddbox());
+
+    // 1. "a separate job": a new case, in the laddbox case's conversation, never offered as merge.
+    model.answer = { cases: [{ case: 'new', relation: 'ny_forfragan', separate: true, evidence: ['ny belysning i badrummet', 'det är ett separat jobb'] }] };
+    await run(mail({ messageKey: 'm1', subject: 'Re: Uttag och laddbox', text: SEPARATE, headers: replyTo('out-ladd@foretag.se') }));
+    expect(rpcCalls('estim_case_receive')).toEqual([]);
+    const [created] = rpcArgs('estim_receive_email');
+    expect((created!['payload'] as Row)['suggested_merge_thread_id']).toBeUndefined();
+    const ljus = String(db.rows('threads').at(-1)!['id']);
+    expect(rpcArgs('estim_case_route')).toEqual([{ cid: 'c1', tid: ljus, target: null, case_kind: 'huvud', routed: 'ai', confidence: 0.8 }]);
+    expect(rpcArgs('estim_case_conversation_join')).toEqual([{ cid: 'c1', tid: ljus, anchor: 'ladd' }]);
+    expect(rpcCalls('estim_case_choice_open')).toEqual([]);
+    expect(rpcCalls('estim_record_email_sender_proof')).toEqual([]); // the classifier decided: never sent automatically
+    expect(draftWarnings(ljus)).toEqual([]);
+
+    // The company answers in the new case; the customer replies to that mail about both jobs.
+    db.tables['messages']!.push({ id: 'o-ljus', company_id: 'c1', channel: 'email', from: 'vv', thread_id: ljus, rfc_message_id: 'out-ljus@foretag.se',
+      provider_message_id: 'p-out-ljus', created_at: new Date().toISOString() });
+    db.calls.length = 0;
+    model.prompts = [];
+    // 2. The classifier is shown both cases of the conversation (the new one first), not only the replied-to case.
+    model.answer = { cases: [
+      { case: 'A', relation: 'foljdfraga', separate: false, evidence: ['Jag tänker mig 5 spotlights.'] },
+      { case: 'B', relation: 'foljdfraga', separate: false, evidence: ['Kan du ge info om vad ni använder för märke på laddbox?'] },
+    ] };
+    await run(mail({ messageKey: 'm2', subject: 'Re: Uttag och laddbox', text: BOTH, headers: [{ name: 'Message-ID', value: '<new-2@example.com>' }, { name: 'In-Reply-To', value: '<out-ljus@foretag.se>' }] }));
+    expect(model.prompts).toHaveLength(1);
+    expect(model.prompts[0]).toMatch(/A \| ingen offert \| pågående \| Re: Uttag och laddbox/);
+    expect(model.prompts[0]).toMatch(/B \| Offert #1010 \| pågående \| Uttag och laddbox/);
+    // Stored in one case (the first of the answer) ...
+    expect(rpcArgs('estim_case_receive')).toEqual([expect.objectContaining({ target_thread: ljus, mode: 'join' })]);
+    expect(db.rows('messages').filter(m => m['provider_message_id'] === 'm2').map(m => m['thread_id'])).toEqual([ljus]);
+    // ... linked to the other with the customer's own words for it ...
+    const mid = db.rows('messages').find(m => m['provider_message_id'] === 'm2')!['id'];
+    expect(rpcArgs('estim_case_link_message')).toEqual([{ cid: 'c1', mid, tid: 'ladd', evidence: ['Kan du ge info om vad ni använder för märke på laddbox?'], linked: 'ai' }]);
+    for (const words of rpcArgs('estim_case_link_message')[0]!['evidence'] as string[]) expect(BOTH).toContain(words);
+    // ... and both cases get an AI run: the stored case through receive, the linked one through its own job.
+    // The linked case's job is bound to the linked message itself (stored in another case), so no automatic sender
+    // (estim_prepare_auto_send, the channel auto-reply) can match it and send an old draft of that case.
+    expect(db.rows('ai_jobs').filter(j => j['thread_id'] === 'ladd')).toEqual([expect.objectContaining({ company_id: 'c1', thread_id: 'ladd', interpret: true, incoming_message_id: mid })]);
+    expect(rpcArgs('estim_case_queue_job')).toEqual([{ cid: 'c1', tid: 'ladd', mid }]);
+    expect(db.calls.some(c => c.startsWith('ai_jobs.insert'))).toBe(false);
+    expect(db.calls.filter(c => c === 'fetch /functions/v1/interpret-request')).toHaveLength(2);
+    expect(rpcCalls('estim_record_email_sender_proof')).toEqual([]); // a message about two cases is for a person
+    expect(rpcCalls('estim_case_conversation_join')).toEqual([]); // both are already in the conversation
+  });
+
+  it('a new job after a sent, unanswered quote: a new case in the conversation that waits for the craftsman\'s choice', async () => {
+    caseOn();
+    db = pipelineDb(laddbox({ sent: [{ thread_id: 'ladd', company_id: 'c1', decision: null, created_at: '2026-12-09T09:00:00Z' }] }));
+    model.answer = said('new', 'ny_forfragan', 'byta alla uttag i garaget');
+    await run(mail({ text: 'Vi vill också byta alla uttag i garaget.', headers: replyTo('out-ladd@foretag.se') }));
+    const created = String(db.rows('threads').at(-1)!['id']);
+    expect(created).not.toBe('ladd');
+    expect(rpcArgs('estim_case_conversation_join')).toEqual([{ cid: 'c1', tid: created, anchor: 'ladd' }]);
+    expect(rpcArgs('estim_case_choice_open')).toEqual([{ cid: 'c1', tid: created, parent: 'ladd' }]);
+    expect(rpcCalls('estim_record_email_sender_proof')).toEqual([]);
+    expect(model.prompts[0]).toContain('offerten skickad, kunden har inte svarat');
+  });
+
+  it('a new job while no quote was sent stays in the same case as a new version', async () => {
+    caseOn();
+    db = pipelineDb(laddbox({ sent: [{ thread_id: 'ladd', company_id: 'c1', decision: 'declined', created_at: '2026-12-09T09:00:00Z' }] }));
+    model.answer = said('new', 'ny_forfragan', 'byta alla uttag i garaget');
+    await run(mail({ text: 'Vi vill också byta alla uttag i garaget.', headers: replyTo('out-ladd@foretag.se') }));
+    expect(rpcArgs('estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'ladd', mode: 'join' })]);
+    expect(rpcCalls('estim_receive_email')).toEqual([]);
+    expect(rpcCalls('estim_case_choice_open')).toEqual([]);
+  });
+
+  it('a link that cannot be written is shown to the craftsman and starts no job', async () => {
+    caseOn();
+    db = pipelineDb({ ...laddbox(), threads: [...laddbox().threads,
+      { id: 'ljus', company_id: 'c1', channel: 'email', customer_id: 'cu1', status: 'svar', job: 'Belysning', last_message_at: '2026-12-12T09:00:00Z' }],
+      case_conversations: [{ thread_id: 'ladd', company_id: 'c1', conversation_id: 'ladd' }, { thread_id: 'ljus', company_id: 'c1', conversation_id: 'ladd' }] });
+    db.fail('rpc.estim_case_link_message', { code: 'P0001', message: 'Invalid evidence' });
+    model.answer = { cases: [
+      { case: 'A', relation: 'foljdfraga', separate: false, evidence: ['5 spotlights'] },
+      { case: 'B', relation: 'foljdfraga', separate: false, evidence: ['märke på laddbox'] },
+    ] };
+    await run(mail({ text: BOTH, headers: replyTo('out-ladd@foretag.se') }));
+    expect(rpcArgs('estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'ljus', mode: 'join' })]);
+    expect(db.rows('ai_jobs').filter(j => j['thread_id'] === 'ladd')).toEqual([]);
+    expect(draftWarnings('ljus')).toEqual(['En del av meddelandet kunde inte knytas till ett ärende, kontrollera']);
+  });
+
+  it('without estim_case_queue_job the linked case gets no job (never a plain insert) and the draft says so', async () => {
+    caseOn();
+    db = pipelineDb({ ...laddbox(), threads: [...laddbox().threads,
+      { id: 'ljus', company_id: 'c1', channel: 'email', customer_id: 'cu1', status: 'svar', job: 'Belysning', last_message_at: '2026-12-12T09:00:00Z' }],
+      case_conversations: [{ thread_id: 'ladd', company_id: 'c1', conversation_id: 'ladd' }, { thread_id: 'ljus', company_id: 'c1', conversation_id: 'ladd' }] });
+    db.fail('rpc.estim_case_queue_job', { code: 'PGRST202', message: 'Could not find the function' });
+    model.answer = { cases: [
+      { case: 'A', relation: 'foljdfraga', separate: false, evidence: ['5 spotlights'] },
+      { case: 'B', relation: 'foljdfraga', separate: false, evidence: ['märke på laddbox'] },
+    ] };
+    await run(mail({ text: BOTH, headers: replyTo('out-ladd@foretag.se') }));
+    expect(rpcCalls('estim_case_link_message')).toHaveLength(1);
+    expect(db.rows('ai_jobs').filter(j => j['thread_id'] === 'ladd')).toEqual([]);
+    expect(db.calls.some(c => c.startsWith('ai_jobs.insert'))).toBe(false);
+    expect(db.calls.filter(c => c === 'fetch /functions/v1/interpret-request')).toHaveLength(1);
+    expect(draftWarnings('ljus')).toEqual(['Meddelandet gäller också ett annat ärende som inte uppdaterades, kontrollera det ärendet']);
+  });
+
+  it('without docs/channels/case-conversations.sql a separate job is a new case offered as merge, as before', async () => {
+    caseOn();
+    db = pipelineDb(laddbox());
+    db.fail('case_conversations.select', { code: '42P01', message: 'relation "case_conversations" does not exist' });
+    model.answer = { cases: [{ case: 'new', relation: 'ny_forfragan', separate: true, evidence: ['det är ett separat jobb'] }] };
+    await run(mail({ text: SEPARATE, headers: replyTo('out-ladd@foretag.se') }));
+    expect(rpcArgs('estim_receive_email')[0]!['payload']).toEqual(expect.objectContaining({ suggested_merge_thread_id: 'ladd' }));
+    expect(rpcCalls('estim_case_conversation_join')).toEqual([]);
+    expect(rpcCalls('estim_case_link_message')).toEqual([]);
   });
 });
