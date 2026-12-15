@@ -28,7 +28,7 @@ import { GENERIC_WARNING, REVIEW_NOTE, warningLines } from '@/lib/warning-text';
 import { SEND_WITH_WARNINGS_TEXT, sendWithWarningsOn } from '@/lib/send-with-warnings';
 
 const variants: [DraftVariant, string][] = [['std', 'AI-förslag'], ['kort', 'Kortare'], ['formell', 'Mer formell']];
-/** `embedded`: inside Hem's review, which owns the heading and the send button; it hands its Klar and Godkänn in as
+/** `embedded`: inside Hem's review, which owns the heading and the send button; it hands its Klar and Skicka in as
  * `footer`, drawn at the end of the button row (beside the channel choice) inside the box. */
 export function Composer({ thread: t, embedded = false, footer }: { thread: Thread; embedded?: boolean; footer?: ReactNode }) {
   const newUi = useNewUi();
@@ -40,6 +40,7 @@ export function Composer({ thread: t, embedded = false, footer }: { thread: Thre
   // New look: the reply panel can be folded down while reading the conversation.
   const [collapsed, setCollapsed] = useState(false);
   const [whyOpen, setWhyOpen] = useState(false);
+  // Plan item 3: one tap on "Skicka" sends, in the inbox on the computer and on the phone.
   const confirm = useConfirmSend(() => actions.send(t.id));
   useEffect(() => { setCollapsed(false); setWhyOpen(false); }, [t.id]);
   // The textarea exists only with a draft; the observer attaches when it appears.

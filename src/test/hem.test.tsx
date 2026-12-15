@@ -29,17 +29,29 @@ const thread = (o: Partial<Thread> = {}): Thread => ({
 const draft = (o: Partial<Draft> = {}): Draft => ({ text: 'Hej!', v: 'std', ch: 'email', att: [], edited: false, ...o });
 const show = (t: Thread, d: Draft) => { fx.state = { threads: [t], drafts: { [t.id]: d } }; return render(<HemPage />); };
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); fx.ws = { drafts: [], documentLibrary: [], features: undefined }; });
+// jsdom's window is 1024 wide (a computer); a test that makes it a phone width puts that back here.
+afterEach(() => { cleanup(); vi.clearAllMocks(); window.innerWidth = 1024; fx.ws = { drafts: [], documentLibrary: [], features: undefined }; });
 
 describe('Hem: Svarsutkast', () => {
-  it('sends nothing without a click, and exactly once per click on Skicka', () => {
+  it('sends nothing without a click, and exactly once per click on Skicka (one tap on the computer)', () => {
     show(thread(), draft());
     expect(fx.send).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Godkänn till Anna Berg' }));
-    expect(fx.send).not.toHaveBeenCalled();
+    expect(screen.queryByRole('button', { name: /Godkänn till Anna Berg/ })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg' }));
     expect(fx.send).toHaveBeenCalledTimes(1);
     expect(fx.send).toHaveBeenCalledWith('t1');
+  });
+
+  it('keeps the two taps on Hem in the mobile view: Godkänn first, then Skicka', async () => {
+    window.innerWidth = 390;
+    show(thread(), draft());
+    expect(fx.send).not.toHaveBeenCalled();
+    // The width is read after the first render, as everywhere the app tells a phone from a computer.
+    const approve = await screen.findByRole('button', { name: 'Godkänn till Anna Berg' });
+    fireEvent.click(approve);
+    expect(fx.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg' }));
+    expect(fx.send).toHaveBeenCalledTimes(1);
   });
 
   it('Granska expands the draft; only "Inkorgen" opens Inkorg, nothing is sent', () => {
@@ -74,7 +86,6 @@ describe('Hem: Svarsutkast', () => {
     expect(screen.getByText('Mitt ändrade svar')).toBeTruthy();
     expect(screen.getByText('Offert #1007')).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Ta bort Offert #1007' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Godkänn till Anna Berg (granskat)' }));
     fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg (granskat)' }));
     expect(fx.send).toHaveBeenCalledExactlyOnceWith('t1');
   });
@@ -100,7 +111,7 @@ describe('Hem: Svarsutkast', () => {
   it.each(blocked)('disables Skicka when %s, like the Composer', (_, t, d) => {
     expect(canSendDraft(thread(t), draft(d), true).ok).toBe(false);
     show(thread(t), draft(d));
-    const btn = screen.getByRole('button', { name: 'Godkänn till Anna Berg' }) as HTMLButtonElement;
+    const btn = screen.getByRole('button', { name: 'Skicka till Anna Berg' }) as HTMLButtonElement;
     expect(btn.disabled).toBe(true);
     fireEvent.click(btn);
     expect(fx.send).not.toHaveBeenCalled();
@@ -119,7 +130,7 @@ describe('Hem: Svarsutkast', () => {
   const waiting = draft({ review: true, warn: ['Åtaganderegel: ange underlaget för varje tid, datum eller åtagande i commitments', 'Dokumentvalet är inte tillåtet'] });
   const withFeatures = (parts: Record<string, string[]>) => { fx.ws = { drafts: [], documentLibrary: [], features: { on: [], parts, testCompany: false, testCompanies: true } }; };
   // The row's button; the expanded review has a second one with the same name.
-  const sendButton = () => screen.getAllByRole('button', { name: /^Godkänn till Anna Berg/ })[0] as HTMLButtonElement;
+  const sendButton = () => screen.getAllByRole('button', { name: /^Skicka till Anna Berg/ })[0] as HTMLButtonElement;
   const expand = () => fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
   const warnLines = () => Array.from(document.querySelectorAll('.v2-hem-review-warn li')).map(li => li.textContent);
 
@@ -134,9 +145,8 @@ describe('Hem: Svarsutkast', () => {
       SEND_WITH_WARNINGS_TEXT.open,
     ]);
     expect(screen.queryByText(/Se över utkastet/)).toBeNull();
+    // One tap sends the draft as it is.
     fireEvent.click(sendButton());
-    expect(fx.send).not.toHaveBeenCalled();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Skicka till Anna Berg' })[0]!);
     expect(fx.send).toHaveBeenCalledExactlyOnceWith('t1');
   });
 
@@ -181,7 +191,7 @@ describe('Hem: Svarsutkast', () => {
 
   it('shows Skickar… while sending and the delivery error', () => {
     show(thread({ deliveryError: 'WhatsApp-svaret kunde inte skickas.' }), draft({ busy: true, sending: true }));
-    expect(screen.getByRole('button', { name: 'Godkänn till Anna Berg' }).textContent).toBe('Skickar…');
+    expect(screen.getByRole('button', { name: 'Skicka till Anna Berg' }).textContent).toBe('Skickar…');
     expect(screen.getByRole('alert').textContent).toContain('kunde inte skickas');
   });
 
@@ -198,7 +208,7 @@ describe('Hem: Svarsutkast', () => {
     expect(fx.delAtt).not.toHaveBeenCalled();
   });
 
-  it('offers Redigera in words and as a pencil beside Mottaget/Svarsutkast; editing keeps only Klar and Godkänn', () => {
+  it('offers Redigera in words and as a pencil beside Mottaget/Svarsutkast; editing keeps only Klar and Skicka', () => {
     const q = { nr: '1004', owners: 1, addOn: false, prisform: 'fast' as const, lines: [{ t: 'Uttag', typ: 'material' as const, q: 1, u: 'st', p: 1500, rot: false }] };
     show(thread({ q, msgs: [{ from: 'kund', text: 'Hej, kan ni komma?', time: '10:00' }] }), draft({ att: ['Offert #1004'] }));
     fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
@@ -214,18 +224,18 @@ describe('Hem: Svarsutkast', () => {
     expect(screen.queryByRole('button', { name: 'Redigera svaret till Anna Berg' })).toBeNull();
     expect(screen.queryByRole('button', { name: /^Inkorgen$/ })).toBeNull();
     expect(screen.queryByRole('button', { name: /Offertutkast/ })).toBeNull();
-    expect(screen.queryByRole('button', { name: /^Godkänn$/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Skicka$/ })).toBeNull();
     const done = screen.getByRole('button', { name: 'Avsluta redigering till Anna Berg' });
     expect(done.textContent).toBe('Klar');
-    // Only Klar remains, inside the edit box in the button row with the channel choice; Godkänn returns after Klar.
+    // Only Klar remains, inside the edit box in the button row with the channel choice; Skicka returns after Klar.
     expect(done.closest('.composer')).not.toBeNull();
     expect(done.closest('.cmp-f')!.contains(screen.getByRole('button', { name: 'Bifoga' }))).toBe(true);
     expect(done.closest('.cmp-embedded-end')!.contains(screen.getByRole('group', { name: 'Skicka via' }))).toBe(true);
     expect(screen.getAllByRole('group', { name: 'Skicka via' })).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Godkänn till Anna Berg (granskat)' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Skicka till Anna Berg (granskat)' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Avsluta redigering till Anna Berg' }));
     expect(screen.getByRole('button', { name: /^Inkorgen$/ })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Godkänn till Anna Berg (granskat)' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Skicka till Anna Berg (granskat)' })).toBeTruthy();
     expect(fx.send).not.toHaveBeenCalled();
   });
 
@@ -245,10 +255,10 @@ describe('Hem: Svarsutkast', () => {
     // Presses inside the open review stay there.
     fireEvent.click(screen.getByText('Utkast för raden'));
     expect(screen.getByText('Meddelande som skickas')).toBeTruthy();
-    // Godkänn on the row arms sending without toggling the review.
-    fireEvent.click(screen.getByRole('button', { name: 'Godkänn till Anna Berg' }));
+    // Skicka on the row sends without toggling the review.
+    fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg' }));
     expect(screen.getByText('Meddelande som skickas')).toBeTruthy();
-    expect(fx.send).not.toHaveBeenCalled();
+    expect(fx.send).toHaveBeenCalledTimes(1);
     // A second tap on the row closes it.
     fireEvent.click(title);
     expect(screen.queryByText('Meddelande som skickas')).toBeNull();

@@ -170,10 +170,10 @@ describe('Inkorg v2', () => {
     // SMS is not offered unless the draft is already on SMS.
     for (const name of ['AI-förslag', 'Kortare', 'Mer formell', 'Ändra offerten', 'E-post', 'WhatsApp']) expect(p.getByRole('button', { name: new RegExp(name) })).toBeTruthy();
     expect(p.getByRole('button', { name: 'Bifoga' })).toBeTruthy();
-    const send = p.getByRole('button', { name: /Godkänn/ });
-    fireEvent.click(send);
+    // One tap on "Skicka" sends (plan item 3); nothing goes out without a click.
+    const send = p.getByRole('button', { name: 'Skicka' });
     expect(fx.spies['send']).toBeUndefined();
-    fireEvent.click(p.getByRole('button', { name: /Skicka$/ }));
+    fireEvent.click(send);
     expect(fx.spies['send']).toHaveBeenCalledTimes(1);
   });
 
@@ -186,7 +186,7 @@ describe('Inkorg v2', () => {
     act(() => { fx.store.actions.update(s => { s.sel = t.id; Object.assign(s.drafts[t.id]!, { ch: 'email', text: 'Hej', ...patch }); }); });
     render(<InboxV2 />);
     const panel = within(document.querySelector('.v2-ib-reply-dark') as HTMLElement);
-    expect((panel.getByRole('button', { name: 'Godkänn' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((panel.getByRole('button', { name: 'Skicka' }) as HTMLButtonElement).disabled).toBe(true);
     if ('busy' in patch) expect(panel.getByText('AI uppdaterar svarsutkastet…')).toBeTruthy();
   });
 
@@ -196,7 +196,7 @@ describe('Inkorg v2', () => {
     act(() => { fx.store.actions.update(s => { s.sel = t.id; s.threads.find(x => x.id === t.id)!.pendingSender = { email: 'a@b.se' } as never; Object.assign(s.drafts[t.id]!, { ch: 'email', text: 'Hej' }); }); });
     render(<InboxV2 />);
     const panel = within(document.querySelector('.v2-ib-reply-dark') as HTMLElement);
-    expect((panel.getByRole('button', { name: 'Godkänn' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((panel.getByRole('button', { name: 'Skicka' }) as HTMLButtonElement).disabled).toBe(true);
     expect(panel.getByText(/Godkänn avsändaren/)).toBeTruthy();
   });
 
@@ -282,20 +282,20 @@ describe('Inkorg v2', () => {
     ['AI busy', { busy: true }],
     ['review needs an edit', { review: true, edited: false, warn: ['Kontrollera pris'] }],
     ['ready', {}],
-  ])("the approve button is the same in both looks and is disabled in the same cases (%s)", (_label, patch) => {
+  ])("the send button is the same in both looks and is disabled in the same cases (%s)", (_label, patch) => {
     fx.mode = 'real';
     const t = snap().threads.find(x => snap().drafts[x.id] && x.status === 'svar')!;
     act(() => { fx.store.actions.update(s => { s.sel = t.id; Object.assign(s.drafts[t.id]!, { ch: 'email', text: 'Hej', ...patch }); }); });
-    // Send is two steps in both looks: Godkänn, then Skicka.
+    // Send is one step in both looks: the button says "Skicka".
     const seen: [string | null, boolean][] = [];
     for (const flag of [true, false]) {
       fx.newUi = flag;
       const { unmount } = render(<InboxV2 />);
-      const button = within(document.querySelector('.v2-ib-reply-dark') as HTMLElement).getByRole('button', { name: 'Godkänn' }) as HTMLButtonElement;
+      const button = within(document.querySelector('.v2-ib-reply-dark') as HTMLElement).getByRole('button', { name: 'Skicka' }) as HTMLButtonElement;
       seen.push([button.textContent, button.disabled]);
       unmount();
     }
-    expect(seen[0]?.[0]).toBe('Godkänn');
+    expect(seen[0]?.[0]).toBe('Skicka');
     expect(seen[1]).toEqual(seen[0]);
   });
 
@@ -396,7 +396,7 @@ describe('Inkorg v2: Vunna', () => {
     render(<InboxV2 />);
     expect(screen.getByTestId('status-card')).toBeTruthy();
     expect(document.querySelector('.v2-ib-reply-dark')).toBeNull();
-    expect(screen.queryByRole('button', { name: /Godkänn/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Skicka' })).toBeNull();
   });
 
   it('a job that is not won still opens the composer for an edited draft', () => {

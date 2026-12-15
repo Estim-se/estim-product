@@ -39,7 +39,7 @@ describe('Composer customer-last AI controls', () => {
     const editor = screen.getByRole('textbox');
     fireEvent.change(editor, { target: { value: 'Manuellt uppföljningsmeddelande' } });
     expect(store.getSnapshot().drafts[t.id]?.text).toBe('Manuellt uppföljningsmeddelande');
-    expect(screen.getByRole('button', { name: 'Godkänn' }).hasAttribute('disabled')).toBe(false);
+    expect(screen.getByRole('button', { name: 'Skicka' }).hasAttribute('disabled')).toBe(false);
     act(() => store.actions.update(s => {
       const thread = s.threads[0];
       if (thread) thread.msgs.push({ from: 'kund', text: 'Ny fråga', time: '10:02' }, { from: 'sys', text: 'Intern händelse', time: '10:03' });

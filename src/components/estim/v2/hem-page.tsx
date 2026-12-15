@@ -6,6 +6,7 @@ import { fetchHemTenders } from '@/lib/hem-tenders';
 import demo from '@/data/demo.json';
 import { channelIcon, type Thread } from '@/data/inbox';
 import { canSendDraft } from '@/lib/can-send-draft';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { GENERIC_WARNING, warningLines } from '@/lib/warning-text';
 import { SEND_WITH_WARNINGS_TEXT, sendWithWarningsOn } from '@/lib/send-with-warnings';
 import { waHoursLeft } from '@/lib/channel-rules';
@@ -199,7 +200,10 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
   const summaryJob = conv ? conversationTitle(conv.cases, rt) : t.job;
   const [view, setView] = useState<'reply' | 'received'>('reply');
   const [editing, setEditing] = useState(false);
-  const confirm = useConfirmSend(() => onSend(rt.id));
+  // Plan item 3: on the computer "Skicka" sends with one tap; the two taps (Godkänn, then Skicka) remain only in the
+  // mobile view.
+  const isMobile = useIsMobile();
+  const confirm = useConfirmSend(() => onSend(rt.id), isMobile);
   const startEditing = () => { setView('reply'); setEditing(true); };
   // A tap anywhere on the row opens or closes the review, like Granska/Dölj. Swipes and scrolls (the press moved),
   // text selection, the row's own controls, the open review and portalled menus are left alone.
@@ -222,13 +226,13 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'center', behavior: 'smooth' });
   }, [expanded]);
   const contact = [rt.email, rt.phone].filter(v => v && v !== '—').join(' · ');
-  // While editing, only Klar remains, inside the edit box beside the channel choice; Godkänn, Offertutkast and Inkorgen
+  // While editing, only Klar remains, inside the edit box beside the channel choice; Skicka, Offertutkast and Inkorgen
   // return after Klar (the quote opens from its card meanwhile).
   const inEditor = editing && view === 'reply' && Boolean(d);
   const showDraftLabel = gap.length === 0 && choice.length === 0 && !(choiceWait && !d?.text?.trim() && !aiBusy);
   const decision = <div className="v2-hem-review-decision">
     <Btn variant="tonal" className={`v2-hem-review-edit${editing ? ' is-done' : ''}`} {...(editing ? { icon: 'check' } : {})} aria-label={editing ? `Avsluta redigering till ${rt.name}` : `Redigera svarsutkast till ${rt.name}`} title={editing ? 'Klar' : 'Redigera svarsutkast'} disabled={!d || Boolean(d.busy)} onClick={() => editing ? setEditing(false) : startEditing()}><span className="v2-hem-edit-label">{editing ? 'Klar' : 'Redigera'}</span></Btn>
-    {!editing && <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Btn variant="primary" className={`confirm-send${confirm.armed ? " armed" : ""}`} onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.armed ? 'Skicka' : 'Godkänn'} till ${rt.name} (granskat)`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn></SendHelp>}
+    {!editing && <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Btn variant="primary" className={`confirm-send${confirm.armed ? " armed" : ""}`} onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.label} till ${rt.name} (granskat)`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn></SendHelp>}
   </div>;
   return <article className={`v2-hem-item${expanded ? ' is-open' : ''}`} onPointerDown={e => { pressStart.current = { x: e.clientX, y: e.clientY }; }} onClick={onRowClick}>
     <Avatar name={rt.name || '?'} />
@@ -242,7 +246,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
     </div>
     <div className="v2-hem-actions">
       <Btn variant="tonal" onClick={onToggle} aria-expanded={expanded} aria-controls={panelId} aria-label={`Granska ${rt.name}`}>{expanded ? 'Dölj' : 'Granska'}<span className={`v2-hem-chev${expanded ? ' up' : ''}`} aria-hidden="true"><Icon name="chev" /></span></Btn>
-      <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Btn variant="primary" className={`confirm-send${confirm.armed ? " armed" : ""}`} onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.armed ? 'Skicka' : 'Godkänn'} till ${rt.name}`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn></SendHelp>
+      <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Btn variant="primary" className={`confirm-send${confirm.armed ? " armed" : ""}`} onClick={confirm.onClick} onBlur={confirm.reset} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`${confirm.label} till ${rt.name}`}>{d?.sending ? 'Skickar…' : confirm.label}</Btn></SendHelp>
     </div>
     {expanded && <div id={panelId} ref={panel} className={`v2-hem-review${located ? ' v2-hem-review-located' : ''}`}>
       {conv && <><CaseHistories view={conv} openId={rt.id} /><CaseLabels view={conv} threads={state.threads} onSelectCase={onOpen} /></>}
