@@ -72,7 +72,17 @@ export function SupportWorkspace({ companyId }: { companyId: string }) {
   }, [queryClient]);
   // Removed after the live view has unmounted, and again when leaving the route by any path.
   useEffect(() => { if (phase.kind !== 'live') clear(); }, [phase, clear]);
-  useEffect(() => clear, [clear]);
+  // Leaving the route by any path removes them too. React's development double mount (StrictMode: unmount and mount
+  // again at once) is not leaving: removing then would look like a sign-out to the view that just mounted and close
+  // it, so the removal waits one tick and is dropped when the view is mounted again by then.
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      setTimeout(() => { if (!mounted.current) clear(); }, 0);
+    };
+  }, [clear]);
 
   const exit = useCallback(async () => {
     setExiting(true);

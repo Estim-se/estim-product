@@ -3,7 +3,7 @@
 // no action that writes or sends, and it drops every support query on a refusal and on exit. Synthetic data.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import type { ReactNode } from 'react';
+import { StrictMode, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const fx = vi.hoisted(() => ({
@@ -74,6 +74,19 @@ const ready = () => screen.findByRole('heading', { level: 1, name: 'Kund AB' });
 const supportKeys = (client: QueryClient) => client.getQueryCache().getAll().map(q => q.queryKey[0]).filter(k => String(k).startsWith('support-'));
 
 describe('support workspace', () => {
+  // The Preview runs React's development double mount (StrictMode): the view must open there too, with one read.
+  it('opens under the development double mount and still drops its data when it is really left', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const view = render(<StrictMode><QueryClientProvider client={client}><SupportWorkspace companyId={COMPANY} /></QueryClientProvider></StrictMode>);
+    await ready();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(fx.load).toHaveBeenCalledTimes(1);
+    expect(supportKeys(client)).toContain('support-workspace');
+    view.unmount();
+    await waitFor(() => expect(supportKeys(client)).toEqual([]));
+  });
+
   it('shows the banner, the company and its conversation, draft and quote, read-only', async () => {
     fx.load.mockResolvedValue(snapshot);
     fx.thread.mockResolvedValue({ threadId: THREAD, truncated: false, messages: [{ id: 'msg1', company_id: COMPANY, thread_id: THREAD, from: 'kund', text: 'Hej, kan ni byta ett element?', channel: 'email', email_subject: null, delivery_status: null, sent_at: '2026-12-10T10:00:00Z', created_at: '2026-12-10T10:00:00Z' }] });
