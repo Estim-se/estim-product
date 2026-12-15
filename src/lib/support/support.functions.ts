@@ -1,4 +1,4 @@
-// Admin Support Mode, phase 1 (flag SUPPORT_MODE, off by default): the only server functions the support view calls.
+// Admin Support Mode, phases 1-2 (flag SUPPORT_MODE, off by default): the only server functions the support view calls.
 // Each one runs the gate in support-gate.server.ts (session, platform admin, flag for the target company, active
 // company, access record) before reading anything, and reads only through support-snapshot.server.ts. Nothing here
 // writes company data, queues a job, calls the AI or sends a message; the customer workspace's own functions
@@ -17,6 +17,7 @@ import {
   type SupportThreadView,
 } from './support-rules';
 import type { SupportGateDeps } from './support-gate.server';
+import type { CompanyDiagnostics, ThreadDiagnostics } from './support-diagnostics-rules';
 
 type Context = { supabase: SupportGateDeps['userDb']; userId: string };
 
@@ -58,6 +59,27 @@ export const loadSupportThread = createServerFn({ method: 'POST' }).middleware([
     const { adminDb } = await gate(context, data.companyId, 'thread', data.threadId);
     const { readSupportThread } = await import('./support-snapshot.server');
     return readSupportThread(adminDb, data.companyId, data.threadId);
+  });
+
+/**
+ * Phase 2: the company's diagnostics (channel status, automatic replies, AI jobs and errors, delivery errors). Same
+ * gate as a refresh; read only (support-diagnostics.server.ts), no credentials, nothing queued or sent.
+ */
+export const loadSupportDiagnostics = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator((input: { companyId: string }) => { assertBoundedInput(input); return parseCompanyId(input); })
+  .handler(async ({ context, data }): Promise<CompanyDiagnostics> => {
+    const { adminDb } = await gate(context, data.companyId, 'refresh');
+    const { readCompanyDiagnostics } = await import('./support-diagnostics.server');
+    return readCompanyDiagnostics(adminDb, data.companyId, process.env);
+  });
+
+/** Phase 2: why one conversation's reply and quote look the way they do. Same gate as opening the conversation. */
+export const loadSupportThreadDiagnostics = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator((input: { companyId: string; threadId: string }) => { assertBoundedInput(input); return parseThreadRequest(input); })
+  .handler(async ({ context, data }): Promise<ThreadDiagnostics> => {
+    const { adminDb } = await gate(context, data.companyId, 'thread', data.threadId);
+    const { readThreadDiagnostics } = await import('./support-diagnostics.server');
+    return readThreadDiagnostics(adminDb, data.companyId, data.threadId);
   });
 
 /**
