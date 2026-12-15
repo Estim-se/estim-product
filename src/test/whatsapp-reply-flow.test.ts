@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { canSendDraft } from '@/lib/can-send-draft';
 
 const state = vi.hoisted(() => ({
   handler: null as null | ((req: Request) => Promise<Response>),
@@ -288,5 +289,144 @@ describe('write-reply: CASES leaves a won case won', () => {
     await post(channel);
     expect(state.writes).toContain('threads');
     expect(state.neqs).toEqual([]);
+  });
+});
+
+describe('write-reply: question-list notices do not block approval', () => {
+  const post = (channel: 'email' | 'wa') => state.handler!(new Request('https://test.example/write-reply', { method: 'POST', body: JSON.stringify({ thread_id: 'test-thread', channel }) }));
+  const gateFor = (channel: 'email' | 'wa', result: { text: string; warnings: string[]; needs_review: boolean }, edited = false) => canSendDraft(
+    { pendingSender: null, waWin: true },
+    { text: result.text, v: 'std', ch: channel, att: [], edited, warn: result.warnings, review: Boolean(result.needs_review) && result.warnings.length > 0 },
+    true,
+  );
+  const questionListWithNotices = (questionText = 'Hur många uttag gäller det?') => ({
+    items: [
+      { id: 'q1', text: questionText, status: 'stalld', asked: 2, asked_at: '2026-11-20T10:03:00Z', evidence: null, likely: false },
+      { id: 'q2', text: 'Vilken årsmodell har elcentralen?', status: 'vet_inte', asked: 1, asked_at: '2026-11-20T10:01:00Z', evidence: 'vet inte', likely: false },
+    ],
+  });
+  const noticeHistory = (questionText = 'Hur många uttag gäller det?') => {
+    // Previous company replies gave the quote's estimate range (788-963 kr inkl. moms) and asked the question twice.
+    state.history = [
+      { from: 'kund', text: 'Jag behöver byta ett uttag.', sent_at: '2026-11-20T10:00:00Z' },
+      { from: 'ai', text: `Ca 788–963 kr inkl. moms. ${questionText}`, sent_at: '2026-11-20T10:01:00Z' },
+      { from: 'kund', text: 'Okej, tack.', sent_at: '2026-11-20T10:02:00Z' },
+      { from: 'ai', text: `Jag kan ha missat att det besvarats, men ${questionText.charAt(0).toLowerCase()}${questionText.slice(1)}`, sent_at: '2026-11-20T10:03:00Z' },
+      { from: 'kund', text: 'har ni försäkring?', sent_at: '2026-11-20T10:04:00Z' },
+    ];
+  };
+
+  it('email with JOB_SCOPE and only question-list notices keeps warnings, sets needs_review=false and lets canSendDraft send without editing', async () => {
+    noticeHistory();
+    state.env = { JOB_SCOPE: 'email', QUESTION_LIST: 'email' };
+    state.extra = { question_list: questionListWithNotices() };
+    state.replies = [response('Ja, vi har ansvarsförsäkring.')];
+    const result = await (await post('email')).json();
+    expect(result.warnings).toEqual([
+      'Kunden har inte svarat på: Hur många uttag gäller det? (frågat 2 gånger)',
+      'Kunden vet inte: Vilken årsmodell har elcentralen?',
+    ]);
+    expect(state.saved?.['warnings']).toEqual(result.warnings);
+    expect(result.needs_review).toBe(false);
+    expect(state.saved?.['needs_review']).toBe(false);
+    expect(gateFor('email', result)).toMatchObject({ ok: true, reason: undefined });
+  });
+
+  it('an estimate is told to the craftsman as its own notice, shown but not needing review', async () => {
+    noticeHistory();
+    state.env = { JOB_SCOPE: 'email', QUESTION_LIST: 'email' };
+    state.extra = { question_list: { items: [
+      { id: 'q1', text: 'Hur många uttag gäller det?', status: 'uppskattat', asked: 2, asked_at: '2026-11-20T10:03:00Z', evidence: 'kanske 5 eller 6', likely: false },
+      questionListWithNotices().items[1],
+    ] } };
+    state.replies = [response('Ja, vi har ansvarsförsäkring.')];
+    const result = await (await post('email')).json();
+    expect(result.warnings).toEqual([
+      'Kunden har angett en uppskattning: Hur många uttag gäller det? ("kanske 5 eller 6")',
+      'Kunden vet inte: Vilken årsmodell har elcentralen?',
+    ]);
+    expect(state.saved?.['warnings']).toEqual(result.warnings);
+    expect(result.needs_review).toBe(false);
+    expect(gateFor('email', result)).toMatchObject({ ok: true, reason: undefined });
+  });
+
+  it('WhatsApp with only question-list notices keeps warnings, sets needs_review=false and lets canSendDraft send without editing', async () => {
+    noticeHistory();
+    state.env = { QUESTION_LIST: 'whatsapp' };
+    state.extra = { question_list: questionListWithNotices() };
+    state.replies = [response('Ja, vi har försäkring.')];
+    const result = await (await post('wa')).json();
+    expect(result.warnings).toEqual([
+      'Kunden har inte svarat på: Hur många uttag gäller det? (frågat 2 gånger)',
+      'Kunden vet inte: Vilken årsmodell har elcentralen?',
+    ]);
+    expect(state.saved?.['warnings']).toEqual(result.warnings);
+    expect(result.needs_review).toBe(false);
+    expect(state.saved?.['needs_review']).toBe(false);
+    expect(gateFor('wa', result)).toMatchObject({ ok: true, reason: undefined });
+  });
+
+  it('email without JOB_SCOPE ignores a question-list notice even when the question mentions "dokument"', async () => {
+    const docQuestion = 'Har du något dokument eller ritning?';
+    noticeHistory(docQuestion);
+    state.env = { QUESTION_LIST: 'email' };
+    state.extra = { question_list: questionListWithNotices(docQuestion) };
+    state.replies = [response('Ja, vi har ansvarsförsäkring.')];
+    const result = await (await post('email')).json();
+    expect(result.warnings).toContain(`Kunden har inte svarat på: ${docQuestion} (frågat 2 gånger)`);
+    expect(result.needs_review).toBe(false);
+    expect(state.saved?.['needs_review']).toBe(false);
+    expect(gateFor('email', result)).toMatchObject({ ok: true, reason: undefined });
+  });
+
+  it('email with JOB_SCOPE still sets needs_review=true and blocks canSendDraft when a real review warning remains alongside notices', async () => {
+    noticeHistory();
+    state.env = { JOB_SCOPE: 'email', QUESTION_LIST: 'email' };
+    state.extra = { question_list: questionListWithNotices() };
+    state.replies = [
+      { ...response('Vi kan komma på fredag kl 9.'), commitments: [] },
+      { ...response('Vi kan komma på fredag kl 9.'), commitments: [{ quote: 'fredag kl 9', kind: 'forslag', evidence: 'fredag kl 9' }] },
+    ];
+    const result = await (await post('email')).json();
+    expect(result.warnings).toContain('Kunden vet inte: Vilken årsmodell har elcentralen?');
+    expect(result.warnings.some((w: string) => w.startsWith('Åtagenderegel:'))).toBe(true);
+    expect(result.needs_review).toBe(true);
+    expect(state.saved?.['needs_review']).toBe(true);
+    expect(gateFor('email', result, false).ok).toBe(false);
+    expect(gateFor('email', result, true).ok).toBe(true);
+  });
+
+  it('WhatsApp still sets needs_review=true and blocks canSendDraft when a real rule violation remains alongside notices', async () => {
+    noticeHistory();
+    state.env = { QUESTION_LIST: 'whatsapp' };
+    state.extra = { question_list: questionListWithNotices() };
+    state.replies = [
+      response('I priset ingår arbete, material och framkörning.'),
+      response('Materialet ingår i priset.'),
+    ];
+    const result = await (await post('wa')).json();
+    expect(result.warnings).toContain('Kunden vet inte: Vilken årsmodell har elcentralen?');
+    expect(result.warnings.some((w: string) => w.startsWith('Materialregel:'))).toBe(true);
+    expect(result.needs_review).toBe(true);
+    expect(state.saved?.['needs_review']).toBe(true);
+    expect(gateFor('wa', result, false).ok).toBe(false);
+    expect(gateFor('wa', result, true).ok).toBe(true);
+  });
+
+  it('email without JOB_SCOPE still sets needs_review=true when a real email warning remains alongside notices', async () => {
+    noticeHistory();
+    state.env = { QUESTION_LIST: 'email' };
+    state.extra = { question_list: questionListWithNotices() };
+    state.replies = [
+      response('Det kostar 9 999 kr.'),
+      response('Det kostar 9 999 kr.'),
+    ];
+    const result = await (await post('email')).json();
+    expect(result.warnings).toContain('Kunden vet inte: Vilken årsmodell har elcentralen?');
+    expect(result.warnings).toContain('Belopp som inte finns i kalkylen: 9999 kr');
+    expect(result.needs_review).toBe(true);
+    expect(state.saved?.['needs_review']).toBe(true);
+    expect(gateFor('email', result, false).ok).toBe(false);
+    expect(gateFor('email', result, true).ok).toBe(true);
   });
 });

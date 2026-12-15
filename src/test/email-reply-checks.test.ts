@@ -20,6 +20,14 @@ describe("one source for the shared reply rules", () => {
     expect(prompts).toMatch(/const REPLY_MATERIAL_RULE = `- Materialregeln gäller HELA svaret/);
   });
 
+  it("the shared rules use the softer material sentence and never ask for a time the customer already gave", () => {
+    expect(prompts).toContain("Olika faktorer kan komma att ändra produkter och priser.");
+    expect(prompts).toContain("Nämner svaret inget pris, skriv ingen materialmening");
+    expect(prompts).not.toContain("och att dyrare produkter tillkommer");
+    expect(prompts).toContain("Be då aldrig kunden föreslå en annan eller en ny tid");
+    expect(prompts).toContain("nämn kundens tid bara en gång i svaret");
+  });
+
   it("email gets them only with jobScope", () => {
     const email = prompts.slice(prompts.indexOf("const emailJobRules"), prompts.indexOf("return `Du skriver svar"));
     expect(email).toContain("o.channel === 'email' && o.jobScope ? `");
@@ -37,7 +45,8 @@ describe("write-reply", () => {
 
   it("runs the same checks and review rule, and asks for the same fields as WhatsApp", () => {
     expect(reply).toContain("if (channel === 'wa' || emailScope) problems.push(...whatsappContentProblems(");
-    expect(reply).toContain("needs_review: channel === 'wa' || emailScope ? whatsappNeedsReview(problems) :");
+    expect(reply).toContain("const reviewProblems = withoutCraftsmanNotices(problems);");
+    expect(reply).toContain("needs_review: channel === 'wa' || emailScope ? whatsappNeedsReview(reviewProblems) :");
     expect(reply.match(/\.\.\.JOB_REPLY_FIELDS/g)).toHaveLength(2);
     expect(reply).toMatch(/const JOB_REPLY_FIELDS = \{ material_product_reference: [\s\S]*commitments: /);
   });
