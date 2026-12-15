@@ -18,6 +18,8 @@ import { readQuestionLists } from "./question-list.server";
 import type { QuestionLists } from "./question-list-box";
 import { readThreadCases } from "./thread-cases.server";
 import type { ThreadCaseRow } from "./thread-cases";
+import { readCaseConversations } from "./case-conversations.server";
+import type { CaseConversationsRead } from "./case-conversations";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/integrations/supabase/types";
 
@@ -77,6 +79,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         // CASES: no company, no cases.
         cases: null as ThreadCaseRow[] | null,
         caseChannels: [] as string[],
+        caseConversations: null as CaseConversationsRead | null,
         features: features ?? undefined,
       };
     }
@@ -116,6 +119,12 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     // missing or the read failed, and every list stays as today.
     const casesRead = featuresRead
       .then((view) => (viewChannels(view, "CASES").length ? readThreadCases(db, cid) : null))
+      .catch(() => null);
+    // CASES, step 5 (docs/channels/case-conversations.sql): the conversations, message links and choices, read beside
+    // wave 2 only while the flag covers a channel here; the same read with and without LAZY_INBOX. Null: no read, a
+    // table is missing or the read failed, and every list and view stays as today.
+    const caseConversationsRead = featuresRead
+      .then((view) => (viewChannels(view, "CASES").length ? readCaseConversations(db, cid) : null))
       .catch(() => null);
     // Wave 2: load all company-scoped tables in a single parallel RTT (RLS enforces my_company()).
     const [
@@ -183,6 +192,7 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     const draftHolds = await holdsRead;
     const questionLists = await questionListsRead;
     const cases = await casesRead;
+    const caseConversations = cases ? await caseConversationsRead : null;
     return {
       platform: isPlatform,
       role: membership.data.role,
@@ -221,6 +231,8 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       // CASES: the case rows (null when not read) and the channels whose threads show cases (src/lib/thread-cases.ts).
       cases,
       caseChannels: cases ? (viewChannels(features, "CASES") as string[]) : [],
+      // CASES step 5: one conversation, separate cases (src/lib/case-conversations.ts); null when not read.
+      caseConversations,
       features: features ?? undefined,
     };
   });

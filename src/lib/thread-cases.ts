@@ -4,7 +4,8 @@
 // thread, nothing here shows and every list looks as today.
 import type { Thread } from '@/data/inbox';
 import { featurePartVisible } from './feature-flag';
-import { channelOn } from '../../supabase/functions/_shared/feature-flag';
+import { channelOn, threadChannel, type PartOf } from '../../supabase/functions/_shared/feature-flag';
+import { conversationIndex, type CaseConversation, type CaseConversationsRead } from './case-conversations';
 
 export type CaseKind = 'huvud' | 'tillagg' | 'uppfoljning';
 
@@ -24,6 +25,8 @@ export interface ThreadCase {
   parentId: string | null;
   relatedId: string | null;
   completedAt: string | null;
+  /** Step 5: the thread's conversation, only when case_conversations, case_message_links and case_choices were read. */
+  conversation?: CaseConversation | undefined;
 }
 
 const KINDS: readonly string[] = ['huvud', 'tillagg', 'uppfoljning'];
@@ -42,6 +45,8 @@ export function toThreadCase(row: ThreadCaseRow | undefined): ThreadCase {
 export interface CasesData {
   cases?: ReadonlyArray<ThreadCaseRow> | null;
   caseChannels?: ReadonlyArray<string>;
+  /** Step 5: the conversation tables; null when not read (flag off, a table missing, a failed read). */
+  caseConversations?: CaseConversationsRead | null;
 }
 
 /** Per thread id the case, for the threads of a covered channel; null when cases are off. */
@@ -49,14 +54,23 @@ export function caseIndex(data: CasesData | null | undefined): { of: (threadId: 
   if (!data || !Array.isArray(data.cases) || !data.caseChannels?.length) return null;
   const rows = new Map(data.cases.map(row => [row.thread_id, row]));
   const channels = data.caseChannels;
-  return { of: (threadId, channel) => (channelOn(channels, channel) ? toThreadCase(rows.get(threadId)) : undefined) };
+  const conversation = conversationIndex(data.caseConversations);
+  return {
+    of: (threadId, channel) => {
+      if (!channelOn(channels, channel)) return undefined;
+      const c = toThreadCase(rows.get(threadId));
+      return conversation ? { ...c, conversation: conversation(threadId) } : c;
+    },
+  };
 }
 
 type CasesWorkspace = { data?: ({ features?: { on: string[]; parts?: Record<string, string[]>; testCompany: boolean; testCompanies: boolean } | undefined } & CasesData) | null } | null | undefined;
 
-/** Cases show in this company: CASES is on for email here and thread_cases was read (a missing table means off). */
-export function casesVisible(workspace: CasesWorkspace): boolean {
-  return featurePartVisible(workspace, 'CASES', 'email') && Array.isArray(workspace?.data?.cases);
+/** Cases show in this company: CASES is on for the channel here (email unless named) and thread_cases was read (a
+ * missing table means off). */
+export function casesVisible(workspace: CasesWorkspace, ch: unknown = 'email'): boolean {
+  const part = threadChannel(ch);
+  return part !== null && featurePartVisible(workspace, 'CASES', part as PartOf<'CASES'>) && Array.isArray(workspace?.data?.cases);
 }
 
 type CaseThread = Pick<Thread, 'id' | 'status'> & { case?: ThreadCase | undefined; q?: Thread['q'] };

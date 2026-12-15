@@ -30,6 +30,8 @@ import { NewRequest, type RequestPrefill } from '../new-request';
 import { SamtalCallPane } from '../samtal-inbox';
 import { pendingCallThreads, SAMTAL_ITEM, useSamtalCalls } from '../samtal-inbox-data';
 import { Avatar, Btn, Pill, Sheet } from './index';
+import { activeInList, casesCover, conversationCard, conversationEntries, conversationKey, WON_OPEN_TEXT, wonStaysOpen, type ConversationMessage } from '@/lib/case-conversations';
+import { CaseChoiceBoxes, CaseHistories, CaseLabels, CaseMessageMenu, CaseQuotes, ReplyingTo, caseTags, useCaseConversation } from '../case-conversation';
 
 const chLabel = (ch: string) => (demo.channels as Record<string, string[]>)[ch]?.[0] ?? ch;
 
@@ -62,11 +64,21 @@ export function InboxV2() {
   const groups = useMemo(() => {
     const all = [...callItems, ...orderedThreads];
     // Won jobs live under Vunna and are left out of the active lists.
-    const list = callsOnly ? all.filter(t => t.id.startsWith(SAMTAL_ITEM)) : wonOnly ? filterThreads(all, 'vunna') : filterThreads(all, filter).filter(t => t.status !== 'vunnen');
+    // CASES: a won case with something unread (a question after the win) stays in the active lists; without cases no
+    // thread carries a conversation and this is today's rule.
+    const list = callsOnly ? all.filter(t => t.id.startsWith(SAMTAL_ITEM)) : wonOnly ? filterThreads(all, 'vunna') : filterThreads(all, filter).filter(activeInList);
     const byCustomer = new Map<string, Thread[]>();
     for (const t of all) { const k = customerKeyOf(t); byCustomer.set(k, [...(byCustomer.get(k) ?? []), t]); }
-    const seen = new Map<string, { key: string; primary: Thread; all: Thread[] }>();
-    for (const t of list) { const k = customerKeyOf(t); if (!seen.has(k)) seen.set(k, { key: k, primary: t, all: byCustomer.get(k) ?? [t] }); }
+    // CASES: one card per conversation; its lead case (the one waiting for you, else the newest), its title and the
+    // number of the customer's conversations. Null for a thread without a conversation: today's card.
+    const seen = new Map<string, { key: string; primary: Thread; all: Thread[]; title?: string; count?: number }>();
+    for (const t of list) {
+      const k = customerKeyOf(t);
+      if (seen.has(k)) continue;
+      const mine = byCustomer.get(k) ?? [t];
+      const card = conversationCard(t, mine, all);
+      seen.set(k, card ? { key: k, primary: card.lead, all: mine, title: card.title, count: card.conversations } : { key: k, primary: t, all: mine });
+    }
     return [...seen.values()];
   }, [callItems, orderedThreads, filter, callsOnly, wonOnly]);
 
@@ -74,7 +86,9 @@ export function InboxV2() {
   const allCount = useMemo(() => new Set([...callItems, ...orderedThreads].filter(t => t.status !== 'vunnen').map(customerKeyOf)).size, [callItems, orderedThreads]);
 
   const currentKey = current ? customerKeyOf(current) : '';
-  const customerThreads = useMemo(() => currentKey ? orderedThreads.filter(t => customerKeyOf(t) === currentKey) : [], [orderedThreads, currentKey]);
+  // CASES: the overview lists one entry per conversation (its lead case, with the conversation's title); without cases
+  // conversationEntries returns the threads as they are.
+  const customerThreads = useMemo(() => currentKey ? conversationEntries(orderedThreads.filter(t => customerKeyOf(t) === currentKey)) : [], [orderedThreads, currentKey]);
   const showingHub = Boolean(viewingHubKey) && customerThreads.length > 1;
 
   // Same select as the existing inbox: the hub only points at the customer.
@@ -109,8 +123,9 @@ export function InboxV2() {
         <div className="v2-ib-cards v2-scroll" role="region" aria-label="Förfrågningar" tabIndex={0}>
           {groups.map(g => {
             const t = g.primary, st = threadUiStatus(t.status), on = g.all.some(x => x.id === (callSel ?? selected));
+            const count = g.count ?? g.all.length;
             return <button type="button" key={g.key} data-testid="inbox-card" className={`v2-ib-card${on ? ' on' : ''}`} aria-pressed={on} aria-label={t.name}
-              onClick={() => select(t.id, g.key, g.all.length > 1)}>
+              onClick={() => select(t.id, g.key, count > 1)}>
               <span className="v2-ib-card-identity">
                 <Avatar name={t.name} />
                 <span className="v2-ib-card-channels">
@@ -119,8 +134,8 @@ export function InboxV2() {
               </span>
               <span className="v2-ib-card-body">
                 <span className="v2-ib-card-top"><b className="truncate">{t.name}</b><span className="v2-ib-time">{!t.read && <span className="v2-ib-dot" aria-label="Oläst" />}{t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</span></span>
-                <span className="v2-ib-card-job truncate">{t.job}</span>
-                <span className="v2-ib-card-meta"><Pill tone={st.tone}>{st.label}</Pill>{g.all.length > 1 && <span className="v2-ib-many" title={`${g.all.length} konversationer`}><List aria-hidden="true" /><span>{g.all.length}</span><span className="v2-ib-many-label"> konversationer</span></span>}</span>
+                <span className="v2-ib-card-job truncate">{g.title ?? t.job}</span>
+                <span className="v2-ib-card-meta"><Pill tone={st.tone}>{st.label}</Pill>{count > 1 && <span className="v2-ib-many" title={`${count} konversationer`}><List aria-hidden="true" /><span>{count}</span><span className="v2-ib-many-label"> konversationer</span></span>}</span>
               </span>
             </button>;
           })}
@@ -141,7 +156,7 @@ export function InboxV2() {
                 setNewRequest({ prefill: { name: current.name, email: known(current.email), phone: known(current.phone), address: known(current.addr), place: current.place, channel } });
               }} />
           </div>
-          : current ? <ThreadV2 key={current.id} thread={current} onBack={() => { if (customerThreads.length > 1) { setViewingHubKey(currentKey); return; } setMobileThread(false); setViewingHubKey(null); }} />
+          : current ? <ThreadV2 key={current.case?.conversation ? conversationKey(current) : current.id} thread={current} onBack={() => { if (customerThreads.length > 1) { setViewingHubKey(currentKey); return; } setMobileThread(false); setViewingHubKey(null); }} />
           : null}
       </section>
     </div>
@@ -201,19 +216,25 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   const [splitKey, setSplitKey] = useState<string | null>(null);
   const showAll = useRef<HTMLButtonElement>(null);
   const mobile = useInboxMobile();
+  // CASES (src/components/estim/case-conversation.tsx): the messages of every case of the conversation in time order,
+  // and the draft of the case that answers (rt). Null while off for this thread: everything below is today's.
+  const conv = useCaseConversation(t);
+  const msgs = useMemo(() => (conv ? conv.messages.map(e => e.message) : t.msgs), [conv, t.msgs]);
+  const entryOf = useMemo(() => new Map<unknown, ConversationMessage>(conv?.messages.map(e => [e.message, e]) ?? []), [conv]);
+  const rt = conv?.drafting ?? t;
   // Remembered once per opened thread (the component is keyed by thread id). LAZY_INBOX: taken in the render that first
   // has the read history, so its older messages start folded like today and are never shown unfolded before that.
   const historyLoaded = useThreadHistory(t.id);
-  const countAtOpen = useRef(t.msgs.length);
+  const countAtOpen = useRef(msgs.length);
   const countTaken = useRef(historyLoaded);
   if (!countTaken.current && historyLoaded) {
     countTaken.current = true;
-    countAtOpen.current = t.msgs.length;
+    countAtOpen.current = msgs.length;
   }
   // Scrolling up to the oldest shown message reveals the folded ones, then (LAZY_INBOX) reads the page before them.
   // While older messages are not read, the conversation starts at the oldest read one.
   const start = useOlderMessagesStart(t.id);
-  const shown = start ? t.msgs.filter(m => (m.sentAt ?? '') >= start) : t.msgs;
+  const shown = start ? msgs.filter(m => (m.sentAt ?? '') >= start) : msgs;
   const step = visibleRecent(mobile);
   const [revealed, setRevealed] = useState(0);
   const hidden = Math.max(0, collapsedCount(shown, countAtOpen.current, step) - revealed);
@@ -228,10 +249,12 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   const slowOpen = useShowAfter(!historyLoaded);
   const slowOlder = useShowAfter(loadingOlder);
   const olderSentinel = useLoadOlderOnScroll({ enabled: (hidden > 0 || Boolean(start)) && !loadingOlder, more: showOlder, list, deps: `${hidden}:${shown.length}` });
-  const draft = state.drafts[t.id];
+  const draft = state.drafts[rt.id];
   // A hand-written message after a sent reply also opens the composer; the AI only drafts for incoming messages.
-  // A won job always shows its status card, also when a draft was edited or written by hand.
-  const pending = !isWon && Boolean(draft && (['svar', 'oppnad'].includes(t.status) || draft.manual || draft.edited));
+  // A won job always shows its status card, also when a draft was edited or written by hand. CASES: a won case is not
+  // locked, so its draft (a question after the win) opens the composer too.
+  const openWon = wonStaysOpen(workspace, rt);
+  const pending = (rt.status !== 'vunnen' || openWon) && Boolean(draft && (['svar', 'oppnad'].includes(rt.status) || draft.manual || draft.edited || (openWon && draft.text.trim())));
   const [newText, setNewText] = useState('');
   const [farUp, setFarUp] = useState(false);
 
@@ -267,7 +290,9 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
 
   const contact = [t.phone, t.email].filter(v => v && v !== '—');
   const openAsks = t.asks.filter(a => !a[1]).map(a => String(a[0]));
-  const quoteLine = t.q ? `Offertutkast #${t.q.nr}, ${kr(calc(t.q).betala)} efter ROT` : null;
+  // CASES: each case's quote instead of the open thread's line (CaseQuotes).
+  const quoteLine = !conv && t.q ? `Offertutkast #${t.q.nr}, ${kr(calc(t.q).betala)} efter ROT` : null;
+  const caseQuotes = Boolean(conv?.cases.some(c => c.q));
   const atts = draft?.att ?? [];
 
   // Mobile: the header sticks; once scrolled it shrinks to the name and a handle shows the rest.
@@ -323,7 +348,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
           <DropdownMenuTrigger asChild><Btn variant="tonal" className="v2-ib-info v2-btn-icon" aria-label="Information om kund och jobb" title="Kundinformation"><UserRound aria-hidden="true" /><span className="v2-ib-info-i" aria-hidden="true">i</span></Btn></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="ui-v2 v2-menu">
             <DropdownMenuItem onSelect={() => document.getElementById(`kj-${t.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Kund och jobb</DropdownMenuItem>
-            {(quoteLine || atts.length > 0) && <DropdownMenuItem onSelect={() => document.getElementById(`fd-${t.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Förberett för dig</DropdownMenuItem>}
+            {(quoteLine || caseQuotes || atts.length > 0) && <DropdownMenuItem onSelect={() => document.getElementById(`fd-${t.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })}>Förberett för dig</DropdownMenuItem>}
             <DropdownMenuItem onSelect={() => setSheet(true)}>Visa all information</DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
@@ -340,6 +365,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
     {bandGap > 0 && <div aria-hidden="true" style={{ height: bandGap }} />}
 
     <div className="v2-ib-stack v2-scroll">
+      {conv && <><CaseHistories view={conv} openId={t.id} /><CaseLabels view={conv} threads={state.threads} /></>}
       <section className="v2-card v2-ib-sum" aria-labelledby={`kj-${t.id}`}>
         <div className="v2-ib-sum-head">
           <h3 id={`kj-${t.id}`} className="v2-ib-sum-title">{t.job || 'Kund och jobb'}</h3>
@@ -353,30 +379,38 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
         </dl>
       </section>
 
-      {(quoteLine || atts.length > 0) && <section className="v2-ib-prep" aria-labelledby={`fd-${t.id}`}>
+      {(quoteLine || caseQuotes || atts.length > 0) && <section className="v2-ib-prep" aria-labelledby={`fd-${t.id}`}>
         <h3 id={`fd-${t.id}`} className="v2-ib-prep-title">Förberett för dig</h3>
         <ul className="v2-ib-prepared">
           {quoteLine && <li><span className="v2-ib-tick"><Icon name="check" /></span>{quoteLine}</li>}
           {atts.map((a, i) => <li key={`${a}-${i}`}><span className="v2-ib-tick"><Icon name="clip" /></span>{a}</li>)}
         </ul>
-        {t.q && <Btn variant="primary" icon="offert" onClick={() => actions.openDrawer(t.id)}>Visa offertutkast</Btn>}
+        {conv && <CaseQuotes view={conv} />}
+        {t.q && !conv && <Btn variant="primary" icon="offert" onClick={() => actions.openDrawer(t.id)}>Visa offertutkast</Btn>}
       </section>}
 
       <section className="v2-ib-conv" aria-label="Meddelanden">
         <div ref={olderSentinel} className="v2-ib-older" aria-hidden="true" />
         {(slowOpen || slowOlder) && <p className="v2-ib-more" role="status">{slowOpen ? 'Hämtar meddelanden…' : 'Hämtar tidigare meddelanden…'}</p>}
         <div className="conv" ref={list}>
-          {shown.map((m, i) => i < hidden ? null : <Message key={m.id ?? `i:${i}`} message={m} thread={t}
-            onSplit={(i > 0 || Boolean(start)) && m.from === 'kund' && t.status !== 'analys' ? () => setSplitKey(m.id ?? `i:${i}`) : undefined} />)}
+          {shown.map((m, i) => {
+            if (i < hidden) return null;
+            // CASES: the case the message is stored in, its tags and the three-dots menu instead of "Flytta till nytt ärende".
+            const e = conv ? entryOf.get(m) : undefined;
+            if (conv && e) return <Message key={m.id ?? `i:${i}`} message={m} thread={e.thread} caseMenu={<CaseMessageMenu view={conv} entry={e} />} caseTags={caseTags(conv, e)} />;
+            return <Message key={m.id ?? `i:${i}`} message={m} thread={t}
+              onSplit={(i > 0 || Boolean(start)) && m.from === 'kund' && t.status !== 'analys' ? () => setSplitKey(m.id ?? `i:${i}`) : undefined} />;
+          })}
         </div>
       </section>
 
+      {conv && <><CaseChoiceBoxes view={conv} /><ReplyingTo view={conv} /></>}
       <div ref={panel} className={`v2-ib-reply${pending ? ' v2-ib-reply-dark' : ''}`}>
-        {pending ? <Composer thread={t} /> : <StatusCard thread={t} />}
+        {pending ? <Composer thread={rt} /> : <StatusCard thread={rt} />}
       </div>
-      {!draft && t.status !== 'analys' && <div className="v2-ib-new">
+      {!draft && rt.status !== 'analys' && <div className="v2-ib-new">
         <textarea className="v2-ib-new-input" aria-label="Nytt meddelande" placeholder="Skriv ett nytt meddelande…" rows={2} value={newText}
-          onChange={e => { const v = e.target.value; setNewText(v); if (v.trim()) { actions.startDraft(t.id, t.ch === 'sms' || t.ch === 'wa' ? t.ch : 'email', v); setNewText(''); } }} />
+          onChange={e => { const v = e.target.value; setNewText(v); if (v.trim()) { actions.startDraft(rt.id, rt.ch === 'sms' || rt.ch === 'wa' ? rt.ch : 'email', v); setNewText(''); } }} />
       </div>}
       {farUp && !(pending && draftCompact) && <button type="button" className="v2-ib-tobottom" aria-label="Till senaste meddelandet" title="Till senaste meddelandet" onClick={() => panel.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })}><ArrowDown aria-hidden="true" /></button>}
       {pending && draftCompact && <button type="button" className="v2-ib-draftbar" onClick={() => panel.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })}>
@@ -390,7 +424,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
     </Sheet>
     <ConfirmDialog open={confirmWon} onOpenChange={setConfirmWon}
       title={isWon ? 'Återställ jobbet?' : 'Markera jobbet som vunnet?'}
-      description={isWon ? 'Jobbet flyttas tillbaka till inkorgen bland aktiva ärenden.' : 'Jobbet flyttas till Vunna. Nya meddelanden från kunden startar en separat konversation.'}
+      description={isWon ? 'Jobbet flyttas tillbaka till inkorgen bland aktiva ärenden.' : casesCover(workspace, t) ? WON_OPEN_TEXT : 'Jobbet flyttas till Vunna. Nya meddelanden från kunden startar en separat konversation.'}
       confirmLabel={isWon ? 'Återställ' : 'Markera vunnen'} onConfirm={() => actions.markWon(t.id)} />
     <ConfirmDialog open={splitKey !== null} onOpenChange={open => { if (!open) setSplitKey(null); }}
       title="Flytta till nytt ärende?"

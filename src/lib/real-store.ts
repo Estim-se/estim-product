@@ -644,6 +644,26 @@ export function createRealStore() {
     }
     if (!ok) throw new Error("hold choice failed");
   };
+  // CASES (step 5): a correction or a choice in a conversation's cases, or "Markera som avslutad". Pending text edits
+  // are saved first; afterwards the workspace is read again and the answer, worded by `say`, is shown. A thrown call
+  // (the flag off, no connection) resolves with null. Nothing is ever sent.
+  const caseAction = async <T,>(run: () => Promise<T>, say: (out: T | null) => string): Promise<T | null> => {
+    flushAllDrafts();
+    await queue;
+    let out: T | null = null;
+    try {
+      out = await run();
+    } catch {
+      out = null;
+    }
+    try {
+      await reload?.();
+    } catch {
+      /* a failed refresh keeps the local state; the next reload catches up */
+    }
+    toast(say(out));
+    return out;
+  };
   // "Försök igen": rewrite the reply (a quoted thread) or rerun the request flow. Writes a draft, never sends.
   const retryAi = (id: string) => {
     const t = state.threads.find((t) => t.id === id);
@@ -1168,6 +1188,7 @@ export function createRealStore() {
     resolvePriceGap,
     resolvePriceChoice,
     chooseHold,
+    caseAction,
     // New request flow: analys -> interpret -> code-built quote -> reply draft -> svar. Never sends.
     runRequest: actions_runRequest,
     connect(write: (input: RealMutation) => Promise<unknown>, read: () => Promise<void>) {

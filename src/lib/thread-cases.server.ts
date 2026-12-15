@@ -5,7 +5,7 @@
 // - caseParentQuoteNr: the parent's quote number for an add-on quote's PDF and mail card (service role, per company).
 // A missing table or function means off; a failed read shows nothing extra and never fails the caller.
 import type { SupabaseClient } from '@supabase/supabase-js';
-import { channelOn } from '../../supabase/functions/_shared/feature-flag';
+import { channelOn, type FeatureChannel, type PartOf } from '../../supabase/functions/_shared/feature-flag';
 import { featurePartsForCompany, requireFeaturePart } from './test-company.server';
 import { THREAD_CASE_COLUMNS, parseCompleteAnswer, type CompleteCaseResult, type ThreadCaseRow } from './thread-cases';
 
@@ -36,11 +36,11 @@ export async function readThreadCases(db: unknown, companyId: string): Promise<T
 }
 
 /**
- * Marks a won case completed. The flag is checked first (off refuses before any read); then the thread must be the
- * caller's (RLS) and of a channel CASES covers. There is no undo.
+ * Marks a won case completed. The flag part for the channel is checked first (off refuses before any read); then the
+ * thread must be the caller's (RLS) and of that channel. There is no undo.
  */
-export async function completeCaseForThread(db: unknown, threadId: string, env: Env = process.env): Promise<CompleteCaseResult> {
-  await requireFeaturePart(db, 'CASES', 'email', env);
+export async function completeCaseForThread(db: unknown, threadId: string, channel: FeatureChannel = 'email', env: Env = process.env): Promise<CompleteCaseResult> {
+  await requireFeaturePart(db, 'CASES', channel as PartOf<'CASES'>, env);
   const raw = db as SupabaseClient;
   const thread = (await raw.from('threads').select('channel,status').eq('id', threadId).maybeSingle()) as Result;
   if (thread.error) {
@@ -49,7 +49,7 @@ export async function completeCaseForThread(db: unknown, threadId: string, env: 
   }
   const row = thread.data as { channel?: unknown; status?: unknown } | null;
   if (!row) return { ok: false, reason: 'not_found' };
-  if (!channelOn(['email'], row.channel)) return { ok: false, reason: 'channel' };
+  if (!channelOn([channel], row.channel)) return { ok: false, reason: 'channel' };
   if (row.status !== 'vunnen') return { ok: false, reason: 'not_won' };
   const answer = (await raw.rpc('estim_case_complete', { tid: threadId })) as Result;
   if (answer.error) {

@@ -5,6 +5,7 @@ import { Icon } from './icon';
 import { realSentStatus } from '@/lib/real-presentation';
 import { formatFullSwedishDateTime } from '@/lib/format-time';
 import { customerKeyOf, opensCustomerOverview } from '@/lib/inbox-layout';
+import { conversationCard } from '@/lib/case-conversations';
 
 const filters: [InboxFilter, string][] = [['alla', 'Alla'], ['mig', 'Väntande']];
 
@@ -14,6 +15,9 @@ export interface CustomerGroupItem {
   ini: string;
   primary: Thread;
   allThreads: Thread[];
+  /** CASES: the conversation's title ("Elcentral +1 till") and the number of the customer's conversations. */
+  title?: string;
+  conversations?: number;
 }
 
 export function InboxList({ threads, selected, filter, onFilter, onSelect, onSimulate, real=false }: {
@@ -39,7 +43,12 @@ export function InboxList({ threads, selected, filter, onFilter, onSelect, onSim
     for (const t of list) {
       const key = customerKeyOf(t);
       if (!map.has(key)) {
-        map.set(key, { key, name: t.name, ini: t.ini, primary: t, allThreads: byCustomer.get(key) ?? [t] });
+        const allThreads = byCustomer.get(key) ?? [t];
+        // CASES: one card per conversation, for its lead case; null without conversation data (today's card).
+        const card = conversationCard(t, allThreads, threads);
+        map.set(key, card
+          ? { key, name: t.name, ini: t.ini, primary: card.lead, allThreads, title: card.title, conversations: card.conversations }
+          : { key, name: t.name, ini: t.ini, primary: t, allThreads });
       }
     }
     return Array.from(map.values());
@@ -58,7 +67,7 @@ export function InboxList({ threads, selected, filter, onFilter, onSelect, onSim
           group={group}
           real={real}
           selected={isSelected}
-          onSelect={() => onSelect(group.primary.id, group.key, opensCustomerOverview(group.allThreads))}
+          onSelect={() => onSelect(group.primary.id, group.key, group.conversations === undefined ? opensCustomerOverview(group.allThreads) : group.conversations > 1)}
         />
       );
     })}
@@ -80,7 +89,7 @@ function CustomerThreadItem({ group, selected, onSelect, real }: {
     if (t.msgs[i]?.text) { last = t.msgs[i]; break; }
   }
   const who = last?.from === 'kund' ? '' : last?.from === 'ai' ? 'AI: ' : 'Du: ';
-  const count = group.allThreads.length;
+  const count = group.conversations ?? group.allThreads.length;
   const hasMultiple = count > 1;
 
   return <Button variant="prototype" className={`ti2 ${selected ? 'on' : ''} ${t.read ? '' : 'unread'}`} aria-pressed={selected} aria-label={group.name} onClick={onSelect}>
@@ -89,6 +98,7 @@ function CustomerThreadItem({ group, selected, onSelect, real }: {
       <div className="avatar">{group.ini}</div>
     </div>
     <div className="grow"><div className="row between thread-top"><b>{group.name}</b><span className="xs muted">{t.lastMessageAt ? <time dateTime={t.lastMessageAt} title={formatFullSwedishDateTime(t.lastMessageAt)}>{t.time}</time> : t.time}</span></div>
+      {group.title !== undefined && <div className="small b truncate case-card-title">{group.title}</div>}
       <div className="snip">{who + (last?.text ?? '').replace(/\n/g, ' ')}</div>
       <div className="row between mt8 thread-bottom"><span className="thread-pills"><span className={`chip ${status[1]}`}>{status[0]}</span>{t.autopilot && <span className="ai-tag"><Icon name="spark" />Auto</span>}</span><span className="chans">{t.chs.map(c => <Icon key={c} name={channelIcon(c)} />)}</span></div>
     </div>

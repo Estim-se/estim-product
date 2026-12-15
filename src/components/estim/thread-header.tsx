@@ -10,6 +10,7 @@ import { ConfirmDialog } from './confirm-dialog';
 import { ChannelAutoReplyToggle } from './channel-autoreply-toggle';
 import { AUTO_REPLY_TEXTS } from '@/lib/channel-autoreply';
 import { isOwnerRole } from '@/lib/owner-ai-settings';
+import { casesCover, WON_OPEN_TEXT } from '@/lib/case-conversations';
 
 // Thread identity and actions live at the top of the info column so they stay reachable
 // while the conversation scrolls, without taking vertical space from the messages.
@@ -105,7 +106,7 @@ export function ThreadHeader({
         title={isWon ? 'Återställ jobbet?' : 'Markera jobbet som vunnet?'}
         description={isWon
           ? 'Jobbet flyttas tillbaka till inkorgen bland aktiva ärenden.'
-          : 'Jobbet flyttas till Vunna. Nya meddelanden från kunden startar en separat konversation.'}
+          : casesCover(workspace, t) ? WON_OPEN_TEXT : 'Jobbet flyttas till Vunna. Nya meddelanden från kunden startar en separat konversation.'}
         confirmLabel={isWon ? 'Återställ' : 'Markera vunnen'}
         onConfirm={() => actions.markWon(t.id)}
       />

@@ -13,16 +13,23 @@ import { SentAttachments } from "./sent-attachments";
 import { SentQuoteBox } from "./sent-quote-box";
 import { remainingPlainAttachments } from "@/lib/mail-attachments";
 import { Button } from "@/components/ui/button";
+import type { ReactNode } from "react";
 
 // React escapes customer text; paragraph breaks match the prototype's paras().
 export function Message({
   message: m,
   thread: t,
   onSplit,
+  caseMenu,
+  caseTags,
 }: {
   message: InboxMessage;
   thread: Thread;
   onSplit?: (() => void) | undefined;
+  /** CASES (src/components/estim/case-conversation.tsx): the message's three-dots menu, shown instead of onSplit. */
+  caseMenu?: ReactNode;
+  /** CASES: "Gäller: Elcentral #1002, Laddbox", the cases a customer message concerns. */
+  caseTags?: string | null | undefined;
 }) {
   const workspace = useWorkspace(),
     real = workspace.mode === "real";
@@ -78,7 +85,8 @@ export function Message({
               · <b className="automatic-label">skickat automatiskt</b>
             </>
           )}
-          {onSplit && (
+          {caseMenu}
+          {!caseMenu && onSplit && (
             <Button
               variant="prototype"
               className="msg-split"
@@ -89,6 +97,7 @@ export function Message({
             </Button>
           )}
         </div>
+        {caseTags && <div className="xs muted case-tags">{caseTags}</div>}
         <div className="bub">
           {/* INBOX_READABLE (test mode): blank lines separate paragraphs and single line breaks stay inside one, instead
               of one paragraph per line with an empty paragraph for every blank line. */}
