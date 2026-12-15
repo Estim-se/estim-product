@@ -20,6 +20,13 @@ describe("one source for the shared reply rules", () => {
     expect(prompts).toMatch(/const REPLY_MATERIAL_RULE = `- Materialregeln gäller HELA svaret/);
   });
 
+  it("the shared rules use the softer material sentence and never ask for a time the customer already gave", () => {
+    expect(prompts).toContain("kan ändras om kunden väljer andra produkter");
+    expect(prompts).not.toContain("och att dyrare produkter tillkommer");
+    expect(prompts).toContain("Be då aldrig kunden föreslå en annan eller en ny tid");
+    expect(prompts).toContain("nämn kundens tid bara en gång i svaret");
+  });
+
   it("email gets them only with jobScope", () => {
     const email = prompts.slice(prompts.indexOf("const emailJobRules"), prompts.indexOf("return `Du skriver svar"));
     expect(email).toContain("o.channel === 'email' && o.jobScope ? `");
