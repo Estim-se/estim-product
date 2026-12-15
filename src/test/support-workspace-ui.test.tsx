@@ -1,0 +1,113 @@
+// Admin Support Mode, phase 1: the read-only customer view (src/components/estim/support/support-workspace.tsx).
+// It shows the banner with the company name and exit, the company's data read through the support functions only,
+// no action that writes or sends, and it drops every support query on a refusal and on exit. Synthetic data.
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ReactNode } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const fx = vi.hoisted(() => ({
+  load: vi.fn(),
+  thread: vi.fn(),
+  end: vi.fn(async () => ({ ok: true })),
+  navigate: vi.fn(async () => {}),
+}));
+vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
+vi.mock('@tanstack/react-router', () => ({ useNavigate: () => fx.navigate }));
+vi.mock('@/lib/support/support.functions', () => ({ loadSupportWorkspace: fx.load, loadSupportThread: fx.thread, endSupportSession: fx.end }));
+vi.mock('@/lib/new-ui', () => ({ useNewUi: () => true }));
+
+import { SupportWorkspace } from '@/components/estim/support/support-workspace';
+import { supportDenyMessage, type SupportSnapshot } from '@/lib/support/support-rules';
+
+const COMPANY = '00000000-0000-4000-8000-0000000000c1';
+const THREAD = '00000000-0000-4000-8000-0000000000a1';
+const snapshot: SupportSnapshot = {
+  company: { id: COMPANY, name: 'Kund AB', active: true, signature: 'Hälsningar', reply_to_email: null, hourly_rate_ex_vat: 650, travel_fee: 450, whatsapp_auto_reply: false, created_at: '2026-12-01T00:00:00Z' },
+  threads: [{ id: THREAD, company_id: COMPANY, customer_id: 'cu1', channel: 'email', status: 'svar', job: 'Byta element', place: null, why: null, asks: [], facts: [], read: true, autopilot: false, whatsapp_auto_override: null, pending_sender: null, suggested_merge_thread_id: null, last_message_at: '2026-12-10T10:00:00Z', last_customer_wa_at: null, created_at: '2026-12-10T10:00:00Z', updated_at: '2026-12-10T10:00:00Z' }],
+  customers: [{ id: 'cu1', name: 'Anna Kund', email: 'anna@example.test', phone: null, address: null, place: null, created_at: '2026-12-10T10:00:00Z' }],
+  quotes: [{ id: 'q1', thread_id: THREAD, nr: '1002', version: 2, status: 'utkast', lines: [{ t: 'Arbete', typ: 'arbete', q: 2, u: 'tim', p: 650, rot: true }], owners: 1, add_on: false, prisform: 'fast', created_at: '2026-12-10T11:00:00Z' }],
+  drafts: [{ id: 'd1', thread_id: THREAD, channel: 'email', text: 'Hej Anna, vi kan komma på tisdag.', edited: false, needs_review: true, warnings: ['Kontrollera tiden'], variant: null, updated_at: '2026-12-10T11:00:00Z' }],
+  moments: [{ id: 'm1', name: 'Byta element', unit: 'st', hours_per_unit: 2, material_per_unit_ex_vat: 900, role: null, rot_eligible: true, active: true }],
+  documents: [{ id: 'doc1', name: 'Villkor', file_name: 'villkor.pdf', doc_type: 'villkor', description: null, uploaded_at: '2026-12-01T00:00:00Z' }],
+  channels: [{ type: 'whatsapp' }],
+  email: [{ email: 'info@kund.test', provider: 'nylas', status: 'active' }],
+  truncated: [],
+  readAt: '2026-12-15T09:00:00Z',
+};
+
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+function setup() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
+  render(<SupportWorkspace companyId={COMPANY} />, { wrapper });
+  return client;
+}
+/** The view has its data: the page heading is the company name. */
+const ready = () => screen.findByRole('heading', { level: 1, name: 'Kund AB' });
+const supportKeys = (client: QueryClient) => client.getQueryCache().getAll().map(q => q.queryKey[0]).filter(k => String(k).startsWith('support-'));
+
+describe('support workspace', () => {
+  it('shows the banner, the company and its conversation, draft and quote, read-only', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    fx.thread.mockResolvedValue({ threadId: THREAD, truncated: false, messages: [{ id: 'msg1', thread_id: THREAD, from: 'kund', text: 'Hej, kan ni byta ett element?', channel: 'email', email_subject: null, delivery_status: null, sent_at: '2026-12-10T10:00:00Z', created_at: '2026-12-10T10:00:00Z' }] });
+    setup();
+    await ready();
+    expect(screen.getByText(/Endast läsning/)).toHaveTextContent('Kund AB');
+    expect(fx.load).toHaveBeenCalledWith({ data: { companyId: COMPANY, refresh: false } });
+
+    fireEvent.click(screen.getByRole('tab', { name: 'Inkorg' }));
+    fireEvent.click(screen.getByRole('button', { name: /Anna Kund/ }));
+    expect(await screen.findByText('Hej, kan ni byta ett element?')).toBeInTheDocument();
+    expect(fx.thread).toHaveBeenCalledWith({ data: { companyId: COMPANY, threadId: THREAD } });
+    expect(screen.getByText('Hej Anna, vi kan komma på tisdag.')).toBeInTheDocument();
+    expect(screen.getByText(/Offert #1002 · version 2/)).toBeInTheDocument();
+    // Nothing that writes, sends or starts the AI is offered.
+    for (const name of [/skicka/i, /godkänn/i, /spara/i, /försök igen/i, /radera/i, /ladda upp/i]) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('lists documents without opening files and shows channel status without numbers', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    setup();
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Dokument' }));
+    expect(screen.getByText('Villkor')).toBeInTheDocument();
+    expect(screen.queryByRole('link')).toBeNull();
+    fireEvent.click(screen.getByRole('tab', { name: 'Företag' }));
+    expect(screen.getByText('WhatsApp: ansluten')).toBeInTheDocument();
+  });
+
+  it('shows only the refusal and keeps no support data when access is refused', async () => {
+    fx.load.mockRejectedValue(new Error(supportDenyMessage('not_admin')));
+    const client = setup();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Du saknar behörighet.');
+    expect(screen.queryByText('Kund AB')).toBeNull();
+    await waitFor(() => expect(supportKeys(client)).toEqual([]));
+  });
+
+  it('drops the data it had when a later read is refused (admin role or session lost)', async () => {
+    fx.load.mockResolvedValueOnce(snapshot).mockRejectedValueOnce(new Error(supportDenyMessage('session')));
+    const client = setup();
+    await ready();
+    expect(screen.getByText(/Endast läsning/)).toHaveTextContent('Kund AB');
+    await act(async () => { await client.refetchQueries({ queryKey: ['support-workspace'] }); });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Logga in igen.');
+    expect(screen.queryByText('Kund AB')).toBeNull();
+    expect(fx.load).toHaveBeenLastCalledWith({ data: { companyId: COMPANY, refresh: true } });
+    await waitFor(() => expect(supportKeys(client)).toEqual([]));
+  });
+
+  it('exit records the end, clears the support data and returns to the company in Administration', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    const client = setup();
+    await ready();
+    fireEvent.click(screen.getByRole('button', { name: 'Avsluta supportläge' }));
+    await waitFor(() => expect(fx.navigate).toHaveBeenCalledWith({ to: '/admin', search: { foretag: COMPANY } }));
+    expect(fx.end).toHaveBeenCalledWith({ data: { companyId: COMPANY } });
+    expect(supportKeys(client)).toEqual([]);
+  });
+});

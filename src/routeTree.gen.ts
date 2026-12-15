@@ -25,6 +25,7 @@ import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SamtalRouteImport } from './routes/samtal'
 import { Route as AuthCallbackRouteImport } from './routes/auth.callback'
+import { Route as KundvyCompanyIdRouteImport } from './routes/kundvy.$companyId'
 import { Route as OffertTokenRouteImport } from './routes/offert.$token'
 import { Route as ApiPublicAccountRetentionRouteImport } from './routes/api/public/account-retention'
 import { Route as ApiPublicChannelAutoreplyWorkerRouteImport } from './routes/api/public/channel-autoreply-worker'
@@ -115,6 +116,11 @@ const AuthCallbackRoute = AuthCallbackRouteImport.update({
   path: '/callback',
   getParentRoute: () => AuthRoute,
 } as any)
+const KundvyCompanyIdRoute = KundvyCompanyIdRouteImport.update({
+  id: '/kundvy/$companyId',
+  path: '/kundvy/$companyId',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const OffertTokenRoute = OffertTokenRouteImport.update({
   id: '/offert/$token',
   path: '/offert/$token',
@@ -181,6 +187,7 @@ export interface FileRoutesByFullPath {
   '/reset-password': typeof ResetPasswordRoute
   '/samtal': typeof SamtalRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/kundvy/$companyId': typeof KundvyCompanyIdRoute
   '/offert/$token': typeof OffertTokenRoute
   '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
   '/api/public/channel-autoreply-worker': typeof ApiPublicChannelAutoreplyWorkerRoute
@@ -208,6 +215,7 @@ export interface FileRoutesByTo {
   '/reset-password': typeof ResetPasswordRoute
   '/samtal': typeof SamtalRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/kundvy/$companyId': typeof KundvyCompanyIdRoute
   '/offert/$token': typeof OffertTokenRoute
   '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
   '/api/public/channel-autoreply-worker': typeof ApiPublicChannelAutoreplyWorkerRoute
@@ -236,6 +244,7 @@ export interface FileRoutesById {
   '/reset-password': typeof ResetPasswordRoute
   '/samtal': typeof SamtalRoute
   '/auth/callback': typeof AuthCallbackRoute
+  '/kundvy/$companyId': typeof KundvyCompanyIdRoute
   '/offert/$token': typeof OffertTokenRoute
   '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
   '/api/public/channel-autoreply-worker': typeof ApiPublicChannelAutoreplyWorkerRoute
@@ -265,6 +274,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/samtal'
     | '/auth/callback'
+    | '/kundvy/$companyId'
     | '/offert/$token'
     | '/api/public/account-retention'
     | '/api/public/channel-autoreply-worker'
@@ -292,6 +302,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/samtal'
     | '/auth/callback'
+    | '/kundvy/$companyId'
     | '/offert/$token'
     | '/api/public/account-retention'
     | '/api/public/channel-autoreply-worker'
@@ -319,6 +330,7 @@ export interface FileRouteTypes {
     | '/reset-password'
     | '/samtal'
     | '/auth/callback'
+    | '/kundvy/$companyId'
     | '/offert/$token'
     | '/api/public/account-retention'
     | '/api/public/channel-autoreply-worker'
@@ -346,6 +358,7 @@ export interface RootRouteChildren {
   OnboardingRoute: typeof OnboardingRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SamtalRoute: typeof SamtalRoute
+  KundvyCompanyIdRoute: typeof KundvyCompanyIdRoute
   OffertTokenRoute: typeof OffertTokenRoute
   ApiPublicAccountRetentionRoute: typeof ApiPublicAccountRetentionRoute
   ApiPublicChannelAutoreplyWorkerRoute: typeof ApiPublicChannelAutoreplyWorkerRoute
@@ -471,6 +484,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthCallbackRouteImport
       parentRoute: typeof AuthRoute
     }
+    '/kundvy/$companyId': {
+      id: '/kundvy/$companyId'
+      path: '/kundvy/$companyId'
+      fullPath: '/kundvy/$companyId'
+      preLoaderRoute: typeof KundvyCompanyIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/offert/$token': {
       id: '/offert/$token'
       path: '/offert/$token'
@@ -563,6 +583,7 @@ const rootRouteChildren: RootRouteChildren = {
   OnboardingRoute: OnboardingRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SamtalRoute: SamtalRoute,
+  KundvyCompanyIdRoute: KundvyCompanyIdRoute,
   OffertTokenRoute: OffertTokenRoute,
   ApiPublicAccountRetentionRoute: ApiPublicAccountRetentionRoute,
   ApiPublicChannelAutoreplyWorkerRoute: ApiPublicChannelAutoreplyWorkerRoute,

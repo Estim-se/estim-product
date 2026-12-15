@@ -1,0 +1,78 @@
+// Admin Support Mode, phase 1: the server functions in src/lib/support/support.functions.ts. With SUPPORT_MODE off
+// they refuse before the caller's client, the service-role client or any read is touched; a non-admin is refused
+// before the service-role client loads; the availability check answers an empty list. Synthetic; no network.
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+type Handler = (opts: { data?: unknown; context?: unknown }) => unknown;
+vi.mock('@tanstack/react-start', () => {
+  const builder = () => {
+    const api = { middleware: () => api, inputValidator: () => api, handler: (fn: Handler) => (opts: { data?: unknown; context?: unknown }) => fn(opts) };
+    return api;
+  };
+  return { createServerFn: builder };
+});
+vi.mock('@/integrations/supabase/auth-middleware', () => ({ requireSupabaseAuth: {} }));
+const fx = vi.hoisted(() => ({
+  adminLoaded: vi.fn(),
+  readAccess: vi.fn(async () => ({ platform: false, membership: null })),
+}));
+vi.mock('@/integrations/supabase/client.server', () => {
+  fx.adminLoaded();
+  return { supabaseAdmin: new Proxy({}, { get: (_t, key) => { throw new Error(`service role touched: ${String(key)}`); } }) };
+});
+vi.mock('@/lib/access.server', () => ({ readAccess: fx.readAccess }));
+
+import { endSupportSession, loadSupportThread, loadSupportWorkspace, supportAvailability } from '@/lib/support/support.functions';
+import { parseCompanyId, parseCompanyIds, parseThreadRequest, supportDenyCode } from '@/lib/support/support-rules';
+
+const untouchable = new Proxy({}, { get: (_t, key) => { throw new Error(`database touched: ${String(key)}`); } });
+const context = { supabase: untouchable, userId: '00000000-0000-4000-8000-000000000001' };
+const COMPANY = '00000000-0000-4000-8000-0000000000c1';
+const THREAD = '00000000-0000-4000-8000-0000000000a1';
+
+afterEach(() => { vi.unstubAllEnvs(); vi.clearAllMocks(); });
+const code = async (p: unknown) => { try { await p; return 'passed'; } catch (e) { return supportDenyCode(e) ?? String(e); } };
+
+describe('support server functions with SUPPORT_MODE off', () => {
+  for (const env of [{}, { SUPPORT_MODE: 'off' }, { SUPPORT_MODE: 'off', TEST_COMPANY: 'true' }]) {
+    it(`refuse without touching anything (${JSON.stringify(env)})`, async () => {
+      vi.stubEnv('SUPPORT_MODE', env.SUPPORT_MODE ?? '');
+      vi.stubEnv('TEST_COMPANY', env.TEST_COMPANY ?? '');
+      expect(await code(loadSupportWorkspace({ data: { companyId: COMPANY }, context } as never))).toBe('flag_off');
+      expect(await code(loadSupportThread({ data: { companyId: COMPANY, threadId: THREAD }, context } as never))).toBe('flag_off');
+      expect(await code(endSupportSession({ data: { companyId: COMPANY }, context } as never))).toBe('flag_off');
+      expect(await supportAvailability({ data: { companyIds: [COMPANY] }, context } as never)).toEqual({ companyIds: [] });
+      expect(fx.readAccess).not.toHaveBeenCalled();
+      expect(fx.adminLoaded).not.toHaveBeenCalled();
+    });
+  }
+});
+
+describe('support server functions for someone who is not a platform admin', () => {
+  it('refuse before the service-role client is used', async () => {
+    vi.stubEnv('SUPPORT_MODE', 'live');
+    expect(await code(loadSupportWorkspace({ data: { companyId: COMPANY }, context } as never))).toBe('not_admin');
+    expect(await code(loadSupportThread({ data: { companyId: COMPANY, threadId: THREAD }, context } as never))).toBe('not_admin');
+    expect(await supportAvailability({ data: { companyIds: [COMPANY] }, context } as never)).toEqual({ companyIds: [] });
+    expect(fx.readAccess).toHaveBeenCalled();
+  });
+
+  it('refuse a signed-out or revoked session', async () => {
+    vi.stubEnv('SUPPORT_MODE', 'live');
+    fx.readAccess.mockRejectedValueOnce(new Error('Logga in igen.'));
+    expect(await code(loadSupportWorkspace({ data: { companyId: COMPANY }, context } as never))).toBe('session');
+  });
+});
+
+describe('support input parsing', () => {
+  it('accepts only company and conversation ids', () => {
+    expect(parseCompanyId({ companyId: COMPANY.toUpperCase() })).toEqual({ companyId: COMPANY });
+    expect(() => parseCompanyId({ companyId: 'x' })).toThrow();
+    expect(() => parseCompanyId({})).toThrow();
+    expect(parseThreadRequest({ companyId: COMPANY, threadId: THREAD })).toEqual({ companyId: COMPANY, threadId: THREAD });
+    expect(() => parseThreadRequest({ companyId: COMPANY, threadId: '1; drop' })).toThrow();
+    expect(parseCompanyIds({ companyIds: [COMPANY, COMPANY] })).toEqual({ companyIds: [COMPANY] });
+    expect(() => parseCompanyIds({ companyIds: ['nope'] })).toThrow();
+    expect(() => parseCompanyIds({ companyIds: Array(501).fill(COMPANY) })).toThrow();
+  });
+});

@@ -1,0 +1,126 @@
+// Admin Support Mode, phase 1: static proof that the support view is isolated from the admin's own workspace.
+// Walks every import (static and dynamic) reachable from the support route and checks that none reaches the customer
+// workspace's data, store, mutation, AI, sending or browser Supabase modules, and that only the allowlisted
+// presentational components are mounted. Also checks that the support server code writes only the access record.
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { dirname, relative, resolve } from 'node:path';
+import { describe, expect, it } from 'vitest';
+
+const root = resolve(__dirname, '../..');
+const src = resolve(root, 'src');
+const read = (path: string) => readFileSync(path, 'utf8');
+
+/** Resolves '@/x' and relative specifiers inside src; packages and files outside src return null. */
+function resolveImport(from: string, spec: string): string | null {
+  let base: string;
+  if (spec.startsWith('@/')) base = resolve(src, spec.slice(2));
+  else if (spec.startsWith('.')) base = resolve(dirname(from), spec);
+  else return null;
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, resolve(base, 'index.ts'), resolve(base, 'index.tsx')]) {
+    if (existsSync(candidate) && !candidate.endsWith('/') && candidate.match(/\.(ts|tsx)$/)) return candidate;
+  }
+  return null;
+}
+function imports(file: string): string[] {
+  const text = read(file);
+  const specs = new Set<string>();
+  // Type-only imports are erased at build time and cannot run code, so they are not followed.
+  for (const m of text.matchAll(/(?:import|export)\s(?!type\s)[^'"]*?from\s*['"]([^'"]+)['"]/g)) specs.add(m[1]!);
+  for (const m of text.matchAll(/import\(\s*['"]([^'"]+)['"]\s*\)/g)) specs.add(m[1]!);
+  for (const m of text.matchAll(/^import\s+['"]([^'"]+)['"]/gm)) specs.add(m[1]!);
+  return [...specs];
+}
+/** Every src file reachable from the entry, with the specifier that reached it. */
+function closure(entry: string, stopAt: (file: string) => boolean = () => false) {
+  const seen = new Map<string, string>();
+  const queue = [entry];
+  while (queue.length) {
+    const file = queue.pop()!;
+    if (stopAt(file)) continue;
+    for (const spec of imports(file)) {
+      const target = resolveImport(file, spec);
+      if (!target || seen.has(target)) continue;
+      seen.set(target, rel(file));
+      queue.push(target);
+    }
+  }
+  return seen;
+}
+const rel = (file: string) => relative(root, file).replace(/\\/g, '/');
+
+const route = resolve(src, 'routes/kundvy.$companyId.tsx');
+const view = resolve(src, 'components/estim/support/support-workspace.tsx');
+const entry = resolve(src, 'components/estim/support/use-support-entry.ts');
+const supportLib = resolve(src, 'lib/support');
+
+// The customer workspace's data, store, mutations, AI, sending and browser Supabase client.
+const FORBIDDEN = [
+  'src/lib/real.functions.ts',
+  'src/lib/real-store.ts',
+  'src/lib/ai-client.ts',
+  'src/lib/channel.functions.ts',
+  'src/lib/thread-history.functions.ts',
+  'src/lib/person-draft.functions.ts',
+  'src/integrations/supabase/client.ts',
+  'src/components/estim/workspace-provider.tsx',
+  'src/components/estim/workspace-context.ts',
+  'src/components/estim/store-provider.tsx',
+];
+// Server code reached only through the support server functions' dynamic imports, after the gate's checks.
+const SERVER_ONLY = (file: string) => /\.server\.ts$/.test(file) || file.endsWith('auth-middleware.ts');
+
+describe('support view isolation', () => {
+  it('never reaches the customer workspace, its store, mutations, AI, sending or the browser client', () => {
+    for (const start of [route, view, entry]) {
+      const reached = closure(start, SERVER_ONLY);
+      for (const forbidden of FORBIDDEN) {
+        expect(reached.has(resolve(root, forbidden)), `${rel(start)} reaches ${forbidden} via ${reached.get(resolve(root, forbidden))}`).toBe(false);
+      }
+      // No customer-side server function module other than the support one.
+      const functions = [...reached.keys()].map(rel).filter(f => f.endsWith('.functions.ts'));
+      expect(functions.filter(f => f !== 'src/lib/support/support.functions.ts')).toEqual([]);
+    }
+  });
+
+  it('keeps the support server code itself away from the customer workspace modules', () => {
+    for (const file of readdirSync(supportLib).map(f => resolve(supportLib, f))) {
+      const direct = imports(file).map(spec => resolveImport(file, spec)).filter((f): f is string => Boolean(f)).map(rel);
+      expect(direct.filter(f => FORBIDDEN.includes(f)), rel(file)).toEqual([]);
+    }
+  });
+
+  it('mounts only allowlisted presentational components', () => {
+    const allowed = new Set([
+      'src/components/estim/support/support-workspace.tsx',
+      'src/components/estim/support/use-support-entry.ts',
+      'src/components/estim/v2/layout.tsx',
+      'src/components/estim/v2/controls.tsx',
+      'src/components/estim/v2/scope.tsx',
+      'src/components/estim/icon.tsx',
+    ]);
+    const components = [...closure(route, SERVER_ONLY).keys()].map(rel).filter(f => f.startsWith('src/components/'));
+    expect(components.filter(f => !allowed.has(f))).toEqual([]);
+  });
+
+  it('keeps support data out of browser storage and other tabs', () => {
+    for (const file of [view, entry, route]) {
+      const text = read(file);
+      for (const word of ['localStorage', 'sessionStorage', 'BroadcastChannel', 'indexedDB', 'postMessage', 'dangerouslySetInnerHTML', 'createSignedUrl']) {
+        expect(text.includes(word), `${rel(file)} uses ${word}`).toBe(false);
+      }
+    }
+  });
+
+  it('lets the support server code write only the access record', () => {
+    const files = readdirSync(supportLib).map(f => resolve(supportLib, f));
+    for (const file of files) {
+      const text = read(file);
+      for (const write of ['.update(', '.delete(', '.upsert(', '.rpc(', '.storage', 'functions.invoke', 'fetch(']) {
+        expect(text.includes(write), `${rel(file)} contains ${write}`).toBe(false);
+      }
+      const inserts = [...text.matchAll(/from\('([a-z_]+)'\)\.insert\(/g)].map(m => m[1]);
+      expect(inserts.every(t => t === 'support_access_events'), `${rel(file)} inserts into ${inserts.join(',')}`).toBe(true);
+      if (file.endsWith('support-snapshot.server.ts')) expect(text.includes('.insert(')).toBe(false);
+    }
+  });
+});
