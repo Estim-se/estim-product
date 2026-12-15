@@ -8,6 +8,7 @@
 // It reuses WhatsApp's own rules: requestSentences tells when the company asked a question, sameQuestion tells two
 // questions apart. An answer counts only with a quote that code finds in a customer message.
 
+import { NO_QUESTION_COUNT_RULE } from './questions-first.ts';
 import { requestSentences, sameQuestion } from './whatsapp-reply-policy.ts';
 
 /** 'uppskattat': the customer gave an estimate (a range or an unsure number); closed like an answer, never asked again. */
@@ -33,8 +34,11 @@ export type ListMessage = { from: string; text: string; time?: string | null | u
 
 /** A question is asked at most this many times; after that the craftsman is told. */
 export const MAX_ASKS = 2;
-/** New questions per reply, as WhatsApp does. */
-export const QUESTIONS_PER_REPLY = 2;
+/**
+ * Questions per reply in all, reminders included. Three when needed; two is enough when two decide the price. Without
+ * the list write-reply keeps its limit of two, and one for the short variant.
+ */
+export const QUESTIONS_PER_REPLY = 3;
 const MAX_ITEMS = 12;
 const MAX_TEXT = 300;
 const MAX_EVIDENCE = 300;
@@ -230,7 +234,8 @@ export function questionListBlock(list: QuestionList, messages: readonly ListMes
     if (plan.closed.some(q => q.status === 'uppskattat')) lines.push('Uppskattningar är kundens svar: fråga inte om dem igen, men säg gärna vad priset bygger på (t.ex. "Vi räknar med 6 vägguttag").');
   }
   if (!plan.ask.length && !plan.remind.length) lines.push('Ställ inga prisavgörande följdfrågor i det här svaret.');
-  lines.push(`Högst ${QUESTIONS_PER_REPLY} frågor totalt. Säg aldrig att kunden inte svarat, och skriv inte "som jag frågade", "igen" eller "påminner".`);
+  lines.push(NO_QUESTION_COUNT_RULE);
+  lines.push(`Högst ${QUESTIONS_PER_REPLY} frågor totalt, helst två om det räcker. Säg aldrig att kunden inte svarat, och skriv inte "som jag frågade", "igen" eller "påminner".`);
   return lines.join('\n');
 }
 
@@ -239,6 +244,16 @@ const NAGGING = /du har inte svarat|du svarade inte|som jag (?:frågade|skrev)|j
 /** write-reply's check: a reminder must not make the customer feel told off. */
 export function reminderProblems(text: string): string[] {
   return NAGGING.test(text) ? ['Frågelistan: påminn vänligt utan att säga att kunden inte svarat'] : [];
+}
+
+// A number or count word directly before a plural of "saker", "frågor", "följdfrågor" or "punkter", with room for one
+// word in between ("två prisavgörande frågor"). A singular ("en fråga") is true whatever comes later, and a quantity
+// the company asks the customer about ("Hur många uttag gäller det?") is not a count of the reply's own questions.
+const COUNTED_QUESTIONS = /(?<![\p{L}\d])(?:\d+|två|tre|fyra|fem|flera|ett par|några)(?:\s+[\p{L}-]+)?\s+(?:saker|frågor|följdfrågor|punkter)(?![\p{L}])/iu;
+
+/** write-reply's check: the reply never says how many questions or things it asks (NO_QUESTION_COUNT_RULE). */
+export function countedQuestionsProblems(text: string): string[] {
+  return COUNTED_QUESTIONS.test(text) ? ['Frågelistan: säg inte hur många frågor eller saker det gäller'] : [];
 }
 
 /** Questions the reply asks that the list says must not be asked again (answered, unknown, unanswered or waiting). */

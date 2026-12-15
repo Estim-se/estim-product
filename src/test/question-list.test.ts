@@ -271,3 +271,41 @@ describe("wiring helpers and the flag", () => {
     expect(interpret).toContain("listOn ? withQuestionAnswers(t) : t");
   });
 });
+
+describe("no count of the questions, and at most three per round", () => {
+  it("rewrites a reply that says how many things it asks, and accepts the neutral lead-in", async () => {
+    const { countedQuestionsProblems } = await import("../../supabase/functions/_shared/question-list");
+    for (const bad of [
+      "För att kunna räkna på det här behöver vi veta två saker:",
+      "Vi har ett par frågor först.",
+      "Jag har några följdfrågor om jobbet.",
+      "Då behöver vi svar på 3 frågor.",
+      "Vi behöver två prisavgörande frågor.",
+    ]) expect(countedQuestionsProblems(bad), bad).toHaveLength(1);
+    for (const ok of [
+      "För att kunna räkna på det här behöver vi veta lite mer:",
+      "Har du en fråga till oss? Hur många uttag gäller det?",
+      "Hur många saker ska monteras?",
+    ]) expect(countedQuestionsProblems(ok), ok).toEqual([]);
+  });
+
+  it("the reply-safety lead-in accepts 'behöver vi veta lite mer'", async () => {
+    const src = (await import("node:fs")).readFileSync("supabase/functions/_shared/reply-safety.ts", "utf8");
+    expect(src).toContain("behöver (?:vi|jag) (?:veta|få veta) lite mer");
+  });
+
+  it("asks at most three new questions in a round, reminders included", () => {
+    const four = mergeQuestions({ items: [] }, [UTTAG, KABEL, "Vilken färg ska det vara?", "Var sitter uttagen?"]);
+    const plan = replyPlan(four, [{ from: "kund", text: "Jag vill byta uttag", time: t(1) }]);
+    expect(plan.ask).toHaveLength(3);
+    expect(plan.remind.length + plan.ask.length).toBeLessThanOrEqual(3);
+    expect(questionListBlock(four, [{ from: "kund", text: "Jag vill byta uttag", time: t(1) }])).toContain("Högst 3 frågor totalt");
+  });
+
+  it("the list block and the price line share the no-count rule", async () => {
+    const { NO_QUESTION_COUNT_RULE, QUESTIONS_FIRST_PRICE_LINE } = await import("../../supabase/functions/_shared/questions-first");
+    const list = mergeQuestions({ items: [] }, [UTTAG]);
+    expect(questionListBlock(list, [{ from: "kund", text: "Hej", time: t(1) }])).toContain(NO_QUESTION_COUNT_RULE);
+    expect(QUESTIONS_FIRST_PRICE_LINE).toContain(NO_QUESTION_COUNT_RULE);
+  });
+});

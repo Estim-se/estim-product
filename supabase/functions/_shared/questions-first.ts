@@ -36,9 +36,17 @@ export function questionsFirst(input: { on: boolean; followUps: number; recommen
   return companyReplies(input.messages) < QUESTION_ROUNDS;
 }
 
+/**
+ * The reply never says how many questions or things it asks: the question list can add more in the next message, so a
+ * count is wrong as soon as it is written. Shared by the price line here and by the list's own block
+ * (_shared/question-list.ts), so the two prompts cannot drift apart.
+ */
+export const NO_QUESTION_COUNT_RULE = 'Säg aldrig hur många frågor eller saker det handlar om (inte "två saker", "ett par frågor" eller "några frågor"); skriv i stället till exempel "För att kunna räkna på det här behöver vi veta lite mer:"';
+
 /** The price line in write-reply's context while only questions are asked. */
 export const QUESTIONS_FIRST_PRICE_LINE = 'FRÅGA FÖRST: Ge inga belopp, ingen prisuppskattning och nämn ingen offert i det här svaret. '
-  + 'Ställ bara de prisavgörande följdfrågor som fortfarande är obesvarade (högst två; finns FRÅGELISTA gäller den), kort och vänligt. '
+  + 'Ställ bara de prisavgörande följdfrågor som fortfarande är obesvarade (högst tre om det behövs, helst två; finns FRÅGELISTA gäller den), kort och vänligt. '
+  + `${NO_QUESTION_COUNT_RULE} `
   + 'Frågar kunden om pris: säg att priset beror på svaren och att det kommer när de är klara. '
   + 'Nämn inga tider, inget platsbesök och lova inget.';
 
