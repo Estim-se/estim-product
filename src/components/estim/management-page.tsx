@@ -26,6 +26,7 @@ import { INVITEE_NAME_HINT } from '@/lib/invitee-name';
 import { testCompaniesVisible } from '@/lib/feature-flag';
 import { convertConfirmText } from '@/lib/test-company-rules';
 import { TestCompanyChip } from './test-company-chip';
+import { useSupportEntry } from './support/use-support-entry';
 
 // TEST_COMPANY (off by default): the form and the page "Tester" load only when shown, so with the switch off this page
 // imports exactly what it did before.
@@ -334,6 +335,8 @@ function CompanyDetail({ company, busy, message, failed, deleteError, inviteMess
   const open = company.invitations.filter(i => invitationStatus(i) === 'Skickad').length;
   const mailboxConnected = 'mailboxConnected' in company && company.mailboxConnected;
   const confirmMatches = confirmName.trim() === company.name.trim();
+  // SUPPORT_MODE: "Öppna kundvy" only where the server says the flag is on (none while it is off).
+  const support = useSupportEntry(company.id, company.active);
   function toggleActive() {
     if (company.active && !window.confirm(`Avaktivera ${company.name}? Ingen i företaget kommer åt estim förrän det aktiveras igen.`)) return;
     void act({ kind: 'active', companyId: company.id, active: !company.active });
@@ -358,6 +361,7 @@ function CompanyDetail({ company, busy, message, failed, deleteError, inviteMess
       </div>
       <DropdownMenu><DropdownMenuTrigger asChild><Button type="button" variant="prototype" className="btn btn-ghost btn-sm" disabled={busy}><Icon name="more" />Åtgärder</Button></DropdownMenuTrigger>
         <DropdownMenuContent align="end">
+          {support.available && <DropdownMenuItem asChild><Link to="/kundvy/$companyId" params={{ companyId: company.id }}>Öppna kundvy</Link></DropdownMenuItem>}
           <DropdownMenuItem onSelect={toggleActive}>{company.active ? 'Avaktivera företaget' : 'Aktivera företaget'}</DropdownMenuItem>
           {!company.active && mailboxConnected && <DropdownMenuItem onSelect={disconnect}>Koppla från e-post</DropdownMenuItem>}
           {onTestMark && <DropdownMenuItem onSelect={() => onTestMark(!testLabel)}>{testLabel ? 'Ta bort testmarkering' : 'Gör till testföretag'}</DropdownMenuItem>}

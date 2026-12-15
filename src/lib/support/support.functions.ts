@@ -1,0 +1,104 @@
+// Admin Support Mode, phase 1 (flag SUPPORT_MODE, off by default): the only server functions the support view calls.
+// Each one runs the gate in support-gate.server.ts (session, platform admin, flag for the target company, active
+// company, access record) before reading anything, and reads only through support-snapshot.server.ts. Nothing here
+// writes company data, queues a job, calls the AI or sends a message; the customer workspace's own functions
+// (loadWorkspace, mutateWorkspace and the rest) are never called for a support view.
+import { createServerFn } from '@tanstack/react-start';
+import { requireSupabaseAuth } from '@/integrations/supabase/auth-middleware';
+import { assertBoundedInput } from '../input-limits';
+import {
+  SUPPORT_FLAG,
+  parseCompanyId,
+  parseCompanyIds,
+  parseThreadRequest,
+  supportFlagPossible,
+  type SupportAction,
+  type SupportSnapshot,
+  type SupportThreadView,
+} from './support-rules';
+import type { SupportGateDeps } from './support-gate.server';
+
+type Context = { supabase: SupportGateDeps['userDb']; userId: string };
+
+async function gate(context: Context, companyId: string, action: SupportAction, threadId: string | null = null) {
+  const [{ openSupportGate }, { readAccess }, { featureForCompany }] = await Promise.all([
+    import('./support-gate.server'),
+    import('../access.server'),
+    import('../test-company.server'),
+  ]);
+  return openSupportGate({
+    userDb: context.supabase,
+    userId: context.userId,
+    loadAdminDb: async () => {
+      const { supabaseAdmin } = await import('@/integrations/supabase/client.server');
+      return supabaseAdmin as unknown as import('@supabase/supabase-js').SupabaseClient;
+    },
+    readAccess,
+    featureForCompany,
+    env: process.env,
+  }, companyId, action, threadId);
+}
+
+/** Opens or refreshes the customer view of one company. */
+export const loadSupportWorkspace = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator((input: { companyId: string; refresh?: boolean }) => {
+    assertBoundedInput(input);
+    return { ...parseCompanyId(input), refresh: input?.refresh === true };
+  })
+  .handler(async ({ context, data }): Promise<SupportSnapshot> => {
+    const { adminDb } = await gate(context, data.companyId, data.refresh ? 'refresh' : 'open');
+    const { readSupportSnapshot } = await import('./support-snapshot.server');
+    return readSupportSnapshot(adminDb, data.companyId);
+  });
+
+/** One conversation's messages in the customer view. */
+export const loadSupportThread = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator((input: { companyId: string; threadId: string }) => { assertBoundedInput(input); return parseThreadRequest(input); })
+  .handler(async ({ context, data }): Promise<SupportThreadView> => {
+    const { adminDb } = await gate(context, data.companyId, 'thread', data.threadId);
+    const { readSupportThread } = await import('./support-snapshot.server');
+    return readSupportThread(adminDb, data.companyId, data.threadId);
+  });
+
+/**
+ * The open view asks this every SUPPORT_CHECK_MS (and when the window gets focus): the whole gate, no company data.
+ * A refusal closes the view, so a revoked session, a removed admin role, the flag turned off or a deactivated company
+ * hides the data within seconds instead of at the next full read.
+ */
+export const checkSupportAccess = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator((input: { companyId: string }) => { assertBoundedInput(input); return parseCompanyId(input); })
+  .handler(async ({ context, data }): Promise<{ ok: true }> => {
+    await gate(context, data.companyId, 'refresh');
+    return { ok: true };
+  });
+
+/** Records that the admin left the customer view. Refusals are harmless: the browser clears its data either way. */
+export const endSupportSession = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator((input: { companyId: string }) => { assertBoundedInput(input); return parseCompanyId(input); })
+  .handler(async ({ context, data }): Promise<{ ok: true }> => {
+    await gate(context, data.companyId, 'exit');
+    return { ok: true };
+  });
+
+/**
+ * Which of the given companies the admin may open in support mode, for the "Öppna kundvy" menu item. Answers an empty
+ * list without any read while the flag is off; records nothing (opening the view does).
+ */
+export const supportAvailability = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator((input: { companyIds: string[] }) => { assertBoundedInput(input); return parseCompanyIds(input); })
+  .handler(async ({ context, data }): Promise<{ companyIds: string[] }> => {
+    if (!supportFlagPossible(process.env) || data.companyIds.length === 0) return { companyIds: [] };
+    const { readAccess } = await import('../access.server');
+    const access = await readAccess(context.supabase, context.userId);
+    if (!access.platform) return { companyIds: [] };
+    const [{ supabaseAdmin }, { featurePerCompany }] = await Promise.all([
+      import('@/integrations/supabase/client.server'),
+      import('../test-company.server'),
+    ]);
+    const on = await featurePerCompany(supabaseAdmin, data.companyIds, SUPPORT_FLAG);
+    const ids = data.companyIds.filter(id => on.get(id) === true);
+    if (!ids.length) return { companyIds: [] };
+    const active = await supabaseAdmin.from('companies').select('id').in('id', ids).eq('active', true);
+    if (active.error) return { companyIds: [] };
+    return { companyIds: (active.data ?? []).map(row => row.id) };
+  });

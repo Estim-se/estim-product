@@ -84,6 +84,10 @@ export const FEATURE_FLAGS = {
   // interpret-request asks whether a reply is needed and write-reply keeps the waiting draft without a model call when
   // the customer only thanks or confirms (_shared/thanks-only.ts, _shared/person-draft.ts).
   THANKS_NO_REPLY: { label: 'Inget nytt AI-svar när kunden bara tackar eller bekräftar', group: 'Inkorgen', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // Admin Support Mode (src/lib/support/): a platform admin opens a company's customer view read-only. Checked per
+  // target company with featureForCompany by the support gateway; every access is recorded in support_access_events
+  // (docs/access/support-access-events.sql), and without that table the view does not open.
+  SUPPORT_MODE: { label: 'Supportläge: öppna kundvy (läsläge)', group: 'Administration', added: '2026-12-15' },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
