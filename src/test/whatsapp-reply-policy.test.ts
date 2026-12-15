@@ -27,6 +27,7 @@ describe('WhatsApp latest-turn reply rules', () => {
     }
     expect(whatsappContentProblems('Priset bygger på standardmaterial från firmans prislista och dyrare produkter tillkommer.', history, null)).toEqual([]);
     expect(whatsappContentProblems('Ca 1 200 kr inkl. moms, baserat på standardmaterial från firmans prislista. Dyrare produkter tillkommer.', history, null)).toEqual([]);
+    expect(whatsappContentProblems('Priset bygger på standardmaterial från vår prislista och kan ändras om ni väljer andra produkter.', history, null)).toEqual([]);
   });
   it('allows inclusion only with an exact product reference found in a customer message', () => {
     const reference = 'https://butik.example/produkt/uttag-42';
