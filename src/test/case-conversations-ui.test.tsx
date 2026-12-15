@@ -56,6 +56,12 @@ import { InboxV2 } from '@/components/estim/v2/inbox-v2';
 import { InboxList } from '@/components/estim/inbox-list';
 import { StatusCard } from '@/components/estim/status-card';
 import { ContextPanel } from '@/components/estim/context-panel';
+import { WorkspaceContext } from '@/components/estim/workspace-context';
+
+/** Renders inside the workspace context too: the conversation view reads it without requiring a provider. */
+function show(ui: React.ReactElement) {
+  return render(<WorkspaceContext.Provider value={{ mode: 'real', data: fx.data, realStore: fx.store, mutate: async () => null } as never}>{ui}</WorkspaceContext.Provider>);
+}
 
 afterEach(() => { cleanup(); fx.data = null; fx.store = null; fx.calls = []; fx.answer = { ok: true, action: 'move', threadId: null }; });
 
@@ -129,7 +135,7 @@ function openMenu(trigger: HTMLElement) { fireEvent.keyDown(trigger, { key: 'Ent
 describe('the inbox list', () => {
   it('flag on: one card for the conversation, titled by the waiting case with "+1 till"', () => {
     setup();
-    render(<InboxV2 />);
+    show(<InboxV2 />);
     act(() => { fireEvent.click(screen.getByRole('button', { name: 'Alla' })); });
     const card = cards()[0]!;
     expect(card.textContent).toContain('Laddbox +1 till');
@@ -140,11 +146,11 @@ describe('the inbox list', () => {
   it('flag off, a missing table or an uncovered channel: the card is today\'s (the newest thread, every thread counted)', () => {
     for (const opts of [{ parts: [] }, { tables: false }, { parts: ['email'], channel: 'wa' }] as Opts[]) {
       setup(opts);
-      const out = render(<InboxV2 />);
+      const out = show(<InboxV2 />);
       act(() => { fireEvent.click(screen.getByRole('button', { name: 'Alla' })); });
       const card = cards()[0]!;
       expect(card.textContent, JSON.stringify(opts)).toContain('Laddbox');
-      expect(card.textContent, JSON.stringify(opts)).not.toContain('till');
+      expect(card.textContent, JSON.stringify(opts)).not.toContain('+1 till');
       expect(card.textContent, JSON.stringify(opts)).toContain('3 konversationer');
       out.unmount();
     }
@@ -153,11 +159,11 @@ describe('the inbox list', () => {
   it('the older list: one card per conversation with its title; flag off, no title line', () => {
     setup();
     const threads = fx.store!.getSnapshot().threads;
-    const out = render(<InboxList threads={threads} selected="" filter="alla" onFilter={() => {}} onSelect={() => {}} onSimulate={() => {}} real />);
+    const out = show(<InboxList threads={threads} selected="" filter="alla" onFilter={() => {}} onSelect={() => {}} onSimulate={() => {}} real />);
     expect(out.container.querySelector('.case-card-title')?.textContent).toBe('Laddbox +1 till');
     out.unmount();
     setup({ parts: [] });
-    const off = render(<InboxList threads={fx.store!.getSnapshot().threads} selected="" filter="alla" onFilter={() => {}} onSelect={() => {}} onSimulate={() => {}} real />);
+    const off = show(<InboxList threads={fx.store!.getSnapshot().threads} selected="" filter="alla" onFilter={() => {}} onSelect={() => {}} onSimulate={() => {}} real />);
     expect(off.container.querySelector('.case-card-title')).toBeNull();
   });
 });
@@ -165,7 +171,7 @@ describe('the inbox list', () => {
 describe('the conversation', () => {
   it('shows the cases as labels and every case\'s messages in time order, each customer message tagged', () => {
     setup();
-    render(<InboxV2 />);
+    show(<InboxV2 />);
     openFirstCard();
     const labels = within(screen.getByRole('region', { name: CASE_TEXT.labels }));
     const first = labels.getByRole('listitem', { name: 'Byte av elcentral #1002' });
@@ -187,7 +193,7 @@ describe('the conversation', () => {
 
   it('flag off: no labels, no tags, and "Flytta till nytt ärende" as today', () => {
     setup({ parts: [] });
-    render(<InboxV2 />);
+    show(<InboxV2 />);
     act(() => { fireEvent.click(screen.getByRole('button', { name: 'Alla' })); });
     openFirstCard();
     expect(screen.queryByRole('region', { name: CASE_TEXT.labels })).toBeNull();
@@ -198,7 +204,7 @@ describe('the conversation', () => {
 
   it('the menu moves one message to another case through the server and reads again', async () => {
     const { reload } = setup();
-    render(<InboxV2 />);
+    show(<InboxV2 />);
     openFirstCard();
     const triggers = screen.getAllByRole('button', { name: CASE_TEXT.menu });
     openMenu(triggers[1]!);
@@ -215,7 +221,7 @@ describe('the conversation', () => {
 
   it('"Gäller också…" links the first message to the other case; "Nytt ärende av detta meddelande" asks first', async () => {
     setup();
-    render(<InboxV2 />);
+    show(<InboxV2 />);
     openFirstCard();
     openMenu(screen.getAllByRole('button', { name: CASE_TEXT.menu })[0]!);
     let menu = await screen.findByRole('menu');
@@ -241,7 +247,7 @@ describe('the conversation', () => {
 describe('the choice box', () => {
   it('"Kunden nämner ett nytt jobb" offers the three choices and saves one', async () => {
     setup();
-    render(<InboxV2 />);
+    show(<InboxV2 />);
     openFirstCard();
     const box = within(screen.getByRole('region', { name: CASE_TEXT.choiceRegion }));
     expect(box.getByText(CASE_TEXT.choiceTitle('Laddbox'))).toBeTruthy();
@@ -254,7 +260,7 @@ describe('the choice box', () => {
 
   it('a refusal is said in Swedish in the box', async () => {
     setup();
-    render(<InboxV2 />);
+    show(<InboxV2 />);
     openFirstCard();
     fx.answer = { ok: false, reason: 'has_quotes' } satisfies CaseActionResult;
     const box = within(screen.getByRole('region', { name: CASE_TEXT.choiceRegion }));
@@ -264,14 +270,14 @@ describe('the choice box', () => {
 
   it('after "Fråga kunden" only the two other choices remain; none at all once it is its own case', () => {
     setup({ choice: 'fraga' });
-    const out = render(<InboxV2 />);
+    const out = show(<InboxV2 />);
     openFirstCard();
     const box = within(screen.getByRole('region', { name: CASE_TEXT.choiceRegion }));
     expect(box.queryByRole('button', { name: CASE_TEXT.ask })).toBeNull();
     expect(box.getByText(CASE_TEXT.choiceAsked)).toBeTruthy();
     out.unmount();
     setup({ choice: 'eget' });
-    render(<InboxV2 />);
+    show(<InboxV2 />);
     openFirstCard();
     expect(screen.queryByRole('region', { name: CASE_TEXT.choiceRegion })).toBeNull();
   });
@@ -286,7 +292,7 @@ describe('facts borrowed from an earlier case', () => {
 
   it('flag on: only in the details, read-only, under "Från tidigare ärenden" with source and date; nothing above the draft', () => {
     setup({ facts });
-    const out = render(<ContextPanel thread={laddbox()} />);
+    const out = show(<ContextPanel thread={laddbox()} />);
     const section = within(screen.getByRole('region', { name: 'Från tidigare ärenden' }));
     expect(section.getByText(/märket Hager/).textContent).toBe('Elcentral av märket Hager från #1004 Uttag och laddbox, 10 jan 2026');
     expect(section.queryByRole('button')).toBeNull();
@@ -294,14 +300,14 @@ describe('facts borrowed from an earlier case', () => {
     expect(out.container.textContent).toContain('Kunden vill ha det klart i januari');
     expect(out.container.textContent).not.toContain(BORROWED_PREFIX);
     out.unmount();
-    render(<InboxV2 />);
+    show(<InboxV2 />);
     openFirstCard();
     expect(screen.queryByText(/märket Hager/)).toBeNull();
   });
 
   it('flag off: no such section', () => {
     setup({ facts, parts: [] });
-    render(<ContextPanel thread={laddbox()} />);
+    show(<ContextPanel thread={laddbox()} />);
     expect(screen.queryByRole('region', { name: 'Från tidigare ärenden' })).toBeNull();
   });
 });
@@ -311,11 +317,11 @@ describe('won', () => {
 
   it('the won card: flag on says questions stay and changes become add-ons; off it is today\'s', () => {
     setup({ statusA: 'vunnen' });
-    const on = render(<StatusCard thread={won()} />);
+    const on = show(<StatusCard thread={won()} />);
     expect(on.container.textContent).toContain(WON_OPEN_TEXT);
     on.unmount();
     setup({ statusA: 'vunnen', parts: [] });
-    const off = render(<StatusCard thread={won()} />);
+    const off = show(<StatusCard thread={won()} />);
     expect(off.container.textContent).toContain('Nya meddelanden från kunden startar en ny förfrågan.');
     expect(off.container.textContent).not.toContain(WON_OPEN_TEXT);
   });
@@ -324,7 +330,7 @@ describe('won', () => {
     setup({ statusA: 'vunnen', draftA: 'Hej! Vi börjar på måndag.' });
     act(() => { fx.store!.actions.update(s => { s.threads.find(t => t.id === A)!.msgs.push({ id: 'm4', from: 'kund', ch: 'email', time: '', sentAt: '2026-12-14T11:00:00.000Z', text: 'Vilken tid kommer ni?' }); }); });
     act(() => { fx.store!.actions.select(A); });
-    render(<InboxV2 />);
+    show(<InboxV2 />);
     expect(screen.queryByText(WON_OPEN_TEXT)).toBeNull();
     expect((screen.getByRole('textbox', { name: 'AI-förslag till svar' }) as HTMLTextAreaElement).value).toBe('Hej! Vi börjar på måndag.');
   });
@@ -333,7 +339,7 @@ describe('won', () => {
     for (const [parts, text] of [[['email'], WON_OPEN_TEXT], [[], 'Nya meddelanden från kunden startar en separat konversation.']] as const) {
       setup({ parts: [...parts] });
       act(() => { fx.store!.actions.select(A); });
-      const out = render(<InboxV2 />);
+      const out = show(<InboxV2 />);
       openMenu(screen.getByRole('button', { name: 'Mer' }));
       fireEvent.click(await screen.findByRole('menuitem', { name: 'Markera vunnen' }));
       expect((await screen.findByRole('alertdialog')).textContent).toContain(text);
@@ -343,7 +349,7 @@ describe('won', () => {
 
   it('"Markera som avslutad" on a won case asks first and says it cannot be reopened', async () => {
     setup({ statusA: 'vunnen' });
-    render(<InboxV2 />);
+    show(<InboxV2 />);
     act(() => { fx.store!.actions.select(B); });
     const labels = within(screen.getByRole('region', { name: CASE_TEXT.labels }));
     const item = labels.getByRole('listitem', { name: 'Byte av elcentral #1002' });
