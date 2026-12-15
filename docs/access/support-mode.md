@@ -47,10 +47,11 @@ what every member of the company may change (docs/channels/owner-only-ai-setting
 
 - Företag: name, signature, e-mail on quotes, hourly rate, travel fee; the price list (add an item, change any field,
   switch an item off; items are not deleted).
-- Dokument: add a document (PDF or image, 10 MB), change its name, type and description, remove it. While the AI may
+- Dokument: add a document (PDF or image, 10 MB), change its name, type and description. While the AI may
   attach library documents (the owner's switches `settings[3]`/`[7]`, shown read-only) the editor warns that a new
   document can be attached to future replies, and the admin must confirm that before the upload starts.
-- Not offered: the document switches, automatic replies (company, channel, conversation), light prices and the quote
+- Not offered: removing a document (deleting stays with the company's owner, decision 2026-12-15), the document
+  switches, automatic replies (company, channel, conversation), light prices and the quote
   profile (all owner-only), anything in channels, conversations, drafts or quotes.
 
 How a change is authorized:
@@ -62,17 +63,19 @@ How a change is authorized:
    service role only): it checks again that the actor is a platform admin, the company is active and the actor's
    latest access record for the company is an `open`/`refresh` from the last 20 minutes and not an `exit`; refuses
    unknown fields and bad values; compares every changed field with the value the admin saw and refuses a stale
-   change (so a customer's own edit meanwhile is never overwritten); and appends a row to `support_change_events`
-   (actor, company, operation, target, field names; no values) in the same transaction. No table is written directly.
+   change (so a customer's own edit meanwhile is never overwritten); and, in the same transaction, appends a row to
+   `support_change_events` (actor, company, operation, target, field names; no values) and a row to `audit_log` with
+   `user_id` = the admin, so the change shows in the customer's "Händelser" as "Supportläge: …" under the admin's
+   real name (the existing trigger fills the name from the admin's profile; field names only, no values; decision
+   2026-12-15). No table is written directly.
 3. Uploads: the server chooses `<company>/support/<upload id>-<name>` in the private `company-documents` bucket and
    returns a signed upload link for exactly that path; after the upload it checks age (10 minutes), size and real file
    type (same rules as onboarding uploads) before registering the file, and removes it on any refusal. Uploads that
-   were never confirmed are removed after 20 minutes, the next time an upload is prepared for that company. A removed
-   document's file is deleted only at the path the database function returned for that company.
+   were never confirmed are removed after 20 minutes, the next time an upload is prepared for that company.
 
 `support_change_events` is internal like `support_access_events` (not visible to customers, append-only, deleted with
-the company). The view lists the latest 50 changes. Until the SQL is applied the editors say so and nothing can be
-changed. Whether support changes should also appear in the customer's own event list is still to be decided.
+the company); the customer sees the same changes through its own `audit_log` rows. The view lists the latest 50
+changes. Until the SQL is applied the editors say so and nothing can be changed.
 
 ## Isolation from the admin's own workspace
 

@@ -4,7 +4,7 @@
 // open support session again, refuse stale and owner-only changes and record the change in the same transaction.
 // No table is written directly. Storage is used only for the document library's private bucket: uploads go to
 // <company>/support/<upload id>-<name> through a signed upload link and are checked (age, size, real type) before
-// they are registered; a removed document's file is deleted only when the database returned its path for this company.
+// they are registered. Removing a document is not offered: deleting stays with the company's owner.
 // Nothing here sends, queues an AI job or touches channels, quotes or drafts.
 import {
   ONBOARDING_MAX_BYTES,
@@ -99,17 +99,6 @@ export async function saveSupportMoment(db: AdminDb, actor: string, companyId: s
 export async function updateSupportDocument(db: AdminDb, actor: string, companyId: string, documentId: string, changes: Changes<DocumentField>): Promise<void> {
   const result = await db.rpc('estim_support_update_document', { p_actor: actor, p_company: companyId, p_document: documentId, p_changes: changes });
   if (result.error) throw refused('estim_support_update_document', result.error);
-}
-
-/** Removes the row (database function, recorded), then the file at the path the database returned for this company. */
-export async function removeSupportDocument(db: AdminDb, actor: string, companyId: string, documentId: string): Promise<void> {
-  const result = await db.rpc('estim_support_remove_document', { p_actor: actor, p_company: companyId, p_document: documentId });
-  if (result.error) throw refused('estim_support_remove_document', result.error);
-  const path = result.data;
-  if (typeof path === 'string' && path.startsWith(`${companyId}/`) && !path.includes('..')) {
-    const removed = await db.storage.from(BUCKET).remove([path]);
-    if (removed.error) console.error('[support] document file not removed', removed.error.name ?? 'unknown');
-  }
 }
 
 const supportPath = (companyId: string, uploadId: string, fileName: string) =>

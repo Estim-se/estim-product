@@ -41,6 +41,16 @@ CREATE TABLE public.company_documents (
   file_name text NOT NULL DEFAULT '', uploaded_at timestamptz NOT NULL DEFAULT now(),
   CHECK (split_part(file_path,'/',1) = company_id::text)
 );
+-- audit_log and its display-name trigger as in the committed migrations (20261118181047, 20261119073634).
+CREATE TABLE public.profiles (id uuid PRIMARY KEY, display_name text NOT NULL DEFAULT '');
+CREATE TABLE public.audit_log (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid, user_id uuid, event text NOT NULL,
+  before jsonb, after jsonb, actor_name text NOT NULL DEFAULT '', approved_name text NOT NULL DEFAULT '',
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE FUNCTION public.estim_audit_name() RETURNS trigger LANGUAGE plpgsql SET search_path=public AS $$ BEGIN SELECT display_name INTO NEW.actor_name FROM public.profiles WHERE id=NEW.user_id; NEW.actor_name=coalesce(NEW.actor_name,''); NEW.approved_name=CASE WHEN NEW.event='Svar godkänt' THEN NEW.actor_name ELSE '' END; RETURN NEW; END $$;
+CREATE TRIGGER estim_audit_display_name BEFORE INSERT ON public.audit_log FOR EACH ROW EXECUTE FUNCTION public.estim_audit_name();
+GRANT SELECT ON public.audit_log TO authenticated; GRANT ALL ON public.audit_log TO service_role;
 GRANT SELECT, UPDATE ON public.companies TO authenticated;
 GRANT SELECT, INSERT, UPDATE, DELETE ON public.moments, public.company_documents TO authenticated;
 GRANT ALL ON public.companies, public.moments, public.company_documents TO service_role;
@@ -78,6 +88,7 @@ beforeEach(async () => {
     INSERT INTO public.companies(id, name, signature) VALUES ('${C1}', 'Ett AB', 'Hälsningar'), ('${C2}', 'Två AB', '');
     INSERT INTO public.companies(id, name, active) VALUES ('${C3}', 'Vilande AB', false);
     INSERT INTO public.platform_admins(user_id) VALUES ('${ADMIN}');
+    INSERT INTO public.profiles(id, display_name) VALUES ('${ADMIN}', 'Sara Support');
     INSERT INTO public.moments(id, company_id, name, unit, hours_per_unit, material_per_unit_ex_vat)
       VALUES ('${M2}', '${C2}', 'Annat företags moment', 'st', 1, 100);
   `);
@@ -139,6 +150,14 @@ describe('estim_support_save_company', () => {
     expect(event).toMatchObject({ company_id: C1, actor: ADMIN, operation: 'company', target_id: null });
     expect([...event!.fields].sort()).toEqual(['hourly_rate_ex_vat', 'name', 'reply_to_email', 'signature', 'travel_fee']);
     expect(JSON.stringify(await events())).not.toContain('Ett Bygg AB');
+    // The customer's "Händelser" shows the change under the admin's real name, with field names and no values.
+    const audit = (await db.query<{ company_id: string; user_id: string; actor_name: string; event: string; before: unknown; after: { support: boolean; operation: string; fields: string[] } }>(
+      'SELECT company_id, user_id, actor_name, event, before, after FROM public.audit_log')).rows;
+    expect(audit).toHaveLength(1);
+    expect(audit[0]).toMatchObject({ company_id: C1, user_id: ADMIN, actor_name: 'Sara Support', event: 'Supportläge: företagsuppgifter ändrade', before: null });
+    expect(audit[0]!.after.support).toBe(true);
+    expect([...audit[0]!.after.fields].sort()).toEqual(['hourly_rate_ex_vat', 'name', 'reply_to_email', 'signature', 'travel_fee']);
+    expect(JSON.stringify(audit)).not.toMatch(/Ett Bygg AB|offert@ett\.test|700/);
     // The other company is untouched.
     expect((await one<{ name: string }>(`SELECT name FROM public.companies WHERE id = '${C2}'`)).name).toBe('Två AB');
   });
@@ -208,17 +227,18 @@ describe('documents', () => {
   const add = (path = PATH, company = C1, type = 'forsakring') =>
     svc('SELECT public.estim_support_add_document($1, $2, $3, $4, $5, $6, $7) AS id', [ADMIN, company, ' Försäkringsbrev ', type, 'Gäller 2027', path, 'försäkring.pdf']);
 
-  it('registers, changes and removes a document of the target company only', async () => {
+  it('registers and changes a document of the target company only, and offers no removal', async () => {
     const [{ id }] = await add() as [{ id: string }];
     expect(await one(`SELECT company_id, name, doc_type, file_path FROM public.company_documents WHERE id = '${id}'`))
       .toEqual({ company_id: C1, name: 'Försäkringsbrev', doc_type: 'forsakring', file_path: PATH });
     await svc('SELECT public.estim_support_update_document($1, $2, $3, $4::jsonb)', [ADMIN, C1, id, JSON.stringify({ doc_type: { from: 'forsakring', to: 'certifikat' } })]);
     await expect(svc('SELECT public.estim_support_update_document($1, $2, $3, $4::jsonb)', [ADMIN, C1, id, JSON.stringify({ doc_type: { from: 'forsakring', to: 'ovrigt' } })])).rejects.toThrow(/support_admin:stale/);
     await expect(svc('SELECT public.estim_support_update_document($1, $2, $3, $4::jsonb)', [ADMIN, C1, id, JSON.stringify({ file_path: { from: PATH, to: `${C2}/x` } })])).rejects.toThrow(/support_admin:invalid/);
-    await expect(svc('SELECT public.estim_support_remove_document($1, $2, $3) AS path', [ADMIN, C2, id])).rejects.toThrow(/support_admin:no_session|support_admin:not_found/);
-    const [{ path }] = await svc('SELECT public.estim_support_remove_document($1, $2, $3) AS path', [ADMIN, C1, id]) as [{ path: string }];
-    expect(path).toBe(PATH);
-    expect((await events()).map(e => e.operation)).toEqual(['document_add', 'document_update', 'document_remove']);
+    // Deleting stays with the company's owner: there is no support function for it.
+    expect((await one<{ n: number }>("SELECT count(*)::int AS n FROM pg_proc WHERE proname = 'estim_support_remove_document'")).n).toBe(0);
+    expect((await events()).map(e => e.operation)).toEqual(['document_add', 'document_update']);
+    expect((await db.query<{ event: string }>('SELECT event FROM public.audit_log ORDER BY created_at, event')).rows.map(r => r.event).sort())
+      .toEqual(['Supportläge: dokument tillagt', 'Supportläge: dokument ändrat']);
   });
 
   it('accepts only a support upload path inside the company folder, once', async () => {
@@ -230,12 +250,6 @@ describe('documents', () => {
     await expect(add()).rejects.toThrow(/support_admin:invalid/);
   });
 
-  it('cannot remove another company\'s document', async () => {
-    await session('open', C2);
-    await db.exec(`INSERT INTO public.company_documents(id, company_id, name, doc_type, file_path) VALUES ('${M2}', '${C2}', 'Deras', 'ovrigt', '${C2}/x.pdf')`);
-    await expect(svc('SELECT public.estim_support_remove_document($1, $2, $3)', [ADMIN, C1, M2])).rejects.toThrow(/support_admin:not_found/);
-    expect((await one<{ n: number }>(`SELECT count(*)::int AS n FROM public.company_documents WHERE id = '${M2}'`)).n).toBe(1);
-  });
 });
 
 describe('support_change_events', () => {

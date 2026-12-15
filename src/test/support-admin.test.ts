@@ -20,7 +20,6 @@ import {
   confirmSupportDocument,
   prepareSupportDocument,
   readSupportAdmin,
-  removeSupportDocument,
   saveSupportCompany,
   saveSupportMoment,
 } from '@/lib/support/support-admin.server';
@@ -193,19 +192,6 @@ describe('changes', () => {
     expect(await code(saveSupportCompany(missing.db, ADMIN, C1, { name: { from: 'A', to: 'B' } }))).toBe('save_failed');
     const session = fakeDb({ rpc: () => ({ error: { code: '42501', message: 'support_admin:no_session' } }) });
     expect(await code(saveSupportMoment(session.db, ADMIN, C1, null, { name: { to: 'X' } }))).toBe('no_session');
-  });
-
-  it('remove a document\'s file only at the path the database returned for this company', async () => {
-    const own = fakeDb({ rpc: () => ({ data: `${C1}/support/x-f.pdf` }) });
-    await removeSupportDocument(own.db, ADMIN, C1, DOC);
-    expect(own.rpcs[0]).toEqual({ name: 'estim_support_remove_document', args: { p_actor: ADMIN, p_company: C1, p_document: DOC } });
-    expect(own.storage).toEqual([{ bucket: 'company-documents', op: 'remove', args: [[`${C1}/support/x-f.pdf`]] }]);
-    const foreign = fakeDb({ rpc: () => ({ data: `${C2}/x.pdf` }) });
-    await removeSupportDocument(foreign.db, ADMIN, C1, DOC);
-    expect(foreign.storage).toEqual([]);
-    const refused = fakeDb({ rpc: () => ({ error: { message: 'support_admin:not_found' } }) });
-    expect(await code(removeSupportDocument(refused.db, ADMIN, C1, DOC))).toBe('invalid');
-    expect(refused.storage).toEqual([]);
   });
 });
 

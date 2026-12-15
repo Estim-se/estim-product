@@ -7,7 +7,7 @@
 --   estim_support_save_moment      add or change one price-list item (arbetsmoment); items are switched off, not deleted
 --   estim_support_add_document     register an uploaded file in the document library (<company>/support/...)
 --   estim_support_update_document  name, type, description of one document
---   estim_support_remove_document  remove one document row; returns its file path so the server removes the file
+-- Removing a document is not offered: deleting stays with the company's owner (decision 2026-12-15).
 --
 -- Every function, in one transaction with its change:
 --   1. checks the actor is a platform admin now, the company exists and is active, and the actor's latest access
@@ -19,7 +19,10 @@
 --   3. keeps the owner-only rules (docs/channels/owner-only-ai-settings.md): companies.settings (the document
 --      switches [3] and [7]), whatsapp_auto_reply, every automatic-reply setting and the quote profile cannot be
 --      changed here at all;
---   4. appends one row to support_change_events (actor, company, operation, target, changed field names; no values).
+--   4. appends one row to support_change_events (actor, company, operation, target, changed field names; no values)
+--      and one row to audit_log with user_id = the admin, so the change shows in the customer's "Händelser" under the
+--      admin's real name (the existing trigger estim_audit_name fills actor_name from the admin's profile); the event
+--      reads "Supportläge: …" and after holds only the operation, target and field names (decision 2026-12-15).
 --
 -- support_change_events is internal like support_access_events: RLS on, no policy, no grant to anon or authenticated,
 -- the service role only reads; rows are written only by these functions and nobody changes or deletes them. Deleting
@@ -71,6 +74,17 @@ CREATE OR REPLACE FUNCTION public._estim_support_record(p_actor uuid, p_company 
 RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
   INSERT INTO public.support_change_events (company_id, actor, operation, target_id, fields)
   VALUES (p_company, p_actor, p_operation, p_target, COALESCE(p_fields, '{}'));
+  INSERT INTO public.audit_log (company_id, user_id, event, before, after)
+  VALUES (p_company, p_actor,
+    'Supportläge: ' || CASE p_operation
+      WHEN 'company' THEN 'företagsuppgifter ändrade'
+      WHEN 'moment_add' THEN 'moment tillagt'
+      WHEN 'moment_update' THEN 'moment ändrat'
+      WHEN 'document_add' THEN 'dokument tillagt'
+      WHEN 'document_update' THEN 'dokument ändrat'
+      ELSE 'ändring' END,
+    NULL,
+    jsonb_build_object('support', true, 'operation', p_operation, 'target_id', p_target, 'fields', to_jsonb(COALESCE(p_fields, '{}'))));
 $$;
 REVOKE ALL ON FUNCTION public._estim_support_record(uuid, uuid, text, uuid, text[]) FROM PUBLIC, anon, authenticated, service_role;
 
@@ -286,26 +300,15 @@ BEGIN
   PERFORM public._estim_support_record(p_actor, p_company, 'document_update', p_document, v_fields);
 END $$;
 
-CREATE OR REPLACE FUNCTION public.estim_support_remove_document(p_actor uuid, p_company uuid, p_document uuid) RETURNS text
-LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE v_path text;
-BEGIN
-  PERFORM public._estim_support_session(p_actor, p_company);
-  DELETE FROM public.company_documents WHERE id = p_document AND company_id = p_company RETURNING file_path INTO v_path;
-  IF v_path IS NULL THEN RAISE EXCEPTION 'support_admin:not_found' USING ERRCODE = 'P0002'; END IF;
-  PERFORM public._estim_support_record(p_actor, p_company, 'document_remove', p_document, ARRAY['document']);
-  RETURN v_path;
-END $$;
-
 REVOKE ALL ON FUNCTION public.estim_support_save_company(uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.estim_support_save_moment(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.estim_support_add_document(uuid, uuid, text, text, text, text, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.estim_support_update_document(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.estim_support_remove_document(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.estim_support_save_company(uuid, uuid, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.estim_support_save_moment(uuid, uuid, uuid, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.estim_support_add_document(uuid, uuid, text, text, text, text, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.estim_support_update_document(uuid, uuid, uuid, jsonb) TO service_role;
-GRANT EXECUTE ON FUNCTION public.estim_support_remove_document(uuid, uuid, uuid) TO service_role;
+
+DROP FUNCTION IF EXISTS public.estim_support_remove_document(uuid, uuid, uuid);
 
 COMMIT;

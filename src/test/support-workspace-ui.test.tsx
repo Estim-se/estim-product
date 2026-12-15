@@ -18,14 +18,13 @@ const fx = vi.hoisted(() => ({
   prepare: vi.fn(async () => ({ uploadId: '01937a4e-0000-7000-8000-000000000001', signedUrl: 'https://storage.example.test/upload?token=t', expiresAt: '' })),
   confirm: vi.fn(async () => ({ ok: true, id: 'doc2' })),
   updateDoc: vi.fn(async () => ({ ok: true })),
-  removeDoc: vi.fn(async () => ({ ok: true })),
 }));
 vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => fx.navigate }));
 vi.mock('@/lib/support/support.functions', () => ({
   loadSupportWorkspace: fx.load, loadSupportThread: fx.thread, endSupportSession: fx.end, checkSupportAccess: fx.check,
   loadSupportAdmin: fx.admin, supportSaveCompany: fx.saveCompany, supportSaveMoment: fx.saveMoment, supportPrepareDocument: fx.prepare,
-  supportConfirmDocument: fx.confirm, supportUpdateDocument: fx.updateDoc, supportRemoveDocument: fx.removeDoc,
+  supportConfirmDocument: fx.confirm, supportUpdateDocument: fx.updateDoc,
 }));
 vi.mock('@/lib/new-ui', () => ({ useNewUi: () => true }));
 
@@ -222,10 +221,8 @@ describe('support workspace', () => {
     expect(put).toHaveBeenCalledWith('https://storage.example.test/upload?token=t', expect.objectContaining({ method: 'PUT' }));
     expect(fx.confirm).toHaveBeenCalledWith({ data: { companyId: COMPANY, uploadId: '01937a4e-0000-7000-8000-000000000001', fileName: 'brev.pdf', name: 'Försäkringsbrev', docType: 'forsakring', description: '' } });
 
-    fireEvent.click(screen.getByRole('button', { name: 'Ta bort Villkor' }));
-    expect(fx.removeDoc).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole('button', { name: 'Ja, ta bort' }));
-    await waitFor(() => expect(fx.removeDoc).toHaveBeenCalledWith({ data: { companyId: COMPANY, documentId: 'doc1' } }));
+    // Deleting stays with the company's owner.
+    expect(screen.queryByRole('button', { name: /Ta bort/ })).toBeNull();
   });
 
   it('closes the view when the editors\' read is refused for access, and drops their data on exit', async () => {

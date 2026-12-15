@@ -204,15 +204,3 @@ export const supportUpdateDocument = createServerFn({ method: 'POST' }).middlewa
     await updateSupportDocument(adminDb, context.userId, data.companyId, data.documentId, data.changes);
     return { ok: true };
   });
-
-export const supportRemoveDocument = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
-  .inputValidator((input: { companyId: string; documentId: string }) => {
-    assertBoundedInput(input);
-    return { ...parseCompanyId(input), documentId: parseId(input?.documentId) };
-  })
-  .handler(async ({ context, data }): Promise<{ ok: true }> => {
-    const { adminDb } = await adminGate(context, data.companyId);
-    const { removeSupportDocument } = await import('./support-admin.server');
-    await removeSupportDocument(adminDb, context.userId, data.companyId, data.documentId);
-    return { ok: true };
-  });

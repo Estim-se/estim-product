@@ -161,7 +161,6 @@ export const OPERATION_TEXT: Record<string, string> = {
   moment_update: 'Moment ändrat',
   document_add: 'Dokument tillagt',
   document_update: 'Dokument ändrat',
-  document_remove: 'Dokument borttaget',
 };
 
 export const supportAdminKey = (companyId: string) => ['support-admin', companyId] as const;

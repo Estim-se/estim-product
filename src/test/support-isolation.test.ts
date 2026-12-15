@@ -119,7 +119,7 @@ describe('support view isolation', () => {
     const files = readdirSync(supportLib).map(f => resolve(supportLib, f));
     const ADMIN_FILE = 'src/lib/support/support-admin.server.ts';
     // Phase 3 (docs/access/support-admin-changes.sql): the explicitly authorized change functions, service role only.
-    const ADMIN_FUNCTIONS = ['estim_support_save_company', 'estim_support_save_moment', 'estim_support_add_document', 'estim_support_update_document', 'estim_support_remove_document'];
+    const ADMIN_FUNCTIONS = ['estim_support_save_company', 'estim_support_save_moment', 'estim_support_add_document', 'estim_support_update_document'];
     for (const file of files) {
       const text = read(file);
       for (const write of ['.update(', '.delete(', '.upsert(', 'functions.invoke', 'fetch(']) {

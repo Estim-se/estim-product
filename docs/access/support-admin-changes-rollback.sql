@@ -1,5 +1,6 @@
 -- Undo docs/access/support-admin-changes.sql (Admin Support Mode, phase 3). Removes only the objects that file
--- created; the change records go with the table. Company data changed through the functions stays as it is.
+-- created; the change records go with the table. Company data changed through the functions stays as it is, and so
+-- do the "Supportläge: …" rows in audit_log (they are the customer's own history of what happened).
 BEGIN;
 DROP FUNCTION IF EXISTS public.estim_support_remove_document(uuid, uuid, uuid);
 DROP FUNCTION IF EXISTS public.estim_support_update_document(uuid, uuid, uuid, jsonb);

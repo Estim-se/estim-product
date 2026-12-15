@@ -11,7 +11,6 @@ import { useServerFn } from '@tanstack/react-start';
 import {
   supportConfirmDocument,
   supportPrepareDocument,
-  supportRemoveDocument,
   supportSaveCompany,
   supportSaveMoment,
   supportUpdateDocument,
@@ -179,11 +178,9 @@ export function DocumentsEditor({ companyId, admin }: { companyId: string; admin
   const prepare = useServerFn(supportPrepareDocument);
   const confirmUpload = useServerFn(supportConfirmDocument);
   const update = useServerFn(supportUpdateDocument);
-  const remove = useServerFn(supportRemoveDocument);
   const after = useAfterChange(companyId);
   const [adding, setAdding] = useState<(DocForm & { file: File | null; acknowledged: boolean }) | null>(null);
   const [editing, setEditing] = useState<{ doc: SupportAdminDocument; form: DocForm } | null>(null);
-  const [removing, setRemoving] = useState<string | null>(null);
   const [status, setStatus] = useState<{ text: string; error?: boolean }>({ text: '' });
   const warning = documentWarning(admin.documentsAttached);
   const failed = (error: unknown) => { setStatus({ text: supportErrorText(error), error: true }); after(error); };
@@ -207,12 +204,7 @@ export function DocumentsEditor({ companyId, admin }: { companyId: string; admin
     onSuccess: () => { setEditing(null); setStatus({ text: 'Dokumentet är ändrat.' }); after(); },
     onError: failed,
   });
-  const drop = useMutation({
-    mutationFn: (documentId: string) => remove({ data: { companyId, documentId } }),
-    onSuccess: () => { setRemoving(null); setStatus({ text: 'Dokumentet är borttaget.' }); after(); },
-    onError: error => { setRemoving(null); failed(error); },
-  });
-  const busy = upload.isPending || change.isPending || drop.isPending;
+  const busy = upload.isPending || change.isPending;
 
   const submitAdd = (e: FormEvent) => {
     e.preventDefault();
@@ -264,13 +256,10 @@ export function DocumentsEditor({ companyId, admin }: { companyId: string; admin
         </form> : <div className="row wrap" style={{ gap: 8, alignItems: 'center' }}>
           <span><strong>{d.name}</strong> · {docTypeLabel(d.doc_type)} · {d.file_name} · {when(d.uploaded_at)}{d.description ? <span className="muted"> · {d.description}</span> : null}</span>
           <Btn variant="light" onClick={() => { setEditing({ doc: d, form: { name: d.name, doc_type: d.doc_type, description: d.description } }); setStatus({ text: '' }); }} disabled={!admin.ready || busy} aria-label={`Ändra ${d.name}`}>Ändra</Btn>
-          {removing === d.id
-            ? <><span>Ta bort hos kunden?</span><Btn onClick={() => drop.mutate(d.id)} disabled={busy}>Ja, ta bort</Btn><Btn variant="light" onClick={() => setRemoving(null)} disabled={busy}>Nej</Btn></>
-            : <Btn variant="light" onClick={() => setRemoving(d.id)} disabled={!admin.ready || busy} aria-label={`Ta bort ${d.name}`}>Ta bort</Btn>}
         </div>}
       </li>)}
     </ul> : <p className="muted small mt8">Inga dokument.</p>}
-    <p className="muted small mt8">Filerna öppnas inte i supportläget.</p>
+    <p className="muted small mt8">Filerna öppnas inte i supportläget. Att ta bort ett dokument gör företagets ägare.</p>
   </div>;
 }
 

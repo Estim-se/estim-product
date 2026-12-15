@@ -24,7 +24,7 @@ vi.mock('@/lib/access.server', () => ({ readAccess: fx.readAccess }));
 
 import {
   checkSupportAccess, endSupportSession, loadSupportAdmin, loadSupportThread, loadSupportWorkspace, supportAvailability,
-  supportConfirmDocument, supportPrepareDocument, supportRemoveDocument, supportSaveCompany, supportSaveMoment, supportUpdateDocument,
+  supportConfirmDocument, supportPrepareDocument, supportSaveCompany, supportSaveMoment, supportUpdateDocument,
 } from '@/lib/support/support.functions';
 import { parseCompanyId, parseCompanyIds, parseThreadRequest, supportDenyCode } from '@/lib/support/support-rules';
 
@@ -83,7 +83,6 @@ const changeCalls = (): (() => unknown)[] => [
   () => supportPrepareDocument({ data: { companyId: COMPANY, fileName: 'a.pdf', type: 'application/pdf', size: 10, docType: 'ovrigt' }, context } as never),
   () => supportConfirmDocument({ data: { companyId: COMPANY, uploadId: UPLOAD, fileName: 'a.pdf', name: 'A', docType: 'ovrigt', description: '' }, context } as never),
   () => supportUpdateDocument({ data: { companyId: COMPANY, documentId: DOC, changes: { name: { from: 'A', to: 'B' } } }, context } as never),
-  () => supportRemoveDocument({ data: { companyId: COMPANY, documentId: DOC }, context } as never),
 ];
 
 describe('support change functions', () => {
