@@ -27,6 +27,7 @@ import {
   withNewAddressNote,
 } from "../_shared/mailbox-change-reply.ts";
 import { receivedMailbox } from "../_shared/mailbox-change-lookup.ts";
+import { loadEmailReplyParent } from "../_shared/case-email-thread.ts";
 import { documentFilename, emailDocumentsEnabled, documentPromiseWithoutAttachment } from "../_shared/document-policy.ts";
 import type { LibraryEmailAttachment } from "../_shared/library-email-request.ts";
 import {
@@ -214,6 +215,8 @@ Deno.serve(async (req) => {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
+  const flagEnv = (name: string) => Deno.env?.get?.(name);
+
   // Confirmation email after customer approves a final quote on /offert/$token (M3, QUOTE_PORTAL=true).
   // Sent from the company's connected mailbox in the same email thread with the accepted receipt PDF.
   if (typeof input?.quote_confirmation_id === "string" && UUID_RE.test(input.quote_confirmation_id)) {
@@ -235,7 +238,7 @@ Deno.serve(async (req) => {
     const [threadRes, connRes, parentRes, companyRes] = await Promise.all([
       db.from("threads").select("customer_id,job").eq("id", tid).eq("company_id", cid).maybeSingle(),
       db.from("email_connections").select("grant_id,status").eq("company_id", cid).maybeSingle(),
-      db.from("messages").select("provider_message_id,email_subject,text").eq("company_id", cid).eq("thread_id", tid).eq("from", "kund").eq("channel", "email").not("provider_message_id", "is", null).order("sent_at", { ascending: false }).limit(1).maybeSingle(),
+      loadEmailReplyParent(db, cid, tid, flagEnv),
       db.from("companies").select("name,signature").eq("id", cid).maybeSingle(),
     ]);
     const grant = connRes.data?.status === "active" ? (connRes.data.grant_id as string) : null;
@@ -356,18 +359,8 @@ Deno.serve(async (req) => {
       .select("grant_id,status,email")
       .eq("company_id", companyId)
       .maybeSingle(),
-    // The customer's latest mail in this thread: the reply goes into the same mail thread.
-    db
-      .from("messages")
-      .select("id,provider_message_id,email_subject,text")
-      .eq("company_id", companyId)
-      .eq("thread_id", threadId)
-      .eq("from", "kund")
-      .eq("channel", "email")
-      .not("provider_message_id", "is", null)
-      .order("sent_at", { ascending: false })
-      .limit(1)
-      .maybeSingle(),
+    // The customer's latest mail in this thread (or across its conversation when CASES covers email): the reply goes into the same mail thread.
+    loadEmailReplyParent(db, companyId, threadId, flagEnv),
   ]);
   if (thread.error || conn.error || parent.error)
     return json({ ok: false, reason: "lookup_failed" }, 500);
