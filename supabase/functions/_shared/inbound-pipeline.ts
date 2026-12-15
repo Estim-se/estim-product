@@ -28,17 +28,19 @@ import { normalizeMessageId } from "./unipile.ts";
 import { featureChannelsForCompany } from "./feature-flag.ts";
 import { callClaudeTool, MODELS } from "./anthropic.ts";
 import {
-  type CaseKind,
-  type CaseRoute,
-  caseRouteWarning,
+  CASE_UNPLACED_WARNING,
+  type CasePlan,
+  casePlanWarnings,
   type CaseSignals,
   classifierCases,
-  type ClassifierAnswer,
   type CustomerCase,
+  planCase,
   quoteNumbersIn,
-  routeCase,
 } from "./case-routing.ts";
 import { CASE_CLASSIFY_VERSION, type CaseClassifyResult, classifyCase } from "./case-classify.ts";
+import { CASE_THREAD_COLUMNS, caseSqlMissing, type CaseThreadRow, loadCases, recordCasePlan } from "./case-store.ts";
+
+export { caseSqlMissing };
 
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const AI_FAIL_TEXT = "AI kunde inte svara just nu";
@@ -383,16 +385,12 @@ async function failJob(
   await (keepWon ? svar.neq("status", "vunnen") : svar);
 }
 
-/* ---------- CASES (email part): routing an incoming mail to the right case, step 9 ---------- */
-// Rules in case-routing.ts, decisions in docs/channels/thread-cases-display.md, SQL in docs/channels/thread-cases.sql.
+/* ---------- CASES (email part): routing an incoming mail to the right case ---------- */
+// Rules in case-routing.ts, reads and records in case-store.ts (shared with the WhatsApp adapter), decisions in
+// docs/channels/thread-cases-display.md, SQL in docs/channels/thread-cases.sql and docs/channels/case-conversations.sql.
+// The email adapter: In-Reply-To/References point at a case, which picks the conversation (the mail thread).
 // Runs only while CASES covers email for the company, for a mail that is neither quarantined nor from an unverified
 // sender. When the SQL is not applied (a missing table or function) the mail takes today's path unchanged.
-
-/** A table or function from docs/channels/thread-cases.sql that does not exist yet (PostgREST or Postgres code). */
-export function caseSqlMissing(error: { code?: string } | null | undefined): boolean {
-  const code = error?.code ?? "";
-  return code === "PGRST202" || code === "PGRST205" || code === "42883" || code === "42P01";
-}
 
 /**
  * The case a mail replies to (In-Reply-To / References), with decideThreadMatch's trust rules but for every status
@@ -426,15 +424,13 @@ export function emailCaseSignal(
   return {};
 }
 
-/** The customer's email cases (and the replied-to case, which may belong to another address). "missing" = no SQL. */
-async function loadEmailCases(
+/** The customer's email threads (and the replied-to one, which may belong to another address). */
+async function loadEmailRows(
   db: SupabaseClient,
   companyId: string,
   customerEmail: string,
   anchorId: string | null,
-): Promise<CustomerCase[] | "retry" | "missing"> {
-  type ThreadRow = { id: string; status: string; job: string | null; last_message_at: string | null };
-  const cols = "id,status,job,last_message_at";
+): Promise<CaseThreadRow[] | "retry"> {
   const pattern = customerEmail.replace(/[\\%_]/g, (c) => "\\" + c); // exact match, case-insensitive
   const customers = await db
     .from("customers")
@@ -444,69 +440,31 @@ async function loadEmailCases(
     .limit(5);
   if (customers.error) return "retry";
   const ids = (customers.data ?? []).map((c: { id: string }) => c.id);
-  const rows: ThreadRow[] = [];
+  const rows: CaseThreadRow[] = [];
   if (ids.length) {
     const own = await db
       .from("threads")
-      .select(cols)
+      .select(CASE_THREAD_COLUMNS)
       .eq("company_id", companyId)
       .eq("channel", "email")
       .in("customer_id", ids)
       .order("last_message_at", { ascending: false })
       .limit(30);
     if (own.error) return "retry";
-    rows.push(...((own.data ?? []) as ThreadRow[]));
+    rows.push(...((own.data ?? []) as CaseThreadRow[]));
   }
   if (anchorId && !rows.some((r) => r.id === anchorId)) {
     const anchor = await db
       .from("threads")
-      .select(cols)
+      .select(CASE_THREAD_COLUMNS)
       .eq("company_id", companyId)
       .eq("channel", "email")
       .eq("id", anchorId)
       .maybeSingle();
     if (anchor.error) return "retry";
-    if (anchor.data) rows.push(anchor.data as ThreadRow);
+    if (anchor.data) rows.push(anchor.data as CaseThreadRow);
   }
-  const threadIds = rows.map((r) => r.id);
-  // Always read, also for a customer without threads: this read is how a missing thread_cases table is noticed (without
-  // an empty in-list, which the real client may refuse).
-  const linksQuery = db
-    .from("thread_cases")
-    .select("thread_id,kind,parent_thread_id,completed_at")
-    .eq("company_id", companyId);
-  const links = await (threadIds.length ? linksQuery.in("thread_id", threadIds) : linksQuery.limit(1));
-  if (links.error) return caseSqlMissing(links.error) ? "missing" : "retry";
-  if (!rows.length) return [];
-  const quotes = await db
-    .from("quotes")
-    .select("thread_id,nr,version")
-    .eq("company_id", companyId)
-    .in("thread_id", threadIds)
-    .order("version", { ascending: true });
-  if (quotes.error) return "retry";
-  type LinkRow = { thread_id: string; kind: CaseKind; parent_thread_id: string | null; completed_at: string | null };
-  const linkOf = new Map(((links.data ?? []) as LinkRow[]).map((l) => [l.thread_id, l]));
-  const nrsOf = new Map<string, string[]>();
-  for (const q of (quotes.data ?? []) as { thread_id: string; nr: string | null }[]) {
-    if (!q.nr) continue;
-    const list = nrsOf.get(q.thread_id) ?? [];
-    if (!list.includes(String(q.nr))) list.push(String(q.nr));
-    nrsOf.set(q.thread_id, list);
-  }
-  return rows.map((r) => {
-    const link = linkOf.get(r.id);
-    return {
-      id: r.id,
-      status: r.status,
-      quoteNrs: nrsOf.get(r.id) ?? [],
-      completed: Boolean(link?.completed_at),
-      lastActivity: r.last_message_at,
-      kind: link?.kind ?? "huvud",
-      parentId: link?.parent_thread_id ?? null,
-      job: r.job,
-    };
-  });
+  return rows;
 }
 
 /** The classifier call in the ai_calls log, under the mail-sorting step and without message content. */
@@ -522,7 +480,7 @@ async function logCaseClassify(
     model: log.model ?? null,
     prompt_version: CASE_CLASSIFY_VERSION,
     input: { cases },
-    output: { accepted: log.accepted },
+    output: { accepted: log.accepted, entries: log.entries ?? 0, rejected: log.rejected ?? 0 },
     error: log.error ?? null,
     duration_ms: log.durationMs ?? null,
     input_tokens: log.inputTokens ?? null,
@@ -532,11 +490,14 @@ async function logCaseClassify(
 }
 
 interface CaseRouting {
-  route: CaseRoute;
+  plan: CasePlan;
   cases: CustomerCase[];
 }
 
-/** Signals, cases, the classifier when it can change the route, then the rules. null = SQL missing (today's path). */
+/**
+ * Signals, the conversation's cases, the classifier when it can change the route, then the rules. The reply headers
+ * pick the conversation; the classifier chooses among all of its open and won cases. null = SQL missing (today's path).
+ */
 async function routeEmailCase(
   db: SupabaseClient,
   args: {
@@ -554,18 +515,36 @@ async function routeEmailCase(
     (args.replyIds.length ? await lookupThreadCandidates(db, args.companyId, args.replyIds) : []);
   if (candidates === null) return "retry";
   const signal = emailCaseSignal(args.replyIds, candidates, args.fromEmail);
-  const cases = await loadEmailCases(db, args.companyId, args.customerEmail, signal.caseId ?? null);
-  if (cases === "retry") return "retry";
-  if (cases === "missing") return null;
+  const rows = await loadEmailRows(db, args.companyId, args.customerEmail, signal.caseId ?? null);
+  if (rows === "retry") return "retry";
   const signals: CaseSignals = { ...signal, quoteNumbers: quoteNumbersIn(args.text) };
-  const shown = classifierCases(signals, cases);
-  let answer: ClassifierAnswer | null = null;
+  const load = await loadCases(db, args.companyId, rows, { channel: "email", signals });
+  if (load === "retry") return "retry";
+  if (load === "missing") return null;
+  const shown = classifierCases(signals, load.cases, load.conversations);
+  let result: CaseClassifyResult | null = null;
   if (shown.length && (await args.mayClassify())) {
-    const result = await classifyCase(callClaudeTool, { subject: args.subject, text: args.text }, shown, MODELS.fast);
-    answer = result.answer;
+    result = await classifyCase(callClaudeTool, { subject: args.subject, text: args.text }, shown, MODELS.fast);
     await logCaseClassify(db, args.companyId, result.log, shown.length);
   }
-  return { route: routeCase(signals, cases, answer), cases };
+  const plan = planCase(signals, load.cases, result?.answers ?? null, {
+    rejected: result?.rejected ?? 0,
+    conversations: load.conversations,
+  });
+  return { plan, cases: load.cases };
+}
+
+/** Starts the AI jobs queued for the other cases a message concerns; one that cannot start is marked failed. */
+async function startLinkedJobs(db: SupabaseClient, companyId: string, jobs: string[], allowed: boolean): Promise<void> {
+  for (const jobId of jobs) {
+    try {
+      if (!allowed) throw new Error("ai_not_allowed");
+      await dispatchAiJob(jobId);
+    } catch {
+      const res = await db.from("ai_jobs").update({ state: "failed" }).eq("id", jobId).eq("company_id", companyId);
+      if (res.error) console.error("[mail] could not mark linked case job failed");
+    }
+  }
 }
 
 export async function ingestMail(
@@ -770,7 +749,7 @@ export async function ingestMail(
     const caseReplyIds = th ? replyIds : extractReplyCandidates(caseHeaders);
     const rfc = caseHeaders.messageId ?? null;
     const irt = caseReplyIds[0] ?? null;
-    const { route } = caseRouting;
+    const { route } = caseRouting.plan;
     if (route.mode === "new") {
       const name = customer.name ?? cleanFromName;
       stored = await db.rpc("estim_receive_email", {
@@ -899,21 +878,26 @@ export async function ingestMail(
     jobId = result.job_id;
 
   // CASES: a new thread records how it was routed (thread_cases.routed_by / routing_confidence) and, for an add-on or
-  // a follow-up, the case it hangs on. A failure leaves an ordinary conversation, so it is only logged.
-  if (caseRouting?.route.mode === "new") {
-    const { route } = caseRouting;
-    const linked = await db.rpc("estim_case_route", {
-      cid: companyId,
-      tid: threadId,
-      target: route.target,
-      case_kind: route.kind,
-      routed: route.routedBy,
-      confidence: route.confidence,
+  // a follow-up, the case it hangs on; a new case joins the conversation, a new job after a sent, unanswered quote
+  // waits for the craftsman's choice, and every other case the mail concerns gets a link with the customer's words and
+  // its own AI job (case-store.ts). A failure leaves an ordinary conversation, so it is only logged; a link that could
+  // not be written is shown to the craftsman.
+  let caseJobs: string[] = [];
+  const caseWarnings: string[] = [];
+  if (caseRouting) {
+    const recorded = await recordCasePlan(db, {
+      companyId,
+      plan: caseRouting.plan,
+      threadId,
+      channel: "email",
+      providerMessageId: mail.messageKey,
+      tag,
     });
-    if (linked.error) console.error(`[${tag}] could not record case route`);
+    caseJobs = recorded.jobs;
+    caseWarnings.push(...casePlanWarnings(caseRouting.plan, caseRouting.cases));
+    if (recorded.unlinked && !caseWarnings.includes(CASE_UNPLACED_WARNING)) caseWarnings.push(CASE_UNPLACED_WARNING);
   }
-  const caseWarning = caseRouting ? caseRouteWarning(caseRouting.route, caseRouting.cases) : null;
-  const keepWon = caseRouting?.route.mode === "keep_status";
+  const keepWon = caseRouting?.plan.route.mode === "keep_status";
 
   // Mail-only columns on the message that receive just created.
   const names = files.map((f) => cut(stripUnsafe(f.name), 120));
@@ -964,7 +948,7 @@ export async function ingestMail(
   // never sent automatically.
   if (
     parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes("email") &&
-    !caseRouting?.route.manualOnly
+    !caseRouting?.plan.route.manualOnly
   ) {
     const storedMsg = await db
       .from("messages")
@@ -1020,6 +1004,10 @@ export async function ingestMail(
 
   return {
     after: async () => {
+      // CASES: the other cases this mail concerns get their own AI run (no read or call without linked cases).
+      if (caseJobs.length) {
+        await startLinkedJobs(db, companyId, caseJobs, flood === "normal" && (await aiAllowed(db, companyId, known)));
+      }
       const state = await runAi();
       if (quarantine.warning) {
         await warnDraft(db, companyId, threadId, quarantine.warning);
@@ -1038,7 +1026,7 @@ export async function ingestMail(
         await warnUnverified(db, companyId, threadId);
         return;
       } // never announce an unverified mail
-      if (caseWarning) await warnDraft(db, companyId, threadId, caseWarning); // CASES: check the route
+      for (const warning of caseWarnings) await warnDraft(db, companyId, threadId, warning); // CASES: check the route
       if (state === "done") await notifyDraftReady(db, companyId, threadId, jobId); // notify (once) when the draft is ready
     },
   };
