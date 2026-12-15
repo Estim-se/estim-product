@@ -4198,6 +4198,45 @@ export type Database = {
           },
         ]
       }
+      support_change_events: {
+        Row: {
+          actor: string
+          company_id: string
+          created_at: string
+          fields: string[]
+          id: number
+          operation: string
+          target_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          actor: string
+          company_id: string
+          created_at?: string
+          fields?: string[]
+          id?: never
+          operation: string
+          target_id?: string | null
+        }
+        Update: {
+          actor?: string
+          company_id?: string
+          created_at?: string
+          fields?: string[]
+          id?: never
+          operation?: string
+          target_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "support_change_events_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tender_calculation_matches: {
         Row: {
           analysis_run: string
@@ -5044,6 +5083,33 @@ export type Database = {
         }
         Returns: Json
       }
+      _estim_support_bool: { Args: { p_value: Json }; Returns: boolean }
+      _estim_support_change: {
+        Args: { p_allowed: string[]; p_changes: Json; p_new: boolean }
+        Returns: string[]
+      }
+      _estim_support_number: {
+        Args: { p_max: number; p_value: Json }
+        Returns: number
+      }
+      _estim_support_record: {
+        Args: {
+          p_actor: string
+          p_company: string
+          p_fields: string[]
+          p_operation: string
+          p_target: string
+        }
+        Returns: undefined
+      }
+      _estim_support_session: {
+        Args: { p_actor: string; p_company: string }
+        Returns: undefined
+      }
+      _estim_support_text: {
+        Args: { p_max: number; p_min: number; p_value: Json }
+        Returns: string
+      }
       estim_abort_tender_analysis: {
         Args: { failure: string; rid: string; tid: string }
         Returns: undefined
@@ -5797,6 +5863,40 @@ export type Database = {
       estim_start_tender_job: {
         Args: { p_base_url: string; p_resume: boolean; tid: string }
         Returns: string
+      }
+      estim_support_add_document: {
+        Args: {
+          p_actor: string
+          p_company: string
+          p_description: string
+          p_doc_type: string
+          p_file_name: string
+          p_file_path: string
+          p_name: string
+        }
+        Returns: string
+      }
+      estim_support_save_company: {
+        Args: { p_actor: string; p_changes: Json; p_company: string }
+        Returns: undefined
+      }
+      estim_support_save_moment: {
+        Args: {
+          p_actor: string
+          p_changes: Json
+          p_company: string
+          p_moment: string
+        }
+        Returns: string
+      }
+      estim_support_update_document: {
+        Args: {
+          p_actor: string
+          p_changes: Json
+          p_company: string
+          p_document: string
+        }
+        Returns: undefined
       }
       estim_update_onboarding_step: {
         Args: { step: string; values: Json }
