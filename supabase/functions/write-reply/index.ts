@@ -38,6 +38,8 @@ import { craftsmanNotices, questionListBlock, questionsDone, reminderProblems, r
 import { jobRulesOn } from '../_shared/job-scope.ts';
 import { QUESTIONS_FIRST_FACTS_LINE, QUESTIONS_FIRST_PRICE_LINE, QUESTIONS_FIRST_PROBLEM, questionsFirst } from '../_shared/questions-first.ts';
 import { priceChoiceWarnings, priceConflicts, quoteKeepEditsOn } from '../_shared/quote-merge.ts';
+import { CASE_CHOICE_ASK_FACTS, CASE_CHOICE_ASK_MISSING, CASE_CHOICE_ASK_PROBLEM, CASE_CHOICE_WAIT, CASE_READ_WARNING, caseChoiceAskLine, caseChoiceWaits, caseDraftDecision, caseNeedsReview, otherCasesBlock, ownCaseText, withCaseAmountProblems, type OtherCase } from '../_shared/case-reply.ts';
+import { leaveForOtherCase, loadCaseChoice, loadCaseConversation, loadOtherCases, type CaseChoice } from '../_shared/case-reply-lookup.ts';
 import { whatsappReplyFocus, whatsappPriceRelevant, whatsappContentProblems, whatsappCommitmentProblems, whatsappNeedsReview, reliableFirstName, whatsappClaimProblems, whatsappJobChanged, type QuoteVersion } from '../_shared/whatsapp-reply-policy.ts';
 
 // Saved on the thread by interpret-request (save_interpretation); only the fields this reply reads.
@@ -73,7 +75,6 @@ Deno.serve(async (req) => {
     db.from("drafts").select("channel,variant,attachments").eq("thread_id", threadId).maybeSingle(),
   ]);
   if (company.error || msgs.error || !msgs.data) return json({ error: "Kunde inte läsa tråden" }, 400);
-  if (!canUseAiDraft(msgs.data)) return json({ error: AI_DRAFT_REFUSAL, code: "customer_reply_required" }, 409);
   const pick = <T extends string>(v: unknown, ok: readonly T[], d: T): T => ok.includes(v as T) ? v as T : d;
   const body = {
     company_id: companyId, request_id: threadId,
@@ -95,11 +96,30 @@ Deno.serve(async (req) => {
   const channel = body.channel ?? "email";
   const emailDocs = channel === "email" && parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes("email");
   const docChannel = channel === "wa" || emailDocs;
+  const flagEnv = (name: string) => Deno.env?.get?.(name);
+  // CASES (step 4 of #362; _shared/case-reply.ts): in a conversation of several cases only the case holding the
+  // conversation's newest customer message writes a draft, and that one reply answers for the other cases the message
+  // concerns. Another case's job writes nothing and does not fail. Read only while CASES covers the channel; no
+  // conversation of several cases, or a missing table: today's path.
+  const leaveToOtherCase = async (primary: string) => {
+    const left = await leaveForOtherCase(db, { companyId, threadId, jobId: auth.jobId });
+    await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply", promptVersion: WRITE_REPLY_VERSION,
+      input: body, ...(left ? { output: { case_reply_in: primary, nothing_written: true } } : { error: "case status save failed" }) });
+    return left ? json({ case_reply_in: primary, nothing_written: true }) : json({ error: "Kunde inte skriva svaret" }, 500);
+  };
+  if (!canUseAiDraft(msgs.data)) {
+    // CASES: the job of a case whose company wrote last in its own thread may still be a linked case's job.
+    if (auth.jobId && channelOn(await featureChannelsForCompany(flagEnv, db, companyId, "CASES"), channel)) {
+      const conversation = await loadCaseConversation(db, companyId, threadId);
+      const decision = conversation && conversation !== 'failed' ? caseDraftDecision(threadId, conversation.members, conversation.newest) : null;
+      if (decision && !decision.draft) return leaveToOtherCase(decision.primary);
+    }
+    return json({ error: AI_DRAFT_REFUSAL, code: "customer_reply_required" }, 409);
+  }
   // PRICE_GAP_BOX (channel list, empty by default): a job item without a price gets no AI draft. The model is not
   // called; the draft is left empty for a person, with one "Pris saknas: X" per item. An empty draft cannot be sent.
   // Per company: the live channels, plus those ticked on the page "Tester" (docs/feature-flags.md; no read while
   // TEST_COMPANY is off).
-  const flagEnv = (name: string) => Deno.env?.get?.(name);
   const [priceGapList, keepEditsChannels, questionsFirstList, declineList, jobScopeList, questionListChannels, caseChannels, draftFlags] = await Promise.all([
     featureChannelsForCompany(flagEnv, db, companyId, "PRICE_GAP_BOX"),
     featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS"),
@@ -122,6 +142,26 @@ Deno.serve(async (req) => {
     const svar = db.from("threads").update({ status: "svar" }).eq("id", threadId);
     return keepWon ? svar.neq("status", "vunnen") : svar;
   };
+  // CASES (step 4): who drafts, the other cases this reply answers for, and the craftsman's choice for a new job. A
+  // failed read writes today's draft for a person (CASE_READ_WARNING).
+  let otherCases: OtherCase[] = [];
+  let caseChoice: CaseChoice | null = null;
+  let caseReadFailed = false;
+  if (keepWon) {
+    const [conversation, choice] = await Promise.all([loadCaseConversation(db, companyId, threadId), loadCaseChoice(db, companyId, threadId)]);
+    const decision = conversation && conversation !== 'failed' ? caseDraftDecision(threadId, conversation.members, conversation.newest) : null;
+    if (conversation && conversation !== 'failed' && decision && !decision.draft) {
+      return auth.jobId ? leaveToOtherCase(decision.primary)
+        : json({ error: "Kundens senaste meddelande besvaras i ett annat ärende i samma konversation.", code: "case_reply_elsewhere", thread_id: decision.primary }, 409);
+    }
+    if (conversation && conversation !== 'failed') {
+      const loaded = await loadOtherCases(db, companyId, threadId, conversation);
+      otherCases = loaded.others;
+      caseReadFailed = loaded.failed;
+    }
+    if (conversation === 'failed' || choice === 'failed') caseReadFailed = true;
+    caseChoice = choice === 'failed' ? null : choice;
+  }
   // JOB_SCOPE for email (test mode, part email; _shared/job-scope.ts): WhatsApp's reply checks for times and
   // commitments, claims, material and repeated requests, with the same rules in the prompt. Not the 80-word limit or
   // the first-name rule. WhatsApp itself is unchanged.
@@ -159,13 +199,19 @@ Deno.serve(async (req) => {
     on: priceGapOn(new Set(questionsFirstList), channel), followUps: body.interpretation?.follow_up_questions?.length ?? 0,
     recommended: body.interpretation?.recommended_action, messages: body.messages, listDone: qList ? questionsDone(qList) : null,
   });
-  const missingPrices = !askFirst && priceGapOn(new Set(priceGapList), channel) ? missingPriceItems(body.interpretation) : [];
+  // CASES (step 4): the craftsman's choice for a new job after a sent quote. 'fraga': the reply asks the customer whether
+  // the job goes in the same quote, with no amount for it. 'vantar': a reply that would carry a price is not written;
+  // the craftsman chooses first (CASE_CHOICE_WAIT), the way the price box waits. Both are null while CASES is off.
+  const caseAsk = !decline.all && caseChoice?.state === 'fraga';
+  const choiceWait = caseChoiceWaits({ state: caseChoice?.state ?? null, askFirst, declineAll: decline.all, quote, messages: body.messages });
+  const holdPrice = askFirst || caseAsk || choiceWait;
+  const missingPrices = !holdPrice && priceGapOn(new Set(priceGapList), channel) ? missingPriceItems(body.interpretation) : [];
   // QUOTE_KEEP_EDITS (channel list, empty by default): an item priced by hand in the quote that the price list now has
   // too waits for a person's choice ("Välj pris: X"), the same way: no model call and an empty draft. A missing price
   // comes first; the choice is asked for on the run after it.
-  const priceChoice = !askFirst && !missingPrices.length && quoteKeepEditsOn(new Set(keepEditsChannels), channel) ? priceConflicts(body.interpretation) : [];
-  if (missingPrices.length || priceChoice.length) {
-    const warnings = missingPrices.length ? priceGapWarnings(missingPrices) : priceChoiceWarnings(priceChoice);
+  const priceChoice = !holdPrice && !missingPrices.length && quoteKeepEditsOn(new Set(keepEditsChannels), channel) ? priceConflicts(body.interpretation) : [];
+  if (choiceWait || missingPrices.length || priceChoice.length) {
+    const warnings = choiceWait ? [CASE_CHOICE_WAIT] : missingPrices.length ? priceGapWarnings(missingPrices) : priceChoiceWarnings(priceChoice);
     if (auth.jobId) {
       const job = await db.from('ai_jobs').select('state').eq('id', auth.jobId).single();
       if (job.data?.state !== 'running') return json({ error: "Kunde inte skriva svaret" }, 500);
@@ -188,8 +234,8 @@ Deno.serve(async (req) => {
     // The answer says so when the person's draft was kept instead.
     const kept = keep.person !== null ? { kept_person_draft: true } : {};
     await logAiCall({ companyId: body.company_id, requestId: body.request_id, step: "write-reply",
-      promptVersion: WRITE_REPLY_VERSION, input: body, output: { ...(missingPrices.length ? { price_gap: missingPrices.map(item => item.name) } : { price_choice: priceChoice.map(item => item.name) }), ...kept } });
-    return json({ text: "", warnings, needs_review: true, ...(missingPrices.length ? { missing_prices: missingPrices } : { price_choices: priceChoice.map(item => item.name) }), ...kept });
+      promptVersion: WRITE_REPLY_VERSION, input: body, output: { ...(choiceWait ? { case_choice: 'vantar' } : missingPrices.length ? { price_gap: missingPrices.map(item => item.name) } : { price_choice: priceChoice.map(item => item.name) }), ...kept } });
+    return json({ text: "", warnings, needs_review: true, ...(choiceWait ? { case_choice: 'vantar' } : missingPrices.length ? { missing_prices: missingPrices } : { price_choices: priceChoice.map(item => item.name) }), ...kept });
   }
   let library: LibraryDocument[] = [];
   const used: string[] = [];
@@ -223,7 +269,7 @@ Deno.serve(async (req) => {
   }
   const priceRelevant = channel !== 'wa' || jobChanged || (requested.length === 0 || /pris|kostar|kostnad|ROT|offert/i.test(focus.latest)) && whatsappPriceRelevant(focus.latest);
   const needsVisit = !decline.all && priceRelevant && visitNeeded(body.interpretation);
-  const needsPrice = !decline.all && !askFirst && priceRelevant && priceNeeded(body.messages, quote);
+  const needsPrice = !decline.all && !askFirst && !caseAsk && priceRelevant && priceNeeded(body.messages, quote);
   // QUOTE_AUTO_ATTACH (off by default): a reply that must carry a price gets the quote attached when the draft is saved,
   // as Bifoga does, so the model is told about it here. With the flag off promptAttachments is body.attachments itself.
   const autoAttach = shouldAttachQuote(isQuoteAutoAttachEnabled(Deno.env?.get?.("QUOTE_AUTO_ATTACH")), needsPrice, quote);
@@ -244,10 +290,11 @@ Deno.serve(async (req) => {
   const i = body.interpretation;
   const context = [
     `KUND: ${body.customer?.first_name ?? ""}`,
-    decline.all ? DECLINE_ALL_LINE : askFirst ? QUESTIONS_FIRST_PRICE_LINE : `PRIS NU: ${needsPrice && jobChanged ? 'Jobbet har ändrats sedan förra priset: besvara kundens senaste meddelande och ge kort det uppdaterade priset.' : needsPrice ? 'Ge första eller ändrade priset, eller besvara kundens prisfråga, om kalkyl finns.' : channel === 'wa' ? 'Ge inga belopp. Besvara bara senaste meddelandet, inte gamla offertfrågor.' : 'Kunden har redan fått detta pris. Upprepa inte beloppen; svara bara på det nya meddelandet.'}`,
-    decline.all ? DECLINE_ALL_FACTS : askFirst ? QUESTIONS_FIRST_FACTS_LINE : quote ? `FAKTA (offert #${quote.nr}, enda tillåtna belopp):\n${factSheet(quote)}` : "FAKTA: Ingen offert ännu. Nämn inga belopp.",
+    decline.all ? DECLINE_ALL_LINE : caseAsk ? caseChoiceAskLine(caseChoice?.parentNr ?? null) : askFirst ? QUESTIONS_FIRST_PRICE_LINE : `PRIS NU: ${needsPrice && jobChanged ? 'Jobbet har ändrats sedan förra priset: besvara kundens senaste meddelande och ge kort det uppdaterade priset.' : needsPrice ? 'Ge första eller ändrade priset, eller besvara kundens prisfråga, om kalkyl finns.' : channel === 'wa' ? 'Ge inga belopp. Besvara bara senaste meddelandet, inte gamla offertfrågor.' : 'Kunden har redan fått detta pris. Upprepa inte beloppen; svara bara på det nya meddelandet.'}`,
+    decline.all ? DECLINE_ALL_FACTS : caseAsk ? CASE_CHOICE_ASK_FACTS : askFirst ? QUESTIONS_FIRST_FACTS_LINE : quote ? `FAKTA (offert #${quote.nr}, enda tillåtna belopp):\n${factSheet(quote)}` : "FAKTA: Ingen offert ännu. Nämn inga belopp.",
     quote && !decline.all ? `OFFERTRADER:\n${quote.lines.map((l) => `- ${l.t}${l.opt ? " (tillval)" : ""}`).join("\n")}` : "",
     declinedItemsLine(decline),
+    otherCasesBlock(otherCases),
     i?.customer_questions?.length ? `${channel === 'wa' ? 'BAKGRUND: TOLKNINGENS KUNDFRÅGOR (besvara inte äldre frågor igen)' : 'KUNDENS FRÅGOR'}:\n${i.customer_questions.map((q: { question: string }) => "- " + q.question).join("\n")}` : "",
     qList ? (decline.all ? '' : questionListBlock(qList, body.messages)) :
     !decline.all && (priceRelevant || askFirst) && i?.follow_up_questions?.length ? `MÖJLIGA PRISAVGÖRANDE FÖLJDFRÅGOR (kontrollera hela konversationen först; välj högst ${body.variant === 'kort' ? 1 : 2} faktiskt obesvarade${channel === 'wa' ? ' som firman INTE redan ställt' : ''}):\n${i.follow_up_questions.map((q: string) => "- " + q).join("\n")}` : "",
@@ -297,6 +344,10 @@ Deno.serve(async (req) => {
       // Normal hyphens instead of en/em dashes, before every check, the reply-safety verification and the save.
       last.data.text = normaliseReplyDashes(last.data.text, [body.company.signature, body.company.name, last.data.material_product_reference]);
       problems = check(last.data.text, quote, fixedPrice, channel);
+      // CASES: an amount may also be another case's quote total, in a sentence that names that quote's number.
+      if (otherCases.length) problems = withCaseAmountProblems(problems, last.data.text, quote, otherCases);
+      // The price checks below read only what the reply says about this case.
+      const ownText = otherCases.length ? ownCaseText(last.data.text, otherCases) : last.data.text;
       if (channel === 'wa' || emailScope) problems.push(...whatsappContentProblems(last.data.text, body.messages, last.data.material_product_reference), ...whatsappCommitmentProblems(last.data.text, body.messages, last.data.commitments), ...whatsappClaimProblems(last.data.text, body.messages));
       if (qList) {
         // The list allows exactly the reminders it plans; WhatsApp's never-ask-again rule gives way to it.
@@ -317,20 +368,23 @@ Deno.serve(async (req) => {
       }
       const questions = (last.data.text.match(/\?/g) ?? []).length;
       if (questions > (body.variant === 'kort' ? 1 : 2)) problems.push('För många följdfrågor: välj bara de viktigaste som ändrar priset');
-      if (needsPrice && quote && calc(quote).inkl > 0 && !/\d[\d\s–—-]*\s*(?:kr|kronor)/i.test(last.data.text)) problems.push('Pris saknas: ge priset från FAKTA nu');
-      if (needsPrice && quote && !fixedPrice && !/\d[^\n]*[–—-][^\n]*\d/.test(last.data.text)) problems.push('Prisintervall saknas: använd båda ändpunkterna från PRISINTERVALL');
-      if (!needsPrice && /\d\s*(?:kr\b|kronor|:-)/i.test(last.data.text)) problems.push(askFirst ? QUESTIONS_FIRST_PROBLEM : 'Priset är redan skickat och oförändrat: upprepa inte beloppen');
+      if (needsPrice && quote && calc(quote).inkl > 0 && !/\d[\d\s–—-]*\s*(?:kr|kronor)/i.test(ownText)) problems.push('Pris saknas: ge priset från FAKTA nu');
+      if (needsPrice && quote && !fixedPrice && !/\d[^\n]*[–—-][^\n]*\d/.test(ownText)) problems.push('Prisintervall saknas: använd båda ändpunkterna från PRISINTERVALL');
+      if (!needsPrice && /\d\s*(?:kr\b|kronor|:-)/i.test(ownText)) problems.push(caseAsk ? CASE_CHOICE_ASK_PROBLEM : askFirst ? QUESTIONS_FIRST_PROBLEM : 'Priset är redan skickat och oförändrat: upprepa inte beloppen');
+      if (caseAsk && !last.data.text.includes('?')) problems.push(CASE_CHOICE_ASK_MISSING);
       if (!needsVisit && /platsbesök/i.test(last.data.text)) problems.push('Inget platsbesök för det här jobbet');
       if (!problems.length) break;
       messages.push(
         { role: "assistant", content: last.data.text },
-        { role: "user", content: `Svaret bryter mot reglerna: ${problems.join("; ")}. Skriv om det och använd bara belopp ur FAKTA.${body.variant === "kort" || channel === 'wa' ? ` Högst ${KORT_MAX_WORDS} ord före signaturen, ${body.variant === 'kort' ? 'högst en' : 'högst två'} prisavgörande följdfrågor, kort prisförutsättning.` : ""}` },
+        { role: "user", content: `Svaret bryter mot reglerna: ${problems.join("; ")}. Skriv om det och använd bara belopp ur FAKTA${otherCases.length ? ', och för ett annat ärende bara dess total ur ANDRA ÄRENDEN i samma mening som offertnumret' : ''}.${body.variant === "kort" || channel === 'wa' ? ` Högst ${KORT_MAX_WORDS} ord före signaturen, ${body.variant === 'kort' ? 'högst en' : 'högst två'} prisavgörande följdfrågor, kort prisförutsättning.` : ""}` },
       );
     }
 
     if (!last) throw new Error('No AI response');
     // QUESTION_LIST: what the customer did not answer or does not know is shown to the craftsman above the draft.
     if (qList) problems.push(...craftsmanNotices(qList));
+    // CASES: a failed read about the conversation's cases leaves the draft for a person.
+    if (caseReadFailed) problems.push(CASE_READ_WARNING);
     // Work the customer has not asked for was left out of the quote; a person checks before anything is sent. Only the
     // job rules write unverified_items (WhatsApp, and email with JOB_SCOPE), so other drafts are unchanged.
     const unverified = Array.isArray(body.interpretation?.unverified_items) ? body.interpretation.unverified_items.filter(n => typeof n === 'string') : [];
@@ -344,7 +398,7 @@ Deno.serve(async (req) => {
       warnings: problems,
       // If the guard still fails after the retry the draft is kept, but blocked from sending.
       // WhatsApp: every rule still broken after the retry needs a person, which also blocks automatic sending.
-      needs_review: channel === 'wa' || emailScope ? whatsappNeedsReview(problems) : problems.some((p) => p.startsWith("Belopp") || p.startsWith("'Fast pris'") || p.includes('okument') || p.startsWith('Materialregel:') || p.startsWith('Samtalsregel:')),
+      needs_review: channel === 'wa' || emailScope ? whatsappNeedsReview(problems) : problems.some((p) => p.startsWith("Belopp") || p.startsWith("'Fast pris'") || p.includes('okument') || p.startsWith('Materialregel:') || p.startsWith('Samtalsregel:')) || keepWon && (caseReadFailed || caseNeedsReview(problems)),
       ...(docChannel ? { document_ids: selectDocuments(last.data.document_ids, library, used, enabled, requested).map(d => d.id) } : {}),
       attempts,
       ...(autoAttach && quote ? { quote_attached: quoteAttachmentLabel(quote.nr) } : {}),
