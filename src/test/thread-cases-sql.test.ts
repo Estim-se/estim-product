@@ -1,13 +1,12 @@
 // Real PostgreSQL (PGlite) checks of docs/channels/thread-cases.sql: cases stay within their company, a completed
 // case never receives, a follow-up on a won case keeps 'vunnen', add-ons need an open won parent, and the rollback
 // removes everything. Synthetic data only: two companies with one member each.
-// Kept outside default discovery until the SQL is applied; it then moves to src/test and runs with `bun run test`.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { beforeEach, describe, expect, it } from "vitest";
 
-const root = resolve(__dirname, "../../..");
+const root = resolve(__dirname, "../..");
 const file = (path: string) => readFileSync(resolve(root, path), "utf8").replace(/\r\n/g, "\n");
 const sql = file("docs/channels/thread-cases.sql");
 const undo = file("docs/channels/thread-cases-rollback.sql");
