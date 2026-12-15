@@ -31,6 +31,7 @@ function fakeDb(answers: Record<string, Answer | ((call: Call) => Answer)>) {
         select(columns: string) { call.columns = columns; return q; },
         eq(column: string, value: unknown) { call.filters.push([column, value]); return q; },
         in(column: string, value: unknown) { call.filters.push([column, value]); return q; },
+        gte(column: string, value: unknown) { call.filters.push([`${column}>=`, value]); return q; },
         order() { return q; },
         limit() { return q; },
         maybeSingle: async () => result(),
@@ -136,6 +137,48 @@ describe('openSupportGate', () => {
     expect(t.admin.calls.find(c => c.table === 'companies')!.filters).toEqual([['id', TARGET]]);
   });
 
+  it('always records open and exit, without a look-up', async () => {
+    for (const action of ['open', 'exit'] as const) {
+      const t = deps();
+      await openSupportGate(t.d, TARGET, action);
+      expect(t.admin.calls.filter(c => c.table === 'support_access_events').map(c => c.op)).toEqual(['insert']);
+    }
+  });
+
+  const withRecent = (recent: unknown[] | null, lookupError?: { code: string }) => fakeDb({
+    companies: { data: { id: TARGET, name: 'Kund AB', active: true } },
+    support_access_events: call => call.op === 'insert' ? { error: null } : lookupError ? { error: lookupError } : { data: recent },
+  });
+
+  it('records a refresh only when this admin has no open or refresh record for the company in the last 15 minutes', async () => {
+    const now = Date.parse('2026-12-15T12:00:00Z');
+    const quiet = deps({ admin: withRecent([]), now: () => now });
+    await openSupportGate(quiet.d, TARGET, 'refresh');
+    const lookup = quiet.admin.calls.find(c => c.table === 'support_access_events' && c.op === 'select')!;
+    expect(lookup.filters).toEqual([['company_id', TARGET], ['actor', ADMIN], ['created_at>=', '2026-12-15T11:45:00.000Z'], ['action', ['open', 'refresh']]]);
+    expect(quiet.admin.calls.some(c => c.op === 'insert')).toBe(true);
+
+    const recent = deps({ admin: withRecent([{ id: 1 }]), now: () => now });
+    expect((await openSupportGate(recent.d, TARGET, 'refresh')).companyName).toBe('Kund AB');
+    expect(recent.admin.calls.some(c => c.op === 'insert')).toBe(false);
+  });
+
+  it('records a conversation once per 15 minutes per conversation', async () => {
+    const t = deps({ admin: withRecent([{ id: 1 }]) });
+    await openSupportGate(t.d, TARGET, 'thread', THREAD);
+    const lookup = t.admin.calls.find(c => c.table === 'support_access_events' && c.op === 'select')!;
+    expect(lookup.filters).toContainEqual(['action', 'thread']);
+    expect(lookup.filters).toContainEqual(['thread_id', THREAD]);
+    expect(t.admin.calls.some(c => c.op === 'insert')).toBe(false);
+  });
+
+  it('fails closed when the repeat look-up fails (SQL not applied)', async () => {
+    for (const action of ['refresh', 'thread'] as const) {
+      const t = deps({ admin: withRecent(null, { code: '42P01' }) });
+      expect(await code(openSupportGate(t.d, TARGET, action, THREAD))).toBe('audit_unavailable');
+    }
+  });
+
   it('checks the session on every call (no cache)', async () => {
     const t = deps();
     await openSupportGate(t.d, TARGET, 'open');
@@ -153,8 +196,14 @@ describe('readSupportSnapshot', () => {
       { id: THREAD, company_id: TARGET, status: 'svar' },
       { id: 'leak', company_id: OWN, status: 'svar' },
     ] },
-    channels: { data: [{ id: 'ch1', type: 'whatsapp' }] },
+    channels: { data: [{ id: 'ch1', company_id: TARGET, type: 'whatsapp' }, { id: 'ch2', company_id: OWN, type: 'sms' }] },
     company_documents: { error: { code: '42P01' } },
+    // Rows of another company, as if a filter were dropped: they must never reach the view.
+    customers: { data: [{ id: 'cu1', company_id: TARGET, name: 'Anna' }, { id: 'cu-own', company_id: OWN, name: 'Admins kund' }] },
+    drafts: { data: [{ id: 'd1', company_id: TARGET, thread_id: THREAD, text: 'Hej' }, { id: 'd-own', company_id: OWN, thread_id: THREAD, text: 'Annat företag' }] },
+    quotes: { data: [{ id: 'q1', company_id: TARGET, thread_id: THREAD, nr: '1' }, { id: 'q-own', company_id: OWN, thread_id: THREAD, nr: '2' }] },
+    moments: { data: [{ id: 'm-own', company_id: OWN, name: 'Annat moment' }] },
+    email_connections: { data: [{ company_id: OWN, email: 'admin@eget.test', provider: 'nylas', status: 'active' }] },
   };
 
   it('filters every query on the target company and selects no secret column', async () => {
@@ -169,11 +218,16 @@ describe('readSupportSnapshot', () => {
     }
   });
 
-  it('drops a row of another company even if a filter were missing, and hides channel numbers', async () => {
+  it('drops every row of another company even if a filter were missing, and hides channel numbers', async () => {
     const { db } = fakeDb(answers);
     const snap = await readSupportSnapshot(db as never, TARGET);
     expect(snap.threads.map(t => t.id)).toEqual([THREAD]);
     expect(snap.channels).toEqual([{ type: 'whatsapp' }]);
+    expect(snap.customers.map(c => c.id)).toEqual(['cu1']);
+    expect(snap.drafts.map(d => d.id)).toEqual(['d1']);
+    expect(snap.quotes.map(q => q.id)).toEqual(['q1']);
+    expect(snap.moments).toEqual([]);
+    expect(snap.email).toEqual([]);
     expect(snap.documents).toEqual([]);
     expect(JSON.stringify(snap)).not.toContain(OWN);
   });
@@ -200,9 +254,10 @@ describe('readSupportThread', () => {
     const { db, calls } = fakeDb({
       threads: { data: { id: THREAD, company_id: TARGET } },
       messages: { data: [
-        { id: 'm2', thread_id: THREAD, from: 'vv', text: 'Svar', created_at: '2026-12-02' },
-        { id: 'x', thread_id: 'other', from: 'kund', text: 'Fel', created_at: '2026-12-01' },
-        { id: 'm1', thread_id: THREAD, from: 'kund', text: 'Hej', created_at: '2026-12-01' },
+        { id: 'm2', company_id: TARGET, thread_id: THREAD, from: 'vv', text: 'Svar', created_at: '2026-12-02' },
+        { id: 'x', company_id: TARGET, thread_id: 'other', from: 'kund', text: 'Fel', created_at: '2026-12-01' },
+        { id: 'y', company_id: OWN, thread_id: THREAD, from: 'kund', text: 'Annat företag', created_at: '2026-12-01' },
+        { id: 'm1', company_id: TARGET, thread_id: THREAD, from: 'kund', text: 'Hej', created_at: '2026-12-01' },
       ] },
     });
     const view = await readSupportThread(db as never, TARGET, THREAD);

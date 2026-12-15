@@ -10,11 +10,12 @@ const fx = vi.hoisted(() => ({
   load: vi.fn(),
   thread: vi.fn(),
   end: vi.fn(async () => ({ ok: true })),
+  check: vi.fn(async () => ({ ok: true })),
   navigate: vi.fn(async () => {}),
 }));
 vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => fx.navigate }));
-vi.mock('@/lib/support/support.functions', () => ({ loadSupportWorkspace: fx.load, loadSupportThread: fx.thread, endSupportSession: fx.end }));
+vi.mock('@/lib/support/support.functions', () => ({ loadSupportWorkspace: fx.load, loadSupportThread: fx.thread, endSupportSession: fx.end, checkSupportAccess: fx.check }));
 vi.mock('@/lib/new-ui', () => ({ useNewUi: () => true }));
 
 import { SupportWorkspace } from '@/components/estim/support/support-workspace';
@@ -25,13 +26,13 @@ const THREAD = '00000000-0000-4000-8000-0000000000a1';
 const snapshot: SupportSnapshot = {
   company: { id: COMPANY, name: 'Kund AB', active: true, signature: 'Hälsningar', reply_to_email: null, hourly_rate_ex_vat: 650, travel_fee: 450, whatsapp_auto_reply: false, created_at: '2026-12-01T00:00:00Z' },
   threads: [{ id: THREAD, company_id: COMPANY, customer_id: 'cu1', channel: 'email', status: 'svar', job: 'Byta element', place: null, why: null, asks: [], facts: [], read: true, autopilot: false, whatsapp_auto_override: null, pending_sender: null, suggested_merge_thread_id: null, last_message_at: '2026-12-10T10:00:00Z', last_customer_wa_at: null, created_at: '2026-12-10T10:00:00Z', updated_at: '2026-12-10T10:00:00Z' }],
-  customers: [{ id: 'cu1', name: 'Anna Kund', email: 'anna@example.test', phone: null, address: null, place: null, created_at: '2026-12-10T10:00:00Z' }],
-  quotes: [{ id: 'q1', thread_id: THREAD, nr: '1002', version: 2, status: 'utkast', lines: [{ t: 'Arbete', typ: 'arbete', q: 2, u: 'tim', p: 650, rot: true }], owners: 1, add_on: false, prisform: 'fast', created_at: '2026-12-10T11:00:00Z' }],
-  drafts: [{ id: 'd1', thread_id: THREAD, channel: 'email', text: 'Hej Anna, vi kan komma på tisdag.', edited: false, needs_review: true, warnings: ['Kontrollera tiden'], variant: null, updated_at: '2026-12-10T11:00:00Z' }],
-  moments: [{ id: 'm1', name: 'Byta element', unit: 'st', hours_per_unit: 2, material_per_unit_ex_vat: 900, role: null, rot_eligible: true, active: true }],
-  documents: [{ id: 'doc1', name: 'Villkor', file_name: 'villkor.pdf', doc_type: 'villkor', description: null, uploaded_at: '2026-12-01T00:00:00Z' }],
+  customers: [{ id: 'cu1', company_id: COMPANY, name: 'Anna Kund', email: 'anna@example.test', phone: null, address: null, place: null, created_at: '2026-12-10T10:00:00Z' }],
+  quotes: [{ id: 'q1', company_id: COMPANY, thread_id: THREAD, nr: '1002', version: 2, status: 'utkast', lines: [{ t: 'Arbete', typ: 'arbete', q: 2, u: 'tim', p: 650, rot: true }], owners: 1, add_on: false, prisform: 'fast', created_at: '2026-12-10T11:00:00Z' }],
+  drafts: [{ id: 'd1', company_id: COMPANY, thread_id: THREAD, channel: 'email', text: 'Hej Anna, vi kan komma på tisdag.', edited: false, needs_review: true, warnings: ['Kontrollera tiden'], variant: null, updated_at: '2026-12-10T11:00:00Z' }],
+  moments: [{ id: 'm1', company_id: COMPANY, name: 'Byta element', unit: 'st', hours_per_unit: 2, material_per_unit_ex_vat: 900, role: null, rot_eligible: true, active: true }],
+  documents: [{ id: 'doc1', company_id: COMPANY, name: 'Villkor', file_name: 'villkor.pdf', doc_type: 'villkor', description: null, uploaded_at: '2026-12-01T00:00:00Z' }],
   channels: [{ type: 'whatsapp' }],
-  email: [{ email: 'info@kund.test', provider: 'nylas', status: 'active' }],
+  email: [{ company_id: COMPANY, email: 'info@kund.test', provider: 'nylas', status: 'active' }],
   truncated: [],
   readAt: '2026-12-15T09:00:00Z',
 };
@@ -51,7 +52,7 @@ const supportKeys = (client: QueryClient) => client.getQueryCache().getAll().map
 describe('support workspace', () => {
   it('shows the banner, the company and its conversation, draft and quote, read-only', async () => {
     fx.load.mockResolvedValue(snapshot);
-    fx.thread.mockResolvedValue({ threadId: THREAD, truncated: false, messages: [{ id: 'msg1', thread_id: THREAD, from: 'kund', text: 'Hej, kan ni byta ett element?', channel: 'email', email_subject: null, delivery_status: null, sent_at: '2026-12-10T10:00:00Z', created_at: '2026-12-10T10:00:00Z' }] });
+    fx.thread.mockResolvedValue({ threadId: THREAD, truncated: false, messages: [{ id: 'msg1', company_id: COMPANY, thread_id: THREAD, from: 'kund', text: 'Hej, kan ni byta ett element?', channel: 'email', email_subject: null, delivery_status: null, sent_at: '2026-12-10T10:00:00Z', created_at: '2026-12-10T10:00:00Z' }] });
     setup();
     await ready();
     expect(screen.getByText(/Endast läsning/)).toHaveTextContent('Kund AB');
@@ -99,6 +100,36 @@ describe('support workspace', () => {
     expect(screen.queryByText('Kund AB')).toBeNull();
     expect(fx.load).toHaveBeenLastCalledWith({ data: { companyId: COMPANY, refresh: true } });
     await waitFor(() => expect(supportKeys(client)).toEqual([]));
+  });
+
+  it('closes and drops the data when the access check is refused (flag off, admin removed)', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    fx.check.mockRejectedValueOnce(new Error(supportDenyMessage('flag_off')));
+    const client = setup();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Supportläget är inte påslaget');
+    expect(screen.queryByText('Kund AB')).toBeNull();
+    expect(fx.check).toHaveBeenCalledWith({ data: { companyId: COMPANY } });
+    await waitFor(() => expect(supportKeys(client)).toEqual([]));
+  });
+
+  it('closes at once when the cache is cleared (sign-out in this or another tab)', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    const client = setup();
+    await ready();
+    const reads = fx.load.mock.calls.length;
+    act(() => { client.clear(); });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Logga in igen.');
+    expect(screen.queryByText('Kund AB')).toBeNull();
+    expect(fx.load.mock.calls.length).toBe(reads);
+  });
+
+  it('shows no customer for a conversation whose customer belongs to another company', async () => {
+    fx.load.mockResolvedValue({ ...snapshot, threads: [{ ...snapshot.threads[0]!, customer_id: 'customer-of-another-company' }] });
+    fx.thread.mockResolvedValue({ threadId: THREAD, truncated: false, messages: [] });
+    setup();
+    await ready();
+    fireEvent.click(screen.getByRole('tab', { name: 'Inkorg' }));
+    expect(screen.getByRole('button', { name: /Okänd kund/ })).toBeInTheDocument();
   });
 
   it('exit records the end, clears the support data and returns to the company in Administration', async () => {

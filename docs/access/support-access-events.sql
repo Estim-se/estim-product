@@ -7,7 +7,9 @@
 -- RLS on and no policy, and no grant to anon or authenticated, so only the service role reads and appends; no role
 -- may change or delete a row (append-only). A row names the admin's real user id from the verified session and the
 -- target company. The trigger refuses a row whose actor is not a platform admin at insert time.
--- Deleting a company removes its rows, as with feature_test_events.
+-- Deleting a company removes its rows, as with feature_test_events (decision pending: see docs/access/support-mode.md).
+-- An open view re-checks access often, but the server appends a 'refresh' or 'thread' row at most once per 15 minutes
+-- per admin, company (and conversation); 'open' and 'exit' are always recorded.
 -- New objects only; nothing existing changes. One transaction; safe to run again.
 -- Undo: docs/access/support-access-events-rollback.sql.
 
@@ -22,7 +24,9 @@ CREATE TABLE IF NOT EXISTS public.support_access_events (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
-REVOKE ALL ON public.support_access_events FROM PUBLIC, anon, authenticated;
+-- Supabase's default privileges give anon, authenticated and service_role every right on a new table, so all of
+-- them are revoked first; the service role then gets back only reading and appending.
+REVOKE ALL ON public.support_access_events FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT ON public.support_access_events TO service_role;
 ALTER TABLE public.support_access_events ENABLE ROW LEVEL SECURITY;
 CREATE INDEX IF NOT EXISTS support_access_events_company ON public.support_access_events (company_id, created_at DESC);
@@ -37,7 +41,7 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
-REVOKE ALL ON FUNCTION public.estim_support_access_actor() FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.estim_support_access_actor() FROM PUBLIC, anon, authenticated, service_role;
 
 DROP TRIGGER IF EXISTS estim_support_access_actor ON public.support_access_events;
 CREATE TRIGGER estim_support_access_actor BEFORE INSERT ON public.support_access_events

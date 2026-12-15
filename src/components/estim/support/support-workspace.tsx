@@ -3,15 +3,19 @@
 // support.functions.ts, never useWorkspace, the real store or any customer-side server function, and it mounts only
 // pure presentational pieces (v2 layout/controls, Icon). Nothing here can write, queue a job, call the AI or send.
 // Data lives only in this tab's query cache under 'support-*' keys (gcTime 0, no browser storage) and is removed on a
-// refusal, on exit and when the view unmounts; sign-out clears the whole cache.
+// refusal, on exit and when the view unmounts. Access is checked every SUPPORT_CHECK_MS without reading data, and
+// the view closes at once when its data leaves the cache by any other path (sign-out clears the whole cache).
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
 import { useNavigate } from '@tanstack/react-router';
-import { endSupportSession, loadSupportThread, loadSupportWorkspace } from '@/lib/support/support.functions';
+import { checkSupportAccess, endSupportSession, loadSupportThread, loadSupportWorkspace } from '@/lib/support/support.functions';
 import {
+  SUPPORT_CHECK_MS,
   SUPPORT_REFRESH_MS,
   latestQuotes,
+  supportCheckKey,
+  supportDenyMessage,
   supportQueryKey,
   supportThreadKey as threadKey,
   supportDenyCode,
@@ -55,8 +59,10 @@ export function SupportWorkspace({ companyId }: { companyId: string }) {
   const clear = useCallback(() => {
     void queryClient.cancelQueries({ queryKey: ['support-workspace'] });
     void queryClient.cancelQueries({ queryKey: ['support-thread'] });
+    void queryClient.cancelQueries({ queryKey: ['support-check'] });
     queryClient.removeQueries({ queryKey: ['support-workspace'] });
     queryClient.removeQueries({ queryKey: ['support-thread'] });
+    queryClient.removeQueries({ queryKey: ['support-check'] });
   }, [queryClient]);
   // Removed after the live view has unmounted, and again when leaving the route by any path.
   useEffect(() => { if (phase.kind !== 'live') clear(); }, [phase, clear]);
@@ -98,9 +104,27 @@ function LiveSupportView({ companyId, onRefused, onExit, exiting }: { companyId:
     refetchInterval: SUPPORT_REFRESH_MS,
     refetchOnWindowFocus: true,
   });
-  // A refusal (signed out, session revoked, admin role removed, flag off, company deactivated, no access record)
-  // closes the view; the data read so far is never shown again.
+  // The gate alone, often and without data, so a lost access closes the view within SUPPORT_CHECK_MS.
+  const check = useServerFn(checkSupportAccess);
+  const access = useQuery({
+    queryKey: supportCheckKey(companyId),
+    queryFn: () => check({ data: { companyId } }),
+    enabled: query.isSuccess,
+    gcTime: 0,
+    retry: false,
+    refetchInterval: SUPPORT_CHECK_MS,
+    refetchOnWindowFocus: true,
+  });
+  // A refusal (signed out, session revoked, admin role removed, flag off, company deactivated, no access record) or
+  // a failed check closes the view; the data read so far is never shown again.
   useEffect(() => { if (query.isError) onRefused(query.error); }, [query.isError, query.error, onRefused]);
+  useEffect(() => { if (access.isError) onRefused(access.error); }, [access.isError, access.error, onRefused]);
+  // The data left the cache while the view is open (sign-out clears every query): close at once.
+  const queryClient = useQueryClient();
+  useEffect(() => queryClient.getQueryCache().subscribe(event => {
+    const [key, id] = event.query.queryKey as unknown[];
+    if (event.type === 'removed' && key === 'support-workspace' && id === companyId) onRefused(new Error(supportDenyMessage('session')));
+  }), [queryClient, companyId, onRefused]);
 
   const snapshot: SupportSnapshot | null = query.isError ? null : query.data ?? null;
   if (!snapshot) return <><SupportBanner companyName="" onExit={onExit} exiting={exiting} /><StatePage><Loading label="Läser kundvyn…" shape="page" className="mt24" /></StatePage></>;

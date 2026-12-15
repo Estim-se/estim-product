@@ -60,6 +60,18 @@ export const loadSupportThread = createServerFn({ method: 'POST' }).middleware([
     return readSupportThread(adminDb, data.companyId, data.threadId);
   });
 
+/**
+ * The open view asks this every SUPPORT_CHECK_MS (and when the window gets focus): the whole gate, no company data.
+ * A refusal closes the view, so a revoked session, a removed admin role, the flag turned off or a deactivated company
+ * hides the data within seconds instead of at the next full read.
+ */
+export const checkSupportAccess = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator((input: { companyId: string }) => { assertBoundedInput(input); return parseCompanyId(input); })
+  .handler(async ({ context, data }): Promise<{ ok: true }> => {
+    await gate(context, data.companyId, 'refresh');
+    return { ok: true };
+  });
+
 /** Records that the admin left the customer view. Refusals are harmless: the browser clears its data either way. */
 export const endSupportSession = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
   .inputValidator((input: { companyId: string }) => { assertBoundedInput(input); return parseCompanyId(input); })

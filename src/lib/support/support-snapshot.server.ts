@@ -41,23 +41,24 @@ export async function readSupportSnapshot(db: AdminDb, companyId: string, now = 
   const companyRow = company.data as unknown as SupportCompany | null;
   if (!companyRow || companyRow.id !== companyId) throw new Error(supportDenyMessage('no_company'));
 
+  // Defence in depth: every row is checked again against the target company, so a dropped filter, an inconsistent
+  // foreign key or a nested reference can never bring another company's row into the view.
+  const own = <T extends { company_id: string }>(list: T[]) => list.filter(row => row.company_id === companyId);
   const lists = {
-    threads: rows('threads', threads as Read<SupportSnapshot['threads'][number]>),
-    customers: rows('customers', customers as unknown as Read<SupportSnapshot['customers'][number]>),
-    quotes: rows('quotes', quotes as unknown as Read<SupportSnapshot['quotes'][number]>),
-    drafts: rows('drafts', drafts as unknown as Read<SupportSnapshot['drafts'][number]>),
-    moments: rows('moments', moments as unknown as Read<SupportSnapshot['moments'][number]>),
-    documents: rows('documents', documents as unknown as Read<SupportSnapshot['documents'][number]>, true),
-    channels: rows('channels', channels as unknown as Read<{ id: string; type: string }>, true),
-    email: rows('email', email as unknown as Read<SupportSnapshot['email'][number]>, true),
+    threads: own(rows('threads', threads as Read<SupportSnapshot['threads'][number]>)),
+    customers: own(rows('customers', customers as unknown as Read<SupportSnapshot['customers'][number]>)),
+    quotes: own(rows('quotes', quotes as unknown as Read<SupportSnapshot['quotes'][number]>)),
+    drafts: own(rows('drafts', drafts as unknown as Read<SupportSnapshot['drafts'][number]>)),
+    moments: own(rows('moments', moments as unknown as Read<SupportSnapshot['moments'][number]>)),
+    documents: own(rows('documents', documents as unknown as Read<SupportSnapshot['documents'][number]>, true)),
+    channels: own(rows('channels', channels as unknown as Read<{ id: string; company_id: string; type: string }>, true)),
+    email: own(rows('email', email as unknown as Read<SupportSnapshot['email'][number]>, true)),
   };
-  // Defence in depth: a row from another company never reaches the view, even if a filter were dropped.
-  const own = lists.threads.filter(t => t.company_id === companyId);
   const truncated = (Object.keys(SUPPORT_LIMITS) as (keyof typeof SUPPORT_LIMITS)[])
     .filter(key => key in lists && (lists as Record<string, unknown[]>)[key]!.length >= SUPPORT_LIMITS[key]);
   return {
     company: companyRow,
-    threads: own,
+    threads: lists.threads,
     customers: lists.customers,
     quotes: lists.quotes,
     drafts: lists.drafts,
@@ -80,7 +81,7 @@ export async function readSupportThread(db: AdminDb, companyId: string, threadId
     .eq('company_id', companyId).eq('thread_id', threadId)
     .order('created_at', { ascending: false }).limit(SUPPORT_LIMITS.threadMessages);
   const list = rows('messages', messages as unknown as Read<SupportThreadView['messages'][number]>)
-    .filter(m => m.thread_id === threadId)
+    .filter(m => m.thread_id === threadId && m.company_id === companyId)
     .reverse();
   return { threadId, messages: list, truncated: list.length >= SUPPORT_LIMITS.threadMessages };
 }

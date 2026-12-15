@@ -26,11 +26,15 @@ Every support server call (`src/lib/support/support.functions.ts`), in this orde
    RLS client). Nothing is cached, so sign-out, session revocation or a removed admin role refuse the next call.
 3. `featureForCompany(service role, target company, 'SUPPORT_MODE')`: the target company, never the admin's own.
 4. The target company exists and is active. Deactivated companies are excluded.
-5. One row in `support_access_events` (admin's user id, company, action `open`/`refresh`/`thread`/`exit`). If it
-   cannot be written the call is refused.
+5. A record in `support_access_events` (admin's user id, company, action). `open` and `exit` are always recorded;
+   `refresh` (periodic reads and access checks) and `thread` (one conversation) only when the same admin has no such
+   record for that company (and conversation) in the last 15 minutes, decided on the server. If the record cannot be
+   looked up or written the call is refused.
 
 Only then does `src/lib/support/support-snapshot.server.ts` read, with explicit columns and an explicit
-`company_id` filter on every query (a conversation's messages also check the thread belongs to the company). Left out:
+`company_id` filter on every query, and every returned row is checked again against the company in code, so an
+inconsistent foreign key or nested reference never brings another company's row in (a conversation's messages also
+check the thread belongs to the company). Left out:
 `companies.inbound_address` and `settings`, message provider ids, storage paths, `delivery_error`,
 `channels.phone_number_id` and every `email_connections` credential. No signed file links are created.
 
@@ -40,8 +44,10 @@ The view (`src/components/estim/support/support-workspace.tsx`) never uses `useW
 customer-side server functions or the browser Supabase client (`src/test/support-isolation.test.ts` walks the
 imports). It mounts only `v2/layout`, `v2/controls`, `v2/scope` and `Icon`. Its data lives only in this tab's query cache
 under `support-*` keys (`gcTime` 0, no browser storage); a refusal or an exit unmounts the live view and removes them,
-leaving the route removes them, and sign-out clears the whole cache. The view re-reads every 60 seconds (and on window
-focus), each read passing the gate again.
+leaving the route removes them, and the view closes at once when its data leaves the cache by any other path
+(sign-out clears the whole cache). The view checks its access every 15 seconds without reading data and re-reads the
+data every 60 seconds (both also on window focus); each call passes the gate again, so a revoked session, a removed
+admin role, the flag turned off or a deactivated company hides the data within about 15 seconds.
 
 ## Existing components not mounted (limitations)
 
@@ -49,3 +55,8 @@ The inbox, composer, conversation, message, context panel, quote drawer/table, O
 document library, Cases, price boxes and Hem all read `useWorkspace`/the real store or call customer-side server
 functions or the browser client (which resolve the caller's own company), or offer actions that write or send. They
 cannot be reused without changing them, so phase 1 shows the same data in its own read-only views instead.
+
+The root layout (`src/routes/__root.tsx`) still mounts the admin's own workspace provider and its overlays (quote
+drawer, customer view, toasts) on every page, this one included. The support view never reads them, but an overlay the
+admin left open in their own workspace stays open when they reach `/kundvy` through browser back/forward, showing their
+own company over the support view. Closing it needs a change outside this module (not made; needs approval).

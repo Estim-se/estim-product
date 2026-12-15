@@ -83,6 +83,31 @@ describe('support_access_events', () => {
     expect(await count()).toBe(1);
   });
 
+  it('stays append-only under Supabase\'s default privileges (all rights to anon, authenticated, service_role)', async () => {
+    const fresh = new PGlite();
+    try {
+      await fresh.exec(SCHEMA);
+      await fresh.exec('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role');
+      await fresh.exec('ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON FUNCTIONS TO anon, authenticated, service_role');
+      await fresh.exec(proposal);
+      const rights = await fresh.query<Record<string, boolean>>(`SELECT
+        has_table_privilege('service_role', 'public.support_access_events', 'SELECT') AS sr_select,
+        has_table_privilege('service_role', 'public.support_access_events', 'INSERT') AS sr_insert,
+        has_table_privilege('service_role', 'public.support_access_events', 'UPDATE') AS sr_update,
+        has_table_privilege('service_role', 'public.support_access_events', 'DELETE') AS sr_delete,
+        has_table_privilege('service_role', 'public.support_access_events', 'TRUNCATE') AS sr_truncate,
+        has_table_privilege('authenticated', 'public.support_access_events', 'SELECT') AS auth_select,
+        has_table_privilege('authenticated', 'public.support_access_events', 'INSERT') AS auth_insert,
+        has_table_privilege('anon', 'public.support_access_events', 'SELECT') AS anon_select,
+        has_function_privilege('authenticated', 'public.estim_support_access_actor()', 'EXECUTE') AS auth_exec,
+        has_function_privilege('anon', 'public.estim_support_access_actor()', 'EXECUTE') AS anon_exec`);
+      expect(rights.rows[0]).toEqual({
+        sr_select: true, sr_insert: true, sr_update: false, sr_delete: false, sr_truncate: false,
+        auth_select: false, auth_insert: false, anon_select: false, auth_exec: false, anon_exec: false,
+      });
+    } finally { await fresh.close(); }
+  });
+
   it('keeps the trigger function out of reach of signed-in users', async () => {
     const grants = await db.query<{ ok: boolean }>("SELECT has_function_privilege('authenticated', 'public.estim_support_access_actor()', 'EXECUTE') AS ok");
     expect(grants.rows[0]!.ok).toBe(false);
