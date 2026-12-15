@@ -8,9 +8,9 @@ import { otherCase, type CaseChoiceState, type CaseMessage, type OtherCase } fro
 import type { CaseLink } from './case-view.ts';
 import { leaveAsSent, quoteSentToCustomer } from './person-draft.ts';
 
+// The Edge client and the tests' fakes share this module.
 // deno-lint-ignore no-explicit-any
-// eslint-disable-next-line @typescript-eslint/no-explicit-any -- the Edge client and the tests' fakes share this module
-type Db = { from: (table: string) => any };
+type Db = { from: (table: string) => any }; // eslint-disable-line @typescript-eslint/no-explicit-any
 type Err = { code?: unknown } | null | undefined;
 
 /** PostgREST and Postgres codes of a table or function that does not exist (yet). */
