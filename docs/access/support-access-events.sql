@@ -24,8 +24,9 @@ CREATE TABLE IF NOT EXISTS public.support_access_events (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 
--- Supabase's default privileges give anon, authenticated and service_role every right on a new table, so all of
--- them are revoked first; the service role then gets back only reading and appending.
+-- Supabase projects may have default privileges that grant anon, authenticated and service_role rights on every new
+-- table in public (depending on the project and the role that creates it), so all rights are revoked from all of them
+-- first; the service role then gets back only reading and appending. Correct with or without such defaults.
 REVOKE ALL ON public.support_access_events FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT, INSERT ON public.support_access_events TO service_role;
 ALTER TABLE public.support_access_events ENABLE ROW LEVEL SECURITY;
