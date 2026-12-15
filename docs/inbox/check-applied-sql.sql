@@ -18,5 +18,6 @@ SELECT item, applied FROM (VALUES
   ('channels/person-draft-keep-warnings.sql',     EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = to_regclass('public.draft_person_holds') AND attname = 'warnings' AND NOT attisdropped)),
   ('channels/rot-room.sql',                       to_regprocedure('public.estim_rot_room(jsonb)') IS NOT NULL AND EXISTS (SELECT 1 FROM pg_attribute WHERE attrelid = 'public.quotes'::regclass AND attname = 'rot_room' AND NOT attisdropped)),
   ('channels/thread-cases.sql',                   to_regclass('public.thread_cases') IS NOT NULL AND to_regprocedure('public.estim_case_receive(uuid,jsonb,uuid,text)') IS NOT NULL),
-  ('channels/case-conversations.sql',             to_regclass('public.case_conversations') IS NOT NULL AND to_regclass('public.case_message_links') IS NOT NULL AND to_regprocedure('public.estim_case_choose(uuid,text)') IS NOT NULL)
+  ('channels/case-conversations.sql',             to_regclass('public.case_conversations') IS NOT NULL AND to_regclass('public.case_message_links') IS NOT NULL AND to_regprocedure('public.estim_case_choose(uuid,text)') IS NOT NULL),
+  ('channels/case-receive-new.sql',               to_regprocedure('public.estim_case_receive_new(uuid,jsonb,uuid)') IS NOT NULL AND to_regprocedure('public.estim_case_queue_job(uuid,uuid,uuid)') IS NOT NULL)
 ) AS t(item, applied);
