@@ -24,3 +24,5 @@ CREATE FUNCTION vault.create_secret(s text, n text DEFAULT NULL, d text DEFAULT 
 GRANT USAGE ON SCHEMA public, auth, storage, extensions TO anon, authenticated, service_role;
 CREATE FUNCTION public.rls_auto_enable() RETURNS event_trigger LANGUAGE plpgsql AS $$ BEGIN END $$;
 CREATE FUNCTION cron.unschedule(i bigint) RETURNS boolean LANGUAGE sql AS $$ WITH d AS (DELETE FROM cron.job WHERE jobid=i RETURNING 1) SELECT EXISTS(SELECT 1 FROM d) $$;
+-- Every hosted project has Supabase's realtime publication from the start, and a committed migration adds tables to it (docs/realtime/cases-publication.sql).
+DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname='supabase_realtime') THEN CREATE PUBLICATION supabase_realtime WITH (publish='insert, update, delete, truncate'); END IF; END $$;
