@@ -1,6 +1,9 @@
 /** Company-scoped tables whose changes refresh the workspace. ai_jobs is service-role only, so it never delivers events. */
 export const REALTIME_TABLES = ['threads', 'messages', 'drafts', 'customers', 'quotes', 'moments', 'audit_log', 'companies'] as const;
 
+/** Company-scoped case tables subscribed on a separate channel when CASES is on for any channel. */
+export const CASES_REALTIME_TABLES = ['thread_cases', 'case_conversations', 'case_message_links', 'case_choices'] as const;
+
 export function shouldSubscribeToRealtime(
   flag: string | undefined,
   mode: 'demo' | 'real',
@@ -8,6 +11,16 @@ export function shouldSubscribeToRealtime(
   companyId: string | undefined,
 ) {
   return flag === 'true' && mode === 'real' && signedIn && Boolean(companyId);
+}
+
+export function shouldSubscribeToCasesRealtime(
+  flag: string | undefined,
+  mode: 'demo' | 'real',
+  signedIn: boolean,
+  companyId: string | undefined,
+  casesEnabled: boolean,
+) {
+  return shouldSubscribeToRealtime(flag, mode, signedIn, companyId) && casesEnabled;
 }
 
 export function createRealtimeRefreshScheduler(refresh: () => void, delay = 150) {
