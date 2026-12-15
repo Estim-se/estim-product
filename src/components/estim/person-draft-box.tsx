@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import type { Thread } from '@/data/inbox';
 import { chooseDraftHold } from '@/lib/person-draft.functions';
 import { holdFor, holdPart, personDraftBox, personDraftKeepOn, type HoldChoice, type PersonDraftInfo } from '@/lib/person-draft';
+import { warningLines } from '@/lib/warning-text';
 import { Icon } from './icon';
 import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
@@ -69,7 +70,7 @@ export function PersonDraftBox({ thread, compact = false }: { thread: Thread; co
   const toggle = (which: 'mine' | 'suggestion') => setShown((s) => (s === which ? null : which));
   const title = info.kind === 'suggestion' ? T.suggestion : info.kind === 'kept' ? T.kept : T.undo;
   const note = info.kind === 'suggestion' ? T.suggestionNote : info.kind === 'kept' ? T.keptNote : hasText ? T.undoAi : T.undoEmpty;
-  const warnings = (list: readonly string[]) => <ul className="xs person-draft-warn">{list.map((w) => <li key={w}>{w}</li>)}</ul>;
+  const warnings = (list: readonly string[]) => <ul className="xs person-draft-warn">{warningLines(list).map((w) => <li key={w}>{w}</li>)}</ul>;
 
   return <section className={`price-gap person-draft${compact ? ' price-gap-compact' : ''}`} aria-label={T.region} aria-busy={busy}>
     <div className="price-gap-head"><Icon name="warn" /><span><b>{title}</b><span className="xs muted">{note}</span></span></div>

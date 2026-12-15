@@ -60,7 +60,9 @@ const TIME_OR_COMMITMENT = new RegExp([
   String.raw`\b\d{1,2}/\d{1,2}\b`,
   String.raw`\bkl(?:ockan|\.)?\s?\d{1,2}(?:[:.]\d{2})?\b`,
   String.raw`\b\d{1,2}:\d{2}\b`,
-  String.raw`\b(?:kan (?:komma|börja|vara på plats|ta jobbet)|har (?:tid|en lucka)|ledig(?:a|t)? tid|bokat|bokar|bekräftar|leveranstid|startdatum)\b`,
+  // "kan komma att" is the future, never a time the company could come: the reply has to write "Olika faktorer kan
+  // komma att ändra produkter och priser." whenever it names a price (REPLY_MATERIAL_RULE).
+  String.raw`\b(?:kan (?:komma(?! att)|börja|vara på plats|ta jobbet)|har (?:tid|en lucka)|ledig(?:a|t)? tid|bokat|bokar|bekräftar|leveranstid|startdatum)\b`,
 ].join('|'), 'iu');
 const norm = (s: string) => s.toLocaleLowerCase('sv').replace(/\s+/g, ' ').trim();
 const sentences = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).map(s => s.trim()).filter(Boolean);
