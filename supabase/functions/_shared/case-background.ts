@@ -1,6 +1,6 @@
 // Cases, step 10: context per case (flag CASES; decisions in docs/channels/thread-cases-display.md, SQL in
 // docs/channels/thread-cases.sql). Pure: no I/O, no Deno, no model call and no channel code, so every channel adapter
-// and the app's tests use the same rules. NOT WIRED YET: interpret-request and write-reply do not call it.
+// and the app's tests use the same rules. interpret-request uses it under CASES (write-reply is step 4).
 //
 // A case only sees its own messages. What may follow the customer from their other cases is background facts:
 // housing, address, rooms, sizes and materials, read from those cases' saved interpretations and the customer card.
@@ -86,11 +86,12 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 // Amounts and prices in any form: "12 000 kr", "650 kronor", "1 200:-", "SEK 500", "25 %".
 const AMOUNT = /\d[\d \u00a0\u202f.,]*\s*(?:kr\b|kronor|sek\b|:-|%|procent)|\bsek\s*\d|\bkr\b|kronor/i;
 
-// Word matching that understands å, ä and ö (\b does not): a stem takes any ending, an exact word only an inflection.
+// Word matching that understands å, ä and ö (\b does not): a stem takes any ending, an exact word only an inflection,
+// a fixed word none (a verb like "vill" would otherwise match "villa").
 const LEFT = '(?<![\\p{L}\\d])';
 const RIGHT = '(?![\\p{L}\\d])';
-function words(stems: readonly string[], exact: readonly string[] = []): RegExp {
-  const parts = [...stems.map((w) => `${w}\\p{L}*`), ...exact.map((w) => `${w}(?:en|et|n|t|a|na|er|ar|arna|erna|or)?`)];
+function words(stems: readonly string[], exact: readonly string[] = [], fixed: readonly string[] = []): RegExp {
+  const parts = [...stems.map((w) => `${w}\\p{L}*`), ...exact.map((w) => `${w}(?:en|et|n|t|a|na|er|ar|arna|erna|or)?`), ...fixed];
   return new RegExp(`${LEFT}(?:${parts.join('|')})${RIGHT}`, 'iu');
 }
 
@@ -99,7 +100,8 @@ const ORDER_OR_PRICE = words(
   ['offert', 'pris', 'kostna', 'moms', 'avdrag', 'timpris', 'timm', 'beställ', 'önska', 'behöv', 'byt', 'install', 'monter',
     'flytt', 'lägg', 'renover', 'åtgärd', 'arbet', 'jobb', 'moment', 'uppdrag', 'budget', 'betal', 'faktur', 'tillval',
     'rabatt', 'rot', 'drag', 'offerer'],
-  ['kostar', 'vill', 'ska', 'skall', 'bör', 'dra', 'drar', 'tim', 'st', 'styck', 'antal', 'rut', 'kr'],
+  ['tim', 'st', 'styck', 'antal', 'rut'],
+  ['kostar', 'vill', 'ska', 'skall', 'bör', 'dra', 'drar', 'kr'],
 );
 // A quote number written as "#1002".
 const QUOTE_REF = /#\s*\d+/;

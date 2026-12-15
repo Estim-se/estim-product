@@ -120,6 +120,8 @@ describe('factKind', () => {
     ['Totalt 25 % rabatt', null],
     ['Hämtat från tidigare ärende: Badrummet är 6 kvm', null],
     ['Vädret var fint', null],
+    ['Villa med källare', 'rum'],
+    ['Kunden vill ha en villa', null],
   ])('%s -> %s', (sentence, kind) => {
     expect(factKind(sentence)).toBe(kind);
   });
@@ -235,7 +237,9 @@ describe('addOnBackground', () => {
     const text = addOnBackground('tillagg', parent);
     expect(text.split('\n')[0]).toMatch(/^Ingår redan i offert #1002 \(huvudofferten, skrivskyddad bakgrund/);
     expect(text.split('\n').slice(1)).toEqual(['- Byte av elcentral', '- Spotlight infälld']);
-    for (const t of ['650', '450', '4200', '900', '300', 'kr', ' 8 ', ' 6 ', 'Dimmer']) expect(text).not.toContain(t);
+    // The heading's own words ("skrivskyddad") are not a line; only the lines are checked for amounts.
+    const lines = text.split('\n').slice(1).join('\n');
+    for (const t of ['650', '450', '4200', '900', '300', 'kr', ' 8 ', ' 6 ', 'Dimmer']) expect(lines).not.toContain(t);
   });
 
   it('includes optional lines only when the customer chose them', () => {
