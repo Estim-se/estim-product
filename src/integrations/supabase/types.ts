@@ -5181,6 +5181,10 @@ export type Database = {
         Args: { link_on: boolean; mid: string; tid: string }
         Returns: Json
       }
+      estim_case_queue_job: {
+        Args: { cid: string; mid: string; tid: string }
+        Returns: Json
+      }
       estim_case_receive: {
         Args: {
           cid: string
@@ -5188,6 +5192,10 @@ export type Database = {
           payload: Json
           target_thread: string
         }
+        Returns: Json
+      }
+      estim_case_receive_new: {
+        Args: { anchor: string; cid: string; payload: Json }
         Returns: Json
       }
       estim_case_route: {
