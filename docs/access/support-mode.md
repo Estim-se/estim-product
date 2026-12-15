@@ -56,7 +56,14 @@ document library, Cases, price boxes and Hem all read `useWorkspace`/the real st
 functions or the browser client (which resolve the caller's own company), or offer actions that write or send. They
 cannot be reused without changing them, so phase 1 shows the same data in its own read-only views instead.
 
-The root layout (`src/routes/__root.tsx`) still mounts the admin's own workspace provider and its overlays (quote
-drawer, customer view, toasts) on every page, this one included. The support view never reads them, but an overlay the
-admin left open in their own workspace stays open when they reach `/kundvy` through browser back/forward, showing their
-own company over the support view. Closing it needs a change outside this module (not made; needs approval).
+The root layout (`src/routes/__root.tsx`) still mounts the admin's own workspace provider, store and toasts on every
+page, this one included; the support view never reads them. The admin's own quote drawer and customer view are mounted
+through `OwnWorkspaceOverlays` (`src/components/estim/own-workspace-overlays.tsx`), which renders nothing on
+`/kundvy` and `/kundvy/...` (`src/lib/support/support-path.ts`), so they cannot show over a support workspace however
+the page is reached; their state is untouched and they show again on any other route.
+
+## Access record retention
+
+Rows are append-only for the application (no role may change or delete them; only the database owner could), kept
+with no expiry while the company exists, and deleted together with the company (`ON DELETE CASCADE`). Whether records
+should outlive a deleted company, and for how long, is still to be decided before production.

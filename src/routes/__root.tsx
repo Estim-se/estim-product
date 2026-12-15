@@ -15,8 +15,7 @@ import appCss from "../styles.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { EstimProvider } from '@/components/estim/store-provider';
 import { Toast } from '@/components/estim/toast';
-import { QuoteDrawer } from '@/components/estim/quote-drawer';
-import { CustomerView } from '@/components/estim/customer-view';
+import { OwnWorkspaceOverlays } from '@/components/estim/own-workspace-overlays';
 import { WorkspaceProvider } from '@/components/estim/workspace-provider';
 
 function NotFoundComponent() {
@@ -131,7 +130,7 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <WorkspaceProvider><EstimProvider><Outlet /><QuoteDrawer /><CustomerView /><Toast /><TitleTooltip /></EstimProvider></WorkspaceProvider>
+      <WorkspaceProvider><EstimProvider><Outlet /><OwnWorkspaceOverlays /><Toast /><TitleTooltip /></EstimProvider></WorkspaceProvider>
     </QueryClientProvider>
   );
 }
