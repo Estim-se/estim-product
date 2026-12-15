@@ -6,8 +6,11 @@
 //   2: Strict RFC 5322 Message-ID threading (D17) — includes level 1; joining an existing open thread
 //      requires In-Reply-To/References matching a Message-ID we sent, or a customer Message-ID when From: also matches
 //      and sender check is not "fail". Otherwise a new thread is created with an optional 1-click merge suggestion.
+//      A mail from a known customer with an open email thread that triage classifies as "ovrigt" is never dropped:
+//      it is stored in that open thread without AI instead.
 //   3: No silent drops & skip audit — includes levels 1–2; no-reply leads are quarantined instead of dropped when not
-//      classified as "ovrigt", and skipped/dropped mail is audit-logged with short codes only (D3: no addresses/content).
+//      classified as "ovrigt", skipped/dropped mail is audit-logged with short codes only (D3: no addresses/content),
+//      and a known-customer "ovrigt" mail kept without AI is audit-logged too.
 //
 // Pure functions only: no network, no database, never logs addresses or mail content.
 
@@ -26,6 +29,8 @@ export const FORM_MAIL_WARNING =
   "Formulärmejl: kontrollera och godkänn avsändarens uppgifter innan du svarar.";
 export const NO_REPLY_LEAD_WARNING =
   "Mejlet kom från en no-reply-adress utan tydlig kundadress. Kontrollera och lägg till kunduppgifter innan du svarar.";
+export const TRIAGE_OTHER_KEPT_WARNING =
+  "Mejlet klassades som övrigt men sparades i kundens öppna tråd utan AI. Svara manuellt vid behov.";
 
 /** Cumulative level flag EMAIL_INBOUND_LEVEL (0–3). Invalid or unset values safely fall back to 0 (off). */
 export function inboundLevel(): InboundLevel {

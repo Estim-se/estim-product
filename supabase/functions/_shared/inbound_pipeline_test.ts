@@ -13,7 +13,11 @@ import { asClient, FakeDb, type Row } from "./test-db.ts";
 import { ingestMail, type InboundMail, pipelineTiming, sentAtFor } from "./inbound-pipeline.ts";
 import { FLOOD_WARNING } from "./mail-flood.ts";
 import { UNVERIFIED_WARNING } from "./sender-auth.ts";
-import { FORM_MAIL_WARNING, NO_REPLY_LEAD_WARNING } from "./mail-identity.ts";
+import {
+  FORM_MAIL_WARNING,
+  NO_REPLY_LEAD_WARNING,
+  TRIAGE_OTHER_KEPT_WARNING,
+} from "./mail-identity.ts";
 
 pipelineTiming.pollMs = 0;
 
@@ -834,6 +838,60 @@ Deno.test(
       newCall.includes('"mode":"new_thread"') &&
         newCall.includes('"suggested_merge_thread_id":"t0"'),
       newCall,
+    );
+  },
+);
+
+Deno.test(
+  "level 2 & 3 (known-customer triage safety): triage ovrigt from known customer with open thread is kept without AI and audited on level 3",
+  async () => {
+    const triageOther = {
+      category: "ovrigt",
+      is_form_mail: false,
+      customer: { name: null, email: null, phone: null },
+    };
+
+    // Level 2: kept in open thread t0 without AI, no audit row
+    const db2 = pipelineDb(knownSender(1));
+    await withEnv(
+      { EMAIL_INBOUND_LEVEL: "2" },
+      db2,
+      () => run(db2, mail({ text: "Det är 8 spotlights." })),
+      triageOther,
+    );
+    const rpc2 = db2.calls.find((c) => c.startsWith("rpc.estim_receive_email("))!;
+    assert(
+      rpc2.includes('"mode":"join_thread"') && rpc2.includes('"target_thread_id":"t0"'),
+      rpc2,
+    );
+    assert(!fetched(db2, "interpret-request"), "AI must not run");
+    assert(!fetched(db2, "/messages/send"), "must not notify");
+    assertEquals(
+      db2.rows("ai_jobs").map((j) => j.state),
+      ["failed"],
+    );
+    assertEquals(db2.rows("drafts").find((d) => d.thread_id === "t0")!.warnings, [
+      TRIAGE_OTHER_KEPT_WARNING,
+    ]);
+    assertEquals(db2.rows("audit_log"), []);
+
+    // Level 3: same, plus short-code audit row without PII
+    const db3 = pipelineDb(knownSender(1));
+    await withEnv(
+      { EMAIL_INBOUND_LEVEL: "3" },
+      db3,
+      () => run(db3, mail({ text: "Det är 8 spotlights." })),
+      triageOther,
+    );
+    assert(!fetched(db3, "interpret-request"), "AI must not run");
+    assertEquals(
+      db3.rows("audit_log").map((r) => ({ event: r.event, after: r.after })),
+      [
+        {
+          event: "Mejl sparat utan AI",
+          after: { thread_id: "t0", reason: "triage_other", provider: "nylas" },
+        },
+      ],
     );
   },
 );
