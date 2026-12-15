@@ -9,9 +9,9 @@
 // nothing else is read or called. A missing table or function, an unreadable chat or a refused case write also falls
 // back to estim_receive, so a message is never lost to the routing.
 import { featurePartsForCompany } from '../../supabase/functions/_shared/feature-flag';
-import { type CasePlan, type CaseSignals, classifierCases, planCase } from '../../supabase/functions/_shared/case-routing';
+import { type CasePlan, type CaseSignals, classifierCases, conversationCases, planCase } from '../../supabase/functions/_shared/case-routing';
 import { CASE_CLASSIFY_TOOL, CASE_CLASSIFY_VERSION, classifyCase, type ToolCall } from '../../supabase/functions/_shared/case-classify';
-import { CASE_THREAD_COLUMNS, caseSqlMissing, type CaseThreadRow, loadCases, recordCasePlan } from '../../supabase/functions/_shared/case-store';
+import { CASE_THREAD_COLUMNS, caseSqlMissing, type CaseThreadRow, loadCases, loadLatestCompanyMessage, recordCasePlan } from '../../supabase/functions/_shared/case-store';
 import { normalizePhone } from './customer-links';
 
 type Env = Record<string, string | undefined>;
@@ -145,12 +145,21 @@ async function routeWhatsApp(db: Db, companyId: string, input: IncomingMessage, 
   const load = await loadCases(db, companyId, chat.rows, { channel: 'wa', signals });
   if (load === 'retry' || load === 'missing') return null;
   const shown = classifierCases(signals, load.cases, load.conversations);
+  const convIds = conversationCases(signals, load.cases, load.conversations).map(c => c.id);
+  const latestCompany = shown.length && convIds.length
+    ? await loadLatestCompanyMessage(db, companyId, convIds, load.conversations)
+    : null;
   let result: Awaited<ReturnType<typeof classifyCase>> | null = null;
   if (shown.length && (await aiBudget(db, companyId, env))) {
-    result = await classifyCase(call ?? caseClassifyCall(env), { subject: '', text: input.text }, shown);
+    result = await classifyCase(call ?? caseClassifyCall(env), { subject: '', text: input.text }, shown, undefined, latestCompany);
     await logClassify(db, companyId, result.log, shown.length);
   }
-  const plan = planCase(signals, load.cases, result?.answers ?? null, { rejected: result?.rejected ?? 0, conversations: load.conversations });
+  const plan = planCase(signals, load.cases, result?.answers ?? null, {
+    rejected: result?.rejected ?? 0,
+    conversations: load.conversations,
+    messageText: input.text,
+    latestCompany,
+  });
   return { plan, rows: chat.rows };
 }
 
