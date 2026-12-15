@@ -72,11 +72,12 @@ export const FEATURE_FLAGS = {
   // interpret-request and write-reply: a saved list of price-deciding questions (open, asked, answered, does not know,
   // unanswered); asks what is open, reminds once, never asks again, tells the craftsman (_shared/question-list.ts).
   QUESTION_LIST: { label: 'Frågelista: AI:n håller reda på ställda och besvarade frågor', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
-  // Cases, step 9 (docs/channels/thread-cases-display.md): an incoming mail is routed to the right case before it is
-  // stored (_shared/case-routing.ts, the email adapter in _shared/inbound-pipeline.ts), and interpret-request,
-  // write-reply and the job runner leave a won case 'vunnen'. Needs docs/channels/thread-cases.sql; without it the
-  // mail takes today's path. WhatsApp follows later through its own adapter.
-  CASES: { label: 'Ärenden: inkommande mejl sorteras till rätt ärende', group: 'Inkorgen', added: '2026-12-14', parts: ['email'] },
+  // Cases (docs/channels/thread-cases-display.md, #362): an incoming message is routed to the right cases of its
+  // conversation before it is stored (_shared/case-routing.ts and case-store.ts; the email adapter in
+  // _shared/inbound-pipeline.ts, the WhatsApp adapter in src/lib/case-whatsapp.server.ts), and interpret-request,
+  // write-reply and the job runner leave a won case 'vunnen'. Needs docs/channels/thread-cases.sql and
+  // case-conversations.sql; without them the message takes today's path. The part is the thread's channel.
+  CASES: { label: 'Ärenden: ett meddelande sorteras till rätt ärenden i konversationen', group: 'Inkorgen', added: '2026-12-14', parts: ['email', 'whatsapp'] },
   // write-reply (job mode, _shared/person-draft.ts), loadWorkspace and the composer's box: a person's draft stays when
   // the customer writes again and the AI's new text becomes a suggestion (docs/channels/person-draft-keep.sql).
   PERSON_DRAFT_KEEP: { label: 'Hantverkarens utkast skrivs inte över: AI:ns nya text blir ett förslag', group: 'Inkorgen', added: '2026-12-14', parts: ['email', 'whatsapp'] },

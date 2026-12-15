@@ -50,7 +50,9 @@ The secret names the live parts, so every combination works:
 | `whatsapp` | off | live |
 | `off` (or `0`, `false`) | off | off |
 
-`live` turns every part on at once, however many there are. Unknown words are ignored, so a typo turns nothing on,
+`live` turns every part on at once, however many there are. **CASES:** its parts are `email` and `whatsapp` since
+#362 step 2, so `CASES=live` now also turns WhatsApp's case routing on for every company; set `CASES=email` to keep
+email live and WhatsApp off. Unknown words are ignored, so a typo turns nothing on,
 and the values the channel lists had before mean what they always meant for every company not chosen on the page. To
 test only email, tick only the email box; add WhatsApp later.
 
