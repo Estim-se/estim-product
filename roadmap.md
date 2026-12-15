@@ -1,5 +1,9 @@
 # Prototype rebuild
 
+## Current production requests (2026-12-15)
+- [x] Apply Cases publication SQL unchanged; verify all four tables are published.
+- [x] Read-only Phase 1 readiness review completed: SQL compatible, executable SQL/rollback match prior review; explicit-off published flag state unverified and no verified admin MFA. No support migration, secret or deployment changes.
+
 ## Quote keep edits (QUOTE_KEEP_EDITS, 2026-12-11)
 - [x] Decisions (Dennis): always merge (current order kept); a failed read saves no new version; notes carry no dash ("... Kontrollera."); a hand-priced "X (Ej i prislista)" stays alone with a note when the price list later gets X.
 - [x] Built: _shared/quote-merge.ts, interpret-request wiring, tests (16 merge + 6 flow), AGENTS.md line; local run only, not CI evidence. No SQL in this step; settings still reset in job mode until the later estim_job_quote SQL.
