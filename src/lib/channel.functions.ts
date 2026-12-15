@@ -11,6 +11,7 @@ import { quoteDeliveryEnabled } from './quote-delivery-flag.server';
 import { prepareSentQuoteDelivery } from './quote-delivery.server';
 import { quotePortalUrl } from './quote-portal';
 import { portalAppUrl, quotePortalEnabled } from './quote-portal-flag.server';
+import { preparePersonSend } from './send-with-warnings.server';
 
 export const saveWhatsAppChannel = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
   .inputValidator((v: unknown) => { assertBoundedInput(v); return z.object({ phone_number_id: z.string().trim().regex(/^\d{1,100}$/) }).parse(v); })
@@ -32,7 +33,8 @@ export const sendMessage = createServerFn({ method: 'POST' }).middleware([requir
     const { supabaseAdmin: admin } = await import('@/integrations/supabase/client.server');
     // Ring estim: a voice-note quote with lines still lacking a catalogue price is not approved; the draft stays.
     await assertRingQuoteApprovable(db, admin, thread.data.company_id, data.id);
-    const prepared = await db.rpc('estim_prepare_send', { tid: data.id });
+    // SEND_WITH_WARNINGS: with the part on for the thread's channel a person may also send a draft that waits for review.
+    const prepared = await preparePersonSend(db, thread.data.company_id, data.id, thread.data.channel);
     if (prepared.error || !prepared.data) throw new Error('Svaret kunde inte sparas. Försök igen.');
     const [message, customer, fromSamtal] = await Promise.all([
       db.from('messages').select('channel,text,attachments').eq('id', prepared.data).eq('company_id', thread.data.company_id).single(),

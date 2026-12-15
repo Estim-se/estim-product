@@ -16,11 +16,21 @@ import { priceGapVisible } from '@/lib/price-gap';
 import { PriceGapBox } from './price-gap-box';
 import { priceChoiceVisible } from '@/lib/price-choice';
 import { PriceChoiceBox } from './price-choice-box';
+import type { Draft } from '@/lib/estim-store';
+import { GENERIC_WARNING, warningLines } from '@/lib/warning-text';
+import { SEND_WITH_WARNINGS_TEXT, sendWithWarningsOn } from '@/lib/send-with-warnings';
 import { PortalChoiceBox } from './portal-choice-box';
 import { PersonDraftBox } from './person-draft-box';
 import { QuestionListBox } from './question-list-box';
 import { conversationTitle, hasWaitingChoice, WON_OPEN_TEXT, wonStaysOpen } from '@/lib/case-conversations';
 import { CaseChoiceBoxes, CaseHistories, CaseLabels, CaseMessageMenu, ReplyingTo, caseTags, useCaseConversation } from './case-conversation';
+
+/** The lines above the phone's "Godkänn och skicka" for a draft that waits for review, only where nothing is locked. */
+function phoneReviewLines(draft: Draft | undefined, real: boolean, reviewedMaySend: boolean): string[] {
+  if (!real || !draft || !reviewedMaySend || !draft.review || draft.edited) return [];
+  const lines = warningLines(draft.warn);
+  return [...(lines.length ? lines : [GENERIC_WARNING]), SEND_WITH_WARNINGS_TEXT.open];
+}
 
 export function MobileThread({ thread: t }: { thread: Thread }) {
   const { state, actions } = useEstim();
@@ -46,6 +56,11 @@ export function MobileThread({ thread: t }: { thread: Thread }) {
   const openQuote = (id: string) => { actions.mobilePrice(id); void navigate({ to: '/' }); };
   const deliveryError = rt.deliveryError ?? t.deliveryError;
   const hideEmptyChoiceDraft = choiceWait && !draft?.text.trim() && !state.m.editing && gap.length === 0 && choice.length === 0;
+  // SEND_WITH_WARNINGS: with the part on for the channel, "Godkänn och skicka" sends also a draft that waits for review,
+  // so the person sees the lines to check and that nothing is locked (the Composer's box). With the part off the phone
+  // view shows nothing here, as before.
+  const reviewLines = gap.length === 0 && choice.length === 0 && !hideEmptyChoiceDraft
+    ? phoneReviewLines(draft, real, sendWithWarningsOn(workspace, rt.ch)) : [];
   return <div className="mapp"><div className="mtop"><Button variant="prototype" className="link small" onClick={() => actions.mobileGo('list')}><Icon name="back" /> Inkorg</Button><div className="row between mt8"><div className="grow"><h3 className="mobile-thread-name">{t.name}</h3><div className="xs muted mobile-channel"><Icon name={channelIcon(t.ch)} /> {channel(t.ch)} · {conv ? conversationTitle(conv.cases, rt) : t.job}</div></div>{real?(tel&&<Button asChild variant="prototype" className="xbtn"><a href={tel} aria-label={`Ring ${t.name}`} title={`Ring ${t.name}`}><Icon name="phone" /></a></Button>):<Button variant="prototype" className="xbtn" aria-label={`Ring ${t.name}`} title={`Ring ${t.name}`} onClick={() => actions.toast(`Ringer ${t.phone} (simulerat)`)}><Icon name="phone" /></Button>}</div></div>
     <div className="mobile-thread-body">
       {conv && <><CaseHistories view={conv} openId={t.id} /><CaseLabels view={conv} threads={state.threads} compact activeId={t.id} onSelectCase={openCase} onOpenQuote={openQuote} /></>}
@@ -63,7 +78,8 @@ export function MobileThread({ thread: t }: { thread: Thread }) {
         {real&&<QuestionListBox thread={rt} compact />}
         {gap.length>0 ? <PriceGapBox threadId={rt.id} names={gap} busy={Boolean(draft.busy)} compact channel={rt.ch} /> : choice.length>0 ? <PriceChoiceBox threadId={rt.id} names={choice} busy={Boolean(draft.busy)} compact /> : state.m.editing ? <textarea className="input mt8 mobile-draft-input" rows={9} aria-label="AI-förslag" value={draft.text} onChange={e => actions.editDraft(rt.id, e.target.value)} /> : !hideEmptyChoiceDraft && <div className="mt8" dangerouslySetInnerHTML={{ __html: paras(draft.text) }} />}
         {amount && rt.q && <div className="row between mt8 mobile-quote"><span className="xs muted">Offert #{rt.q.nr}</span><b>{kr(amount.betala)} <span className="xs muted">efter ROT</span></b></div>}
-        {!!draft.att.length && <div className="xs muted mt8">📎 {draft.att.join(', ')}</div>}</div>
+        {!!draft.att.length && <div className="xs muted mt8">📎 {draft.att.join(', ')}</div>}
+        {reviewLines.length > 0 && <div className="flag"><Icon name="warn" /><span className="cmp-warn">{reviewLines.map(line => <span key={line} className="cmp-warn-line">{line}</span>)}</span></div>}</div>
         {gap.length===0 && choice.length===0 && !hideEmptyChoiceDraft && <Button variant="prototype" className="mbtn" disabled={real&&draft.busy} onClick={() => actions.mobileApprove(rt.id)}><Icon name="send" /> Godkänn och skicka</Button>}
         <div className="mrow"><Button variant="prototype" className="mbtn sec" onClick={actions.mobileEdit}>{state.m.editing ? 'Klar' : 'Ändra text'}</Button>{rt.q && <Button variant="prototype" className="mbtn sec" onClick={() => openQuote(rt.id)}>Ändra pris</Button>}</div></> : <div className="cinfo">{real?(wonStaysOpen(workspace,rt)?WON_OPEN_TEXT:rt.waSent||rt.emailSent||rt.status==='skickad'?realDelivery(rt)[1]:'Inget väntar på dig i den här tråden.'):rt.status === 'vunnen' ? 'Jobbet är vunnet. Briefen ligger hos elektrikern.' : 'AI:n sköter tråden och säger till när du behövs.'}</div>}
     </div></div>;
