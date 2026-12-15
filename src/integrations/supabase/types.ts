@@ -4162,6 +4162,42 @@ export type Database = {
           },
         ]
       }
+      support_access_events: {
+        Row: {
+          action: string
+          actor: string
+          company_id: string
+          created_at: string
+          id: number
+          thread_id: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          action: string
+          actor: string
+          company_id: string
+          created_at?: string
+          id?: never
+          thread_id?: string | null
+        }
+        Update: {
+          action?: string
+          actor?: string
+          company_id?: string
+          created_at?: string
+          id?: never
+          thread_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "support_access_events_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       tender_calculation_matches: {
         Row: {
           analysis_run: string
