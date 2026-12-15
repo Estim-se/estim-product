@@ -88,6 +88,10 @@ export const FEATURE_FLAGS = {
   // target company with featureForCompany by the support gateway; every access is recorded in support_access_events
   // (docs/access/support-access-events.sql), and without that table the view does not open.
   SUPPORT_MODE: { label: 'Supportläge: öppna kundvy (läsläge)', group: 'Administration', added: '2026-12-15' },
+  // Admin Support Mode, phase 3 (docs/access/support-mode.md): in an open customer view (needs SUPPORT_MODE too) a
+  // platform admin edits company details, the price list and the document library through the explicitly authorized
+  // functions in docs/access/support-admin-changes.sql; owner-only settings stay out of reach.
+  SUPPORT_ADMIN: { label: 'Supportläge: ändra företagsuppgifter, prislista och dokument', group: 'Administration', added: '2026-12-15' },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */

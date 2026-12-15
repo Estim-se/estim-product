@@ -1,7 +1,8 @@
-// Admin Support Mode, phase 1 (flag SUPPORT_MODE): the read-only customer view a platform admin opens from
+// Admin Support Mode (flags SUPPORT_MODE; changes SUPPORT_ADMIN): the customer view a platform admin opens from
 // Administration. Strictly separate from the admin's own workspace: it reads only through src/lib/support/
 // support.functions.ts, never useWorkspace, the real store or any customer-side server function, and it mounts only
-// pure presentational pieces (v2 layout/controls, Icon). Nothing here can write, queue a job, call the AI or send.
+// pure presentational pieces (v2 layout/controls, Icon). It is read-only unless SUPPORT_ADMIN is on for the company;
+// then support-admin.tsx edits what every member may edit. Nothing here can queue a job, call the AI or send.
 // Data lives only in this tab's query cache under 'support-*' keys (gcTime 0, no browser storage) and is removed on a
 // refusal, on exit and when the view unmounts. Access is checked every SUPPORT_CHECK_MS without reading data, and
 // the view closes at once when its data leaves the cache by any other path (sign-out clears the whole cache).
@@ -28,17 +29,23 @@ import { threadUiStatus } from '@/lib/ui-status';
 import { Card, Page, Section } from '../v2/layout';
 import { Btn, EmptyState, Pill } from '../v2/controls';
 import { Loading, StatePage } from '../v2/scope';
+import { CompanyEditor, DocumentsEditor, MomentsEditor, SupportAdminNotice, SupportChanges } from './support-admin';
+import { useSupportAdmin, type SupportAdminView } from './use-support-admin';
 
 
 type Tab = 'oversikt' | 'inkorg' | 'offerter' | 'foretag' | 'dokument';
 const TABS: [Tab, string][] = [['oversikt', 'Översikt'], ['inkorg', 'Inkorg'], ['offerter', 'Offerter'], ['foretag', 'Företag'], ['dokument', 'Dokument']];
+// Every query key the support view uses; all are removed on exit, on a refusal and when the route unmounts.
+const SUPPORT_KEYS = ['support-workspace', 'support-thread', 'support-check', 'support-admin'] as const;
 
 const when = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' }) : '–';
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 
-export function SupportBanner({ companyName, onExit, exiting }: { companyName: string; onExit: () => void; exiting: boolean }) {
+export function SupportBanner({ companyName, onExit, exiting, editable = false }: { companyName: string; onExit: () => void; exiting: boolean; editable?: boolean }) {
   return <div className="support-banner" role="status" aria-live="polite" style={{ position: 'sticky', top: 0, zIndex: 50, display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', background: '#7a2e0e', color: '#fff' }}>
-    <span><strong>Supportläge</strong> · {companyName || 'Företag'} · Endast läsning. Inget du gör här ändrar eller skickar något.</span>
+    <span><strong>Supportläge</strong> · {companyName || 'Företag'} · {editable
+      ? 'Ändringar du sparar gäller direkt hos kunden och loggas. Inget skickas till kunder.'
+      : 'Endast läsning. Inget du gör här ändrar eller skickar något.'}</span>
     <Btn variant="light" onClick={onExit} disabled={exiting}>{exiting ? 'Avslutar…' : 'Avsluta supportläge'}</Btn>
   </div>;
 }
@@ -57,12 +64,8 @@ export function SupportWorkspace({ companyId }: { companyId: string }) {
   const [exiting, setExiting] = useState(false);
 
   const clear = useCallback(() => {
-    void queryClient.cancelQueries({ queryKey: ['support-workspace'] });
-    void queryClient.cancelQueries({ queryKey: ['support-thread'] });
-    void queryClient.cancelQueries({ queryKey: ['support-check'] });
-    queryClient.removeQueries({ queryKey: ['support-workspace'] });
-    queryClient.removeQueries({ queryKey: ['support-thread'] });
-    queryClient.removeQueries({ queryKey: ['support-check'] });
+    for (const key of SUPPORT_KEYS) void queryClient.cancelQueries({ queryKey: [key] });
+    for (const key of SUPPORT_KEYS) queryClient.removeQueries({ queryKey: [key] });
   }, [queryClient]);
   // Removed after the live view has unmounted, and again when leaving the route by any path.
   useEffect(() => { if (phase.kind !== 'live') clear(); }, [phase, clear]);
@@ -126,11 +129,13 @@ function LiveSupportView({ companyId, onRefused, onExit, exiting }: { companyId:
     if (event.type === 'removed' && key === 'support-workspace' && id === companyId) onRefused(new Error(supportDenyMessage('session')));
   }), [queryClient, companyId, onRefused]);
 
+  // Phase 3: the editors' data, only once the view has opened; null while SUPPORT_ADMIN is off (read-only view).
+  const admin = useSupportAdmin(companyId, query.isSuccess, onRefused);
   const snapshot: SupportSnapshot | null = query.isError ? null : query.data ?? null;
   if (!snapshot) return <><SupportBanner companyName="" onExit={onExit} exiting={exiting} /><StatePage><Loading label="Läser kundvyn…" shape="page" className="mt24" /></StatePage></>;
 
   return <div className="support-workspace" data-support-company={snapshot.company.id}>
-    <SupportBanner companyName={snapshot.company.name} onExit={onExit} exiting={exiting} />
+    <SupportBanner companyName={snapshot.company.name} onExit={onExit} exiting={exiting} editable={Boolean(admin?.ready)} />
     <Page title={snapshot.company.name} subtitle={`Kundvy i läsläge · läst ${when(snapshot.readAt)}`}>
       <div className="admin-tabs" role="tablist" aria-label="Kundvyn">
         {TABS.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key} className={`admin-tab${tab === key ? ' on' : ''}`} onClick={() => setTab(key)}>{label}</button>)}
@@ -140,8 +145,8 @@ function LiveSupportView({ companyId, onRefused, onExit, exiting }: { companyId:
         {tab === 'oversikt' && <Overview snapshot={snapshot} />}
         {tab === 'inkorg' && <Inbox snapshot={snapshot} companyId={companyId} />}
         {tab === 'offerter' && <Quotes snapshot={snapshot} />}
-        {tab === 'foretag' && <Company snapshot={snapshot} />}
-        {tab === 'dokument' && <Documents snapshot={snapshot} />}
+        {tab === 'foretag' && <Company snapshot={snapshot} companyId={companyId} admin={admin} />}
+        {tab === 'dokument' && (admin ? <Card><SupportAdminNotice admin={admin} /><DocumentsEditor companyId={companyId} admin={admin} /></Card> : <Documents snapshot={snapshot} />)}
       </div>
     </Page>
   </div>;
@@ -251,7 +256,7 @@ function Quotes({ snapshot }: { snapshot: SupportSnapshot }) {
   </div>;
 }
 
-function Company({ snapshot }: { snapshot: SupportSnapshot }) {
+function Company({ snapshot, companyId, admin }: { snapshot: SupportSnapshot; companyId: string; admin: SupportAdminView | null }) {
   const c = snapshot.company;
   const channelTypes = [...new Set(snapshot.channels.map(ch => ch.type))];
   return <div style={{ display: 'grid', gap: 12 }}>
@@ -263,6 +268,7 @@ function Company({ snapshot }: { snapshot: SupportSnapshot }) {
           <dt className="muted">Svarsadress</dt><dd>{c.reply_to_email || '–'}</dd>
           <dt className="muted">Signatur</dt><dd style={{ whiteSpace: 'pre-wrap' }}>{c.signature || '–'}</dd>
         </dl>
+        {admin && <><SupportAdminNotice admin={admin} /><CompanyEditor companyId={companyId} admin={admin} /></>}
       </Section>
     </Card>
     <Card>
@@ -274,12 +280,13 @@ function Company({ snapshot }: { snapshot: SupportSnapshot }) {
     </Card>
     <Card>
       <Section id="support-prices" label="Prislista" count={snapshot.moments.length}>
-        {snapshot.moments.length ? <table className="small" style={{ width: '100%' }}>
+        {admin ? <MomentsEditor companyId={companyId} admin={admin} /> : snapshot.moments.length ? <table className="small" style={{ width: '100%' }}>
           <thead><tr><th style={{ textAlign: 'left' }}>Moment</th><th>Enhet</th><th>Timmar/enhet</th><th>Material/enhet</th><th>Aktiv</th></tr></thead>
           <tbody>{snapshot.moments.map(m => <tr key={m.id}><td>{m.name}</td><td>{m.unit ?? ''}</td><td>{m.hours_per_unit ?? ''}</td><td>{m.material_per_unit_ex_vat != null ? kr(Number(m.material_per_unit_ex_vat)) : ''}</td><td>{m.active === false ? 'Nej' : 'Ja'}</td></tr>)}</tbody>
         </table> : <p className="muted small">Ingen prislista.</p>}
       </Section>
     </Card>
+    {admin && <SupportChanges admin={admin} />}
   </div>;
 }
 

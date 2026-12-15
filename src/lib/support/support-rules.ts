@@ -17,7 +17,15 @@ export type SupportDenyCode =
   | 'inactive'
   | 'audit_unavailable'
   | 'read_failed'
-  | 'not_found';
+  | 'not_found'
+  // Phase 3 (SUPPORT_ADMIN): changes.
+  | 'admin_off'
+  | 'no_session'
+  | 'stale'
+  | 'owner_only'
+  | 'invalid'
+  | 'save_failed'
+  | 'upload_failed';
 
 /** Refusals carry a stable code in the message prefix so the browser can tell them apart without provider text. */
 export const SUPPORT_DENY_TEXT: Record<SupportDenyCode, string> = {
@@ -29,6 +37,13 @@ export const SUPPORT_DENY_TEXT: Record<SupportDenyCode, string> = {
   audit_unavailable: 'Supportåtkomsten kan inte loggas just nu, så kundvyn öppnas inte.',
   read_failed: 'Kundvyn kunde inte läsas.',
   not_found: 'Konversationen finns inte i det här företaget.',
+  admin_off: 'Ändringar i supportläget är inte påslagna för det här företaget.',
+  no_session: 'Supportsessionen har gått ut. Öppna kundvyn igen.',
+  stale: 'Kunden har ändrat det här sedan du öppnade det. Läs in igen och gör ändringen på nytt.',
+  owner_only: 'Bara företagets ägare kan ändra det här.',
+  invalid: 'Uppgifterna är inte giltiga.',
+  save_failed: 'Ändringen kunde inte sparas.',
+  upload_failed: 'Filen kunde inte laddas upp.',
 };
 
 const PREFIX = 'support:';
