@@ -70,6 +70,22 @@ describe('WhatsApp commitments: grounded in the conversation, never invented', (
     expect(whatsappCommitmentProblems('Ca 3 200–3 900 kr för fyra uttag, 2.5 meter kabel ingår i uppskattningen.', talk, [])).toEqual([]);
     expect(whatsappCommitmentProblems('Tack, det ser bra ut.', talk, undefined)).toEqual([]);
   });
+  it('the material sentence the reply must write needs no declaration: "kan komma att" is the future, not a time', () => {
+    // REPLY_MATERIAL_RULE tells the reply to write these sentences whenever it names a price, so no reply check may
+    // stop them. prompts.ts imports Deno-only modules, so it is read as text.
+    const prompts = readFileSync(resolve(__dirname, '../../supabase/functions/_shared/prompts.ts'), 'utf8');
+    const rule = prompts.slice(prompts.indexOf('const REPLY_MATERIAL_RULE'));
+    const mandated = /skriv: "([^"]+)"/.exec(rule)?.[1]?.split(/(?<=\.) /) ?? [];
+    expect(mandated).toEqual(['Priset bygger på standardmaterial från vår prislista.', 'Olika faktorer kan komma att ändra produkter och priser.']);
+    const history = talk.slice(0, 1);
+    for (const sentence of mandated) {
+      expect(whatsappCommitmentProblems(sentence, history, []), sentence).toEqual([]);
+      expect(whatsappClaimProblems(sentence, history), sentence).toEqual([]);
+    }
+    expect(whatsappContentProblems(mandated.join(' '), history, null)).toEqual([]);
+    // A time the company could come is still a time.
+    expect(whatsappCommitmentProblems('Vi kan komma på tisdag.', history, [])).toEqual(['Åtagenderegel: ange underlaget för varje tid, datum eller åtagande i commitments']);
+  });
   it('a declared quote that is not in the reply is refused', () => {
     expect(whatsappCommitmentProblems('Vi hörs.', talk, [{ quote: 'onsdag kl 8', kind: 'bekraftat', evidence: 'bokat onsdag 10 december kl 8' }])).not.toEqual([]);
   });

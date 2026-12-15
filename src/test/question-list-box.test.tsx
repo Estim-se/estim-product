@@ -274,15 +274,18 @@ describe('the box above the draft', () => {
     expect(toggle().getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('shows the review warning row with "Se över utkastet." for a draft that needs review', () => {
+  it('shows the review warning in plain Swedish, one line each, with "Se över utkastet." for a draft that needs review', () => {
     const { store } = setup();
     const base = snapshot();
-    const data = { ...base, drafts: [{ ...base.drafts[0]!, warnings: ['Åtaganderegel: ange underlaget för varje tid, datum eller åtagande i commitments'], needs_review: true }] };
+    const data = { ...base, drafts: [{ ...base.drafts[0]!, warnings: ['Åtaganderegel: ange underlaget för varje tid, datum eller åtagande i commitments', 'Dokumentvalet är inte tillåtet'], needs_review: true }] };
     store.hydrate(data as never);
     fx.data = data;
     render(<Live />);
-    const row = screen.getByText(/Se över utkastet\./);
-    expect(row.textContent).toBe('Åtaganderegel: ange underlaget för varje tid, datum eller åtagande i commitments. Se över utkastet.');
+    const box = screen.getByText(/Se över utkastet\./).closest('.flag')!;
+    expect(box.textContent).toBe('Utkastet nämner en tid eller något firman lovat. Kontrollera att det stämmer med samtalet.Ett dokument som AI:n valde kunde inte bifogas.Se över utkastet.');
+    expect(box.querySelectorAll('.cmp-warn-line')).toHaveLength(3);
+    // The rules' own texts stay in the saved draft and are never shown.
+    expect(screen.queryByText(/Åtagenderegel|Dokumentvalet/)).toBeNull();
     expect(screen.queryByText(/Ändra texten innan du skickar/)).toBeNull();
   });
 

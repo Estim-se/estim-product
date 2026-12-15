@@ -345,6 +345,8 @@ select.input{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xml
 .cmp-h{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;padding:14px 16px 10px;background:linear-gradient(180deg,var(--thread-tone-13),var(--thread-tone-14))}
 .cmp-h .why{font-size:12.5px;color:var(--ink2);line-height:1.45}
 .cmp-b{padding:0 16px 12px}
+.cmp-warn{display:grid;gap:2px;min-width:0}
+.cmp-warn-line{display:block}
 .cmp-b textarea{field-sizing:content;width:100%;border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:14.5px;line-height:1.55;resize:vertical;outline:none;background:var(--thread-tone-15);min-height:180px}
 .cmp-b textarea:focus{border-color:var(--ink);box-shadow:0 0 0 4px var(--thread-tone-16)}
 .tools{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center}

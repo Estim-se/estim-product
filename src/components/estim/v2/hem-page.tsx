@@ -6,6 +6,7 @@ import { fetchHemTenders } from '@/lib/hem-tenders';
 import demo from '@/data/demo.json';
 import { channelIcon, type Thread } from '@/data/inbox';
 import { canSendDraft } from '@/lib/can-send-draft';
+import { GENERIC_WARNING, warningLines } from '@/lib/warning-text';
 import { waHoursLeft } from '@/lib/channel-rules';
 import { isRowTap, pendingDraftThreads, quoteDraftThreads, ROW_TAP_IGNORE, unreadThreads } from '@/lib/hem';
 import { calc, kr } from '@/lib/quote';
@@ -173,7 +174,10 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
   const choice = real && canUseAiDraft(convMsgs) && !gap.length ? priceChoiceVisible(workspace.data?.quoteKeepEditsChannels, rt.ch, d) : [];
   const choiceWait = Boolean(conv && hasWaitingChoice(conv.cases));
   const rawWarn = gap.length ? withoutPriceGap(d?.warn) : choice.length ? withoutPriceChoice(d?.warn) : d?.warn ?? [];
-  const warn = choiceWait ? withoutCaseChoiceWait(rawWarn) : rawWarn;
+  // Shown to the person in plain Swedish (src/lib/warning-text.ts); the saved texts stay as they are. A draft held for
+  // review always says why, also when only the question list's notices were left.
+  const shownWarn = warningLines(choiceWait ? withoutCaseChoiceWait(rawWarn) : rawWarn);
+  const warn = shownWarn.length || !(real && d?.review && !d.edited) ? shownWarn : [GENERIC_WARNING];
   const quoteAttIndex = d?.att.findIndex(a => a.startsWith('Offert')) ?? -1;
   const withQuote = Boolean(rt.q && quoteAttIndex >= 0);
   const otherAtts = (d?.att ?? []).map((label, index) => ({ label, index })).filter(({ index }) => !(withQuote && index === quoteAttIndex));
