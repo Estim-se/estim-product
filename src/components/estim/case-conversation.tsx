@@ -38,9 +38,10 @@ import { WorkspaceContext } from './workspace-context';
  * The conversation t belongs to, or null while the conversation view is off for it (today's view). Reads the workspace
  * without requiring a provider, so a view rendered on its own (a component test) stays today's.
  */
-export function useCaseConversation(t: Thread | undefined): ConversationView | null {
+export function useCaseConversation(t: Thread | undefined, workspaceOverride?: Parameters<typeof conversationOn>[0]): ConversationView | null {
   const { state } = useEstim();
-  const workspace = useContext(WorkspaceContext);
+  const ctx = useContext(WorkspaceContext);
+  const workspace = workspaceOverride ?? ctx;
   const on = conversationOn(workspace, t);
   const threads = state.threads, drafts = state.drafts;
   return useMemo(() => (on && t && threads ? conversationView(threads, t, drafts ?? {}) : null), [on, t, threads, drafts]);
@@ -57,9 +58,10 @@ export function CaseHistories({ view, openId }: { view: ConversationView; openId
 
 const failed: CaseActionResult = { ok: false, reason: 'failed' };
 
-function useCaseActions() {
+function useCaseActions(onSelectCase?: (id: string) => void) {
   const workspace = useWorkspace();
   const { actions } = useEstim();
+  const selectCase = onSelectCase ?? actions.select;
   const move = useServerFn(moveCaseMessageFn);
   const link = useServerFn(linkCaseMessageFn);
   const create = useServerFn(newCaseFromMessageFn);
@@ -68,7 +70,7 @@ function useCaseActions() {
   const run = async (call: () => Promise<CaseActionResult>) => {
     const out = (await workspace.realStore.caseAction(call, o => caseActionMessage(o ?? failed))) ?? failed;
     // A new case opens; a job put in its parent's quote leaves, so its parent opens.
-    if (out.ok && out.threadId && (out.action === 'new_case' || out.action === 'samma')) actions.select(out.threadId);
+    if (out.ok && out.threadId && (out.action === 'new_case' || out.action === 'samma')) selectCase(out.threadId);
     return out;
   };
   return {
@@ -102,21 +104,34 @@ function useCaseActions() {
 }
 
 /** The cases at the top of the conversation: job title, quote number, state, "Tillägg till #1004", and the actions. */
-export function CaseLabels({ view, threads }: { view: ConversationView; threads: readonly Thread[] }) {
+export function CaseLabels({ view, threads, compact = false, activeId, onSelectCase, onOpenQuote }: {
+  view: ConversationView;
+  threads: readonly Thread[];
+  compact?: boolean;
+  activeId?: string | undefined;
+  onSelectCase?: ((id: string) => void) | undefined;
+  onOpenQuote?: ((id: string) => void) | undefined;
+}) {
   const { actions } = useEstim();
-  const act = useCaseActions();
+  const act = useCaseActions(onSelectCase);
+  const selectCase = onSelectCase ?? actions.select;
+  const openQuote = onOpenQuote ?? actions.openDrawer;
   const [completing, setCompleting] = useState<Thread | null>(null);
-  return <section className="case-labels" aria-label={CASE_TEXT.labels}>
+  return <section className={`case-labels${compact ? ' case-labels-compact' : ''}`} aria-label={CASE_TEXT.labels}>
     <ul className="case-label-list">
       {view.cases.map(c => {
         const state = caseState(c);
         const link = caseLabel(c, threads);
-        return <li key={c.id} className="case-label" data-state={state} aria-label={caseName(c)}>
-          <b className="case-label-title">{caseTitle(c)}</b>
-          {c.q?.nr && <button type="button" className="case-label-quote" onClick={() => actions.openDrawer(c.id)}>{CASE_TEXT.quote(c.q.nr)}</button>}
+        const active = Boolean(activeId && c.id === activeId);
+        const canSwitch = Boolean(activeId && onSelectCase && view.cases.length > 1);
+        return <li key={c.id} className="case-label" data-state={state} data-active={active ? 'true' : undefined} aria-label={caseName(c)}>
+          {canSwitch
+            ? <button type="button" className="case-label-title-btn" aria-current={active ? 'true' : undefined} onClick={() => selectCase(c.id)}><b className="case-label-title">{caseTitle(c)}</b></button>
+            : <b className="case-label-title">{caseTitle(c)}</b>}
+          {c.q?.nr && <button type="button" className="case-label-quote" onClick={() => openQuote(c.id)}>{CASE_TEXT.quote(c.q.nr)}</button>}
           <span className="case-label-state">{state}</span>
           {link && (link.targetId
-            ? <button type="button" className="case-label-link" onClick={() => actions.select(link.targetId!)}>{link.text}</button>
+            ? <button type="button" className="case-label-link" onClick={() => selectCase(link.targetId!)}>{link.text}</button>
             : <span className="case-label-link">{link.text}</span>)}
           {canCompleteCase(c) && <button type="button" className="case-label-complete" onClick={() => setCompleting(c)}>{COMPLETE_CASE_TEXTS.action}</button>}
         </li>;
@@ -143,8 +158,8 @@ const PICK_TEXT: Record<PickKind, { title: string; note: string }> = {
 };
 
 /** The three dots on a customer message: move it, link it, unlink it, or make it a new case. */
-export function CaseMessageMenu({ view, entry }: { view: ConversationView; entry: ConversationMessage }) {
-  const act = useCaseActions();
+export function CaseMessageMenu({ view, entry, onSelectCase }: { view: ConversationView; entry: ConversationMessage; onSelectCase?: ((id: string) => void) | undefined }) {
+  const act = useCaseActions(onSelectCase);
   const [pick, setPick] = useState<PickKind | null>(null);
   const [choice, setChoice] = useState<string>('');
   const [confirmNew, setConfirmNew] = useState(false);
@@ -203,14 +218,14 @@ export function CaseMessageMenu({ view, entry }: { view: ConversationView; entry
  * "Kunden nämner ett nytt jobb: Laddbox" for a case whose choice waits ('vantar') or whose reply asks the customer
  * ('fraga'): Lägg i samma offert / Eget ärende / Fråga kunden. A refusal is shown in the box.
  */
-export function CaseChoiceBoxes({ view }: { view: ConversationView }) {
+export function CaseChoiceBoxes({ view, compact = false, onSelectCase }: { view: ConversationView; compact?: boolean; onSelectCase?: ((id: string) => void) | undefined }) {
   const open = view.cases.filter(c => c.case?.conversation?.choice && c.case.conversation.choice.state !== 'eget');
   if (!open.length) return null;
-  return <>{open.map(c => <CaseChoiceBox key={c.id} thread={c} />)}</>;
+  return <>{open.map(c => <CaseChoiceBox key={c.id} thread={c} compact={compact} onSelectCase={onSelectCase} />)}</>;
 }
 
-function CaseChoiceBox({ thread: t }: { thread: Thread }) {
-  const act = useCaseActions();
+function CaseChoiceBox({ thread: t, compact = false, onSelectCase }: { thread: Thread; compact?: boolean; onSelectCase?: ((id: string) => void) | undefined }) {
+  const act = useCaseActions(onSelectCase);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const state = t.case?.conversation?.choice?.state;
@@ -219,7 +234,7 @@ function CaseChoiceBox({ thread: t }: { thread: Thread }) {
     setBusy(true); setError('');
     void act.choose(t, choice).then(out => { if (!out.ok) setError(caseActionMessage(out)); }).finally(() => setBusy(false));
   };
-  return <section className="price-gap case-choice" aria-label={CASE_TEXT.choiceRegion} aria-busy={busy}>
+  return <section className={`price-gap case-choice${compact ? ' price-gap-compact' : ''}`} aria-label={CASE_TEXT.choiceRegion} aria-busy={busy}>
     <div className="price-gap-head"><Icon name="warn" /><span><b>{CASE_TEXT.choiceTitle(caseTitle(t))}</b><span className="xs muted">{state === 'fraga' ? CASE_TEXT.choiceAsked : CASE_TEXT.choiceNote}</span></span></div>
     {error && <p className="small price-gap-error" role="alert">{error}</p>}
     <div className="price-gap-foot">

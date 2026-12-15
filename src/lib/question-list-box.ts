@@ -73,6 +73,14 @@ export function questionListSummary(list: QuestionList): string {
   return `Frågor till kunden: ${parts.join(', ')}`;
 }
 
+/** Short single-line summary for Hem, e.g. "2 frågor öppna", "1 fråga öppen" or "Alla frågor besvarade". */
+export function questionListShortSummary(list: QuestionList): string {
+  const open = list.items.filter(q => q.status === 'oppen' || q.status === 'stalld').length;
+  if (open > 0) return count(open, 'fråga öppen', 'frågor öppna');
+  const unanswered = list.items.filter(q => q.status === 'obesvarad' || q.status === 'vet_inte').length;
+  return unanswered > 0 ? count(unanswered, 'fråga utan svar', 'frågor utan svar') : 'Alla frågor besvarade';
+}
+
 export interface QuestionRow {
   id: string;
   text: string;

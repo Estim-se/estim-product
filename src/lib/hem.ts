@@ -3,19 +3,53 @@ import { waitingThreads, type Thread } from '@/data/inbox';
 import type { Draft } from './estim-store';
 import { waHoursLeft } from './channel-rules';
 import { filterQuotes } from './quotes-overview';
+import { activeInList, conversationEntries, conversationKey, conversationView } from './case-conversations';
 
-/** Threads with a draft waiting for a person's approval, in the order the threads are given. */
+/** True when a case (flag CASES) waits for the person outside the normal waiting statuses: a choice ('vantar'), or a
+ * follow-up draft on a won case (won cases stay open under CASES). Always false when CASES is off. */
+function caseWaiting(t: Thread, drafts: Record<string, Draft>): boolean {
+  const conv = t.case?.conversation;
+  if (!conv) return false;
+  if (conv.choice?.state === 'vantar') return true;
+  if (t.status === 'vunnen') {
+    const d = drafts[t.id];
+    return Boolean(d && (d.text.trim() || d.manual || d.edited || d.warn?.length || d.busy));
+  }
+  return false;
+}
+
+/** Threads with a draft waiting for a person's approval, in the order the threads are given. With CASES on, multi-case
+ * conversations appear once (for their answering case) and won-case drafts or pending case choices are included. */
 export function pendingDraftThreads(threads: Thread[], drafts: Record<string, Draft>, now = Date.now()) {
-  const list = waitingThreads(threads).filter(t => Boolean(drafts[t.id]));
+  const base = new Set(waitingThreads(threads).filter(t => Boolean(drafts[t.id])).map(t => t.id));
+  const raw = threads.filter(t => base.has(t.id) || caseWaiting(t, drafts));
+  let list = raw;
+  if (raw.some(t => t.case?.conversation)) {
+    const seen = new Set<string>();
+    list = [];
+    for (const t of raw) {
+      const key = conversationKey(t);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      if (!t.case?.conversation) { list.push(t); continue; }
+      const view = conversationView(threads, t, drafts);
+      const rep = view && (base.has(view.drafting.id) || caseWaiting(view.drafting, drafts) || Boolean(drafts[view.drafting.id]))
+        ? view.drafting
+        : t;
+      list.push(rep);
+    }
+  }
   // Urgent first: WhatsApp replies whose 24 h window is still open, least time left first; the rest keep their order.
   const left = (t: Thread) => drafts[t.id]?.ch === 'wa' ? waHoursLeft(t.waLast, now) : null;
   const urgent = list.filter(t => left(t) !== null).sort((a, b) => left(a)! - left(b)!);
   return [...urgent, ...list.filter(t => left(t) === null)];
 }
 
-/** Unread requests; a job marked as won is finished and is not a new request. */
+/** Unread requests; a job marked as won is finished unless CASES keeps it open for follow-up questions. */
 export function unreadThreads(threads: Thread[]) {
-  return threads.filter(t => !t.read && t.status !== 'vunnen');
+  const list = threads.filter(t => !t.read && activeInList(t));
+  if (!list.some(t => t.case?.conversation)) return list;
+  return conversationEntries(list);
 }
 
 /** Quotes that have been sent to the customer and are not yet won. */

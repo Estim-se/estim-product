@@ -114,7 +114,19 @@ export function caseTitle(t: Pick<Thread, 'job' | 'case'>): string {
 /** The conversation key of a thread; a thread without conversation data is a conversation of its own. */
 export const conversationKey = (t: Pick<Thread, 'id' | 'case'>): string => t.case?.conversation ? `c:${t.case.conversation.id}` : `t:${t.id}`;
 
-const waiting = (t: Pick<Thread, 'status' | 'autopilot'>) => t.status === 'svar' || (t.status === 'oppnad' && !t.autopilot);
+const waiting = (t: Pick<Thread, 'status' | 'autopilot' | 'case'>) =>
+  t.status === 'svar' || (t.status === 'oppnad' && !t.autopilot) || t.case?.conversation?.choice?.state === 'vantar';
+
+/** True when any case in the conversation is waiting on the craftsman's choice ('vantar'). */
+export const hasWaitingChoice = (cases: readonly Pick<Thread, 'case'>[]): boolean =>
+  cases.some(c => c.case?.conversation?.choice?.state === 'vantar');
+
+export const CASE_CHOICE_WAIT_PREFIX = 'Kunden nämner ett nytt jobb:';
+
+/** Warnings without the choice-wait line (CaseChoiceBoxes shows it itself). */
+export function withoutCaseChoiceWait(warnings: readonly string[] | undefined | null): string[] {
+  return (warnings ?? []).filter(w => !w.startsWith(CASE_CHOICE_WAIT_PREFIX));
+}
 
 /** The cases of t's conversation in the order given (the inbox's activity order); t alone without conversation data. */
 export function conversationCases<T extends Pick<Thread, 'id' | 'case'>>(threads: readonly T[], t: T): T[] {
@@ -195,7 +207,11 @@ export interface ConversationView {
 const firstAt = (t: Thread) => t.msgs.reduce((min, m) => (m.sentAt && m.sentAt < min ? m.sentAt : min), '￿');
 
 /** Null without conversation data for t: the view is today's. */
-export function conversationView(threads: readonly Thread[], t: Thread, drafts: Readonly<Record<string, { text: string; manual?: boolean | undefined; edited?: boolean | undefined } | undefined>> = {}): ConversationView | null {
+export function conversationView(
+  threads: readonly Thread[],
+  t: Thread,
+  drafts: Readonly<Record<string, { text: string; manual?: boolean | undefined; edited?: boolean | undefined; warn?: readonly string[] | undefined; busy?: boolean | undefined } | undefined>> = {},
+): ConversationView | null {
   if (!t.case?.conversation) return null;
   const cases = conversationCases(threads, t).slice().sort((a, b) => firstAt(a).localeCompare(firstAt(b)) || a.id.localeCompare(b.id));
   const linkedTo = new Map<string, string[]>();
@@ -213,7 +229,7 @@ export function conversationView(threads: readonly Thread[], t: Thread, drafts: 
   entries.sort((a, b) => (a.message.sentAt ?? '').localeCompare(b.message.sentAt ?? '') || a.n - b.n);
   let newestCustomer: Thread | null = null;
   for (const e of entries) if (e.message.from === 'kund') newestCustomer = e.thread;
-  const hasDraft = (c: Thread) => { const d = drafts[c.id]; return Boolean(d && (d.text.trim() || d.manual || d.edited)); };
+  const hasDraft = (c: Thread) => { const d = drafts[c.id]; return Boolean(d && (d.text.trim() || d.manual || d.edited || d.warn?.length || d.busy)); };
   // A case without a draft of its own does not hide another case's draft (a person's text, a reply in progress).
   const drafting = newestCustomer && (hasDraft(newestCustomer) || !cases.some(hasDraft))
     ? newestCustomer

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import type { Thread } from '@/data/inbox';
-import { plainClickCloses, questionListFor, questionListSummary, questionNotices, questionRows } from '@/lib/question-list-box';
+import { plainClickCloses, questionListFor, questionListShortSummary, questionListSummary, questionNotices, questionRows } from '@/lib/question-list-box';
 import { Icon } from './icon';
 import { useWorkspace } from './workspace-provider';
 
@@ -12,7 +12,7 @@ import { useWorkspace } from './workspace-provider';
  * the ticked channels or when the conversation has no listed questions.
  * Open, the whole box closes on a plain click. A drag (selecting text) or selected text keeps it open.
  */
-export function QuestionListBox({ thread, compact = false }: { thread: Thread; compact?: boolean }) {
+export function QuestionListBox({ thread, compact = false, short = false }: { thread: Thread; compact?: boolean; short?: boolean }) {
   const workspace = useWorkspace();
   const [open, setOpen] = useState(false);
   const panelId = useId();
@@ -28,12 +28,12 @@ export function QuestionListBox({ thread, compact = false }: { thread: Thread; c
     if (closes) setOpen(false);
   };
 
-  return <section className={`question-list${compact ? ' question-list-compact' : ''}`} aria-label="Frågor till kunden"
+  return <section className={`question-list${compact ? ' question-list-compact' : ''}${short ? ' question-list-short' : ''}`} aria-label="Frågor till kunden"
     onPointerDown={open ? (e) => { pressedAt.current = { x: e.clientX, y: e.clientY }; } : undefined}
     onClick={open ? closeOnPlainClick : undefined}>
     <button type="button" className="question-list-head" aria-expanded={open} aria-controls={open ? panelId : undefined} onClick={(e) => { e.stopPropagation(); setOpen(o => !o); }}>
       <Icon name={notices.length ? 'warn' : 'chatt'} />
-      <span className="question-list-summary">{questionListSummary(list)}</span>
+      <span className="question-list-summary">{short ? questionListShortSummary(list) : questionListSummary(list)}</span>
       <span className={`question-list-chev${open ? ' up' : ''}`} aria-hidden="true"><Icon name="chev" /></span>
     </button>
     {open && <div id={panelId} className="question-list-body">
