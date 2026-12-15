@@ -75,21 +75,22 @@ describe('support server functions for someone who is not a platform admin', () 
 // service-role client is used for someone who is not a platform admin.
 const DOC = '00000000-0000-4000-8000-0000000000d1';
 const UPLOAD = '01937a4e-0000-7000-8000-000000000001';
-const changeCalls = () => [
-  loadSupportAdmin({ data: { companyId: COMPANY }, context } as never),
-  supportSaveCompany({ data: { companyId: COMPANY, changes: { name: { from: 'A', to: 'B' } } }, context } as never),
-  supportSaveMoment({ data: { companyId: COMPANY, momentId: null, changes: { name: { to: 'X' } } }, context } as never),
-  supportPrepareDocument({ data: { companyId: COMPANY, fileName: 'a.pdf', type: 'application/pdf', size: 10, docType: 'ovrigt' }, context } as never),
-  supportConfirmDocument({ data: { companyId: COMPANY, uploadId: UPLOAD, fileName: 'a.pdf', name: 'A', docType: 'ovrigt', description: '' }, context } as never),
-  supportUpdateDocument({ data: { companyId: COMPANY, documentId: DOC, changes: { name: { from: 'A', to: 'B' } } }, context } as never),
-  supportRemoveDocument({ data: { companyId: COMPANY, documentId: DOC }, context } as never),
+// Started one at a time, so a failed expectation leaves no other call's refusal unhandled.
+const changeCalls = (): (() => unknown)[] => [
+  () => loadSupportAdmin({ data: { companyId: COMPANY }, context } as never),
+  () => supportSaveCompany({ data: { companyId: COMPANY, changes: { name: { from: 'A', to: 'B' } } }, context } as never),
+  () => supportSaveMoment({ data: { companyId: COMPANY, momentId: null, changes: { name: { to: 'X' } } }, context } as never),
+  () => supportPrepareDocument({ data: { companyId: COMPANY, fileName: 'a.pdf', type: 'application/pdf', size: 10, docType: 'ovrigt' }, context } as never),
+  () => supportConfirmDocument({ data: { companyId: COMPANY, uploadId: UPLOAD, fileName: 'a.pdf', name: 'A', docType: 'ovrigt', description: '' }, context } as never),
+  () => supportUpdateDocument({ data: { companyId: COMPANY, documentId: DOC, changes: { name: { from: 'A', to: 'B' } } }, context } as never),
+  () => supportRemoveDocument({ data: { companyId: COMPANY, documentId: DOC }, context } as never),
 ];
 
 describe('support change functions', () => {
   it('refuse with SUPPORT_MODE off, whatever SUPPORT_ADMIN says', async () => {
     vi.stubEnv('SUPPORT_MODE', 'off');
     vi.stubEnv('SUPPORT_ADMIN', 'live');
-    for (const call of changeCalls()) expect(await code(call)).toBe('flag_off');
+    for (const call of changeCalls()) expect(await code(call())).toBe('flag_off');
     expect(fx.readAccess).not.toHaveBeenCalled();
     expect(fx.adminLoaded).not.toHaveBeenCalled();
   });
@@ -99,7 +100,7 @@ describe('support change functions', () => {
     for (const value of ['', 'off', 'test']) {
       vi.stubEnv('SUPPORT_ADMIN', value);
       vi.stubEnv('TEST_COMPANY', '');
-      for (const call of changeCalls()) expect(await code(call)).toBe('admin_off');
+      for (const call of changeCalls()) expect(await code(call())).toBe('admin_off');
     }
     expect(fx.readAccess).not.toHaveBeenCalled();
     expect(fx.adminLoaded).not.toHaveBeenCalled();
@@ -108,7 +109,10 @@ describe('support change functions', () => {
   it('refuse someone who is not a platform admin before the service-role client is used', async () => {
     vi.stubEnv('SUPPORT_MODE', 'live');
     vi.stubEnv('SUPPORT_ADMIN', 'live');
-    for (const call of changeCalls()) expect(await code(call)).toBe('not_admin');
+    // Explicit, so nothing queued by an earlier test decides the answer.
+    fx.readAccess.mockReset();
+    fx.readAccess.mockResolvedValue({ platform: false, membership: null });
+    for (const call of changeCalls()) expect(await code(call())).toBe('not_admin');
     expect(fx.readAccess).toHaveBeenCalled();
   });
 });

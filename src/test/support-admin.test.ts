@@ -237,7 +237,8 @@ describe('document uploads', () => {
   const confirm = (uploadId: string) => ({ uploadId, fileName: 'f.pdf', name: 'Försäkring', docType: 'forsakring' as const, description: '' });
   const stored = (uploadId: string, bytes: Uint8Array, size = bytes.byteLength) => ({
     list: { data: [{ name: `${uploadId}-f.pdf`, metadata: { size } }] },
-    download: { data: new Blob([bytes as BlobPart]) },
+    // The shape the onboarding tests use; a jsdom Blob has no arrayBuffer().
+    download: { data: { arrayBuffer: async () => bytes.slice().buffer } },
   });
 
   it('register a checked PDF through the named function', async () => {
