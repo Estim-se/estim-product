@@ -143,6 +143,11 @@ describe('support view isolation', () => {
       'src/lib/whatsapp-onboarding.ts',
       'src/lib/onboarding.ts',
       'supabase/functions/_shared/feature-flag.ts',
+      // Pure helpers the diagnostics (#389) and change (#390) rules use; no database, network or I/O.
+      'supabase/functions/_shared/channel-autoreply-flag.ts',
+      'supabase/functions/_shared/document-policy.ts',
+      'src/lib/documents.ts',
+      'src/integrations/supabase/types.ts',
     ]);
     for (const file of readdirSync(supportLib).map(f => resolve(supportLib, f))) {
       const outside = imports(file).map(spec => resolveImport(file, spec)).filter((f): f is string => Boolean(f)).map(rel)
