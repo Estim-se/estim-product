@@ -34,7 +34,7 @@ import { missingPriceItems, priceGapOn, priceGapWarnings } from '../_shared/pric
 import { channelOn, featureChannelsForCompany } from '../_shared/feature-flag.ts';
 import { NO_KEEP, draftKeepPlan, keepPersonDraft, leaveAsSent, quoteSentToCustomer, restoreForThanks } from '../_shared/person-draft.ts';
 import { DECLINE_ALL_FACTS, DECLINE_ALL_LINE, declinedItemsLine, declinedState } from '../_shared/price-decline.ts';
-import { craftsmanNotices, questionListBlock, questionsDone, reminderProblems, repeatedQuestionProblems, updateQuestionList, withoutCraftsmanNotices } from '../_shared/question-list.ts';
+import { countedQuestionsProblems, craftsmanNotices, questionListBlock, questionsDone, reminderProblems, repeatedQuestionProblems, updateQuestionList, withoutCraftsmanNotices } from '../_shared/question-list.ts';
 import { jobRulesOn } from '../_shared/job-scope.ts';
 import { QUESTIONS_FIRST_FACTS_LINE, QUESTIONS_FIRST_PRICE_LINE, QUESTIONS_FIRST_PROBLEM, questionsFirst } from '../_shared/questions-first.ts';
 import { priceChoiceWarnings, priceConflicts, quoteKeepEditsOn } from '../_shared/quote-merge.ts';
@@ -349,6 +349,7 @@ Deno.serve(async (req) => {
       // The price checks below read only what the reply says about this case.
       const ownText = otherCases.length ? ownCaseText(last.data.text, otherCases) : last.data.text;
       if (channel === 'wa' || emailScope) problems.push(...whatsappContentProblems(last.data.text, body.messages, last.data.material_product_reference), ...whatsappCommitmentProblems(last.data.text, body.messages, last.data.commitments), ...whatsappClaimProblems(last.data.text, body.messages));
+      if (qList || askFirst) problems.push(...countedQuestionsProblems(last.data.text));
       if (qList) {
         // The list allows exactly the reminders it plans; WhatsApp's never-ask-again rule gives way to it.
         problems = problems.filter(p => !p.startsWith('Samtalsregel: upprepa inte'));
