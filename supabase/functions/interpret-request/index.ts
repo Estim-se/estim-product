@@ -20,7 +20,7 @@ import { scopeToActiveJob, stabiliseMoments, addressUpdate, type JobItem, type A
 import { jobRulesOn, jobRulesText } from "../_shared/job-scope.ts";
 import { normaliseInterpretation } from "../_shared/interpretation-shape.ts";
 import { startMessageJob } from '../_shared/message-job.ts';
-import { loadConversation, formatConversation } from '../_shared/conversation.ts';
+import { loadConversation, formatConversation, type ConversationMessage } from '../_shared/conversation.ts';
 import { matchCatalogByName, priceGapOn } from '../_shared/price-gap.ts';
 import { channelOn, featureChannelsForCompany, featurePartsForCompany } from '../_shared/feature-flag.ts';
 import { declineFact, declinedState, mergeDecline, parseDecline, withoutDeclined } from '../_shared/price-decline.ts';
@@ -29,6 +29,10 @@ import { QUESTION_ANSWERS_FIELD, parseQuestionAnswers, questionListPrompt, readQ
 import { REPLY_NEEDED_RULE, replyNeededAnswer, withReplyNeededIf } from '../_shared/thanks-only.ts';
 import { aiQuoteLines, mergeQuoteLines, parsePriceChoice, priceChoices, priceConflicts, priceKept, quoteKeepEditsOn, WON_QUOTE_FACT,
   type MergeLine, type PriceConflict } from '../_shared/quote-merge.ts';
+import { caseItems, caseMessageParts, readCaseLinks, type CaseViewMessage } from '../_shared/case-view.ts';
+import { applicableBackground, BORROWED_CHECK_FIELD, borrowedFactLine, borrowedFactsValue, buildCaseBackground, caseBackgroundBlock,
+  confirmedFactLines, evidenceSource, MAX_BACKGROUND_CASES, parseBorrowedCheck, settleBorrowed, withBorrowedCheck, withoutBorrowedEvidence,
+  type BackgroundFact, type PriorCase } from '../_shared/case-background.ts';
 
 interface Interpretation {
   job_title: string; place: string | null;
@@ -76,7 +80,14 @@ Deno.serve(async (req) => {
     featureChannelsForCompany(flagEnv, db, companyId, "THANKS_NO_REPLY"),
   ]);
   // CASES (step 9): a follow-up stored in a won case (estim_case_receive keep_status) leaves it 'vunnen'.
-  const keepWon = channelOn(caseChannels, thread.data.channel);
+  const casesOn = channelOn(caseChannels, thread.data.channel);
+  const keepWon = casesOn;
+  // CASES (#362 step 3, _shared/case-view.ts): the case sees its own messages minus other cases' words, plus the words
+  // of messages linked to it, and background facts from the customer's other cases. Off: no extra read, nothing changes;
+  // a missing case_message_links table is today's path.
+  const caseView = casesOn ? await loadCaseView(db, companyId, threadId, msgs.data) : null;
+  if (caseView === 'failed') return json({ error: "Kunde inte läsa tråden" }, 400);
+  const borrowedAll = casesOn ? await loadBackground(db, companyId, threadId, thread.data.customer_id, customer.data) : [];
   // THANKS_NO_REPLY (test mode, per channel; _shared/thanks-only.ts): also ask whether the latest message needs a reply.
   // Off: no read while TEST_COMPANY is off, and the prompt and tool are unchanged.
   const thanksOn = priceGapOn(new Set(thanksList), thread.data.channel);
@@ -112,7 +123,7 @@ Deno.serve(async (req) => {
     company_id: companyId, request_id: threadId,
     catalog: moments.data.map((m) => ({ id: m.id, name: m.name, unit: m.unit, role: m.role })),
     customer: { name: customer.data?.name ?? "okänd", housing: customer.data?.place ?? thread.data.place ?? undefined },
-    messages: msgs.data.map((m) => ({ from: m.from, text: m.text, time: m.sent_at })),
+    messages: (caseView?.messages ?? msgs.data).map((m) => ({ from: m.from, text: m.text, time: m.sent_at })),
   };
 
   const catalogText = body.catalog
@@ -125,6 +136,16 @@ Deno.serve(async (req) => {
     type: "text",
     text: `MOMENTKATALOG (id | namn | enhet | roll):\n${catalogText}\n\nKUND: ${body.customer?.name ?? "okänd"}${body.customer?.housing ? ", " + body.customer.housing : ""}\n\nHELA KONVERSATIONEN I TIDSORDNING:\n${threadText}\n\nBehåll tidigare bekräftade kunduppgifter om kunden inte korrigerat dem. Kundens senaste besked gäller vid ändringar. Ta aldrig med följdfrågor som kunden redan har besvarat någonstans i konversationen. Firmans antaganden är inte kundbekräftelser.`,
   });
+  // CASES: facts from the customer's other cases are only hints to confirm (_shared/case-background.ts), never facts of
+  // this case; those tied to another place than this case's own are dropped. Never lines, quantities or amounts.
+  const ownAddress = (v: unknown) => typeof v === 'string' ? v : (v && typeof v === 'object' ? (v as { value?: unknown }).value : null);
+  const savedOwn = previous && typeof previous === 'object' ? previous as { job_address?: unknown; customer_address?: unknown } : null;
+  const hints = borrowedAll.length ? applicableBackground(borrowedAll, {
+    caseAddress: [ownAddress(savedOwn?.job_address), ownAddress(savedOwn?.customer_address)].find((v): v is string => typeof v === 'string' && v.trim() !== '') ?? null,
+    customerTexts: body.messages.filter((m) => m.from === 'kund').map((m) => m.text),
+  }).facts : [];
+  const backgroundText = caseBackgroundBlock(hints);
+  if (backgroundText) content.push({ type: "text", text: backgroundText });
   // The job rules (earlier mapping, active job only, address): WhatsApp always; email when JOB_SCOPE covers it
   // (_shared/job-scope.ts, the same shared rules, nothing copied). Other channels are unchanged.
   const wa = jobRulesOn(thread.data.channel, jobScopeList);
@@ -141,10 +162,18 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
 
   try {
     const r = await callClaudeTool<Interpretation>({
-      system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: withReplyNeededIf(thanksOn, ((t) => listOn ? withQuestionAnswers(t) : t)(wa ? (signatureOn ? withSignatureName(whatsappInterpretTool()) : whatsappInterpretTool()) : signatureOn ? withSignatureName(INTERPRET_TOOL) : INTERPRET_TOOL)), maxTokens: 3000,
+      system: INTERPRET_SYSTEM, messages: [{ role: "user", content }], tool: withReplyNeededIf(thanksOn, ((t) => backgroundText ? withBorrowedCheck(t) : t)(((t) => listOn ? withQuestionAnswers(t) : t)(wa ? (signatureOn ? withSignatureName(whatsappInterpretTool()) : whatsappInterpretTool()) : signatureOn ? withSignatureName(INTERPRET_TOOL) : INTERPRET_TOOL))), maxTokens: 3000,
     });
     let out = validate(normaliseInterpretation(r.data as unknown as Record<string, unknown>) as unknown as Interpretation, new Set(body.catalog.map((m: { id: string }) => m.id)),
       priceGapOn(new Set(priceGapList), thread.data.channel) ? body.catalog : undefined);
+    // CASES: a hint becomes this case's own fact only with the customer's words in this case (checked in code). Every
+    // other borrowed fact never counts as said here: not as a fact, the place, an item's or an answer's evidence.
+    const borrowed = backgroundText ? settleBorrowed(hints, parseBorrowedCheck((r.data as unknown as Record<string, unknown>)[BORROWED_CHECK_FIELD]), body.messages) : hints;
+    const notSaid = borrowedAll.filter((f) => !borrowed.some((b) => b.id === f.id && b.status === 'bekraftad'));
+    if (notSaid.length) {
+      const said = (text: unknown) => evidenceSource(text, notSaid, body.messages) !== 'hämtat';
+      out = { ...out, facts: out.facts.filter((f) => said(f.text)), ...(out.place && !said(out.place) ? { place: null } : {}) };
+    }
 
     // Quote is built in code from the catalog, never by the AI.
     let quoteNr: string | null = null;
@@ -169,8 +198,11 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
       const customerText = body.messages.filter((m) => m.from === 'kund').map((m) => m.text).join('\n');
       const latest = body.messages.filter((m) => m.from === 'kund').at(-1)?.text ?? '';
       // A thread's first request is a new job too: nothing earlier to follow up on.
-      const scoped = scopeToActiveJob(out.items as JobItem[], body.messages, previousItems.length ? own.job_relation : 'ny_forfragan');
-      const stable = stabiliseMoments(scoped.items, moments.data.map((m) => ({ id: m.id, name: m.name, unit: m.unit })), previousItems, customerText, latest, own.job_relation);
+      // CASES: routing already put a different job in its own case, so in a case with an interpretation a "new request"
+      // is scoped as a change and an earlier job's items in the same case are never dropped.
+      const caseRelation = (relation: string | undefined) => casesOn && previous && typeof previous === 'object' && relation === 'ny_forfragan' ? 'andring' : relation;
+      const scoped = scopeToActiveJob(out.items as JobItem[], body.messages, caseRelation(previousItems.length ? own.job_relation : 'ny_forfragan'));
+      const stable = stabiliseMoments(scoped.items, moments.data.map((m) => ({ id: m.id, name: m.name, unit: m.unit })), previousItems, customerText, latest, caseRelation(own.job_relation));
       scoped.dropped.forEach((n) => facts.push(['warn', `Utelämnat från ett tidigare jobb: ${n}`]));
       scoped.unverified.forEach((n) => facts.push(['warn', `Inte prissatt, kunden har inte bett om det: ${n}. Kontrollera innan svaret skickas.`]));
       stable.changes.forEach((c) => facts.push(['info', c]));
@@ -184,6 +216,23 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
         // Unverified work is for a person: the draft needs review (write-reply) and the interpretation is low confidence.
         unverified_items: scoped.unverified, ...(scoped.unverified.length ? { confidence: 'låg', auto_send_allowed: false } : {}) } as typeof out;
     }
+    if (caseView) {
+      // CASES: an item whose evidence is another case's words is left out; one grounded only in a borrowed fact is
+      // not priced and goes to a person. Then the borrowed facts are named for the craftsman.
+      const c = caseItems(out.items as JobItem[], caseView.parts, notSaid);
+      c.elsewhere.forEach((n) => facts.push(['warn', `Utelämnat, hör till ett annat ärende i konversationen: ${n}`]));
+      c.borrowed.forEach((n) => facts.push(['warn', `Inte prissatt, kunden har inte bett om det i det här ärendet: ${n}. Kontrollera innan svaret skickas.`]));
+      if (c.elsewhere.length || c.borrowed.length) {
+        const before = (out as { unverified_items?: unknown }).unverified_items;
+        out = { ...out, items: c.items as typeof out.items, ...(c.borrowed.length ? {
+          unverified_items: [...(Array.isArray(before) ? before : []), ...c.borrowed], confidence: 'låg', auto_send_allowed: false } : {}) } as typeof out;
+      }
+    }
+    // The craftsman sees the hints as "Hämtat från tidigare ärende (kontrollera): …" and a confirmed one as this case's own.
+    const borrowedLine = borrowedFactLine(borrowed);
+    if (borrowedLine) facts.push(borrowedLine);
+    confirmedFactLines(borrowed).forEach((f) => facts.push(f));
+    if (borrowed.length) out = { ...out, borrowed_facts: borrowedFactsValue(borrowed) } as typeof out;
     if (declineOn && (decline.all || decline.items.length)) {
       const { items } = withoutDeclined(out.items, decline);
       const fact = declineFact(decline);
@@ -232,7 +281,10 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
         price_conflicts: kept?.conflicts ?? [], price_kept: kept?.kept ?? priceKept(previous) } as typeof out;
     }
     if (listOn) {
-      const answers = parseQuestionAnswers((r.data as unknown as Record<string, unknown>)[QUESTION_ANSWERS_FIELD]);
+      const parsed = parseQuestionAnswers((r.data as unknown as Record<string, unknown>)[QUESTION_ANSWERS_FIELD]);
+      // CASES: body.messages is the case's view, so an answer written for another case never closes a question here,
+      // and a borrowed fact never answers one.
+      const answers = notSaid.length ? withoutBorrowedEvidence(parsed, notSaid, body.messages) : parsed;
       out = { ...out, question_list: updateQuestionList(storedList, out.follow_up_questions ?? [], answers, body.messages) } as typeof out;
     }
     // THANKS_NO_REPLY: the model's answer, kept only when its evidence is in the latest customer message (else null);
@@ -259,6 +311,77 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
 });
 
 const QUOTE_READ_FAILED = 'Offerten kunde inte läsas, så ingen ny version sparades. Kontrollera offerten.';
+
+type Db = AuthContext['db'];
+type Rows = { data: unknown; error: { code?: string } | null };
+const rowsOf = (r: Rows) => Array.isArray(r.data) ? r.data as Record<string, unknown>[] : [];
+// A table, relationship or function the proposed SQL adds and that is not applied yet.
+const caseSqlMissing = (e: { code?: string } | null) => !!e && ['PGRST200', 'PGRST202', 'PGRST205', '42883', '42P01'].includes(String(e.code));
+
+/**
+ * CASES: the case's own messages and the customer messages linked to it (case_message_links), each as the case sees it
+ * (caseMessageParts), in the conversation's time order. Null (today's path) when the table is not there; 'failed' when
+ * a read failed, never taken for "no links".
+ */
+async function loadCaseView(db: Db, companyId: string, threadId: string, own: ConversationMessage[]): Promise<{ messages: ConversationMessage[]; parts: CaseViewMessage[] } | 'failed' | null> {
+  const columns = 'message_id,thread_id,evidence,linked_by';
+  const [here, elsewhere] = await Promise.all([
+    // Messages of other cases linked to this one, with the message itself.
+    db.from('case_message_links').select(`${columns},messages!inner(id,thread_id,from,text,sent_at,created_at,delivery_status)`)
+      .eq('company_id', companyId).eq('thread_id', threadId) as unknown as Promise<Rows>,
+    // This case's messages linked to other cases: their excerpts are those cases' words.
+    db.from('case_message_links').select(`${columns},messages!inner(thread_id)`)
+      .eq('company_id', companyId).eq('messages.thread_id', threadId) as unknown as Promise<Rows>,
+  ]);
+  if (caseSqlMissing(here.error) || caseSqlMissing(elsewhere.error)) return null;
+  if (here.error || elsewhere.error) return 'failed';
+  const links = readCaseLinks([...rowsOf(here), ...rowsOf(elsewhere)]);
+  const ownIds = new Set(own.map((m) => m.id));
+  const linked = new Map<string, ConversationMessage & { thread_id: string }>();
+  for (const row of rowsOf(here)) {
+    const m = row['messages'] as Record<string, unknown> | null;
+    if (!m || typeof m['id'] !== 'string' || typeof m['thread_id'] !== 'string' || m['thread_id'] === threadId || ownIds.has(m['id'])) continue;
+    // Only what the conversation loader would read: a delivered customer message.
+    if (m['from'] !== 'kund' || m['delivery_status'] !== 'sent' || typeof m['text'] !== 'string') continue;
+    linked.set(m['id'], { id: m['id'], thread_id: m['thread_id'], from: 'kund', text: m['text'], sent_at: String(m['sent_at'] ?? ''), created_at: String(m['created_at'] ?? '') });
+  }
+  const all: (ConversationMessage & { thread_id: string })[] = [...own.map((m) => ({ ...m, thread_id: threadId })), ...linked.values()];
+  // The loader's order (sent_at, created_at, id); without linked messages the order is the loader's own.
+  if (linked.size) all.sort((a, b) => a.sent_at.localeCompare(b.sent_at) || a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  const messages: ConversationMessage[] = [], parts: CaseViewMessage[] = [];
+  for (const m of all) {
+    const view = caseMessageParts(m, threadId, links);
+    if (view.seen === null) continue;
+    messages.push({ id: m.id, from: m.from, text: view.seen, sent_at: m.sent_at, created_at: m.created_at });
+    parts.push({ from: m.from, text: view.seen, other: view.other });
+  }
+  return { messages, parts };
+}
+
+/**
+ * CASES: background facts from the customer's other cases (the other cases of this conversation are among them) and
+ * the customer card, through the pure rules of case-background.ts. Only when the customer has another case. Optional
+ * context: a failed read leaves that part out and never fails the interpretation.
+ */
+async function loadBackground(db: Db, companyId: string, threadId: string, customerId: string, card: { place?: string | null; address?: string | null } | null): Promise<BackgroundFact[]> {
+  try {
+    const threads = await (db.from('threads').select('id,place,interpretation,last_message_at').eq('company_id', companyId).eq('customer_id', customerId)
+      .order('last_message_at', { ascending: false, nullsFirst: false }).limit(MAX_BACKGROUND_CASES + 1) as unknown as Promise<Rows>);
+    if (threads.error) return [];
+    const others = rowsOf(threads).filter((t) => typeof t['id'] === 'string' && t['id'] !== threadId).slice(0, MAX_BACKGROUND_CASES);
+    if (!others.length) return [];
+    const quotes = await (db.from('quotes').select('thread_id,nr,version').eq('company_id', companyId).in('thread_id', others.map((t) => t['id'] as string))
+      .order('version', { ascending: false }) as unknown as Promise<Rows>);
+    const nr = new Map<string, string>();
+    if (!quotes.error) for (const q of rowsOf(quotes)) if (typeof q['thread_id'] === 'string' && !nr.has(q['thread_id']) && q['nr'] != null) nr.set(q['thread_id'], String(q['nr']));
+    const cases: PriorCase[] = others.map((t) => ({ threadId: t['id'] as string, quoteNr: nr.get(t['id'] as string) ?? null,
+      place: typeof t['place'] === 'string' ? t['place'] : null, interpretation: t['interpretation'],
+      lastActivity: typeof t['last_message_at'] === 'string' ? t['last_message_at'] : null }));
+    return buildCaseBackground({ currentThreadId: threadId, cases, customer: card });
+  } catch {
+    return [];
+  }
+}
 
 type QuoteBase = { kind: 'won' } | { kind: 'failed' }
   | { kind: 'ok'; current: MergeLine[] | null; lastAi: MergeLine[] | null; owners: number; addOn: boolean; prisform: string };

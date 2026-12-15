@@ -3,23 +3,37 @@
 // and the app's tests use the same rules. interpret-request uses it under CASES (write-reply is step 4).
 //
 // A case only sees its own messages. What may follow the customer from their other cases is background facts:
-// housing, address, rooms, sizes and materials, read from those cases' saved interpretations and the customer card.
-// Code decides what passes, not the model:
+// housing, address, rooms, sizes, materials and installations (the panel, the facade), read from those cases' saved
+// interpretations and the customer card. Code decides what passes, not the model:
 //   - only threads.place, the interpretation's place, job/customer address values and its 'info'/'trygg' facts are
 //     read; items, quote lines, assumptions, questions and every other field are never read;
-//   - a fact sentence passes only when it names housing, a room, a size or a material, and is refused when it holds an
-//     amount, a price or order word, a moment id or name, a quote line's text, a quote number, or a number that is not
-//     a size, a room count or a building year (so "6 spotlights" never passes);
-//   - a fact that was itself borrowed ("Hämtat från tidigare ärende: …") is never borrowed again.
-// Every fact is marked 'hämtat' with its source case (thread id, quote nr) or the customer card. Borrowed facts never
-// count as something the customer said in this case: evidenceSource/withoutBorrowedEvidence let the wiring keep them
-// from answering a question or grounding a priced item, so the question list and scopeToActiveJob still ask.
+//   - a fact sentence passes only when it names housing, a room, a size, a material or an installation, and is refused
+//     when it holds an amount, a price or order word, a moment id or name, a quote line's text, a quote number, or a
+//     number that is not a size, a room count or a building year (so "6 spotlights" never passes);
+//   - a fact that was itself borrowed ("Hämtat från tidigare ärende …") is never borrowed again.
+//
+// A borrowed fact is never a fact of this case: any of them can differ for this job or be outdated (the panel may have
+// been replaced, the job may be somewhere else). It is only
+//   (a) a hint in the prompt (caseBackgroundBlock): the AI may ask a short confirming question when the fact matters
+//       ("Är det samma elcentral som förra gången, en Hager med plats för fler säkringar?"), never assume it, and never
+//       use it for items, quantities, catalog choices, prices or any field;
+//   (b) shown to the craftsman as "Hämtat från tidigare ärende (kontrollera): …" (borrowedFactLine).
+// It becomes this case's own fact only when the customer confirms it in this case (the model names it in
+// borrowed_facts_check with the customer's verbatim words, which code finds in a customer message of this case:
+// settleBorrowed) or a member confirms it in the app (confirmed_by 'person', step 5). Until then evidenceSource calls it
+// 'hämtat' and withoutBorrowedEvidence keeps it from answering a question, grounding an item or filling a field.
+// A fact the customer contradicts in this case is dropped, not even shown as a hint. applicableBackground drops every
+// fact tied to another place: when this case's own words or saved address name another address or town, or another
+// property ("sommarstugan", "på jobbet", "hos mamma"), only facts whose source case has the same street and number stay
+// (a source without an address cannot be told apart and is dropped); this case's own words always win.
 //
 // An add-on case (kind 'tillagg') also gets its parent quote's line descriptions as read-only background, without the
 // lines' quantities, unit prices or amounts, so a reply can say what is already included without adding amounts the AI may use.
 
 export const CASE_BACKGROUND_HEADING = 'BAKGRUND FRÅN TIDIGARE ÄRENDEN (endast fakta, aldrig beställning eller pris)';
-export const BORROWED_FACT_PREFIX = 'Hämtat från tidigare ärende: ';
+export const BORROWED_FACT_PREFIX = 'Hämtat från tidigare ärende (kontrollera): ';
+/** A fact the customer confirmed in this case, shown as this case's own. */
+export const CONFIRMED_FACT_PREFIX = 'Bekräftat av kunden: ';
 
 /** At most this many earlier cases are read (newest first). */
 export const MAX_BACKGROUND_CASES = 5;
@@ -34,18 +48,34 @@ export const MAX_ADDON_LINES = 15;
 export const MAX_ADDON_LINE_CHARS = 120;
 export const MAX_ADDON_CHARS = 1500;
 
-export type BackgroundKind = 'boende' | 'adress' | 'rum' | 'storlek' | 'material';
+export type BackgroundKind = 'boende' | 'adress' | 'rum' | 'storlek' | 'material' | 'installation';
+const KINDS: readonly BackgroundKind[] = ['boende', 'adress', 'rum', 'storlek', 'material', 'installation'];
 
-/** One borrowed fact; also the shape saved in thread_cases.borrowed_facts. */
+/**
+ * One borrowed fact; also the shape saved in threads.interpretation.borrowed_facts and thread_cases.borrowed_facts.
+ * status 'hint' is only a hint; 'bekraftad' is this case's own fact (confirmed_by 'kund' with the customer's words as
+ * evidence, or 'person' from the app); 'motsagd' was contradicted by the customer in this case and is never shown.
+ */
 export interface BackgroundFact {
+  /** 'b1', 'b2', … in the order built; the model and the app name a fact by it. */
+  id: string;
   kind: BackgroundKind;
   text: string;
-  /** Always 'hämtat': never something the customer said in this case. */
+  /** Always 'hämtat': it came from another case or the customer card. */
   source: 'hämtat';
   /** 'kundkort' for the customer card, else 'arende' with the source case. */
   origin: 'arende' | 'kundkort';
+  /** The source case (null for the card) and its latest quote number. */
   thread_id: string | null;
   quote_nr: string | null;
+  /** The source case's address (its job address, else the customer address it saved; the card's own address). */
+  source_address: string | null;
+  /** The source case's place (threads.place or its interpretation's place; the card's place). */
+  source_place: string | null;
+  status: 'hint' | 'bekraftad' | 'motsagd';
+  confirmed_by: 'kund' | 'person' | null;
+  /** The customer's words in this case that confirmed or contradicted it. */
+  evidence: string | null;
 }
 
 /** One of the customer's other cases, as the wiring reads it (threads row plus its latest quote number). */
@@ -74,7 +104,7 @@ export interface BackgroundInput {
 }
 
 const KIND_LABEL: Record<BackgroundKind, string> = {
-  boende: 'Boende', adress: 'Adress', rum: 'Rum', storlek: 'Storlek', material: 'Material',
+  boende: 'Boende', adress: 'Adress', rum: 'Rum', storlek: 'Storlek', material: 'Material', installation: 'Installation',
 };
 
 const norm = (s: string) => s.toLocaleLowerCase('sv').replace(/\s+/g, ' ').trim();
@@ -115,6 +145,11 @@ const YEAR = /^(?:18|19|20)\d\d(?!\d)/;
 const BUILDING = words(['bygg'], ['år']);
 
 const KIND_WORDS: [BackgroundKind, RegExp][] = [
+  ['installation', words(
+    ['elcentral', 'proppskåp', 'gruppcentral', 'mätarskåp', 'säkring', 'jordfelsbrytar', 'fasad', 'takpann', 'yttertak', 'värmepump',
+      'ventilation', 'frånluft', 'fjärrvärm', 'bergvärm', 'elpanna', 'varmvattenberedar', 'stambyt', 'avlopp', 'dränering'],
+    [],
+  )],
   ['storlek', new RegExp(`\\d+(?:[.,]\\d+)?\\s*${SIZE_UNIT}${RIGHT}|${LEFT}(?:takhöjd|kvadrat)`, 'iu')],
   ['material', words(
     ['kakel', 'klinker', 'parkett', 'laminat', 'betong', 'gips', 'tegel', 'koppar', 'aluminium', 'marmor', 'natursten', 'vinyl',
@@ -198,19 +233,23 @@ const safeNr = (nr: unknown): string | null => {
   return /^[\p{L}\d-]{1,20}$/u.test(v) ? v : null;
 };
 
+const HINT = { source: 'hämtat' as const, status: 'hint' as const, confirmed_by: null, evidence: null };
+
 /** Facts from one earlier case, in the order housing, address, other facts. */
 function caseFacts(c: PriorCase): BackgroundFact[] {
   const interp = rec(c.interpretation);
   const forbidden = forbiddenTerms(interp);
-  const from = { source: 'hämtat' as const, origin: 'arende' as const, thread_id: c.threadId, quote_nr: safeNr(c.quoteNr) };
+  const source = cleanValue(addressOf(interp?.['job_address']), forbidden, false) ?? cleanValue(addressOf(interp?.['customer_address']), forbidden, false);
+  const place = cleanValue(interp?.['place'], forbidden, true) ?? cleanValue(c.place, forbidden, true);
+  const from = { ...HINT, origin: 'arende' as const, thread_id: c.threadId, quote_nr: safeNr(c.quoteNr), source_address: source, source_place: place };
   const out: BackgroundFact[] = [];
   for (const place of [interp?.['place'], c.place]) {
     const v = cleanValue(place, forbidden, true);
-    if (v) out.push({ kind: 'boende', text: v, ...from });
+    if (v) out.push({ id: '', kind: 'boende', text: v, ...from });
   }
   for (const key of ['job_address', 'customer_address']) {
     const v = cleanValue(addressOf(interp?.[key]), forbidden, false);
-    if (v) out.push({ kind: 'adress', text: v, ...from });
+    if (v) out.push({ id: '', kind: 'adress', text: v, ...from });
   }
   for (const f of list(interp?.['facts'])) {
     // Saved facts are [kind, text] pairs on the thread or { kind, text } in the interpretation.
@@ -219,7 +258,7 @@ function caseFacts(c: PriorCase): BackgroundFact[] {
     for (const sentence of str(pair['text']).split(/(?<=[.!?;])\s+|\n+/)) {
       const s = sentence.replace(/[.!?;]+$/, '').trim();
       const kind = factKind(s, forbidden);
-      if (kind) out.push({ kind, text: s, ...from });
+      if (kind) out.push({ id: '', kind, text: s, ...from });
     }
   }
   return out;
@@ -233,14 +272,14 @@ export function buildCaseBackground(input: BackgroundInput): BackgroundFact[] {
     const key = norm(f.text);
     if (seen.has(key) || out.length >= MAX_BACKGROUND_FACTS) return;
     seen.add(key);
-    out.push(f);
+    out.push({ ...f, id: `b${out.length + 1}` });
   };
   const card = input.customer ?? null;
-  const fromCard = { source: 'hämtat' as const, origin: 'kundkort' as const, thread_id: null, quote_nr: null };
   const cardAddress = cleanValue(card?.address, [], false);
-  if (cardAddress) add({ kind: 'adress', text: cardAddress, ...fromCard });
   const cardPlace = cleanValue(card?.place, [], true);
-  if (cardPlace) add({ kind: 'boende', text: cardPlace, ...fromCard });
+  const fromCard = { ...HINT, origin: 'kundkort' as const, thread_id: null, quote_nr: null, source_address: cardAddress, source_place: cardPlace };
+  if (cardAddress) add({ id: '', kind: 'adress', text: cardAddress, ...fromCard });
+  if (cardPlace) add({ id: '', kind: 'boende', text: cardPlace, ...fromCard });
   const others = input.cases
     .filter((c) => c && typeof c.threadId === 'string' && c.threadId && c.threadId !== input.currentThreadId)
     .slice()
@@ -253,60 +292,232 @@ export function buildCaseBackground(input: BackgroundInput): BackgroundFact[] {
 const sourceLabel = (f: BackgroundFact) =>
   f.origin === 'kundkort' ? 'kundkortet' : f.quote_nr ? `offert #${f.quote_nr}` : 'tidigare ärende';
 
-/** The prompt block for interpret-request and write-reply; empty when there is nothing to borrow. */
+/** The facts still to show as hints: neither confirmed (then they are this case's own) nor contradicted. */
+export const hintsOf = (facts: readonly BackgroundFact[]) => facts.filter((f) => f.status === 'hint');
+
+/**
+ * The hint block for interpret-request and write-reply; empty when there is no hint. Every fact is a hint to confirm,
+ * never a fact of this case; the model reports what the customer confirms or contradicts in borrowed_facts_check.
+ */
 export function caseBackgroundBlock(facts: readonly BackgroundFact[]): string {
-  if (!facts.length) return '';
+  const hints = hintsOf(facts);
+  if (!hints.length) return '';
   const head = [
     CASE_BACKGROUND_HEADING,
-    'Hämtat från kundens andra ärenden. Inget av detta har kunden sagt i det här ärendet: använd det bara som bakgrund, '
-      + 'prissätt aldrig utifrån det och lägg aldrig till arbete därifrån. Avgör en uppgift priset ska kunden bekräfta den i det här ärendet; fråga då.',
+    'Uppgifter från kundens andra ärenden. De gäller inte det här jobbet förrän kunden bekräftar dem här: de kan ha ändrats '
+      + '(till exempel en bytt elcentral) eller gälla en annan plats. Använd dem aldrig som fakta och aldrig för moment, antal, '
+      + 'katalogval, pris, adress eller andra fält. Spelar en uppgift roll för jobbet: ställ en kort bekräftande fråga i stället för att anta, '
+      + `till exempel "Är det samma elcentral som förra gången, en Hager med plats för fler säkringar?". Ange i ${BORROWED_CHECK_FIELD} `
+      + 'varje uppgift (id) som kunden i det här ärendet bekräftar (bekraftad) eller motsäger (motsagd), med kundens ordagranna ord som evidence.',
   ].join('\n');
   let block = head;
-  for (const f of facts) {
-    const line = `\n- [hämtat, ${sourceLabel(f)}] ${KIND_LABEL[f.kind]}: ${f.text}`;
+  for (const f of hints) {
+    const where = f.source_address ?? f.source_place;
+    const line = `\n- ${f.id} [hämtat, ${sourceLabel(f)}${where && where !== f.text ? `, ${where}` : ''}] ${KIND_LABEL[f.kind]}: ${f.text}`;
     if (block.length + line.length > MAX_BLOCK_CHARS) break;
     block += line;
   }
   return block === head ? '' : block;
 }
 
-/** The value to save in thread_cases.borrowed_facts (a JSON array, as the column requires). */
+/** The value to save (threads.interpretation.borrowed_facts, thread_cases.borrowed_facts): a JSON array. */
 export function borrowedFactsValue(facts: readonly BackgroundFact[]): BackgroundFact[] {
   return facts.slice(0, MAX_BACKGROUND_FACTS).map((f) => ({
-    kind: f.kind, text: f.text, source: 'hämtat', origin: f.origin, thread_id: f.thread_id, quote_nr: f.quote_nr,
+    id: f.id, kind: f.kind, text: f.text, source: 'hämtat', origin: f.origin, thread_id: f.thread_id, quote_nr: f.quote_nr,
+    source_address: f.source_address, source_place: f.source_place, status: f.status, confirmed_by: f.confirmed_by, evidence: f.evidence,
   }));
 }
 
-/** Reads a saved thread_cases.borrowed_facts value defensively: anything malformed is dropped. */
+/** Reads a saved borrowed_facts value defensively: anything malformed is dropped; an unknown status is a hint. */
 export function readBorrowedFacts(value: unknown): BackgroundFact[] {
-  const kinds: BackgroundKind[] = ['boende', 'adress', 'rum', 'storlek', 'material'];
   const out: BackgroundFact[] = [];
   for (const v of list(value)) {
     const r = rec(v);
-    if (!r || !kinds.includes(r['kind'] as BackgroundKind)) continue;
+    if (!r || !KINDS.includes(r['kind'] as BackgroundKind)) continue;
     const text = str(r['text']);
     if (!text || text.length > MAX_FACT_CHARS) continue;
+    const status: BackgroundFact['status'] = r['status'] === 'bekraftad' || r['status'] === 'motsagd' ? r['status'] : 'hint';
+    const by: BackgroundFact['confirmed_by'] = r['confirmed_by'] === 'kund' || r['confirmed_by'] === 'person' ? r['confirmed_by'] : null;
+    // A confirmation needs who confirmed it, and the customer's needs their words.
+    const evidence = typeof r['evidence'] === 'string' && r['evidence'].trim() ? r['evidence'].slice(0, MAX_FACT_CHARS) : null;
+    const settled = status === 'hint' || (status === 'bekraftad' && (by === 'person' || (by === 'kund' && evidence))) || (status === 'motsagd' && evidence);
     out.push({
+      id: typeof r['id'] === 'string' && /^b\d{1,3}$/.test(r['id']) ? r['id'] : `b${out.length + 1}`,
       kind: r['kind'] as BackgroundKind, text, source: 'hämtat', origin: r['origin'] === 'kundkort' ? 'kundkort' : 'arende',
       thread_id: typeof r['thread_id'] === 'string' ? r['thread_id'] : null, quote_nr: safeNr(r['quote_nr']),
+      source_address: cleanValue(r['source_address'], [], false), source_place: cleanValue(r['source_place'], [], true),
+      ...(settled ? { status, confirmed_by: status === 'bekraftad' ? by : null, evidence: status === 'hint' ? null : evidence } : { status: 'hint', confirmed_by: null, evidence: null }),
     });
     if (out.length >= MAX_BACKGROUND_FACTS) break;
   }
   return out;
 }
 
-/** The fact line shown under "AI har koll på": ['info', 'Hämtat från tidigare ärende: …'], or null when none. */
+/** The craftsman's line: ['info', 'Hämtat från tidigare ärende (kontrollera): …'] for the hints, or null when none. */
 export function borrowedFactLine(facts: readonly BackgroundFact[]): ['info', string] | null {
-  if (!facts.length) return null;
+  const hints = hintsOf(facts);
+  if (!hints.length) return null;
   let text = BORROWED_FACT_PREFIX.trimEnd();
   let first = true;
-  for (const f of facts) {
-    const part = `${first ? ' ' : '; '}${f.text} (${sourceLabel(f)})`;
+  for (const f of hints) {
+    const part = `${first ? ' ' : '; '}${f.kind === 'adress' ? 'adress ' : ''}${f.text} (${sourceLabel(f)})`;
     if (text.length + part.length > MAX_FACT_LINE_CHARS) break;
     text += part;
     first = false;
   }
   return first ? null : ['info', text];
+}
+
+/** The facts the customer confirmed in this case, as this case's own fact lines. */
+export function confirmedFactLines(facts: readonly BackgroundFact[]): ['info', string][] {
+  return facts.filter((f) => f.status === 'bekraftad').map((f) => ['info', `${CONFIRMED_FACT_PREFIX}${f.text}`]);
+}
+
+// What the customer says about a hint in this case ----------------------------------------------------------------
+
+export const BORROWED_CHECK_FIELD = 'borrowed_facts_check';
+
+export interface BorrowedCheck { id: string; status: 'bekraftad' | 'motsagd'; evidence: string }
+
+/** Adds borrowed_facts_check to the interpretation tool (only while there are hints); nothing else changes. */
+export function withBorrowedCheck<T extends { input_schema: Record<string, unknown> }>(tool: T): T {
+  const properties = (tool.input_schema['properties'] ?? {}) as Record<string, unknown>;
+  return {
+    ...tool,
+    input_schema: {
+      ...tool.input_schema,
+      properties: {
+        ...properties,
+        [BORROWED_CHECK_FIELD]: {
+          type: 'array',
+          description: 'Uppgifter ur BAKGRUND FRÅN TIDIGARE ÄRENDEN som kunden i det här ärendet bekräftar eller motsäger. Tom lista annars.',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              status: { type: 'string', enum: ['bekraftad', 'motsagd'] },
+              evidence: { type: 'string', description: 'Ordagrant utdrag ur kundens meddelande i det här ärendet' },
+            },
+            required: ['id', 'status', 'evidence'],
+          },
+        },
+      },
+    },
+  };
+}
+
+/** Reads the model's borrowed_facts_check defensively. */
+export function parseBorrowedCheck(raw: unknown): BorrowedCheck[] {
+  return list(raw).flatMap((a) => {
+    const r = rec(a);
+    if (!r || typeof r['id'] !== 'string' || typeof r['evidence'] !== 'string' || (r['status'] !== 'bekraftad' && r['status'] !== 'motsagd')) return [];
+    return [{ id: r['id'], status: r['status'] as BorrowedCheck['status'], evidence: r['evidence'] }];
+  }).slice(0, MAX_BACKGROUND_FACTS);
+}
+
+/**
+ * Applies what the model says the customer confirmed or contradicted. Each needs the customer's own words in this
+ * case: the evidence must be in a customer message of this case (code checks), else the fact stays a hint. A model
+ * can never confirm a fact on its own say, and a borrowed fact is never its own evidence.
+ */
+export function settleBorrowed(facts: readonly BackgroundFact[], checks: readonly BorrowedCheck[], messages: readonly CaseMessage[]): BackgroundFact[] {
+  return facts.map((f) => {
+    if (f.status !== 'hint') return f;
+    const c = checks.find((x) => x.id === f.id);
+    const quote = c ? norm(c.evidence) : '';
+    if (!c || quote.length < 2 || norm(f.text).includes(quote)) return f;
+    if (!messages.some((m) => m && m.from === 'kund' && norm(str(m.text)).includes(quote))) return f;
+    const evidence = c.evidence.trim().slice(0, MAX_FACT_CHARS);
+    return c.status === 'bekraftad' ? { ...f, status: 'bekraftad', confirmed_by: 'kund', evidence } : { ...f, status: 'motsagd', confirmed_by: null, evidence };
+  });
+}
+
+/** The facts that still count only as borrowed (not confirmed): what evidenceSource must never take as said. */
+export const unconfirmed = (facts: readonly BackgroundFact[]) => facts.filter((f) => f.status !== 'bekraftad');
+
+// Does a borrowed fact apply to this case? ---------------------------------------------------------------------------
+
+// A street with a number: "Storgatan 12", "Lilla Vägen 3B". The street is the words before the number.
+const STREET_NUMBER = /([\p{L}][\p{L}.'-]*(?:\s+[\p{L}][\p{L}.'-]*){0,3})\s+(\d{1,4})\s*([a-zA-Z])?(?![\p{L}\d])/u;
+// In free text only a street word makes a street-and-number an address ("byta 4 uttag" is not one).
+const STREET_IN_TEXT = new RegExp(`${LEFT}([\\p{L}][\\p{L}'-]*(?:gata|gatan|väg|vägen|gränd|gränden|stig|stigen|backe|backen|torg|torget|`
+  + `allé|allén|leden|slingan|platsen|plan|stråket|liden|höjden|ringen|kroken|svängen|udden))\\s+(\\d{1,4})\\s*([a-zA-Z])?${RIGHT}`, 'giu');
+const key = (street: string, nr: string, letter: string | undefined) => `${norm(street)} ${nr}${(letter ?? '').toLowerCase()}`;
+
+/** Street and number of an address, lower case and single-spaced ("storgatan 12b"), or null when it has none. */
+export function addressKey(value: unknown): string | null {
+  const m = STREET_NUMBER.exec(str(value).split(',')[0] ?? '');
+  return m ? key(m[1]!, m[2]!, m[3]) : null;
+}
+
+// A two-word street written with a capital: "Lilla Vägen 3", "Gamla Torget 2".
+const STREET_TWO_WORDS = new RegExp(`${LEFT}([A-ZÅÄÖ][\\p{L}'-]+\\s+(?:[Gg]atan|[Vv]ägen|[Gg]ränd|[Ss]tigen|[Bb]acken|[Tt]orget|[Aa]llén|[Ll]eden|[Pp]latsen))`
+  + `\\s+(\\d{1,4})\\s*([a-zA-Z])?${RIGHT}`, 'gu');
+
+/** The streets with a number that the customer names in a text ("Storgatan 12"), as addressKey writes them. */
+export function addressesInText(text: string): string[] {
+  const t = str(text);
+  const found = [...t.matchAll(STREET_TWO_WORDS), ...t.matchAll(STREET_IN_TEXT)]
+    .map((m) => ({ at: m.index ?? 0, end: (m.index ?? 0) + m[0].length, key: key(m[1]!, m[2]!, m[3]) }))
+    .sort((a, b) => a.at - b.at || b.end - a.end);
+  // A two-word match covers the compound one inside it.
+  return found.filter((f, i) => !found.slice(0, i).some((g) => g.at <= f.at && g.end >= f.end)).map((f) => f.key);
+}
+
+/** Two street keys name the same address; a key found in free text may lack the first words ("vägen 3" in "lilla vägen 3"). */
+export function sameStreet(a: string | null, b: string | null): boolean {
+  return !!a && !!b && (a === b || a.endsWith(` ${b}`) || b.endsWith(` ${a}`));
+}
+
+// Another property than the one the source case is about: a holiday home, work, a relative's home, another address.
+const OTHER_PROPERTY = words(
+  ['sommarstug', 'fritidshus', 'stugan', 'landställ', 'torpet', 'kolonilott', 'föräldrahem', 'uthyrningsl', 'nyköpt', 'nyinköpt'],
+  [],
+  ['på jobbet', 'på kontoret', 'på arbetet', 'i lokalen', 'på landet', 'i stugan', 'hos mamma', 'hos pappa', 'hos mor', 'hos far',
+    'hos min mamma', 'hos min pappa', 'hos mina föräldrar', 'hos föräldrarna', 'hos svärföräldrarna', 'hos min mor', 'hos min far',
+    'hos min dotter', 'hos min son', 'hos min syster', 'hos min bror', 'hos farmor', 'hos mormor', 'hos farfar', 'hos morfar',
+    'mammas hus', 'pappas hus', 'mammas lägenhet', 'pappas lägenhet', 'en annan adress', 'annan adress', 'ett annat hus',
+    'det andra huset', 'vårt andra hus', 'min andra lägenhet', 'en annan fastighet', 'ny adress', 'nya adressen', 'nya huset', 'nya lägenheten'],
+);
+// A town or district the customer names: "i Täby", "på Södermalm", "ute i Värmdö" (a capital letter after i/på).
+const PLACE_NAME = /(?<![\p{L}\d])(?:[iI]|[pP]å|[uU]te i|[uU]te på|[uU]ppe i|[nN]ere i)\s+([A-ZÅÄÖ][\p{L}-]{2,})/gu;
+
+/** Towns or districts named in the text, lower case. */
+export function placesInText(text: string): string[] {
+  return [...str(text).matchAll(PLACE_NAME)].map((m) => norm(m[1]!));
+}
+
+export interface ApplicableInput {
+  /** This case's own address, from its saved interpretation (job address, else customer address), if any. */
+  caseAddress?: string | null;
+  /** This case's own customer words (the case's view of its customer messages). */
+  customerTexts: readonly string[];
+}
+
+export interface Applicable {
+  facts: BackgroundFact[];
+  /** True when this case's own address is the source cases' address; otherwise the address is shown for checking. */
+  sameAddress: boolean;
+  reason: 'ingen_adress' | 'samma_adress' | 'annan_adress' | 'annan_plats';
+}
+
+/** The borrowed facts that apply to this case (see the file comment); this case's own words always win. */
+export function applicableBackground(facts: readonly BackgroundFact[], input: ApplicableInput): Applicable {
+  const texts = input.customerTexts.map(str).filter(Boolean);
+  if (texts.some((t) => OTHER_PROPERTY.test(t))) return { facts: [], sameAddress: false, reason: 'annan_plats' };
+  const streets = new Set([addressKey(input.caseAddress), ...texts.flatMap(addressesInText)].filter((k): k is string => !!k));
+  const places = new Set(texts.flatMap(placesInText).filter((p) => ![...streets].some((s) => s.split(' ').includes(p))));
+  if (!streets.size && !places.size) return { facts: [...facts], sameAddress: false, reason: 'ingen_adress' };
+  // With an address or a place of its own, only facts from that address apply; a source without an address cannot be told.
+  const kept = facts.filter((f) => {
+    if (!f.source_address) return false;
+    const sourceKey = addressKey(f.source_address);
+    if ([...streets].some((s) => !sameStreet(s, sourceKey))) return false;
+    const source = norm(f.source_address);
+    return [...places].every((p) => source.includes(p));
+  });
+  if (!kept.length) return { facts: [], sameAddress: false, reason: 'annan_adress' };
+  return streets.size ? { facts: kept, sameAddress: true, reason: 'samma_adress' } : { facts: kept, sameAddress: false, reason: 'ingen_adress' };
 }
 
 export type CaseMessage = { from: string; text: string };

@@ -5,6 +5,7 @@ import {
   addOnBackground, type BackgroundFact, borrowedFactLine, borrowedFactsValue, buildCaseBackground, CASE_BACKGROUND_HEADING,
   caseBackgroundBlock, evidenceSource, factKind, MAX_ADDON_CHARS, MAX_ADDON_LINES, MAX_BACKGROUND_CASES, MAX_BACKGROUND_FACTS,
   MAX_BLOCK_CHARS, MAX_FACT_CHARS, MAX_FACT_LINE_CHARS, type PriorCase, readBorrowedFacts, withoutBorrowedEvidence,
+  addressKey, addressesInText, applicableBackground, confirmedFactLines, parseBorrowedCheck, sameStreet, settleBorrowed, unconfirmed,
 } from '../../supabase/functions/_shared/case-background.ts';
 
 // An earlier case's saved interpretation, as interpret-request stores it, with everything that must stay behind.
@@ -156,36 +157,98 @@ describe('bounds', () => {
 
   it('bounds the block and the fact line', () => {
     const facts: BackgroundFact[] = Array.from({ length: 40 }, (_, i) => ({
-      kind: 'material', text: `Material ${i} ${'b'.repeat(140)}`, source: 'hämtat', origin: 'arende', thread_id: `t${i}`, quote_nr: '1002',
+      id: `b${i + 1}`, kind: 'material', text: `Material ${i} ${'b'.repeat(140)}`, source: 'hämtat', origin: 'arende', thread_id: `t${i}`, quote_nr: '1002',
+      source_address: null, source_place: null, status: 'hint', confirmed_by: null, evidence: null,
     }));
     expect(caseBackgroundBlock(facts).length).toBeLessThanOrEqual(MAX_BLOCK_CHARS);
     expect(borrowedFactLine(facts)![1].length).toBeLessThanOrEqual(MAX_FACT_LINE_CHARS);
   });
 });
 
-describe('prompt block, saved value and fact line', () => {
+describe('hint block, saved value and fact line', () => {
   const facts = buildCaseBackground({ currentThreadId: 't-new', cases: [prior()], customer: { address: 'Storgatan 1, 118 20 Stockholm' } });
 
-  it('the block has the heading, the rule and marks every fact hämtat with its source', () => {
+  it('every fact is a hint with an id, its source case and that case\'s place', () => {
+    expect(facts.map((f) => f.id)).toEqual(facts.map((_, i) => `b${i + 1}`));
+    expect(facts[2]).toEqual({ id: 'b3', kind: 'storlek', text: 'Badrummet är 6 kvm', source: 'hämtat', origin: 'arende', thread_id: 't-old', quote_nr: '1002',
+      source_address: 'Storgatan 1, 118 20 Stockholm', source_place: 'BRF-lägenhet, Södermalm', status: 'hint', confirmed_by: null, evidence: null });
+  });
+
+  it('the hint block asks a confirming question instead of assuming, and names every fact with its id and source', () => {
     const block = caseBackgroundBlock(facts);
     expect(block.split('\n')[0]).toBe(CASE_BACKGROUND_HEADING);
-    expect(block).toContain('Inget av detta har kunden sagt i det här ärendet');
-    expect(block).toContain('- [hämtat, kundkortet] Adress: Storgatan 1, 118 20 Stockholm');
-    expect(block).toContain('- [hämtat, offert #1002] Storlek: Badrummet är 6 kvm');
+    expect(block).toContain('De gäller inte det här jobbet förrän kunden bekräftar dem här');
+    expect(block).toContain('Använd dem aldrig som fakta och aldrig för moment, antal, katalogval, pris, adress eller andra fält.');
+    expect(block).toContain('ställ en kort bekräftande fråga i stället för att anta, till exempel "Är det samma elcentral som förra gången, en Hager med plats för fler säkringar?"');
+    expect(block).toContain('- b1 [hämtat, kundkortet] Adress: Storgatan 1, 118 20 Stockholm');
+    expect(block).toContain('- b3 [hämtat, offert #1002, Storgatan 1, 118 20 Stockholm] Storlek: Badrummet är 6 kvm');
   });
 
   it('the saved value is a JSON array that reads back the same', () => {
-    const value = borrowedFactsValue(facts);
+    const value = borrowedFactsValue(settleBorrowed(facts, [{ id: 'b3', status: 'bekraftad', evidence: 'ja, 6 kvm' }], [{ from: 'kund', text: 'Ja, 6 kvm stämmer.' }]));
     expect(Array.isArray(JSON.parse(JSON.stringify(value)))).toBe(true);
     expect(readBorrowedFacts(JSON.parse(JSON.stringify(value)))).toEqual(value);
     expect(readBorrowedFacts([{ kind: 'pris', text: '12 000 kr' }, null, 'x', { kind: 'rum', text: '' }])).toEqual([]);
     expect(readBorrowedFacts({ kind: 'rum' })).toEqual([]);
+    // A confirmation without who or without the customer's words reads back as a hint; a person's needs no words.
+    expect(readBorrowedFacts([{ kind: 'rum', text: 'Två badrum', status: 'bekraftad', confirmed_by: 'kund' }])[0]).toMatchObject({ status: 'hint', confirmed_by: null });
+    expect(readBorrowedFacts([{ kind: 'rum', text: 'Två badrum', status: 'bekraftad' }])[0]).toMatchObject({ status: 'hint' });
+    expect(readBorrowedFacts([{ kind: 'rum', text: 'Två badrum', status: 'bekraftad', confirmed_by: 'person' }])[0]).toMatchObject({ status: 'bekraftad', confirmed_by: 'person' });
   });
 
-  it('the fact line is an info line starting "Hämtat från tidigare ärende:"', () => {
+  it('the craftsman\'s line says "kontrollera"', () => {
     const line = borrowedFactLine(facts)!;
     expect(line[0]).toBe('info');
-    expect(line[1]).toMatch(/^Hämtat från tidigare ärende: Storgatan 1, 118 20 Stockholm \(kundkortet\); BRF-lägenhet, Södermalm \(offert #1002\)/);
+    expect(line[1]).toMatch(/^Hämtat från tidigare ärende \(kontrollera\): adress Storgatan 1, 118 20 Stockholm \(kundkortet\); BRF-lägenhet, Södermalm \(offert #1002\)/);
+  });
+});
+
+describe('a hint becomes this case\'s own fact only when the customer confirms it here', () => {
+  const facts = buildCaseBackground({ currentThreadId: 't-new', cases: [prior({ interpretation: { ...interpretation,
+    facts: [...interpretation.facts, { kind: 'info', text: 'Elcentralen är en Hager med plats för fler säkringar' }] } })] });
+  const panel = facts.find((f) => f.text.startsWith('Elcentralen'))!;
+  const messages = [{ from: 'vv', text: 'Är det samma elcentral som förra gången, en Hager med plats för fler säkringar?' },
+    { from: 'kund', text: 'Ja, samma elcentral.' }];
+
+  it('an installation is borrowed as a hint', () => {
+    expect(panel).toMatchObject({ kind: 'installation', status: 'hint' });
+    expect(caseBackgroundBlock(facts)).toContain(`- ${panel.id} [hämtat, offert #1002, Storgatan 1, 118 20 Stockholm] Installation: Elcentralen är en Hager med plats för fler säkringar`);
+  });
+
+  it('a confirmed fact becomes own: confirmed by the customer\'s words in this case', () => {
+    const out = settleBorrowed(facts, [{ id: panel.id, status: 'bekraftad', evidence: 'Ja, samma elcentral' }], messages);
+    const done = out.find((f) => f.id === panel.id)!;
+    expect(done).toMatchObject({ status: 'bekraftad', confirmed_by: 'kund', evidence: 'Ja, samma elcentral' });
+    expect(confirmedFactLines(out)).toEqual([['info', 'Bekräftat av kunden: Elcentralen är en Hager med plats för fler säkringar']]);
+    // It is no longer a hint, and no longer only borrowed.
+    expect(caseBackgroundBlock(out)).not.toContain('Elcentralen');
+    expect(borrowedFactLine(out)![1]).not.toContain('Elcentralen');
+    expect(unconfirmed(out).map((f) => f.id)).not.toContain(panel.id);
+  });
+
+  it('an unconfirmed one never grounds a price or a field', () => {
+    // The model's word alone, the company's question, or the fact's own text are no confirmation.
+    for (const evidence of ['Ja, samma elcentral', 'Är det samma elcentral', 'Hager med plats för fler säkringar']) {
+      const out = settleBorrowed(facts, [{ id: panel.id, status: 'bekraftad', evidence }], evidence === 'Ja, samma elcentral' ? [messages[0]!] : messages);
+      expect(out.find((f) => f.id === panel.id)!.status).toBe('hint');
+    }
+    const items = [{ moment_name: 'Byte av säkring', evidence: 'Hager med plats för fler säkringar' }];
+    expect(withoutBorrowedEvidence(items, unconfirmed(facts), messages)).toEqual([]);
+    expect(evidenceSource('Storgatan 1, 118 20 Stockholm', unconfirmed(facts), messages)).toBe('hämtat');
+  });
+
+  it('a contradiction drops it, not even shown as a hint', () => {
+    const out = settleBorrowed(facts, [{ id: panel.id, status: 'motsagd', evidence: 'vi har bytt elcentral' }], [{ from: 'kund', text: 'Nej, vi har bytt elcentral sedan dess.' }]);
+    expect(out.find((f) => f.id === panel.id)).toMatchObject({ status: 'motsagd', evidence: 'vi har bytt elcentral' });
+    expect(caseBackgroundBlock(out)).not.toContain('Elcentralen');
+    expect(borrowedFactLine(out)![1]).not.toContain('Elcentralen');
+    expect(confirmedFactLines(out)).toEqual([]);
+  });
+
+  it('parses the model\'s answer defensively', () => {
+    expect(parseBorrowedCheck([{ id: 'b1', status: 'bekraftad', evidence: 'ja' }, { id: 'b2', status: 'kanon', evidence: 'x' }, null, { id: 3 }]))
+      .toEqual([{ id: 'b1', status: 'bekraftad', evidence: 'ja' }]);
+    expect(parseBorrowedCheck('x')).toEqual([]);
   });
 });
 
@@ -260,5 +323,55 @@ describe('addOnBackground', () => {
     const text = addOnBackground('tillagg', { nr: '1002', lines });
     expect(text.split('\n').length - 1).toBeLessThanOrEqual(MAX_ADDON_LINES);
     expect(text.length).toBeLessThanOrEqual(MAX_ADDON_CHARS);
+  });
+});
+
+describe('applicableBackground: another place drops the facts tied to the other place', () => {
+  // The earlier case was at Storgatan 1 (its job address); the card has the same address.
+  const facts = buildCaseBackground({ currentThreadId: 't-new', cases: [prior()], customer: { address: 'Storgatan 1, 118 20 Stockholm' } });
+
+  it('this case at the same address keeps them, still as hints', () => {
+    for (const input of [{ caseAddress: 'storgatan  1', customerTexts: [] }, { customerTexts: ['Hej, det gäller Storgatan 1 igen.'] }]) {
+      const out = applicableBackground(facts, input);
+      expect(out).toMatchObject({ sameAddress: true, reason: 'samma_adress' });
+      expect(out.facts).toEqual(facts);
+      expect(out.facts.every((f) => f.status === 'hint')).toBe(true);
+    }
+  });
+
+  it('no place of its own keeps them as hints', () => {
+    expect(applicableBackground(facts, { customerTexts: ['Kan ni byta en strömbrytare också?'] })).toEqual({ facts, sameAddress: false, reason: 'ingen_adress' });
+  });
+
+  it('another address or town in this case\'s words drops them all', () => {
+    for (const customerTexts of [['Nu gäller det Kvarnvägen 4 i stället.'], ['Jobbet är i Uppsala.']]) {
+      expect(applicableBackground(facts, { customerTexts })).toEqual({ facts: [], sameAddress: false, reason: 'annan_adress' });
+    }
+    expect(applicableBackground(facts, { caseAddress: 'Kvarnvägen 4, Täby', customerTexts: [] }).facts).toEqual([]);
+    // The source address's own town keeps them.
+    expect(applicableBackground(facts, { customerTexts: ['Det är här i Stockholm.'] }).facts).toEqual(facts);
+  });
+
+  it.each(['Kan ni titta på sommarstugan?', 'Det gäller elen på jobbet.', 'Jag behöver hjälp hos mamma.', 'Det är i fritidshuset.', 'Det gäller en annan adress.'])(
+    'another property drops them all: %s', (text) => {
+      expect(applicableBackground(facts, { customerTexts: ['Hej!', text] })).toEqual({ facts: [], sameAddress: false, reason: 'annan_plats' });
+    });
+
+  it('a source without an address cannot be told apart, so a case with its own address drops it', () => {
+    const none = buildCaseBackground({ currentThreadId: 'x', cases: [prior({ interpretation: { facts: [{ kind: 'info', text: 'Köket har ekparkett' }] } })] });
+    expect(none[0]?.source_address).toBeNull();
+    expect(applicableBackground(none, { customerTexts: ['Det gäller Storgatan 1.'] }).facts).toEqual([]);
+    expect(applicableBackground(none, { customerTexts: ['Hej'] }).facts).toEqual(none);
+  });
+
+  it('street keys', () => {
+    expect(addressKey('Storgatan 12B, 118 20 Stockholm')).toBe('storgatan 12b');
+    expect(addressKey('Lilla  Vägen 3')).toBe('lilla vägen 3');
+    expect(addressKey('Södermalm')).toBeNull();
+    expect(addressesInText('Vi vill byta 4 uttag på Lilla Vägen 3, inte storgatan 12.')).toEqual(['lilla vägen 3', 'storgatan 12']);
+    expect(addressesInText('Lägenheten ligger på plan 2.')).toEqual([]);
+    expect(sameStreet('lilla vägen 3', 'vägen 3')).toBe(true);
+    expect(sameStreet('storgatan 1', 'storgatan 12')).toBe(false);
+    expect(sameStreet(null, 'storgatan 1')).toBe(false);
   });
 });
