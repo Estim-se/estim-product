@@ -117,7 +117,7 @@ const norm = (s: string) => s.toLocaleLowerCase('sv').replace(/\s+/g, ' ').trim(
 /**
  * The items a case may price. An item whose evidence the customer wrote only among another case's words (not in what
  * this case sees) is left out (`elsewhere`); one whose evidence is only a fact borrowed from another case
- * (case-background.ts) is not priced and goes to a person (`borrowed`). Without evidence, or with evidence found
+ * (case-background.ts) is not priced either (`borrowed`; the AI asks the customer, the craftsman is not warned). Without evidence, or with evidence found
  * nowhere, an item is kept as today: the existing rules decide.
  */
 export function caseItems<T extends { moment_name: string; evidence?: unknown }>(items: readonly T[], view: readonly CaseViewMessage[], borrowed: readonly BackgroundFact[] = []) {

@@ -5,8 +5,8 @@
 // items, keeps an earlier job's items on a "new request", gets background facts from the other case (never amounts)
 // and keeps its own question list. With CASES off the prompt, the tool, the database calls and the saved result are
 // today's. Synthetic data only.
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { FEATURE_FLAGS } from '../../supabase/functions/_shared/feature-flag.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { flagParts } from '../../supabase/functions/_shared/feature-flag.ts';
 
 type Msg = { id: string; thread_id: string; from: string; text: string; sent_at: string; created_at: string; delivery_status: string };
 type Query = { table: string; columns: string | undefined; filters: [string, unknown][]; update?: Record<string, unknown> };
@@ -57,6 +57,11 @@ function respond(q: Query, one: boolean): { data: unknown; error: unknown } {
       return { data: rows, error: null };
     }
     case 'feature_tests': return { data: one ? null : [], error: null };
+    case 'messages': {
+      // The latest customer message of a case: the age of its facts.
+      const latest = state.messages.filter(m => m.thread_id === filter(q, 'thread_id') && m.from === 'kund').sort((a, b) => b.sent_at.localeCompare(a.sent_at))[0];
+      return { data: latest ? { sent_at: latest.sent_at } : null, error: null };
+    }
     default: return { data: null, error: null };
   }
 }
@@ -109,7 +114,8 @@ function conversation(channel: 'email' | 'wa') {
   state.threads = {
     A: thread('A', channel, { items: [item('plain', 4, 'byta 4 uttag i köket')], facts: [] }, '10:00'),
     B: thread('B', channel, { items: [item('charger', 1, 'en laddbox installerad')], place: 'Villa med betongplatta',
-      facts: [{ kind: 'info', text: 'Garaget har betonggolv' }, { kind: 'info', text: 'Uppskattat pris 18 000 kr inkl. moms' }] }, '09:40'),
+      facts: [{ kind: 'info', text: 'Kunden vill bli kontaktad via sms' }, { kind: 'info', text: 'Garaget har betonggolv' },
+        { kind: 'info', text: 'Uppskattat pris 18 000 kr inkl. moms' }] }, '09:40'),
   };
   state.messages = [
     msg('a1', 'A', 'kund', 'Hej! Jag vill byta 4 uttag i köket.', '09:00'),
@@ -124,11 +130,16 @@ function conversation(channel: 'email' | 'wa') {
 beforeEach(async () => {
   Object.assign(state, { env: {}, answer: {}, calls: [], queries: [], rpc: [], linksError: null });
   conversation('email');
+  // Two weeks after the conversation: within FACT_FRESH_DAYS.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date('2026-12-15T12:00:00Z'));
   vi.stubGlobal('Deno', { serve: (handler: (req: Request) => Promise<Response>) => { state.handler = handler; }, env: { get: (name: string) => state.env[name] } });
   vi.resetModules();
   const edgeModule = '../../supabase/functions/interpret-request/index.ts';
   await import(/* @vite-ignore */ edgeModule);
 });
+
+afterEach(() => { vi.useRealTimers(); });
 
 /** One run for a case: what the model was asked, the database calls and what was saved. */
 async function run(threadId: string, env: Record<string, string>, answer: Record<string, unknown>) {
@@ -145,7 +156,7 @@ async function run(threadId: string, env: Record<string, string>, answer: Record
 const caseTables = (queries: string) => (JSON.parse(queries) as Query[]).filter(q => q.table === 'case_message_links' || (q.table === 'threads' && q.filters.some(([c]) => c === 'customer_id')));
 
 // The registry gets CASES' WhatsApp part in step 2; until then a WhatsApp thread is covered by the flag-off tests only.
-const CASE_CHANNELS = (FEATURE_FLAGS.CASES.parts ?? []).includes('whatsapp') ? (['email', 'wa'] as const) : (['email'] as const);
+const CASE_CHANNELS = flagParts('CASES').includes('whatsapp') ? (['email', 'wa'] as const) : (['email'] as const);
 const casesOn = (channel: 'email' | 'wa') => ({ CASES: channel === 'wa' ? 'whatsapp' : 'email', JOB_SCOPE: 'email' });
 const casesOff = (channel: 'email' | 'wa') => ({ JOB_SCOPE: 'email', ...(channel === 'wa' ? { CASES: 'email' } : {}) });
 
@@ -167,7 +178,7 @@ describe.each(CASE_CHANNELS)('CASES on (%s): a reply about two cases', channel =
     conversation(channel);
     const b = await run('B', casesOn(channel), both);
     expect(b.status).toBe(200);
-    expect(b.prompt).toContain(`kund: Hej, jag vill också ha en laddbox installerad.\nvv: Hur långt är det till elcentralen?\nkund: ${CHARGER_WORDS.slice(0, -1)} … Det är 15 meter till elcentralen från garaget.`);
+    expect(b.prompt).toContain(`kund: Hej, jag vill också ha en laddbox installerad.\nvv: Hur långt är det till elcentralen?\nkund: ${CHARGER_WORDS} … Det är 15 meter till elcentralen från garaget.`);
     expect(b.prompt).not.toContain('6 uttag');
     expect(b.lines).toEqual(['Installation av laddbox: 4', 'Installation av laddbox · material: 1']);
     expect(b.saved!.facts).toContainEqual(['warn', 'Utelämnat, hör till ett annat ärende i konversationen: Byte av uttag']);
@@ -180,48 +191,64 @@ describe.each(CASE_CHANNELS)('CASES on (%s): a reply about two cases', channel =
     expect(off.lines).toEqual(['Byte av uttag: 3', 'Byte av uttag · material: 6', 'Installation av laddbox: 4', 'Installation av laddbox · material: 1']);
   });
 
-  it('facts from the other case are only hints to confirm: never its amounts or items, never an item, the place or a fact here', async () => {
+  it('facts from the other case: customer facts are used, place facts wait for one question; never amounts, items, the place, a fact here or a warning', async () => {
     conversation(channel);
     const a = await run('A', casesOn(channel), { job_relation: 'andring', place: 'Villa med betongplatta',
       facts: [{ kind: 'info', text: 'Garaget har betonggolv' }, { kind: 'info', text: 'Köket ska ha 6 uttag' }],
       items: [item('plain', 6, 'Vi tar 6 uttag i köket'), item('dimmer', 1, 'Garaget har betonggolv')] });
     expect(a.prompt).toContain('BAKGRUND FRÅN TIDIGARE ÄRENDEN (endast fakta, aldrig beställning eller pris)');
-    expect(a.prompt).toContain('ställ en kort bekräftande fråga i stället för att anta');
-    expect(a.prompt).toContain('- b1 [hämtat, offert #1002] Boende: Villa med betongplatta');
-    expect(a.prompt).toContain('- b2 [hämtat, offert #1002, Villa med betongplatta] Material: Garaget har betonggolv');
-    expect(a.prompt).not.toContain('18 000');
-    expect(a.prompt).not.toContain('Installation av laddbox');
+    expect(a.prompt).toContain('GÄLLER (nyligen, samma plats eller om kunden): använd utan att fråga.\n- b2 [hämtat, offert #1002, 2026-12-01] Kunden: Kunden vill bli kontaktad via sms');
+    expect(a.prompt).toContain('SAMMA PLATS? p1 (Villa med betongplatta): gäller bara om jobbet är på samma plats.');
+    expect(a.prompt).toContain('"Gäller det samma hus som förra gången?", aldrig en fråga per uppgift.\n- b1 [hämtat, offert #1002, 2026-12-01] Boende: Villa med betongplatta\n- b3 [hämtat, offert #1002, 2026-12-01] Material: Garaget har betonggolv');
+    // The other case's amount and items never reach the background (the catalog lists every moment anyway).
+    const block = a.prompt.slice(a.prompt.indexOf('BAKGRUND FRÅN TIDIGARE ÄRENDEN'));
+    expect(block).not.toContain('18 000');
+    expect(block).not.toContain('laddbox');
     expect(Object.keys(state.calls[0]!.tool.input_schema.properties)).toContain('borrowed_facts_check');
+    // The dimmer rests only on a borrowed fact: not priced, silently, and the confidence is not lowered for it.
     expect(a.lines).toEqual(['Byte av uttag: 3', 'Byte av uttag · material: 6']);
     const facts = a.saved!.facts;
-    expect(facts).toContainEqual(['info', 'Hämtat från tidigare ärende (kontrollera): Villa med betongplatta (offert #1002); Garaget har betonggolv (offert #1002)']);
-    expect(facts).toContainEqual(['warn', 'Inte prissatt, kunden har inte bett om det i det här ärendet: Dimmer. Kontrollera innan svaret skickas.']);
-    // The model's borrowed fact and place are not this case's; its own fact stays.
+    expect(facts.filter(f => f[0] === 'warn')).toEqual([]);
+    expect(a.saved!.interpretation).toMatchObject({ confidence: 'hög', place: null });
+    // The craftsman only sees what the AI uses, without marks; the model's borrowed fact and place are not this case's.
+    expect(facts).toContainEqual(['info', 'Hämtat från tidigare ärende: Kunden vill bli kontaktad via sms (offert #1002)']);
     expect(facts).not.toContainEqual(['info', 'Garaget har betonggolv']);
     expect(facts).toContainEqual(['info', 'Köket ska ha 6 uttag']);
-    expect(a.saved!.interpretation).toMatchObject({ place: null, confidence: 'låg', auto_send_allowed: false });
     expect(state.queries.some(q => q.update && 'place' in q.update)).toBe(false);
-    expect((a.saved!.interpretation['borrowed_facts'] as { id: string; status: string; thread_id: string; quote_nr: string }[]).map(f => [f.id, f.status, f.thread_id, f.quote_nr]))
-      .toEqual([['b1', 'hint', 'B', '1002'], ['b2', 'hint', 'B', '1002']]);
+    expect((a.saved!.interpretation['borrowed_facts'] as { id: string; scope: string; state: string; thread_id: string; source_date: string }[])
+      .map(f => [f.id, f.scope, f.state, f.thread_id, f.source_date]))
+      .toEqual([['b1', 'plats', 'samma_plats', 'B', '2026-12-01T09:30:00.000Z'], ['b2', 'kund', 'galler', 'B', '2026-12-01T09:30:00.000Z'], ['b3', 'plats', 'samma_plats', 'B', '2026-12-01T09:30:00.000Z']]);
+    expect(a.saved!.interpretation['borrowed_place']).toEqual({});
   });
 
-  it('a hint the customer confirms in this case becomes this case\'s own fact', async () => {
+  it('the customer says it is the same house: the place facts apply', async () => {
     conversation(channel);
-    state.messages.push(msg('a4', 'A', 'kund', 'Ja, garaget har fortfarande betonggolv.', '10:05'));
-    const answer = { job_relation: 'andring', items: [], borrowed_facts_check: [{ id: 'b2', status: 'bekraftad', evidence: 'garaget har fortfarande betonggolv' }, { id: 'b1', status: 'bekraftad', evidence: 'påhittat' }] };
-    const a = await run('A', casesOn(channel), answer);
-    expect(a.saved!.facts).toContainEqual(['info', 'Bekräftat av kunden: Garaget har betonggolv']);
-    expect(a.saved!.facts).toContainEqual(['info', 'Hämtat från tidigare ärende (kontrollera): Villa med betongplatta (offert #1002)']);
-    expect(a.saved!.interpretation['borrowed_facts']).toMatchObject([{ id: 'b1', status: 'hint' }, { id: 'b2', status: 'bekraftad', confirmed_by: 'kund', evidence: 'garaget har fortfarande betonggolv' }]);
+    state.messages.push(msg('a4', 'A', 'kund', 'Ja, det är samma hus som förra gången.', '10:05'));
+    const a = await run('A', casesOn(channel), { job_relation: 'andring', items: [], borrowed_facts_check: [{ id: 'p1', status: 'samma', evidence: 'samma hus som förra gången' }] });
+    expect(a.saved!.interpretation['borrowed_place']).toEqual({ 'plats:villa med betongplatta': { state: 'samma', by: 'kund', evidence: 'samma hus som förra gången' } });
+    expect(a.saved!.facts).toContainEqual(['info', 'Hämtat från tidigare ärende: Villa med betongplatta (offert #1002); Kunden vill bli kontaktad via sms (offert #1002); Garaget har betonggolv (offert #1002)']);
   });
 
-  it('another place in this case\'s words drops every hint', async () => {
+  it('another place drops the place facts silently and keeps the customer facts', async () => {
     conversation(channel);
     state.messages.push(msg('a4', 'A', 'kund', 'Uttagen gäller sommarstugan, inte huset.', '10:05'));
     const a = await run('A', casesOn(channel), { job_relation: 'andring', items: [] });
-    expect(a.prompt).not.toContain('BAKGRUND FRÅN TIDIGARE ÄRENDEN');
-    expect(Object.keys(state.calls[0]!.tool.input_schema.properties)).not.toContain('borrowed_facts_check');
+    expect(a.prompt).toContain('Kunden vill bli kontaktad via sms');
+    expect(a.prompt).not.toContain('betonggolv');
+    expect(a.prompt).not.toContain('SAMMA PLATS');
+    expect(a.savedJson).not.toContain('betonggolv');
+    expect(a.saved!.facts.filter(f => f[0] === 'warn')).toEqual([]);
+  });
+
+  it(`an old fact is not shown to the craftsman; the AI uses it only after asking the customer, when it decides the price`, async () => {
+    conversation(channel);
+    vi.setSystemTime(new Date('2027-02-15T12:00:00Z'));
+    state.messages.push(msg('a4', 'A', 'kund', 'Det är samma hus.', '10:05'));
+    const a = await run('A', casesOn(channel), { job_relation: 'andring', items: [] });
+    expect(a.prompt).toContain('ÄLDRE ÄN 30 DAGAR: kan ha ändrats. Avgör uppgiften priset: bekräfta den med kunden i en kort fråga bland de andra frågorna (follow_up_questions)');
+    expect(a.prompt).not.toContain('GÄLLER');
     expect(a.savedJson).not.toContain('Hämtat från tidigare ärende');
+    expect(a.saved!.facts.filter(f => f[0] === 'warn')).toEqual([]);
   });
 
   it('the question list runs per case: an answer written for the other case never closes this case\'s question', async () => {
