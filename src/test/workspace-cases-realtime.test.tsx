@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import { CASES_REALTIME_TABLES, REALTIME_TABLES } from '@/lib/realtime-refresh';
 
 type PgFilter = { event: string; schema: string; table: string; filter?: string };
@@ -17,6 +17,9 @@ const fx = vi.hoisted(() => ({
   removed: [] as string[],
   workspace: null as Record<string, unknown> | null,
   loadCalls: 0,
+  queryClient: { clear: vi.fn(), cancelQueries: vi.fn(), invalidateQueries: vi.fn() },
+  router: { invalidate: vi.fn() },
+  navigate: vi.fn(),
 }));
 
 function makeChannel(name: string): FakeChannel {
@@ -40,11 +43,11 @@ function makeChannel(name: string): FakeChannel {
 }
 
 vi.mock('@tanstack/react-query', () => ({
-  useQueryClient: () => ({ clear: vi.fn(), cancelQueries: vi.fn(), invalidateQueries: vi.fn() }),
+  useQueryClient: () => fx.queryClient,
 }));
 vi.mock('@tanstack/react-router', () => ({
-  useRouter: () => ({ invalidate: vi.fn() }),
-  useNavigate: () => vi.fn(),
+  useRouter: () => fx.router,
+  useNavigate: () => fx.navigate,
   useRouterState: () => '/inkorg',
 }));
 vi.mock('@tanstack/react-start', () => ({
@@ -87,7 +90,12 @@ vi.mock('@/lib/person-draft.functions', () => ({
   keepDraftHold: vi.fn(),
 }));
 
-import { WorkspaceProvider } from '@/components/estim/workspace-provider';
+import { useWorkspace, WorkspaceProvider } from '@/components/estim/workspace-provider';
+
+function CompanyProbe() {
+  const { data } = useWorkspace();
+  return <span data-testid="company">{data?.company?.id ?? 'loading'}</span>;
+}
 
 function baseWorkspace(parts?: Record<string, string[]>) {
   return {
@@ -167,8 +175,9 @@ describe('WorkspaceProvider cases realtime channel', () => {
   it('creates no realtime channels when VITE_INBOX_REALTIME is off even if CASES is on', async () => {
     vi.stubEnv('VITE_INBOX_REALTIME', 'false');
     fx.workspace = baseWorkspace({ CASES: ['email', 'whatsapp'] });
-    render(<WorkspaceProvider><div /></WorkspaceProvider>);
-    await waitFor(() => expect(fx.loadCalls).toBe(1));
+    render(<WorkspaceProvider><CompanyProbe /></WorkspaceProvider>);
+    await waitFor(() => expect(screen.getByTestId('company').textContent).toBe('c1'));
+    expect(fx.loadCalls).toBe(1);
     expect(fx.channels).toEqual([]);
   });
 });
