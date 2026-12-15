@@ -21,7 +21,8 @@ describe("one source for the shared reply rules", () => {
   });
 
   it("the shared rules use the softer material sentence and never ask for a time the customer already gave", () => {
-    expect(prompts).toContain("kan ändras om kunden väljer andra produkter");
+    expect(prompts).toContain("Olika faktorer kan komma att ändra produkter och priser.");
+    expect(prompts).toContain("Nämner svaret inget pris, skriv ingen materialmening");
     expect(prompts).not.toContain("och att dyrare produkter tillkommer");
     expect(prompts).toContain("Be då aldrig kunden föreslå en annan eller en ny tid");
     expect(prompts).toContain("nämn kundens tid bara en gång i svaret");
