@@ -136,3 +136,34 @@ the page is reached; their state is untouched and they show again on any other r
 Rows are append-only for the application (no role may change or delete them; only the database owner could), kept
 with no expiry while the company exists, and deleted together with the company (`ON DELETE CASCADE`). Whether records
 should outlive a deleted company, and for how long, is still to be decided before production.
+
+## Phase 4: integrations and onboarding (flag `SUPPORT_INTEGRATIONS`, off by default)
+
+Needs `SUPPORT_MODE` for the same company. Registered in `FEATURE_FLAGS`, so it can be switched on per test company
+on the page "Tester" like the other support flags. With it on, the support view gets a "Kanaler" tab
+(`src/components/estim/support/support-integrations.tsx`); with it off the tab is hidden and nothing else changes.
+No SQL: phase 4 adds no table or database function.
+
+Both server functions (`loadSupportIntegrations`, `supportManageWhatsApp` in `src/lib/support/support.functions.ts`)
+check `SUPPORT_INTEGRATIONS` from the secrets, then run the whole support gate (session, platform admin now,
+`SUPPORT_MODE` for the company, active company, access record), then `SUPPORT_INTEGRATIONS` for the company.
+
+- **WhatsApp.** The tab shows the company's latest requests (number, display name, status, failure reason) and
+  whether a number is connected (only the last four digits of `phone_number_id`). While `WHATSAPP_ONBOARDING` is `1`
+  the admin can mark a request in progress, failed (with the reason shown to the customer) or cancelled, and connect
+  or replace the number. These are the existing platform-admin steps in `src/lib/whatsapp-admin.server.ts`, called
+  unchanged: `support-integrations.server.ts` first checks that the request is an open request of the gated company
+  (that module's own status steps look a request up by id only), and the number is always saved for the gated
+  company. Each step writes that module's own `audit_log` event with the admin's user id, as on the Administration
+  page. Connecting asks for a confirmation that incoming WhatsApp messages to the number will reach this company.
+  Nothing is sent and no AI job is queued.
+- **Email.** Read-only: address, provider, status, last event and watch address (never the connection id), with what
+  the owner should do and the owners' names and sign-in addresses to contact. Connecting, reconnecting and
+  disconnecting stay the owner's own sign-in with Google or Microsoft (`nylas-connect` is owner-only); support mode
+  cannot start, finish or revoke a mailbox connection.
+- **Onboarding.** Read-only: status, each step's state and pending invitations (address, role, expiry; never the
+  token). The onboarding is continued and invitations are sent from Administration, as today.
+
+Limitations: disconnecting a WhatsApp number is not offered, because no existing authorized mechanism does it; the
+email OAuth flow is not offered, by design. The refusals `integrations_off`, `wa_off`, `wa_failed` and `invalid` are
+shown inside the tab; every other refusal closes the view as in phase 1.

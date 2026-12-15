@@ -25,7 +25,7 @@ vi.mock('@/lib/access.server', () => ({ readAccess: fx.readAccess }));
 import {
   checkSupportAccess, endSupportSession, loadSupportAdmin, loadSupportDiagnostics, loadSupportThread, loadSupportThreadDiagnostics,
   loadSupportWorkspace, supportAvailability, supportConfirmDocument, supportPrepareDocument, supportSaveCompany, supportSaveMoment,
-  supportUpdateDocument,
+  supportUpdateDocument, loadSupportIntegrations, supportManageWhatsApp,
 } from '@/lib/support/support.functions';
 import { parseCompanyId, parseCompanyIds, parseThreadRequest, supportDenyCode } from '@/lib/support/support-rules';
 
@@ -117,6 +117,59 @@ describe('support change functions', () => {
     fx.readAccess.mockReset();
     fx.readAccess.mockResolvedValue({ platform: false, membership: null });
     for (const call of changeCalls()) expect(await code(call())).toBe('not_admin');
+    expect(fx.readAccess).toHaveBeenCalled();
+  });
+});
+
+// Phase 4: the "Kanaler" tab refuses before anything is touched while SUPPORT_MODE, SUPPORT_INTEGRATIONS or (for a
+// WhatsApp step) WHATSAPP_ONBOARDING is off, and before the service-role client for someone who is not an admin.
+const REQUEST = '00000000-0000-4000-8000-0000000000e1';
+const integrationCalls = (): (() => unknown)[] => [
+  () => loadSupportIntegrations({ data: { companyId: COMPANY }, context } as never),
+  () => supportManageWhatsApp({ data: { companyId: COMPANY, action: { kind: 'in_progress', requestId: REQUEST } }, context } as never),
+  () => supportManageWhatsApp({ data: { companyId: COMPANY, action: { kind: 'connect', phoneNumberId: '123' } }, context } as never),
+];
+
+describe('support integration functions', () => {
+  it('refuse with SUPPORT_INTEGRATIONS off before any read', async () => {
+    vi.stubEnv('SUPPORT_MODE', 'live');
+    vi.stubEnv('WHATSAPP_ONBOARDING', '1');
+    for (const value of ['', 'off', 'test']) {
+      vi.stubEnv('SUPPORT_INTEGRATIONS', value);
+      vi.stubEnv('TEST_COMPANY', '');
+      for (const call of integrationCalls()) expect(await code(call())).toBe('integrations_off');
+    }
+    expect(fx.readAccess).not.toHaveBeenCalled();
+    expect(fx.adminLoaded).not.toHaveBeenCalled();
+  });
+
+  it('refuse with SUPPORT_MODE off, whatever SUPPORT_INTEGRATIONS says', async () => {
+    vi.stubEnv('SUPPORT_MODE', 'off');
+    vi.stubEnv('SUPPORT_INTEGRATIONS', 'live');
+    vi.stubEnv('WHATSAPP_ONBOARDING', '1');
+    for (const call of integrationCalls()) expect(await code(call())).toBe('flag_off');
+    expect(fx.readAccess).not.toHaveBeenCalled();
+    expect(fx.adminLoaded).not.toHaveBeenCalled();
+  });
+
+  it('refuse a WhatsApp step while WHATSAPP_ONBOARDING is not 1', async () => {
+    vi.stubEnv('SUPPORT_MODE', 'live');
+    vi.stubEnv('SUPPORT_INTEGRATIONS', 'live');
+    for (const value of ['', '0', 'true', 'live']) {
+      vi.stubEnv('WHATSAPP_ONBOARDING', value);
+      for (const call of integrationCalls().slice(1)) expect(await code(call())).toBe('wa_off');
+    }
+    expect(fx.readAccess).not.toHaveBeenCalled();
+    expect(fx.adminLoaded).not.toHaveBeenCalled();
+  });
+
+  it('refuse someone who is not a platform admin before the service-role client is used', async () => {
+    vi.stubEnv('SUPPORT_MODE', 'live');
+    vi.stubEnv('SUPPORT_INTEGRATIONS', 'live');
+    vi.stubEnv('WHATSAPP_ONBOARDING', '1');
+    fx.readAccess.mockReset();
+    fx.readAccess.mockResolvedValue({ platform: false, membership: null });
+    for (const call of integrationCalls()) expect(await code(call())).toBe('not_admin');
     expect(fx.readAccess).toHaveBeenCalled();
   });
 });

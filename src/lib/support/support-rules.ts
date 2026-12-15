@@ -25,7 +25,11 @@ export type SupportDenyCode =
   | 'owner_only'
   | 'invalid'
   | 'save_failed'
-  | 'upload_failed';
+  | 'upload_failed'
+  // Phase 4 (SUPPORT_INTEGRATIONS): refusals inside the "Kanaler" tab; none of them closes the view ('invalid' above too).
+  | 'integrations_off'
+  | 'wa_off'
+  | 'wa_failed';
 
 /** Refusals carry a stable code in the message prefix so the browser can tell them apart without provider text. */
 export const SUPPORT_DENY_TEXT: Record<SupportDenyCode, string> = {
@@ -44,6 +48,9 @@ export const SUPPORT_DENY_TEXT: Record<SupportDenyCode, string> = {
   invalid: 'Uppgifterna är inte giltiga.',
   save_failed: 'Ändringen kunde inte sparas.',
   upload_failed: 'Filen kunde inte laddas upp.',
+  integrations_off: 'Kanalhjälpen i supportläget är inte påslagen för det här företaget.',
+  wa_off: 'WhatsApp-anslutning är inte aktiverad.',
+  wa_failed: 'WhatsApp-ändringen kunde inte sparas. Kontrollera att förfrågan fortfarande är öppen och att numret inte används av ett annat företag.',
 };
 
 const PREFIX = 'support:';

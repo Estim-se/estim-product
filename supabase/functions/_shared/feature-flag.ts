@@ -92,6 +92,10 @@ export const FEATURE_FLAGS = {
   // platform admin edits company details, the price list and the document library through the explicitly authorized
   // functions in docs/access/support-admin-changes.sql; owner-only settings stay out of reach.
   SUPPORT_ADMIN: { label: 'Supportläge: ändra företagsuppgifter, prislista och dokument', group: 'Administration', added: '2026-12-15' },
+  // Admin Support Mode phase 4 (off by default; needs SUPPORT_MODE for the same company): the "Kanaler" tab in the
+  // support view. WhatsApp steps through the existing platform-admin mechanism (WHATSAPP_ONBOARDING) for that
+  // company only; email and onboarding are read-only there (email OAuth stays the owner's own sign-in).
+  SUPPORT_INTEGRATIONS: { label: 'Supportläge: hjälp med WhatsApp, e-post och onboarding', group: 'Administration', added: '2026-12-15' },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */

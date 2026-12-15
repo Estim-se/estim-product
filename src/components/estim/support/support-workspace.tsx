@@ -32,12 +32,14 @@ import { Loading, StatePage } from '../v2/scope';
 import { CompanyEditor, DocumentsEditor, MomentsEditor, SupportAdminNotice, SupportChanges } from './support-admin';
 import { useSupportAdmin, type SupportAdminView } from './use-support-admin';
 import { CompanyDiagnosticsPanel, ThreadDiagnosticsPanel } from './support-diagnostics';
+import { IntegrationsView } from './support-integrations';
+import { useSupportIntegrations } from './use-support-integrations';
 
 
-type Tab = 'oversikt' | 'inkorg' | 'offerter' | 'foretag' | 'dokument' | 'diagnostik';
+type Tab = 'oversikt' | 'inkorg' | 'offerter' | 'foretag' | 'dokument' | 'diagnostik' | 'kanaler';
 const TABS: [Tab, string][] = [['oversikt', 'Översikt'], ['inkorg', 'Inkorg'], ['offerter', 'Offerter'], ['foretag', 'Företag'], ['dokument', 'Dokument'], ['diagnostik', 'Diagnostik']];
 // Every query key the support view uses; all are removed on exit, on a refusal and when the route unmounts.
-const SUPPORT_KEYS = ['support-workspace', 'support-thread', 'support-check', 'support-admin', 'support-diagnostics', 'support-thread-diagnostics'] as const;
+const SUPPORT_KEYS = ['support-workspace', 'support-thread', 'support-check', 'support-admin', 'support-diagnostics', 'support-thread-diagnostics', 'support-integrations'] as const;
 
 const when = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' }) : '–';
 const text = (value: unknown) => typeof value === 'string' ? value : '';
@@ -132,14 +134,18 @@ function LiveSupportView({ companyId, onRefused, onExit, exiting }: { companyId:
 
   // Phase 3: the editors' data, only once the view has opened; null while SUPPORT_ADMIN is off (read-only view).
   const admin = useSupportAdmin(companyId, query.isSuccess, onRefused);
+  // Phase 4: the "Kanaler" tab appears only when SUPPORT_INTEGRATIONS answers for this company.
+  const integrations = useSupportIntegrations(companyId, query.isSuccess, onRefused);
+  const tabs = integrations.data || integrations.failed ? [...TABS, ['kanaler', 'Kanaler'] as [Tab, string]] : TABS;
+
   const snapshot: SupportSnapshot | null = query.isError ? null : query.data ?? null;
   if (!snapshot) return <><SupportBanner companyName="" onExit={onExit} exiting={exiting} /><StatePage><Loading label="Läser kundvyn…" shape="page" className="mt24" /></StatePage></>;
 
   return <div className="support-workspace" data-support-company={snapshot.company.id}>
-    <SupportBanner companyName={snapshot.company.name} onExit={onExit} exiting={exiting} editable={Boolean(admin?.ready)} />
+    <SupportBanner companyName={snapshot.company.name} onExit={onExit} exiting={exiting} editable={Boolean(admin?.ready) || Boolean(integrations.data?.whatsapp.actions)} />
     <Page title={snapshot.company.name} subtitle={`Kundvy i läsläge · läst ${when(snapshot.readAt)}`}>
       <div className="admin-tabs" role="tablist" aria-label="Kundvyn">
-        {TABS.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key} className={`admin-tab${tab === key ? ' on' : ''}`} onClick={() => setTab(key)}>{label}</button>)}
+        {tabs.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key} className={`admin-tab${tab === key ? ' on' : ''}`} onClick={() => setTab(key)}>{label}</button>)}
       </div>
       {snapshot.truncated.length > 0 && <p className="muted small mt8" role="note">Visar de senaste posterna; äldre finns men visas inte här ({snapshot.truncated.join(', ')}).</p>}
       <div role="tabpanel" className="mt16">
@@ -149,6 +155,9 @@ function LiveSupportView({ companyId, onRefused, onExit, exiting }: { companyId:
         {tab === 'foretag' && <Company snapshot={snapshot} companyId={companyId} admin={admin} />}
         {tab === 'dokument' && (admin ? <Card><SupportAdminNotice admin={admin} /><DocumentsEditor companyId={companyId} admin={admin} /></Card> : <Documents snapshot={snapshot} />)}
         {tab === 'diagnostik' && <CompanyDiagnosticsPanel companyId={companyId} />}
+        {tab === 'kanaler' && (integrations.data
+          ? <IntegrationsView data={integrations.data} companyId={companyId} onRefused={onRefused} />
+          : integrations.failed ? <Card><p className="small" role="alert">Kanalerna kunde inte läsas.</p></Card> : <Loading label="Läser kanaler…" shape="page" />)}
       </div>
     </Page>
   </div>;
