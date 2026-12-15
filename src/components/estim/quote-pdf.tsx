@@ -114,7 +114,7 @@ export function QuotePdf({ thread, onClose }: { thread: Thread; onClose: () => v
         <div className="pdf-total"><b>{c.av > 0 ? 'Efter ROT' : 'Totalt'}{estimate ? ', ca' : ''}</b><b>{kr(c.betala)}</b></div>
       </section>
       <section className="pdf-row"><b>Villkor</b><div>
-        {estimate && <p>Priset är en uppskattning och bygger på standardmaterial från vår prislista. Dyrare produkter tillkommer.</p>}
+        {estimate && <p>Priset är en uppskattning och bygger på standardmaterial från vår prislista och kan ändras om ni väljer andra produkter.</p>}
         {c.av > 0 && <p>ROT-avdrag förutsätter att du har rätt till det.</p>}
       </div></section>
       <section className="pdf-sign"><div><b>Godkännande</b><p className="pdf-sub">Skriv under och skicka tillbaka.</p></div><div className="pdf-lines2"><span>Ort och datum</span><span>Underskrift</span></div></section>
