@@ -5,6 +5,7 @@
 // and only when those tables were read. Without it (flag off, a table missing, an uncovered channel) every list and
 // view is today's, and nothing here is used.
 import type { Message, Thread } from '@/data/inbox';
+import type { Json } from '@/integrations/supabase/types';
 import { featurePartVisible } from './feature-flag';
 import { threadChannel, type FeatureChannel, type PartOf } from '../../supabase/functions/_shared/feature-flag';
 
@@ -18,7 +19,7 @@ export interface CaseChoiceRow { thread_id: string; parent_thread_id: string; st
 /** The interpretation's job title of a case that is in a conversation (threads.interpretation->>job_title). */
 export interface CaseTitleRow { id: string; job_title: string | null }
 /** A case's borrowed facts as step 3 saves them (threads.interpretation->borrowed_facts), read raw and checked here. */
-export interface CaseBorrowedRow { id: string; borrowed: unknown }
+export interface CaseBorrowedRow { id: string; borrowed: Json }
 
 /** What loadWorkspace reports; null when nothing was read (flag off, a table missing, a failed read). */
 export interface CaseConversationsRead {

@@ -2,6 +2,7 @@
 // per conversation, the case labels, the messages of every case with their tags, the per-message menu that replaces
 // "Flytta till nytt ärende", the choice box, the read-only facts from earlier cases, the won card and the mark-won dialog; and that with
 // the flag off, a missing table or an uncovered channel every one of them is today's. Synthetic data only.
+import type { Json } from '@/integrations/supabase/types';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useSyncExternalStore, type ReactNode } from 'react';
@@ -69,7 +70,7 @@ const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
 const OLD = '33333333-3333-4333-8333-333333333333';
 
-type Opts = { parts?: string[]; channel?: 'email' | 'wa'; tables?: boolean; statusA?: string; draftA?: string; choice?: string | null; facts?: string[][]; borrowed?: unknown };
+type Opts = { parts?: string[]; channel?: 'email' | 'wa'; tables?: boolean; statusA?: string; draftA?: string; choice?: string | null; facts?: string[][]; borrowed?: Json };
 function snapshot({ parts = ['email'], channel = 'email', tables = true, statusA = 'skickad', draftA, choice = 'vantar', facts = [], borrowed }: Opts = {}) {
   const msg = (id: string, tid: string, from: string, text: string, at: string) => ({
     id, thread_id: tid, company_id: 'c1', from, channel, text, sent_at: at, created_at: at, delivery_status: 'sent', attachments: from === 'vv' && id === 'm2' ? [] : [], attachment_files: null,
