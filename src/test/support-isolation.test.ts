@@ -93,6 +93,8 @@ describe('support view isolation', () => {
     const allowed = new Set([
       'src/components/estim/support/support-workspace.tsx',
       'src/components/estim/support/use-support-entry.ts',
+      'src/components/estim/support/support-integrations.tsx',
+      'src/components/estim/support/use-support-integrations.ts',
       'src/components/estim/v2/layout.tsx',
       'src/components/estim/v2/controls.tsx',
       'src/components/estim/v2/scope.tsx',
@@ -103,7 +105,8 @@ describe('support view isolation', () => {
   });
 
   it('keeps support data out of browser storage and other tabs', () => {
-    for (const file of [view, entry, route]) {
+    const integrations = [resolve(src, 'components/estim/support/support-integrations.tsx'), resolve(src, 'components/estim/support/use-support-integrations.ts')];
+    for (const file of [view, entry, route, ...integrations]) {
       const text = read(file);
       for (const word of ['localStorage', 'sessionStorage', 'BroadcastChannel', 'indexedDB', 'postMessage', 'dangerouslySetInnerHTML', 'createSignedUrl']) {
         expect(text.includes(word), `${rel(file)} uses ${word}`).toBe(false);
@@ -122,5 +125,35 @@ describe('support view isolation', () => {
       expect(inserts.every(t => t === 'support_access_events'), `${rel(file)} inserts into ${inserts.join(',')}`).toBe(true);
       if (file.endsWith('support-snapshot.server.ts')) expect(text.includes('.insert(')).toBe(false);
     }
+  });
+
+  // Phase 4: the support server code reaches other server modules only through this list. whatsapp-admin.server.ts is
+  // the existing platform-admin WhatsApp mechanism, imported only by support.functions.ts and used only for its four
+  // request and number steps, always with the gated company (support-integrations.server.ts checks the request first).
+  it('reaches only allowlisted server modules outside src/lib/support', () => {
+    const allowed = new Set([
+      'src/lib/access.server.ts',
+      'src/lib/test-company.server.ts',
+      'src/lib/whatsapp-admin.server.ts',
+      'src/integrations/supabase/client.server.ts',
+      'src/integrations/supabase/auth-middleware.ts',
+      'src/lib/input-limits.ts',
+      'src/lib/quote.ts',
+      'src/lib/workspace-columns.ts',
+      'src/lib/whatsapp-onboarding.ts',
+      'src/lib/onboarding.ts',
+    ]);
+    for (const file of readdirSync(supportLib).map(f => resolve(supportLib, f))) {
+      const outside = imports(file).map(spec => resolveImport(file, spec)).filter((f): f is string => Boolean(f)).map(rel)
+        .filter(f => !f.startsWith('src/lib/support/'));
+      expect(outside.filter(f => !allowed.has(f)), rel(file)).toEqual([]);
+      if (outside.includes('src/lib/whatsapp-admin.server.ts')) expect(rel(file)).toBe('src/lib/support/support.functions.ts');
+    }
+    const server = read(resolve(supportLib, 'support-integrations.server.ts'));
+    for (const used of server.matchAll(/mechanism\.([a-zA-Z]+)\(/g)) expect(['markInProgress', 'markFailed', 'markCancelled', 'connectNumber']).toContain(used[1]);
+    expect(server).toContain(".eq('company_id', companyId).maybeSingle()");
+    const columns = [...server.matchAll(/\.select\('([^']*)'\)/g)].map(m => m[1]!).join(',').split(',');
+    expect(columns.length).toBeGreaterThan(5);
+    for (const secret of ['*', 'grant_id', 'token_hash', 'draft']) expect(columns, secret).not.toContain(secret);
   });
 });

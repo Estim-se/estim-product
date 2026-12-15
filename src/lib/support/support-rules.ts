@@ -17,7 +17,12 @@ export type SupportDenyCode =
   | 'inactive'
   | 'audit_unavailable'
   | 'read_failed'
-  | 'not_found';
+  | 'not_found'
+  // Phase 4 (SUPPORT_INTEGRATIONS): refusals inside the "Kanaler" tab; none of them closes the view.
+  | 'invalid'
+  | 'integrations_off'
+  | 'wa_off'
+  | 'wa_failed';
 
 /** Refusals carry a stable code in the message prefix so the browser can tell them apart without provider text. */
 export const SUPPORT_DENY_TEXT: Record<SupportDenyCode, string> = {
@@ -29,6 +34,10 @@ export const SUPPORT_DENY_TEXT: Record<SupportDenyCode, string> = {
   audit_unavailable: 'Supportåtkomsten kan inte loggas just nu, så kundvyn öppnas inte.',
   read_failed: 'Kundvyn kunde inte läsas.',
   not_found: 'Konversationen finns inte i det här företaget.',
+  invalid: 'Ogiltig ändring.',
+  integrations_off: 'Kanalhjälpen i supportläget är inte påslagen för det här företaget.',
+  wa_off: 'WhatsApp-anslutning är inte aktiverad.',
+  wa_failed: 'WhatsApp-ändringen kunde inte sparas. Kontrollera att förfrågan fortfarande är öppen och att numret inte används av ett annat företag.',
 };
 
 const PREFIX = 'support:';

@@ -11,12 +11,14 @@ import {
   parseCompanyId,
   parseCompanyIds,
   parseThreadRequest,
+  supportDenyMessage,
   supportFlagPossible,
   type SupportAction,
   type SupportSnapshot,
   type SupportThreadView,
 } from './support-rules';
 import type { SupportGateDeps } from './support-gate.server';
+import { parseWhatsAppAction, type SupportIntegrations, type SupportWhatsAppAction } from './support-integrations-rules';
 
 type Context = { supabase: SupportGateDeps['userDb']; userId: string };
 
@@ -101,4 +103,47 @@ export const supportAvailability = createServerFn({ method: 'POST' }).middleware
     const active = await supabaseAdmin.from('companies').select('id').in('id', ids).eq('active', true);
     if (active.error) return { companyIds: [] };
     return { companyIds: (active.data ?? []).map(row => row.id) };
+  });
+
+// Phase 4 (flag SUPPORT_INTEGRATIONS, off by default, on top of SUPPORT_MODE): the "Kanaler" tab. Both functions
+// pass the whole support gate first, then SUPPORT_INTEGRATIONS for the target company. Email stays read-only: its
+// connection is the customer owner's own OAuth sign-in. The WhatsApp actions reuse src/lib/whatsapp-admin.server.ts
+// (flag WHATSAPP_ONBOARDING), scoped to the gated company; they change the company's channel row or request status
+// and write that mechanism's audit event, and never send a message or queue a job.
+async function integrationsGate(context: Context, companyId: string) {
+  const { supportIntegrationsPossible, SUPPORT_INTEGRATIONS_FLAG } = await import('./support-integrations-rules');
+  if (!supportIntegrationsPossible(process.env)) throw new Error(supportDenyMessage('integrations_off'));
+  const { adminDb } = await gate(context, companyId, 'refresh');
+  const { featureForCompany } = await import('../test-company.server');
+  if (!(await featureForCompany(adminDb, companyId, SUPPORT_INTEGRATIONS_FLAG, process.env))) throw new Error(supportDenyMessage('integrations_off'));
+  return adminDb;
+}
+
+/** The "Kanaler" tab: WhatsApp requests and number (last four digits), email status, owners, onboarding. */
+export const loadSupportIntegrations = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator((input: { companyId: string }) => { assertBoundedInput(input); return parseCompanyId(input); })
+  .handler(async ({ context, data }): Promise<SupportIntegrations> => {
+    const adminDb = await integrationsGate(context, data.companyId);
+    const [{ readSupportIntegrations }, { whatsAppOnboardingOn }] = await Promise.all([
+      import('./support-integrations.server'),
+      import('./support-integrations-rules'),
+    ]);
+    return readSupportIntegrations(adminDb, data.companyId, whatsAppOnboardingOn(process.env));
+  });
+
+/** One WhatsApp connection step for the gated company, through the existing platform-admin mechanism. */
+export const supportManageWhatsApp = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator((input: { companyId: string; action: SupportWhatsAppAction }) => {
+    assertBoundedInput(input);
+    return { ...parseCompanyId(input), action: parseWhatsAppAction(input) };
+  })
+  .handler(async ({ context, data }): Promise<{ ok: true }> => {
+    if (process.env['WHATSAPP_ONBOARDING'] !== '1') throw new Error(supportDenyMessage('wa_off'));
+    const adminDb = await integrationsGate(context, data.companyId);
+    const [{ runSupportWhatsApp }, mechanism] = await Promise.all([
+      import('./support-integrations.server'),
+      import('../whatsapp-admin.server'),
+    ]);
+    await runSupportWhatsApp(adminDb, mechanism, context.userId, data.companyId, data.action, process.env);
+    return { ok: true };
   });

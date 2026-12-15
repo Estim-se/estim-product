@@ -88,6 +88,10 @@ export const FEATURE_FLAGS = {
   // target company with featureForCompany by the support gateway; every access is recorded in support_access_events
   // (docs/access/support-access-events.sql), and without that table the view does not open.
   SUPPORT_MODE: { label: 'Supportläge: öppna kundvy (läsläge)', group: 'Administration', added: '2026-12-15' },
+  // Admin Support Mode phase 4 (off by default; needs SUPPORT_MODE for the same company): the "Kanaler" tab in the
+  // support view. WhatsApp steps through the existing platform-admin mechanism (WHATSAPP_ONBOARDING) for that
+  // company only; email and onboarding are read-only there (email OAuth stays the owner's own sign-in).
+  SUPPORT_INTEGRATIONS: { label: 'Supportläge: hjälp med WhatsApp, e-post och onboarding', group: 'Administration', added: '2026-12-15' },
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */

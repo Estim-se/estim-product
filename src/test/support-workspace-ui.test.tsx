@@ -12,14 +12,23 @@ const fx = vi.hoisted(() => ({
   end: vi.fn(async () => ({ ok: true })),
   check: vi.fn(async () => ({ ok: true })),
   navigate: vi.fn(async () => {}),
+  // Phase 4: SUPPORT_INTEGRATIONS is off unless a test says otherwise, so the "Kanaler" tab is hidden.
+  integrationsOff: async () => { throw new Error('support:integrations_off: av'); },
+  integrations: vi.fn(),
+  manageWhatsApp: vi.fn(async () => ({ ok: true })),
 }));
+fx.integrations.mockImplementation(fx.integrationsOff);
 vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => fx.navigate }));
-vi.mock('@/lib/support/support.functions', () => ({ loadSupportWorkspace: fx.load, loadSupportThread: fx.thread, endSupportSession: fx.end, checkSupportAccess: fx.check }));
+vi.mock('@/lib/support/support.functions', () => ({
+  loadSupportWorkspace: fx.load, loadSupportThread: fx.thread, endSupportSession: fx.end, checkSupportAccess: fx.check,
+  loadSupportIntegrations: fx.integrations, supportManageWhatsApp: fx.manageWhatsApp,
+}));
 vi.mock('@/lib/new-ui', () => ({ useNewUi: () => true }));
 
 import { SupportWorkspace } from '@/components/estim/support/support-workspace';
 import { supportDenyMessage, type SupportSnapshot } from '@/lib/support/support-rules';
+import type { SupportIntegrations } from '@/lib/support/support-integrations-rules';
 
 const COMPANY = '00000000-0000-4000-8000-0000000000c1';
 const THREAD = '00000000-0000-4000-8000-0000000000a1';
@@ -37,7 +46,7 @@ const snapshot: SupportSnapshot = {
   readAt: '2026-12-15T09:00:00Z',
 };
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); fx.integrations.mockImplementation(fx.integrationsOff); });
 
 function setup() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -140,5 +149,91 @@ describe('support workspace', () => {
     await waitFor(() => expect(fx.navigate).toHaveBeenCalledWith({ to: '/admin', search: { foretag: COMPANY } }));
     expect(fx.end).toHaveBeenCalledWith({ data: { companyId: COMPANY } });
     expect(supportKeys(client)).toEqual([]);
+  });
+});
+
+// Phase 4 (SUPPORT_INTEGRATIONS): the "Kanaler" tab.
+const REQ = '00000000-0000-4000-8000-0000000000e1';
+const integrations: SupportIntegrations = {
+  whatsapp: { actions: true, connected: false, numberTail: null, requests: [{ id: REQ, status: 'requested', phone: '+46701234567', displayName: 'Kund AB', failureReason: null, createdAt: '2026-12-14T09:00:00Z' }] },
+  email: [{ email: 'info@kund.test', provider: 'google', status: 'expired', lastEventAt: '2026-12-01T09:00:00Z', watchAddress: null }],
+  owners: [{ name: 'Olle Ägare', email: 'olle@kund.test' }],
+  invitations: [],
+  onboarding: { status: 'in_progress', steps: [{ step: 'company', state: 'confirmed' }], updatedAt: '2026-12-10T09:00:00Z' },
+  readAt: '2026-12-15T09:00:00Z',
+};
+
+describe('support workspace, Kanaler tab', () => {
+  it('stays hidden while SUPPORT_INTEGRATIONS is off and the view stays open', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    setup();
+    await ready();
+    await waitFor(() => expect(fx.integrations).toHaveBeenCalledWith({ data: { companyId: COMPANY } }));
+    expect(screen.queryByRole('tab', { name: 'Kanaler' })).toBeNull();
+    expect(screen.getByRole('heading', { level: 1, name: 'Kund AB' })).toBeInTheDocument();
+  });
+
+  it('shows WhatsApp requests, email status with the owner to contact, and onboarding; email has no connect action', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    fx.integrations.mockResolvedValue(integrations);
+    setup();
+    await ready();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Kanaler' }));
+    expect(screen.getByText(/Ändringar du sparar gäller direkt hos kunden/)).toBeInTheDocument();
+    expect(screen.getByText('+46701234567')).toBeInTheDocument();
+    expect(screen.getByText(/Be ägaren logga in igen/)).toBeInTheDocument();
+    expect(screen.getByText(/Olle Ägare · olle@kund.test/)).toBeInTheDocument();
+    expect(screen.getByText('Företag: Bekräftat')).toBeInTheDocument();
+    for (const name of [/anslut e-post/i, /koppla från/i, /logga in/i, /skicka/i]) expect(screen.queryByRole('button', { name })).toBeNull();
+  });
+
+  it('runs a WhatsApp step for this company only and reads again', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    fx.integrations.mockResolvedValue(integrations);
+    setup();
+    await ready();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Kanaler' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Markera som pågår' }));
+    await waitFor(() => expect(fx.manageWhatsApp).toHaveBeenCalledWith({ data: { companyId: COMPANY, action: { kind: 'in_progress', requestId: REQ } } }));
+    await waitFor(() => expect(fx.integrations.mock.calls.length).toBeGreaterThan(1));
+  });
+
+  it('connects a number only after the routing confirmation, with the open request', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    fx.integrations.mockResolvedValue(integrations);
+    setup();
+    await ready();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Kanaler' }));
+    fireEvent.change(screen.getByLabelText('phone_number_id'), { target: { value: '12a345' } });
+    const connect = screen.getByRole('button', { name: 'Anslut nummer' });
+    expect(connect).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox'));
+    fireEvent.click(connect);
+    await waitFor(() => expect(fx.manageWhatsApp).toHaveBeenCalledWith({ data: { companyId: COMPANY, action: { kind: 'connect', phoneNumberId: '12345', requestId: REQ } } }));
+  });
+
+  it('shows a refused WhatsApp step inside the tab and keeps the view open', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    fx.integrations.mockResolvedValue(integrations);
+    fx.manageWhatsApp.mockRejectedValueOnce(new Error(supportDenyMessage('wa_failed')));
+    setup();
+    await ready();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Kanaler' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Markera som pågår' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('WhatsApp-ändringen kunde inte sparas');
+    expect(screen.getByRole('heading', { level: 1, name: 'Kund AB' })).toBeInTheDocument();
+  });
+
+  it('closes the view when the WhatsApp step is refused by the support gate', async () => {
+    fx.load.mockResolvedValue(snapshot);
+    fx.integrations.mockResolvedValue(integrations);
+    fx.manageWhatsApp.mockRejectedValueOnce(new Error(supportDenyMessage('not_admin')));
+    const client = setup();
+    await ready();
+    fireEvent.click(await screen.findByRole('tab', { name: 'Kanaler' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Markera som pågår' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Du saknar behörighet.');
+    expect(screen.queryByText('+46701234567')).toBeNull();
+    await waitFor(() => expect(supportKeys(client)).toEqual([]));
   });
 });

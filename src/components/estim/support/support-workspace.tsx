@@ -28,17 +28,21 @@ import { threadUiStatus } from '@/lib/ui-status';
 import { Card, Page, Section } from '../v2/layout';
 import { Btn, EmptyState, Pill } from '../v2/controls';
 import { Loading, StatePage } from '../v2/scope';
+import { IntegrationsView } from './support-integrations';
+import { useSupportIntegrations } from './use-support-integrations';
 
 
-type Tab = 'oversikt' | 'inkorg' | 'offerter' | 'foretag' | 'dokument';
+type Tab = 'oversikt' | 'inkorg' | 'offerter' | 'foretag' | 'dokument' | 'kanaler';
 const TABS: [Tab, string][] = [['oversikt', 'Översikt'], ['inkorg', 'Inkorg'], ['offerter', 'Offerter'], ['foretag', 'Företag'], ['dokument', 'Dokument']];
 
 const when = (iso: string | null | undefined) => iso ? new Date(iso).toLocaleString('sv-SE', { dateStyle: 'medium', timeStyle: 'short' }) : '–';
 const text = (value: unknown) => typeof value === 'string' ? value : '';
 
-export function SupportBanner({ companyName, onExit, exiting }: { companyName: string; onExit: () => void; exiting: boolean }) {
+export function SupportBanner({ companyName, onExit, exiting, editable = false }: { companyName: string; onExit: () => void; exiting: boolean; editable?: boolean }) {
   return <div className="support-banner" role="status" aria-live="polite" style={{ position: 'sticky', top: 0, zIndex: 50, display: 'flex', gap: 12, alignItems: 'center', justifyContent: 'space-between', padding: '10px 16px', background: '#7a2e0e', color: '#fff' }}>
-    <span><strong>Supportläge</strong> · {companyName || 'Företag'} · Endast läsning. Inget du gör här ändrar eller skickar något.</span>
+    <span><strong>Supportläge</strong> · {companyName || 'Företag'} · {editable
+      ? 'Ändringar du sparar gäller direkt hos kunden och loggas. Inget skickas till kunder.'
+      : 'Endast läsning. Inget du gör här ändrar eller skickar något.'}</span>
     <Btn variant="light" onClick={onExit} disabled={exiting}>{exiting ? 'Avslutar…' : 'Avsluta supportläge'}</Btn>
   </div>;
 }
@@ -60,9 +64,11 @@ export function SupportWorkspace({ companyId }: { companyId: string }) {
     void queryClient.cancelQueries({ queryKey: ['support-workspace'] });
     void queryClient.cancelQueries({ queryKey: ['support-thread'] });
     void queryClient.cancelQueries({ queryKey: ['support-check'] });
+    void queryClient.cancelQueries({ queryKey: ['support-integrations'] });
     queryClient.removeQueries({ queryKey: ['support-workspace'] });
     queryClient.removeQueries({ queryKey: ['support-thread'] });
     queryClient.removeQueries({ queryKey: ['support-check'] });
+    queryClient.removeQueries({ queryKey: ['support-integrations'] });
   }, [queryClient]);
   // Removed after the live view has unmounted, and again when leaving the route by any path.
   useEffect(() => { if (phase.kind !== 'live') clear(); }, [phase, clear]);
@@ -126,14 +132,18 @@ function LiveSupportView({ companyId, onRefused, onExit, exiting }: { companyId:
     if (event.type === 'removed' && key === 'support-workspace' && id === companyId) onRefused(new Error(supportDenyMessage('session')));
   }), [queryClient, companyId, onRefused]);
 
+  // Phase 4: the "Kanaler" tab appears only when SUPPORT_INTEGRATIONS answers for this company.
+  const integrations = useSupportIntegrations(companyId, query.isSuccess, onRefused);
+  const tabs = integrations.data || integrations.failed ? [...TABS, ['kanaler', 'Kanaler'] as [Tab, string]] : TABS;
+
   const snapshot: SupportSnapshot | null = query.isError ? null : query.data ?? null;
   if (!snapshot) return <><SupportBanner companyName="" onExit={onExit} exiting={exiting} /><StatePage><Loading label="Läser kundvyn…" shape="page" className="mt24" /></StatePage></>;
 
   return <div className="support-workspace" data-support-company={snapshot.company.id}>
-    <SupportBanner companyName={snapshot.company.name} onExit={onExit} exiting={exiting} />
+    <SupportBanner companyName={snapshot.company.name} onExit={onExit} exiting={exiting} editable={Boolean(integrations.data?.whatsapp.actions)} />
     <Page title={snapshot.company.name} subtitle={`Kundvy i läsläge · läst ${when(snapshot.readAt)}`}>
       <div className="admin-tabs" role="tablist" aria-label="Kundvyn">
-        {TABS.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key} className={`admin-tab${tab === key ? ' on' : ''}`} onClick={() => setTab(key)}>{label}</button>)}
+        {tabs.map(([key, label]) => <button key={key} type="button" role="tab" aria-selected={tab === key} className={`admin-tab${tab === key ? ' on' : ''}`} onClick={() => setTab(key)}>{label}</button>)}
       </div>
       {snapshot.truncated.length > 0 && <p className="muted small mt8" role="note">Visar de senaste posterna; äldre finns men visas inte här ({snapshot.truncated.join(', ')}).</p>}
       <div role="tabpanel" className="mt16">
@@ -142,6 +152,9 @@ function LiveSupportView({ companyId, onRefused, onExit, exiting }: { companyId:
         {tab === 'offerter' && <Quotes snapshot={snapshot} />}
         {tab === 'foretag' && <Company snapshot={snapshot} />}
         {tab === 'dokument' && <Documents snapshot={snapshot} />}
+        {tab === 'kanaler' && (integrations.data
+          ? <IntegrationsView data={integrations.data} companyId={companyId} onRefused={onRefused} />
+          : integrations.failed ? <Card><p className="small" role="alert">Kanalerna kunde inte läsas.</p></Card> : <Loading label="Läser kanaler…" shape="page" />)}
       </div>
     </Page>
   </div>;
