@@ -100,13 +100,14 @@ describe("answers need the customer's own words", () => {
 });
 
 describe("asking, reminding and telling the craftsman", () => {
-  it("asks at most two new questions, then waits while the customer has not written", () => {
+  it("asks at most three new questions, then waits while the customer has not written", () => {
     const msgs: ListMessage[] = [{ from: "kund", text: "Hej, jag vill ha nya uttag och lampor", time: t(1) }];
-    const list = updateQuestionList(null, [UTTAG, KABEL, "Vilken färg ska det vara?"], [], msgs);
-    expect(replyPlan(list, msgs).ask.map(q => q.text)).toEqual([UTTAG, KABEL]);
-    const after = [...msgs, { from: "ai", text: `${UTTAG} ${KABEL}`, time: t(2) }];
+    const FARG = "Vilken färg ska det vara?";
+    const list = updateQuestionList(null, [UTTAG, KABEL, FARG, "Var sitter uttagen?"], [], msgs);
+    expect(replyPlan(list, msgs).ask.map(q => q.text)).toEqual([UTTAG, KABEL, FARG]);
+    const after = [...msgs, { from: "ai", text: `${UTTAG} ${KABEL} ${FARG}`, time: t(2) }];
     const plan = replyPlan(updateQuestionList(list, [], [], after), after);
-    expect(plan.waiting.map(q => q.text)).toEqual([UTTAG, KABEL]);
+    expect(plan.waiting.map(q => q.text)).toEqual([UTTAG, KABEL, FARG]);
     expect(plan.remind).toEqual([]);
   });
 
