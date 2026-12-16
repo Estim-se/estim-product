@@ -12,7 +12,22 @@ export type Workspace = { mode:'demo'|'real'; setMode:(mode:'demo'|'real')=>void
   /** LAZY_INBOX: whether older messages exist that are not read yet, and where the read ones start. */
   threadHistoryInfo?:(threadId:string)=>HistoryInfo;
   /** LAZY_INBOX: reads the page before the oldest read message. */
-  loadOlderMessages?:(threadId:string)=>Promise<void> };
+  loadOlderMessages?:(threadId:string)=>Promise<void>;
+  /**
+   * Admin Support Mode: set only while a platform admin has a customer company open (support-provider.tsx). The
+   * workspace is then that company's, read and saved through the support gateway; never set for a company's own people.
+   */
+  support?:SupportView };
+
+export type SupportView = {
+  companyId:string; companyName:string;
+  /** SUPPORT_ADMIN is on for the company: company details, prices and documents can be changed. */
+  changes:boolean;
+  /** SUPPORT_INTEGRATIONS is on for the company: the channel help is shown. */
+  channels:boolean;
+  /** A refusal from the gateway that ends the visit (session, admin role, flag, company); closes the view. */
+  refused:(error:unknown)=>void;
+  exit:()=>Promise<void> };
 
 // Context identity lives outside the refreshed provider component module. Updating
 // the provider must not disconnect already-mounted route consumers from its value.

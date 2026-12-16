@@ -19,6 +19,8 @@ import { createRealStore } from "@/lib/real-store";
 import type { RealMutation } from "@/lib/real.schemas";
 import { parseMutation } from "@/lib/real.schemas";
 import { WorkspaceContext } from "./workspace-context";
+import { useSupportCompany } from "./support/use-support-company";
+import { supportCompany } from "@/lib/support/support-session";
 import { interpretRequest, writeReply } from "@/lib/ai-client";
 import { sendMessage } from "@/lib/channel.functions";
 import { keepDraftHold } from "@/lib/person-draft.functions";
@@ -124,8 +126,12 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
 
+  // Admin Support Mode: while this tab has a customer company open, the admin's own workspace is neither read nor
+  // kept current (support-provider.tsx feeds the pages instead); it is read again when support mode ends.
+  const supportOpen = useSupportCompany() !== null;
   const refresh = useCallback(
     async (opts?: { force?: boolean }) => {
+      if (supportCompany()) return undefined;
       const epoch = identityEpoch.current;
       const readUser = sessionUser.current;
       const next = await read();
@@ -379,7 +385,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const realtimeFlag = import.meta.env["VITE_INBOX_REALTIME"];
   const [realtimeLive, setRealtimeLive] = useState(false);
   useEffect(() => {
-    if (!shouldSubscribeToRealtime(realtimeFlag, mode, signedIn, companyId)) return;
+    if (supportOpen || !shouldSubscribeToRealtime(realtimeFlag, mode, signedIn, companyId)) return;
     const scheduler = createRealtimeRefreshScheduler(() => {
       void serialRefresh(false);
     });
@@ -402,13 +408,13 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       scheduler.cancel();
       void supabase.removeChannel(channel);
     };
-  }, [mode, signedIn, companyId, realtimeFlag, serialRefresh]);
+  }, [mode, signedIn, companyId, realtimeFlag, serialRefresh, supportOpen]);
 
   // Cases realtime (flags VITE_INBOX_REALTIME and CASES): separate channel so the main workspace channel still
   // reaches SUBSCRIBED even before docs/realtime/cases-publication.sql is applied, and CASES off adds no channel.
   const casesRealtimeOn = FEATURE_FLAGS.CASES.parts.some((part) => featurePartVisible({ data }, "CASES", part));
   useEffect(() => {
-    if (!shouldSubscribeToCasesRealtime(realtimeFlag, mode, signedIn, companyId, casesRealtimeOn)) return;
+    if (supportOpen || !shouldSubscribeToCasesRealtime(realtimeFlag, mode, signedIn, companyId, casesRealtimeOn)) return;
     const scheduler = createRealtimeRefreshScheduler(() => {
       void serialRefresh(false);
     });
@@ -430,7 +436,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       scheduler.cancel();
       void supabase.removeChannel(channel);
     };
-  }, [mode, signedIn, companyId, realtimeFlag, casesRealtimeOn, serialRefresh]);
+  }, [mode, signedIn, companyId, realtimeFlag, casesRealtimeOn, serialRefresh, supportOpen]);
 
   // Cheap poll (flag VITE_WORKSPACE_VERSION, off by default): a scheduled poll first reads the workspace
   // fingerprint under the user's own session and skips the full read when nothing changed. Explicit refreshes after
@@ -466,7 +472,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   // safety net (5 s / 30 s) and a hidden tab relies on events.
   const analysing = useSyncAnalysing(realStore);
   useEffect(() => {
-    if (mode !== "real" || !signedIn) return;
+    if (mode !== "real" || !signedIn || supportOpen) return;
     let lastPoll = Date.now();
     const poll = () => {
       if (reading.current) return;
@@ -489,7 +495,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       clearInterval(timer);
       document.removeEventListener("visibilitychange", onVisibility);
     };
-  }, [mode, analysing, signedIn, realtimeLive, scheduledRefresh]);
+  }, [mode, analysing, signedIn, realtimeLive, scheduledRefresh, supportOpen]);
 
   const signOut = useCallback(async () => {
     await Promise.race([
@@ -534,7 +540,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
 
   return (
     <WorkspaceContext.Provider value={value}>
-      <CompanyDocumentTitle companyName={mode === "real" ? (data?.company?.name ?? null) : null} />
+      <CompanyDocumentTitle companyName={mode === "real" && !supportOpen ? (data?.company?.name ?? null) : null} />
       {children}
     </WorkspaceContext.Provider>
   );

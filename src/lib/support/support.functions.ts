@@ -40,6 +40,7 @@ import {
   type SupportAdminData,
 } from './support-admin-rules';
 import type { CompanyDiagnostics, ThreadDiagnostics } from './support-diagnostics-rules';
+import type { SupportCustomer } from './support-store';
 
 type Context = { supabase: SupportGateDeps['userDb']; userId: string };
 
@@ -72,6 +73,31 @@ export const loadSupportWorkspace = createServerFn({ method: 'POST' }).middlewar
     const { adminDb } = await gate(context, data.companyId, data.refresh ? 'refresh' : 'open');
     const { readSupportSnapshot } = await import('./support-snapshot.server');
     return readSupportSnapshot(adminDb, data.companyId);
+  });
+
+/**
+ * The customer's own workspace for one company (src/components/estim/support/support-provider.tsx): the shape the
+ * customer's pages read, for the gated company only, plus which support operations are on for it. The first read of a
+ * visit records 'open', later ones 'refresh'.
+ */
+export const loadSupportCustomer = createServerFn({ method: 'POST' }).middleware([requireSupabaseAuth])
+  .inputValidator((input: { companyId: string; refresh?: boolean }) => {
+    assertBoundedInput(input);
+    return { ...parseCompanyId(input), refresh: input?.refresh === true };
+  })
+  .handler(async ({ context, data }): Promise<SupportCustomer> => {
+    const { adminDb } = await gate(context, data.companyId, data.refresh ? 'refresh' : 'open');
+    const [{ readSupportCustomerWorkspace }, { featureForCompany }, { supportIntegrationsPossible, SUPPORT_INTEGRATIONS_FLAG }] = await Promise.all([
+      import('./support-customer.server'),
+      import('../test-company.server'),
+      import('./support-integrations-rules'),
+    ]);
+    const [workspace, changes, channels] = await Promise.all([
+      readSupportCustomerWorkspace(adminDb, data.companyId, context.userId),
+      supportAdminPossible(process.env) ? featureForCompany(adminDb, data.companyId, SUPPORT_ADMIN_FLAG) : false,
+      supportIntegrationsPossible(process.env) ? featureForCompany(adminDb, data.companyId, SUPPORT_INTEGRATIONS_FLAG) : false,
+    ]);
+    return { workspace, changes, channels };
   });
 
 /** One conversation's messages in the customer view. */

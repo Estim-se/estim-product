@@ -1,9 +1,66 @@
 # Admin Support Mode (flag `SUPPORT_MODE`, off by default)
 
-A platform admin opens a customer company's workspace in a read-only "kundvy" to help with support questions.
-Phases 1 (view) and 2 (diagnostics) are read-only: nothing in the view writes company data, queues an AI job, calls
-the AI or sends a message. Phase 3 (flag `SUPPORT_ADMIN`, below) adds changes to what every member of the company may
-change; still nothing is sent and no AI job is queued.
+A platform admin opens a customer company from Administration and works in **the customer's own workspace**: the
+same start page, sidebar, inbox, quotes, settings and channel page the customer uses, showing that company's data,
+under a banner with "Avsluta supportläge". Nothing in a visit sends a message, approves a reply, queues an AI job or
+calls the AI. With `SUPPORT_ADMIN` on for the company the admin can change what every member of the company may
+change (company details, the price list, documents), through the customer's own settings pages; with
+`SUPPORT_INTEGRATIONS` the channel help is shown on the customer's Kanaler page.
+
+## The customer's own workspace (how a visit works)
+
+```text
+Administration -> "Öppna kundvy" -> /kundvy/<companyId> (names the company for this tab) -> /
+   root layout: WorkspaceProvider (the admin's own, paused) > SupportBoundary > the customer's pages
+   SupportBoundary -> SupportWorkspaceProvider: WorkspaceContext = the customer's company, via the support gateway
+```
+
+- **One seam.** Every customer page reads `useWorkspace()` and saves through `workspace.mutate` or the store.
+  `src/components/estim/support/support-provider.tsx` replaces that context for the pages under it: the workspace is
+  the target company's (`loadSupportCustomer` -> `src/lib/support/support-customer.server.ts`, the same shape as
+  `loadWorkspace`, every query filtered on the company and every row checked again), and the store is a separate
+  instance whose saves are planned by `src/lib/support/support-store.ts`. No page was copied.
+- **Saves.** Only two kinds of save pass, both through yesterday's audited functions
+  (`supportSaveCompany`, `supportSaveMoment` -> `docs/access/support-admin-changes.sql`): company details and
+  price-list items ("Lägg till moment" and edits in Inställningar -> Priser, saved with the form's own button). Each
+  changed field carries the value the admin saw, so a customer's newer edit is refused, never overwritten. Every other
+  save (approve, send, drafts, quotes, conversations, new requests, automatic replies) is refused in the browser
+  before any request, with "Det här går inte att göra i supportläget.". The store's AI and delivery hooks always
+  refuse.
+- **Owner-only rules.** The workspace says role `användare` and `platform: false`: the pages' own owner-only locks
+  (docs/channels/owner-only-ai-settings.md) apply unchanged, Team and the onboarding card are not shown, and the admin
+  is never a member or owner of the customer. The menu shows the admin's own name.
+- **No way to the admin's own company.** Pages that talk to the server on their own (about 40 files: server
+  functions under the caller's RLS, the browser database client, Edge Functions) would reach the admin's OWN company.
+  While a company is open, the request guard in `src/lib/support/support-session.ts` refuses every request from the
+  tab except the support gateway's server functions, sign-in housekeeping (`/auth/v1/`) and the signed upload link the
+  gateway issued for this company's support folder. It is one place and fails closed (no gateway registered: every
+  server function is refused). The admin's own workspace provider is paused (no read, no polling, no realtime), every
+  cached answer is dropped when a visit starts and ends, and pages outside the customer's five (Administration,
+  Anbud, Samtal, onboarding) show "Sidan är inte tillgänglig i supportläget".
+- **Where a customer page cannot be used as it is.** Three places, each showing the gateway's own audited panel
+  inside the customer's page (`support-pages.tsx`, loaded only in support mode): Inställningar -> Dokument (the
+  library uploads straight to storage as the caller's company; the support editor adds and edits, never deletes or
+  opens files), Kanaler (the cards connect the caller's own mailbox and number; the support panel shows the
+  customer's channels and the audited WhatsApp steps) and the logo (hidden). Price import from a file and staged
+  onboarding price files are hidden.
+- **Support tools.** "Diagnostik" in the banner opens `/supportverktyg` inside the customer's page frame: the
+  company diagnostics, one conversation's diagnostics and the support change log (the panels of phases 2 and 3).
+- **Ending.** "Avsluta supportläge" records the exit, drops the store and every cached answer, returns to the
+  company in Administration and reads the admin's own workspace again. Signing out ends the visit too. A refusal from
+  the gate (session, admin role, flag, company, access record, expired support session) closes the view ("Kundvyn är
+  stängd"), drops the data and keeps the guard on until the admin leaves; the access check runs every 15 seconds and
+  on focus, the data is read again every 60 seconds.
+- **In the tab.** Only the company id is kept (session storage, this tab), so a reload stays in the visit and passes
+  the gate again; no customer data is stored in the browser.
+- **Decision (2026-12-16).** The workspace rows are the ones the customer's own people see (including settings,
+  delivery errors and the WhatsApp number id), because the pages need them; mailbox credentials are not part of the
+  workspace and are never read. The reduced snapshot of phase 1 (`loadSupportWorkspace`, `loadSupportThread`) is no
+  longer shown anywhere; its functions remain behind the same gate until they are removed.
+
+Tests: `src/test/support-session.test.ts` (guard), `support-store.test.ts` (save rules), `support-customer.test.ts`
+(company filter), `support-provider.test.tsx` (pages get the customer's company, refusals, exit),
+`support-price-list.test.tsx` (the customer's original price list), `support-isolation.test.ts` (imports).
 
 ## How to turn it on (not done yet)
 
@@ -16,8 +73,8 @@ change; still nothing is sent and no AI job is queued.
 ## Flow
 
 Administration → a company → Åtgärder → "Öppna kundvy" (shown only when `supportAvailability` says the flag is on for
-that active company) → `/kundvy/<companyId>`. The banner names the company and has "Avsluta supportläge", which records
-the exit, removes the data and returns to the company in Administration.
+that active company) → `/kundvy/<companyId>` → the customer's start page. The banner names the company and has
+"Avsluta supportläge", which records the exit, removes the data and returns to the company in Administration.
 
 ## The gate (`src/lib/support/support-gate.server.ts`)
 
@@ -106,30 +163,6 @@ How a change is authorized:
 `support_change_events` is internal like `support_access_events` (not visible to customers, append-only, deleted with
 the company); the customer sees the same changes through its own `audit_log` rows. The view lists the latest 50
 changes. Until the SQL is applied the editors say so and nothing can be changed.
-
-## Isolation from the admin's own workspace
-
-The view (`src/components/estim/support/support-workspace.tsx`) never uses `useWorkspace`, the real store, the
-customer-side server functions or the browser Supabase client (`src/test/support-isolation.test.ts` walks the
-imports). It mounts only `v2/layout`, `v2/controls`, `v2/scope`, `Icon` and its own `support-admin.tsx` and `support-diagnostics.tsx`. Its data lives only in this tab's query cache
-under `support-*` keys (`gcTime` 0, no browser storage); a refusal or an exit unmounts the live view and removes them,
-leaving the route removes them, and the view closes at once when its data leaves the cache by any other path
-(sign-out clears the whole cache). The view checks its access every 15 seconds without reading data and re-reads the
-data every 60 seconds (both also on window focus); each call passes the gate again, so a revoked session, a removed
-admin role, the flag turned off or a deactivated company hides the data within about 15 seconds.
-
-## Existing components not mounted (limitations)
-
-The inbox, composer, conversation, message, context panel, quote drawer/table, Offerter, settings, company form,
-document library, Cases, price boxes and Hem all read `useWorkspace`/the real store or call customer-side server
-functions or the browser client (which resolve the caller's own company), or offer actions that write or send. They
-cannot be reused without changing them, so phase 1 shows the same data in its own read-only views instead.
-
-The root layout (`src/routes/__root.tsx`) still mounts the admin's own workspace provider, store and toasts on every
-page, this one included; the support view never reads them. The admin's own quote drawer and customer view are mounted
-through `OwnWorkspaceOverlays` (`src/components/estim/own-workspace-overlays.tsx`), which renders nothing on
-`/kundvy` and `/kundvy/...` (`src/lib/support/support-path.ts`), so they cannot show over a support workspace however
-the page is reached; their state is untouched and they show again on any other route.
 
 ## Access record retention
 

@@ -24,6 +24,7 @@ import { Route as OfferterRouteImport } from './routes/offerter'
 import { Route as OnboardingRouteImport } from './routes/onboarding'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as SamtalRouteImport } from './routes/samtal'
+import { Route as SupportverktygRouteImport } from './routes/supportverktyg'
 import { Route as AuthCallbackRouteImport } from './routes/auth.callback'
 import { Route as KundvyCompanyIdRouteImport } from './routes/kundvy.$companyId'
 import { Route as OffertTokenRouteImport } from './routes/offert.$token'
@@ -111,6 +112,11 @@ const SamtalRoute = SamtalRouteImport.update({
   path: '/samtal',
   getParentRoute: () => rootRouteImport,
 } as any)
+const SupportverktygRoute = SupportverktygRouteImport.update({
+  id: '/supportverktyg',
+  path: '/supportverktyg',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const AuthCallbackRoute = AuthCallbackRouteImport.update({
   id: '/callback',
   path: '/callback',
@@ -186,6 +192,7 @@ export interface FileRoutesByFullPath {
   '/onboarding': typeof OnboardingRoute
   '/reset-password': typeof ResetPasswordRoute
   '/samtal': typeof SamtalRoute
+  '/supportverktyg': typeof SupportverktygRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/kundvy/$companyId': typeof KundvyCompanyIdRoute
   '/offert/$token': typeof OffertTokenRoute
@@ -214,6 +221,7 @@ export interface FileRoutesByTo {
   '/onboarding': typeof OnboardingRoute
   '/reset-password': typeof ResetPasswordRoute
   '/samtal': typeof SamtalRoute
+  '/supportverktyg': typeof SupportverktygRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/kundvy/$companyId': typeof KundvyCompanyIdRoute
   '/offert/$token': typeof OffertTokenRoute
@@ -243,6 +251,7 @@ export interface FileRoutesById {
   '/onboarding': typeof OnboardingRoute
   '/reset-password': typeof ResetPasswordRoute
   '/samtal': typeof SamtalRoute
+  '/supportverktyg': typeof SupportverktygRoute
   '/auth/callback': typeof AuthCallbackRoute
   '/kundvy/$companyId': typeof KundvyCompanyIdRoute
   '/offert/$token': typeof OffertTokenRoute
@@ -273,6 +282,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/reset-password'
     | '/samtal'
+    | '/supportverktyg'
     | '/auth/callback'
     | '/kundvy/$companyId'
     | '/offert/$token'
@@ -301,6 +311,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/reset-password'
     | '/samtal'
+    | '/supportverktyg'
     | '/auth/callback'
     | '/kundvy/$companyId'
     | '/offert/$token'
@@ -329,6 +340,7 @@ export interface FileRouteTypes {
     | '/onboarding'
     | '/reset-password'
     | '/samtal'
+    | '/supportverktyg'
     | '/auth/callback'
     | '/kundvy/$companyId'
     | '/offert/$token'
@@ -358,6 +370,7 @@ export interface RootRouteChildren {
   OnboardingRoute: typeof OnboardingRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
   SamtalRoute: typeof SamtalRoute
+  SupportverktygRoute: typeof SupportverktygRoute
   KundvyCompanyIdRoute: typeof KundvyCompanyIdRoute
   OffertTokenRoute: typeof OffertTokenRoute
   ApiPublicAccountRetentionRoute: typeof ApiPublicAccountRetentionRoute
@@ -477,6 +490,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SamtalRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/supportverktyg': {
+      id: '/supportverktyg'
+      path: '/supportverktyg'
+      fullPath: '/supportverktyg'
+      preLoaderRoute: typeof SupportverktygRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/auth/callback': {
       id: '/auth/callback'
       path: '/callback'
@@ -583,6 +603,7 @@ const rootRouteChildren: RootRouteChildren = {
   OnboardingRoute: OnboardingRoute,
   ResetPasswordRoute: ResetPasswordRoute,
   SamtalRoute: SamtalRoute,
+  SupportverktygRoute: SupportverktygRoute,
   KundvyCompanyIdRoute: KundvyCompanyIdRoute,
   OffertTokenRoute: OffertTokenRoute,
   ApiPublicAccountRetentionRoute: ApiPublicAccountRetentionRoute,

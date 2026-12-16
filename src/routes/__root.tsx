@@ -17,6 +17,7 @@ import { EstimProvider } from '@/components/estim/store-provider';
 import { Toast } from '@/components/estim/toast';
 import { OwnWorkspaceOverlays } from '@/components/estim/own-workspace-overlays';
 import { WorkspaceProvider } from '@/components/estim/workspace-provider';
+import { SupportBoundary } from '@/components/estim/support/support-boundary';
 
 function NotFoundComponent() {
   return (
@@ -130,7 +131,8 @@ function RootComponent() {
   return (
     <QueryClientProvider client={queryClient}>
       {/* Required: nested routes render here. Removing <Outlet /> breaks all child routes. */}
-      <WorkspaceProvider><EstimProvider><Outlet /><OwnWorkspaceOverlays /><Toast /><TitleTooltip /></EstimProvider></WorkspaceProvider>
+      {/* SupportBoundary (Admin Support Mode): renders its children unchanged unless a platform admin has a customer company open. */}
+      <WorkspaceProvider><EstimProvider><SupportBoundary><Outlet /><OwnWorkspaceOverlays /><Toast /><TitleTooltip /></SupportBoundary></EstimProvider></WorkspaceProvider>
     </QueryClientProvider>
   );
 }
