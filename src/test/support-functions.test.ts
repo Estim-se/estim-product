@@ -24,7 +24,7 @@ vi.mock('@/lib/access.server', () => ({ readAccess: fx.readAccess }));
 
 import {
   checkSupportAccess, endSupportSession, loadSupportAdmin, loadSupportDiagnostics, loadSupportThread, loadSupportThreadDiagnostics,
-  loadSupportWorkspace, supportAvailability, supportConfirmDocument, supportPrepareDocument, supportSaveCompany, supportSaveMoment,
+  loadSupportWorkspace, loadSupportCustomer, supportAvailability, supportConfirmDocument, supportPrepareDocument, supportSaveCompany, supportSaveMoment,
   supportUpdateDocument, loadSupportIntegrations, supportManageWhatsApp,
 } from '@/lib/support/support.functions';
 import { parseCompanyId, parseCompanyIds, parseThreadRequest, supportDenyCode } from '@/lib/support/support-rules';
@@ -43,6 +43,7 @@ describe('support server functions with SUPPORT_MODE off', () => {
       vi.stubEnv('SUPPORT_MODE', env.SUPPORT_MODE ?? '');
       vi.stubEnv('TEST_COMPANY', env.TEST_COMPANY ?? '');
       expect(await code(loadSupportWorkspace({ data: { companyId: COMPANY }, context } as never))).toBe('flag_off');
+      expect(await code(loadSupportCustomer({ data: { companyId: COMPANY }, context } as never))).toBe('flag_off');
       expect(await code(loadSupportThread({ data: { companyId: COMPANY, threadId: THREAD }, context } as never))).toBe('flag_off');
       expect(await code(endSupportSession({ data: { companyId: COMPANY }, context } as never))).toBe('flag_off');
       expect(await code(checkSupportAccess({ data: { companyId: COMPANY }, context } as never))).toBe('flag_off');
@@ -59,6 +60,7 @@ describe('support server functions for someone who is not a platform admin', () 
   it('refuse before the service-role client is used', async () => {
     vi.stubEnv('SUPPORT_MODE', 'live');
     expect(await code(loadSupportWorkspace({ data: { companyId: COMPANY }, context } as never))).toBe('not_admin');
+    expect(await code(loadSupportCustomer({ data: { companyId: COMPANY }, context } as never))).toBe('not_admin');
     expect(await code(loadSupportThread({ data: { companyId: COMPANY, threadId: THREAD }, context } as never))).toBe('not_admin');
     expect(await code(checkSupportAccess({ data: { companyId: COMPANY }, context } as never))).toBe('not_admin');
     expect(await code(loadSupportDiagnostics({ data: { companyId: COMPANY }, context } as never))).toBe('not_admin');

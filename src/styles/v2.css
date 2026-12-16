@@ -1825,3 +1825,21 @@ html:has(.ui-v2.v2-shell), html:has(.ui-v2.v2-shell) body { background: #fff; }
   .ui-v2 .v2-ib-band.v2-ib-band-arrow .v2-ib-back::after { content: ''; position: absolute; inset: 0 -8px; }
 }
 .ui-v2 .team-message-warn { background: var(--v2-risk-bg); border-color: var(--v2-risk-bg); color: var(--v2-risk); }
+
+/* Admin Support Mode in the customer's own workspace (src/components/estim/support/support-provider.tsx): the banner
+   sits above the customer's pages, and the page frame gives up the banner's height so nothing scrolls twice. */
+.support-frame { --support-bar: 52px; }
+.ui-v2.support-banner { position: sticky; top: 0; z-index: 60; height: var(--support-bar); display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 0 16px; background: #7a2e0e; color: #fff; font-size: 14px; }
+.support-banner-text { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.support-banner-actions { display: flex; align-items: center; gap: 12px; flex: none; }
+.support-banner-link { color: #fff; text-decoration: underline; text-underline-offset: 3px; }
+.ui-v2.support-banner .v2-btn { min-height: 36px; font-size: 14px; }
+@media (max-width: 720px) { .support-banner-about { display: none; } }
+/* A phone has room for the company's name or the word, not both; the colour says it is support mode. */
+@media (max-width: 480px) { .support-banner-mode { display: none; } .support-banner-text { font-weight: 600; } }
+.support-frame .ui-v2.v2-shell { min-height: calc(100dvh - var(--support-bar)); }
+.support-frame .ui-v2 .v2-side { top: var(--support-bar); height: calc(100dvh - var(--support-bar)); }
+@media (min-width: 1280px) {
+  .support-frame .ui-v2.v2-shell:has(.v2-fill) { height: calc(100dvh - var(--support-bar)); }
+  .support-frame .ui-v2 .v2-ib { min-height: calc(100dvh - var(--support-bar)); }
+}

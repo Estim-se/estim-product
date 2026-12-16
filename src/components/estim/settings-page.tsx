@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { OnboardingPrices } from './onboarding-price-files';
@@ -15,6 +15,10 @@ import { TeamSettings } from './management-page';
 import { DocumentLibrary } from './document-library';
 import demo from '@/data/demo.json';
 import { useNewUi } from '@/lib/new-ui';
+
+// Admin Support Mode: the document library talks to the database as the signed-in person's own company, so a support
+// visit shows the support gateway's audited editor in its place. Loaded only then.
+const SupportDocuments = lazy(() => import('./support/support-pages').then(m => ({ default: m.SupportDocuments })));
 
 /** The company name is its own element so narrow screens can leave it out (styles.css, .title-detail). */
 function pageTitle(company: string) {
@@ -66,9 +70,9 @@ export function SettingsPage() {
       <SectionLayout visible={visible} section={section} onSelect={select}>
         <div className="col settings-column settings-content">
           {/* Keep editable fields mounted across sections so unsaved values survive switching. */}
-          <div hidden={section !== 'Priser'}><OnboardingPrices /></div>
+          {!workspace.support && <div hidden={section !== 'Priser'}><OnboardingPrices /></div>}
           <CompanyForm v2={newUi} activeSection={section} onSectionChange={select} saveTarget={saveTarget} key={`${company?.id}:${workspace.data?.moments.map(m => m.updated_at).join()}`} />
-          <div hidden={section !== 'Dokument'} role="tabpanel" id="settings-panel-Dokument" aria-labelledby="settings-tab-Dokument"><DocumentLibrary enabled={section === 'Dokument'} /></div>
+          <div hidden={section !== 'Dokument'} role="tabpanel" id="settings-panel-Dokument" aria-labelledby="settings-tab-Dokument">{workspace.support ? <Suspense fallback={null}><SupportDocuments /></Suspense> : <DocumentLibrary enabled={section === 'Dokument'} />}</div>
           {owner && company && <div hidden={section !== 'Team'} role="tabpanel" id="settings-panel-Team" aria-labelledby="settings-tab-Team"><TeamSettings companyId={company.id} enabled={section === 'Team'} /></div>}
           <div hidden={section !== 'Händelser'} role="tabpanel" id="settings-panel-Händelser" aria-labelledby="settings-tab-Händelser"><AuditHistory /></div>
           <div ref={setSaveTarget} className="settings-save-slot" />
