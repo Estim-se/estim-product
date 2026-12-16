@@ -11,7 +11,17 @@ change; still nothing is sent and no AI job is queued.
    the gateway fails closed when it cannot record an access.
 2. Secret `SUPPORT_MODE`: unset or `test` means the page "Tester" decides per company (needs `TEST_COMPANY=true`),
    `live` means every active company, `off` means none. See `docs/feature-flags.md`.
-3. Production use also needs the customer agreements and privacy requirements to be confirmed.
+3. Lovable Preview only: secret `SUPPORT_MODE_PREVIEW=live` (off by default) makes `SUPPORT_MODE` count as `live`
+   for a request only when all of these hold (`src/lib/support/support-preview.ts`): the server was built in
+   `development` mode (fixed at build time: Lovable's sandbox dev server and preview builds; the published
+   `vite build` is `production`, so the published app never turns it on), and the request's own URL is this project's
+   editor preview host (`id-preview--<project id>.lovable.app`, `id-preview-<label>--<project id>.lovable.app` or
+   `<project id>.lovableproject.com`; never another project, `preview--<slug>`, `project--<id>-dev`, which receives
+   production webhooks, or a published host). Forwarded headers are never read. The host is defence in depth only: on
+   a development server it comes from the Host header. Preview reads the same database, so the data is real and every
+   access is recorded; the whole gate still applies. To stop it, remove the secret or set it to `off`.
+   Assumption to confirm with Lovable: the published app is always built with `vite build` (mode `production`).
+4. Production use also needs the customer agreements and privacy requirements to be confirmed.
 
 ## Flow
 
