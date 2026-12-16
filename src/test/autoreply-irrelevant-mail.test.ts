@@ -77,7 +77,7 @@ const kind = (text: string, over: Partial<ReplySafetyInput> = {}) => verifiedRep
 describe('legitimate replies stay eligible through reply safety', () => {
   it('a greeting and an appointment confirmation from an existing customer get a plain acknowledgement', () => {
     expect(kind('Hej Anna! Tack för ditt meddelande.', { latestCustomer: 'Hej! Tack för senast.' })).toBe('kvittens');
-    expect(kind('Tack för beskedet!', { latestCustomer: 'Tisdag passar bra för oss.' })).toBe('kvittens');
+    expect(kind('Tack för ditt svar!', { latestCustomer: 'Tisdag passar bra för oss.' })).toBe('kvittens');
   });
 
   it('a WhatsApp clarification question is a verified question', () => {
