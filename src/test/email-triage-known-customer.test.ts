@@ -427,3 +427,84 @@ describe('EMAIL_INBOUND_LEVEL 3: audit logs kept known-customer triage ovrigt wi
     ]);
   });
 });
+
+// Irrelevant automatic replies: a mail triage calls a reply ("svar") without a header match to one of our threads is
+// stored and drafted for a person, but records no auto-send proof, so the email auto-reply never sends it
+// (mail-identity.ts unverifiedReplyClaim; the same withholding as an uncertain CASES route). Synthetic mails only.
+const TRIAGE_REPLY = { category: 'svar', is_form_mail: false, customer: { name: null, email: null, phone: null } };
+const FINANCING = {
+  fromEmail: 'saljare@finansbolag.example', fromName: 'Erik Säljare', subject: 'Re: Finansiering för ditt företag',
+  text: 'Hej! Jag följer upp mitt tidigare mejl. Vi erbjuder smidig företagsfinansiering och leasing. Har du tid för ett kort samtal den här veckan?',
+};
+const proofs = () => rpcCalls('estim_record_email_sender_proof');
+
+describe('CHANNEL_AUTOREPLY email: no auto-send proof for an unverified reply', () => {
+  beforeEach(() => { env['CHANNEL_AUTOREPLY'] = 'email'; });
+
+  it('the reported unsolicited financing mail is stored and drafted but never auto-sent', async () => {
+    triageResponse = TRIAGE_REPLY;
+    db = pipelineDb();
+    await run(mail({ ...FINANCING, attachments: [] }));
+    expect(rpcCalls('estim_receive')).toHaveLength(1);
+    expect(fetched('interpret-request')).toBe(true);
+    expect(proofs()).toEqual([]);
+  });
+
+  it('a cold "Re:" follow-up from a sender with an open thread (no header match) records no proof, at level 2 too', async () => {
+    env['EMAIL_INBOUND_LEVEL'] = '2';
+    triageResponse = TRIAGE_REPLY;
+    db = pipelineDb(openCustomer('svar'));
+    await run(mail({ subject: 'Re: Vårt samarbete', text: 'Hej igen, har du hunnit titta på vårt erbjudande?', attachments: [] }));
+    expect(rpcCalls('estim_receive_email')).toHaveLength(1);
+    expect(proofs()).toEqual([]);
+  });
+
+  it.each([
+    ['newsletter', 'Veckans nyheter: 20 % rabatt på alla verktyg!'],
+    ['spam', 'Grattis! Du har vunnit ett presentkort. Klicka här.'],
+  ])('%s triaged as ovrigt is not stored at all', async (_name, text) => {
+    triageResponse = TRIAGE_OTHER;
+    db = pipelineDb();
+    await run(mail({ fromEmail: 'nyhetsbrev@butik.example', subject: 'Nyheter', text, attachments: [] }));
+    expect(rpcCalls('estim_receive')).toEqual([]);
+    expect(proofs()).toEqual([]);
+  });
+
+  it('a genuine new customer inquiry still records the proof (unchanged)', async () => {
+    triageResponse = TRIAGE_NEW;
+    db = pipelineDb();
+    await run(mail({ attachments: [] }));
+    expect(proofs()).toHaveLength(1);
+    expect(rpcArgs('estim_record_email_sender_proof')[0]).toEqual(expect.objectContaining({ p_company_id: 'c1', p_message_id: 'msg1' }));
+  });
+
+  it('a real reply matched by its headers to our sent mail still records the proof, with no triage', async () => {
+    env['EMAIL_INBOUND_LEVEL'] = '2';
+    triageResponse = TRIAGE_REPLY;
+    db = pipelineDb({
+      ...openCustomer('svar'),
+      messages: [{ id: 'out1', company_id: 'c1', channel: 'email', from: 'vv', thread_id: 't0', rfc_message_id: 'out-1@foretag.se', provider_message_id: 'p-out-1', created_at: '2026-12-10T09:00:00Z' }],
+    });
+    await run(mail({ subject: 'Re: Offert badrum', text: 'Tack, tisdag passar bra!', attachments: [],
+      threadHeaders: { messageId: 'reply-1@example.com', inReplyTo: ['out-1@foretag.se'], references: [] } }));
+    expect(fetched('triage-email')).toBe(false);
+    expect(rpcArgs('estim_receive_email')).toEqual([expect.objectContaining({ payload: expect.objectContaining({ mode: 'join_thread', target_thread_id: 't0' }) })]);
+    expect(proofs()).toHaveLength(1);
+  });
+
+  it('sender authentication is unchanged: a failed check is recorded as unverified', async () => {
+    triageResponse = TRIAGE_NEW;
+    db = pipelineDb();
+    await run(mail({ senderCheck: 'fail', attachments: [] }));
+    expect(rpcArgs('estim_record_email_sender_proof')).toEqual([expect.objectContaining({ p_checked: true, p_status: 'unverified' })]);
+  });
+
+  it('without CHANNEL_AUTOREPLY email nothing about the proof changes', async () => {
+    delete env['CHANNEL_AUTOREPLY'];
+    triageResponse = TRIAGE_REPLY;
+    db = pipelineDb();
+    await run(mail({ ...FINANCING, attachments: [] }));
+    expect(proofs()).toEqual([]);
+    expect(rpcCalls('estim_receive')).toHaveLength(1);
+  });
+});

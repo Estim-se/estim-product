@@ -23,6 +23,7 @@ import {
   parseThreadHeaders,
   type ThreadHeaders,
   TRIAGE_OTHER_KEPT_WARNING,
+  unverifiedReplyClaim,
   withDraftWarning,
 } from "./mail-identity.ts";
 import { normalizeMessageId } from "./unipile.ts";
@@ -651,6 +652,7 @@ export async function ingestMail(
   let isFormMail = false;
   let extracted: { name?: string | null; email?: string | null; phone?: string | null } = {};
   let triageOtherThreadId: string | null = null;
+  let triageCategory: Triage["category"] | null = null;
   const skipTriage =
     level >= 2
       ? threadMatch!.kind === "join" && !noReply && !unverified
@@ -667,6 +669,7 @@ export async function ingestMail(
         { from: mail.fromEmail, subject: mail.subject, text: mail.triageText ?? mail.text },
         60_000,
       );
+      triageCategory = triage.category;
       if (triage.category === "ovrigt") {
         if (level >= 2 && !noReply && !unverified && openByFrom) {
           triageOtherThreadId = openByFrom;
@@ -991,10 +994,12 @@ export async function ingestMail(
   // CHANNEL_AUTOREPLY lists email: persist durable sender verification evidence bound to the exact stored message.
   // Missing/failed proof safely fails closed to human approval. Flag off keeps the golden call list unchanged.
   // CASES: an uncertain route, one the classifier decided or one into a won case records no proof, so its draft is
-  // never sent automatically.
+  // never sent automatically. Likewise a mail triage called a reply without a header match to one of our threads
+  // (unverifiedReplyClaim): a sender address or a "Re:" subject alone is not a conversation.
   if (
     parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes("email") &&
     !caseRouting?.plan.route.manualOnly &&
+    !unverifiedReplyClaim(triageCategory, threadMatch) &&
     !triageOtherThreadId
   ) {
     const storedMsg = await db

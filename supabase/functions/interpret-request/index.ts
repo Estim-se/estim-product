@@ -29,6 +29,7 @@ import { QUESTION_ANSWERS_FIELD, parseQuestionAnswers, questionListPrompt, readQ
 import { REPLY_NEEDED_RULE, replyNeededAnswer, withReplyNeededIf } from '../_shared/thanks-only.ts';
 import { aiQuoteLines, mergeQuoteLines, parsePriceChoice, priceChoices, priceConflicts, priceKept, quoteKeepEditsOn, WON_QUOTE_FACT,
   type MergeLine, type PriceConflict } from '../_shared/quote-merge.ts';
+import { jobConfidence } from '../_shared/job-confidence.ts';
 import { caseItems, caseMessageParts, readCaseLinks, sharedReplies, type CaseViewMessage } from '../_shared/case-view.ts';
 import { BORROWED_CHECK_FIELD, borrowedFactLine, borrowedFactsValue, buildCaseBackground, caseBackgroundBlock, confirmedFactLines,
   evaluateBackground, evidenceSource, MAX_BACKGROUND_CASES, parseBorrowedCheck, readBorrowedFacts, readPlaceDecisions, withBorrowedCheck,
@@ -46,8 +47,6 @@ interface Interpretation {
   confidence: "hög" | "medel" | "låg";
   why: string;
 }
-
-const HIGH_RISK = ["barande", "fukt_vatrum", "asbest", "el_behorighet", "bygglov"];
 
 Deno.serve(async (req) => {
   const pre = handleOptions(req); if (pre) return pre;
@@ -451,11 +450,9 @@ function validate(d: Interpretation, ids: Set<string>, catalog?: readonly { id: 
     return { ...i, not_in_price_list: !i.moment_id };
   });
 
-  // Hög: all moments in catalog and no assumptions. Medel: some quantity assumed.
-  // Låg: a moment is missing or a high risk is flagged. Never autosend on låg.
-  let confidence: "hög" | "medel" | "låg" = "hög";
-  if (d.assumptions.length) confidence = "medel";
-  if (items.some((i) => i.not_in_price_list) || d.risks.some((r) => HIGH_RISK.includes(r.type))) confidence = "låg";
+  // The fixed table (_shared/job-confidence.ts). With no job items the model's own confidence is never raised.
+  // Never autosend on låg.
+  const confidence = jobConfidence({ items, assumptions: d.assumptions, risks: d.risks, modelConfidence: d.confidence });
   if (confidence === "låg") warnings.push("Låg säkerhet: föreslå platsbesök, aldrig autoskick");
 
   return { ...d, items, confidence, ai_confidence: d.confidence, auto_send_allowed: confidence === "hög", warnings };
