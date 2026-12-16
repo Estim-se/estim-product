@@ -22,7 +22,7 @@ function WaWindowText() {
   </>;
 }
 
-/** A disabled send control can still explain the window and offer a clickable settings link. */
+/** A disabled send control (the button says "Skicka") can still explain the window and offer a clickable settings link. */
 export function SendHelp({ children, whatsapp, reason }: { children: ReactNode; whatsapp: boolean; reason: string | undefined }) {
   const [open, setOpen] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -32,7 +32,7 @@ export function SendHelp({ children, whatsapp, reason }: { children: ReactNode; 
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   if (!whatsapp) return <span className="send-wrap" title={reason}>{children}</span>;
   return <Popover open={open} onOpenChange={setOpen}>
-    <PopoverTrigger asChild><span className="send-wrap" tabIndex={0} role="button" aria-label="Varför Godkänn är avstängd" onMouseEnter={openLater} onMouseLeave={closeLater} onFocus={keepOpen}>{children}</span></PopoverTrigger>
+    <PopoverTrigger asChild><span className="send-wrap" tabIndex={0} role="button" aria-label="Varför Skicka är avstängd" onMouseEnter={openLater} onMouseLeave={closeLater} onFocus={keepOpen}>{children}</span></PopoverTrigger>
     <PopoverContent className="wa-window-pop" side="top" align="end" sideOffset={8} onMouseEnter={keepOpen} onMouseLeave={closeLater} onOpenAutoFocus={e => e.preventDefault()}><WaWindowText /></PopoverContent>
   </Popover>;
 }

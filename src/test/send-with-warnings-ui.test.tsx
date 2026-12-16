@@ -4,7 +4,7 @@
 // part off everything is as before. Hem has its own test in hem.test.tsx; the send itself is checked in
 // send-with-warnings.test.ts and on the SQL.
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useSyncExternalStore } from 'react';
 import { createRealStore } from '@/lib/real-store';
 import type { RealMutation } from '@/lib/real.schemas';
@@ -59,13 +59,16 @@ function setup(parts: Parts, channel: 'email' | 'wa' = 'email') {
   const store = createRealStore();
   const write = vi.fn(async (_input: RealMutation) => ({ id: null }));
   const reload = vi.fn(async () => {});
+  // Where the store hands a sent reply: one call per send.
+  const delivery = vi.fn(async (_id: string) => ({ sent: true, error: null }));
   store.connect(write, reload);
+  store.connectDelivery(delivery);
   store.connectAi({ interpret: vi.fn(async () => null as unknown), write: vi.fn(async () => null as unknown) });
   const data = snapshot(parts, channel);
   store.hydrate(data as never);
   fx.store = store;
   fx.data = data;
-  return { store, write, reload };
+  return { store, write, reload, delivery };
 }
 
 function Live({ mobile = false }: { mobile?: boolean }) {
@@ -75,7 +78,8 @@ function Live({ mobile = false }: { mobile?: boolean }) {
   return mobile ? <MobileThread thread={thread} /> : <Composer thread={thread} />;
 }
 
-const button = (mobile = false) => screen.getByRole('button', { name: mobile ? /Godkänn och skicka/ : 'Godkänn' }) as HTMLButtonElement;
+// The composer's button says "Skicka" and sends with one tap (plan item 3); the phone view has its own single button.
+const button = (mobile = false) => screen.getByRole('button', { name: mobile ? /Godkänn och skicka/ : 'Skicka' }) as HTMLButtonElement;
 /** The warning box above the draft, found by its last line: its lines in order. */
 function boxLines(lastLine: string) {
   const box = screen.getByText(lastLine).closest('.flag')!;
@@ -108,6 +112,22 @@ describe('send with warnings in the Inbox', () => {
     expect(fx.store!.getSnapshot().drafts[TID]).toMatchObject({ text: DRAFT_TEXT, edited: false, review: true });
     expect(screen.queryByText(/Åtagenderegel|Dokumentvalet/)).toBeNull();
     expect((screen.getByLabelText('AI-förslag till svar') as HTMLTextAreaElement).value).toBe(DRAFT_TEXT);
+  });
+
+  it('sends the waiting draft with one tap on "Skicka", and nothing before the tap', async () => {
+    const { delivery } = setup({ SEND_WITH_WARNINGS: ['email'] });
+    render(<Live />);
+    expect(screen.queryByRole('button', { name: /Godkänn/ })).toBeNull();
+    expect(delivery).not.toHaveBeenCalled();
+    await act(async () => { fireEvent.click(button()); });
+    expect(delivery).toHaveBeenCalledTimes(1);
+    expect(delivery).toHaveBeenCalledWith(TID);
+    // With the part off the same tap is refused: the button stays disabled, so nothing reaches the send.
+    cleanup();
+    const locked = setup(null);
+    render(<Live />);
+    await act(async () => { fireEvent.click(button()); });
+    expect(locked.delivery).not.toHaveBeenCalled();
   });
 
   it('needs the part of the thread\'s own channel ("wa" is WhatsApp)', () => {
