@@ -653,6 +653,42 @@ export type Database = {
           },
         ]
       }
+      company_autoreply_price_kinds: {
+        Row: {
+          channel: string
+          company_id: string
+          estimates: boolean
+          list_prices: boolean
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          channel: string
+          company_id: string
+          estimates?: boolean
+          list_prices?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          channel?: string
+          company_id?: string
+          estimates?: boolean
+          list_prices?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_autoreply_price_kinds_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       company_branding: {
         Row: {
           company_id: string
@@ -5391,6 +5427,16 @@ export type Database = {
         }
         Returns: string
       }
+      estim_autoreply_price_allowed: {
+        Args: {
+          p_channel: string
+          p_company_id: string
+          p_draft_attachments: Json
+          p_draft_text: string
+          p_thread_id: string
+        }
+        Returns: boolean
+      }
       estim_begin_tender_analysis: { Args: { tid: string }; Returns: string }
       estim_cancel_whatsapp_request: {
         Args: { request_id: string }
@@ -5974,6 +6020,27 @@ export type Database = {
         SetofOptions: {
           from: "*"
           to: "company_autoreply_price"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      estim_save_channel_autoreply_price_kinds: {
+        Args: {
+          p_channel: string
+          p_estimates: boolean
+          p_list_prices: boolean
+        }
+        Returns: {
+          channel: string
+          company_id: string
+          estimates: boolean
+          list_prices: boolean
+          updated_at: string
+          updated_by: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "company_autoreply_price_kinds"
           isOneToOne: true
           isSetofReturn: false
         }
