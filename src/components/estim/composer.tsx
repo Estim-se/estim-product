@@ -80,6 +80,8 @@ export function Composer({ thread: t, embedded = false, footer }: { thread: Thre
     el.focus();
     el.setSelectionRange(el.value.length, el.value.length);
   }, [manualStart]);
+  // LOOK_FIXES part replying_in_box: with several jobs in the conversation, "Svarar på: …" stands in the box, under the AI's summary row and above the text.
+  const caseView = useCaseConversation(t);
   if (!d) return null;
   const needsSenderApproval = real && Boolean(t.pendingSender) && d.ch === 'email';
   const draftDocIds = real && (d.ch === 'wa' || d.ch === 'email') ? workspace.data?.drafts.find(row => row.thread_id === t.id)?.document_ids : null;
@@ -98,8 +100,6 @@ export function Composer({ thread: t, embedded = false, footer }: { thread: Thre
   // Price choice (QUOTE_KEEP_EDITS): the names write-reply saved as "Välj pris"; empty with the flag off.
   const choice = real && aiAllowed && !gap.length ? priceChoiceVisible(workspace.data?.quoteKeepEditsChannels, t.ch, d) : [];
   const hasGap = jobAsk.length > 0 || gap.length > 0 || choice.length > 0;
-  // LOOK_FIXES part replying_in_box: with several jobs in the conversation, "Svarar på: …" stands in the box, under the AI's summary row and above the text.
-  const caseView = useCaseConversation(t);
   const replyingInBox = replyingInBoxOn(workspace, newUi) && !embedded;
   // PRICE_BEFORE_NEW_JOB: while the price box or "Gör ni detta?" waits, the reply's own controls (attach, AI-förslag,
   // channel, Skicka) wait too, so nothing starts a new draft before the price is answered.
