@@ -5585,6 +5585,10 @@ export type Database = {
       estim_prepare_auto_send: { Args: { jid: string }; Returns: string }
       estim_prepare_send: { Args: { tid: string }; Returns: string }
       estim_prepare_send_reviewed: { Args: { tid: string }; Returns: string }
+      estim_question_list_edit: {
+        Args: { action: string; answer?: string; qid: string; tid: string }
+        Returns: Json
+      }
       estim_quote: { Args: { payload: Json; tid: string }; Returns: number }
       estim_quote_pdf_cleanup: {
         Args: { p_limit?: number; p_orphan_hours?: number }
