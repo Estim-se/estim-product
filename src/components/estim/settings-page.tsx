@@ -2,6 +2,7 @@ import { lazy, Suspense, useState, type KeyboardEvent, type ReactNode } from 're
 import { useNavigate, useSearch } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { OnboardingPrices } from './onboarding-price-files';
+import { JobBankSettings } from './job-bank-settings';
 import { DOCS, settings } from '@/data/prototype-pages';
 import { Icon } from './icon';
 import { SettingToggle } from './setting-toggle';
@@ -70,7 +71,7 @@ export function SettingsPage() {
       <SectionLayout visible={visible} section={section} onSelect={select}>
         <div className="col settings-column settings-content">
           {/* Keep editable fields mounted across sections so unsaved values survive switching. */}
-          {!workspace.support && <div hidden={section !== 'Priser'}><OnboardingPrices /></div>}
+          {!workspace.support && <div hidden={section !== 'Priser'}><OnboardingPrices /><JobBankSettings /></div>}
           <CompanyForm v2={newUi} activeSection={section} onSectionChange={select} saveTarget={saveTarget} key={`${company?.id}:${workspace.data?.moments.map(m => m.updated_at).join()}`} />
           <div hidden={section !== 'Dokument'} role="tabpanel" id="settings-panel-Dokument" aria-labelledby="settings-tab-Dokument">{workspace.support ? <Suspense fallback={null}><SupportDocuments /></Suspense> : <DocumentLibrary enabled={section === 'Dokument'} />}</div>
           {owner && company && <div hidden={section !== 'Team'} role="tabpanel" id="settings-panel-Team" aria-labelledby="settings-tab-Team"><TeamSettings companyId={company.id} enabled={section === 'Team'} /></div>}

@@ -9,7 +9,7 @@ const fx = vi.hoisted(() => ({
 }));
 vi.mock('@/lib/email-client', () => ({ getEmailConnection: vi.fn(async () => null), startEmailConnect: vi.fn(), disconnectEmail: vi.fn() }));
 vi.mock('@/lib/channel-autoreply.functions', () => ({ getChannelAutoReply: fx.readAuto, saveChannelAutoReply: fx.saveAuto }));
-vi.mock('@/lib/autoreply-price.functions', () => ({ getAutoReplyPrice: fx.readPrice, getAutoReplyPriceAvailable: vi.fn(async () => ({ enabled: true })), saveAutoReplyPrice: fx.savePrice }));
+vi.mock('@/lib/autoreply-price.functions', () => ({ saveAutoReplyPriceKinds: vi.fn(), getAutoReplyPrice: fx.readPrice, getAutoReplyPriceAvailable: vi.fn(async () => ({ enabled: true })), saveAutoReplyPrice: fx.savePrice }));
 vi.mock('@/lib/quote-settings.functions', () => ({ getQuoteProfileSettings: fx.readQuote, saveQuoteProfileSettings: fx.saveQuote }));
 vi.mock('@tanstack/react-start', async (importOriginal) => ({ ...await importOriginal<typeof import('@tanstack/react-start')>(), useServerFn: (fn: unknown) => fn }));
 vi.mock('@/components/estim/company-logo', () => ({ CompanyLogo: () => null }));

@@ -21,11 +21,11 @@ const TIME_RULE = '^Åtag(?:ande|ende)regel: ';
 const RULES: readonly (readonly [RegExp, Line])[] = [
   // Times and promises
   [new RegExp(`${TIME_RULE}(?:lova inga tider|firman har inte föreslagit|en nämnd eller föreslagen tid|bekräfta inte kundens|kundens önskade tid)`),
-    'Utkastet lovar eller bekräftar en tid som firman inte har gett i samtalet.'],
-  [new RegExp(TIME_RULE), 'Utkastet nämner en tid eller något firman lovat. Kontrollera att det stämmer med samtalet.'],
+    'Utkastet lovar eller bekräftar en tid som firman inte har gett i konversationen.'],
+  [new RegExp(TIME_RULE), 'Se över tider och dagar i utkastet. Kontrollera även andra löften mot konversationen, så att inget felaktigt utlovas.'],
   // Claims about insurance and material
-  [/^Faktaregel: påstå inte vad försäkringen täcker/, 'Utkastet säger vad försäkringen täcker. Det har firman inte sagt i samtalet.'],
-  [/^Faktaregel: lova inte vem som köper/, 'Utkastet lovar vem som köper eller ordnar material. Det har firman inte sagt i samtalet.'],
+  [/^Faktaregel: påstå inte vad försäkringen täcker/, 'Utkastet säger vad försäkringen täcker. Det har firman inte sagt i konversationen.'],
+  [/^Faktaregel: lova inte vem som köper/, 'Utkastet lovar vem som köper eller ordnar material. Det har firman inte sagt i konversationen.'],
   [/^Materialregel: /, 'Utkastet säger att material ingår utan att ange vilken produkt.'],
   // Questions
   [/^Samtalsregel: upprepa inte en fråga/, 'Utkastet ställer en fråga som firman redan har ställt.'],
@@ -51,6 +51,7 @@ const RULES: readonly (readonly [RegExp, Line])[] = [
   [/^Ärenderegel: prissätt eller ändra inte (offert #\d+)/, m => `Utkastet ändrar priset på ${m[1]}, som hör till ett annat ärende.`],
   [/^Belopp som inte finns i det andra ärendets offert: ([^.]+)\./, m => `Ett belopp stämmer inte med det andra ärendets offert: ${m[1]}.`],
   [/^Belopp för ett annat ärende utan offertnumret: ([^.]+)\./, m => `Ett belopp från ett annat ärende nämns utan offertnumret: ${m[1]}. Skriv offertnumret i samma mening.`],
+  [/^Samtalsregel: avvisa inte kundens fråga om ett annat jobb/, 'Utkastet avvisar kundens fråga om ett annat jobb. Svara på den eller skriv att ni återkommer.'],
   // Length and visits
   [/^För långt: (\d+) ord före signaturen, max (\d+)$/, m => `Utkastet är för långt: ${m[1]} ord, högst ${m[2]}.`],
   [/^Inget platsbesök för det här jobbet$/, 'Utkastet föreslår platsbesök, men det här jobbet behöver inte det.'],

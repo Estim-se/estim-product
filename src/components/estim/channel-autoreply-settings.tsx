@@ -5,14 +5,17 @@ import { Button } from '@/components/ui/button';
 import { AUTO_REPLY_TEXTS, clampWaitFor, DEFAULT_QUIET, minutesFromTime, timeFromMinutes, waitLimitsFor, type AutoReplyMode, type ChannelAutoReplySetting } from '@/lib/channel-autoreply';
 import { quietHours } from '../../../supabase/functions/_shared/channel-autoreply-timing';
 import { InfoNote } from './info-note';
+import { useContext } from 'react';
+import { WorkspaceContext } from './workspace-context';
+import { featurePartVisible } from '@/lib/feature-flag';
 
 function Switch({ label, checked, disabled, onToggle }: { label: string; checked: boolean; disabled: boolean; onToggle: () => void }) {
   return <Button type="button" variant="prototype" role="switch" aria-label={label} aria-checked={checked} disabled={disabled}
     className={`toggle ${checked ? 'on' : ''}`} onClick={onToggle} />;
 }
 
-function Row({ title, info, checked, disabled, onToggle, children }: { title: string; info: ReactNode; checked: boolean; disabled: boolean; onToggle: () => void; children?: ReactNode }) {
-  return <div className="kop">
+function Row({ title, info, checked, disabled, onToggle, sub = false, children }: { title: string; info: ReactNode; checked: boolean; disabled: boolean; onToggle: () => void; sub?: boolean; children?: ReactNode }) {
+  return <div className={sub ? 'kop kop-sub' : 'kop'}>
     <div className="grow"><div className="flex items-center gap-2"><b>{title}</b><InfoNote align="start" label={`Mer om ${title.toLowerCase()}`}><p>{info}</p></InfoNote></div>{children}</div>
     <Switch label={title} checked={checked} disabled={disabled} onToggle={onToggle} />
   </div>;
@@ -20,6 +23,11 @@ function Row({ title, info, checked, disabled, onToggle, children }: { title: st
 
 export function ChannelAutoReplyRows({ setting, isOwner, busy = false, onChange }: { setting: ChannelAutoReplySetting; isOwner: boolean; busy?: boolean; onChange: (setting: ChannelAutoReplySetting) => void }) {
   const t = AUTO_REPLY_TEXTS[setting.channel];
+  // AUTOREPLY_NATURAL_DELAY (per channel): without a wait the reply goes out after 2-5 minutes, so the row has no text under it.
+  const workspace = useContext(WorkspaceContext);
+  const natural = featurePartVisible(workspace, 'AUTOREPLY_NATURAL_DELAY', setting.channel);
+  // LOOK_FIXES part settings_indent: the choices that appear under the switch are indented.
+  const sub = featurePartVisible(workspace, 'LOOK_FIXES', 'settings_indent');
   const q = AUTO_REPLY_TEXTS.quiet;
   const limits = waitLimitsFor(setting.channel);
   const minutes = clampWaitFor(setting.channel, setting.waitMinutes);
@@ -91,11 +99,11 @@ export function ChannelAutoReplyRows({ setting, isOwner, busy = false, onChange 
   return <>
     {!isOwner && <p className="small muted">Bara ägaren kan ändra de här inställningarna.</p>}
     <Row title={t.toggle} info={t.toggleInfo} checked={on} disabled={disabled} onToggle={() => setMode(on ? 'off' : 'always')} />
-    {on && <Row title={t.wait} info={t.info()} checked={waiting} disabled={disabled} onToggle={() => setMode(waiting ? 'always' : 'deadline')}>
-      {waiting ? <span className="inline-flex flex-wrap items-center gap-1"><span>{t.waitBefore}</span><span className="inline-flex items-center gap-1 whitespace-nowrap">{hoursInput}<span>{t.waitHours}</span>{minutesInput}<span>{t.waitMinutes}</span></span></span> : <span>{t.waitOff}</span>}
+    {on && <Row sub={sub} title={t.wait} info={t.info()} checked={waiting} disabled={disabled} onToggle={() => setMode(waiting ? 'always' : 'deadline')}>
+      {waiting ? <span className="inline-flex flex-wrap items-center gap-1"><span>{t.waitBefore}</span><span className="inline-flex items-center gap-1 whitespace-nowrap">{hoursInput}<span>{t.waitHours}</span>{minutesInput}<span>{t.waitMinutes}</span></span></span> : !natural && <span>{t.waitOff}</span>}
       {waiting && capped && <span role="status">{t.waitMaxNote}</span>}
     </Row>}
-    {on && <Row title={q.toggle} info={t.quietInfo} checked={Boolean(quiet)} disabled={disabled} onToggle={toggleQuiet}>
+    {on && <Row sub={sub} title={q.toggle} info={t.quietInfo} checked={Boolean(quiet)} disabled={disabled} onToggle={toggleQuiet}>
       {quiet || times
         ? <span className="inline-flex flex-wrap items-center gap-1"><span>{q.between}</span><span className="inline-flex items-center gap-1 whitespace-nowrap">{clockInput('from', q.fromLabel)}<span>{q.and}</span>{clockInput('to', q.toLabel)}</span></span>
         : <span>{q.off}</span>}

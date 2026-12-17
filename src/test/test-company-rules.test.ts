@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  ALREADY_IN_COMPANY_MESSAGE, NO_COMPANY_MESSAGE, TEST_SQL_MISSING_MESSAGE, UNKNOWN_FEATURE_MESSAGE, convertConfirmText, featureEventText, featureSections, featureTestRows, pageEntries,
+  ALREADY_IN_COMPANY_MESSAGE, NO_COMPANY_MESSAGE, TEST_SQL_MISSING_MESSAGE, UNKNOWN_FEATURE_MESSAGE, filterFeatureRows, featureArea, convertConfirmText, featureEventText, featureSections, featureTestRows, pageEntries,
   parseFeatureTick, parseTestCompanyName, parseTestMark, testCompanySqlMessage, type FeatureTestRow,
 } from '@/lib/test-company-rules';
 
@@ -153,5 +153,25 @@ describe('messages', () => {
     expect(text).toContain('E-posten info@volt.test är ansluten');
     expect(convertConfirmText({ name: 'A', members: [{}], emailConnections: null })).toContain('1 medlem, kunder');
     expect(convertConfirmText({ name: 'A', members: [], emailConnections: [] })).toContain('Ingen e-post är ansluten.');
+  });
+});
+
+describe('channel presentation filters', () => {
+  const rows = featureTestRows({
+    QUESTION_LIST: { label: 'Frågor', group: 'Priser i AI-utkast', added: '2026-12-17', parts: ['email', 'whatsapp'] },
+    LOOK_FIXES: { label: 'Utseende', group: 'Inkorgen', added: '2026-12-17', parts: ['top_cards'] },
+    CASE_RECEIVE_RETRY: { label: 'Omförsök', group: 'Inkorgen', added: '2026-12-17' },
+    PORTAL_THANKS: { label: 'Tack', group: 'Kundportalen', added: '2026-12-17' },
+    SUPPORT_MODE: { label: 'Support', group: 'Administration', added: '2026-12-17' },
+  }, {}, []);
+  it('keeps email-only retries out of WhatsApp and separates channel parts', () => {
+    expect(filterFeatureRows(rows, 'email').map(r => r.name)).toEqual(['QUESTION_LIST_EMAIL', 'CASE_RECEIVE_RETRY']);
+    expect(filterFeatureRows(rows, 'whatsapp').map(r => r.name)).toEqual(['QUESTION_LIST_WHATSAPP']);
+  });
+  it('separates shared presentation from administration and portal changes', () => {
+    expect(filterFeatureRows(rows, 'shared').map(r => r.name)).toEqual(['LOOK_FIXES_TOP_CARDS']);
+    expect(filterFeatureRows(rows, 'other').map(r => r.name)).toEqual(['PORTAL_THANKS', 'SUPPORT_MODE']);
+    expect(filterFeatureRows(rows, 'all')).toEqual(rows);
+    expect(featureArea(rows.find(r => r.name === 'CASE_RECEIVE_RETRY')!)).toBe('email');
   });
 });

@@ -25,6 +25,8 @@ import {
   type ConversationView,
 } from '@/lib/case-conversations';
 import { COMPLETE_CASE_TEXTS, canCompleteCase, caseLabel, completeCaseMessage, type CompleteCaseResult } from '@/lib/thread-cases';
+import { featurePartVisible } from '@/lib/feature-flag';
+import { priceWaitsFirst } from '@/lib/price-before-job';
 import { chooseCaseFn, linkCaseMessageFn, moveCaseMessageFn, newCaseFromMessageFn } from '@/lib/case-conversations.functions';
 import { completeCase } from '@/lib/thread-cases.functions';
 import { ConfirmDialog } from './confirm-dialog';
@@ -218,13 +220,22 @@ export function CaseMessageMenu({ view, entry, onSelectCase }: { view: Conversat
  * "Kunden nämner ett nytt jobb: Laddbox" for a case whose choice waits ('vantar') or whose reply asks the customer
  * ('fraga'): Lägg i samma offert / Eget ärende / Fråga kunden. A refusal is shown in the box.
  */
-export function CaseChoiceBoxes({ view, compact = false, onSelectCase }: { view: ConversationView; compact?: boolean; onSelectCase?: ((id: string) => void) | undefined }) {
-  const open = view.cases.filter(c => c.case?.conversation?.choice && c.case.conversation.choice.state !== 'eget');
+export function CaseChoiceBoxes({ view, compact = false, inTool = false, onSelectCase }: { view: ConversationView; compact?: boolean; inTool?: boolean; onSelectCase?: ((id: string) => void) | undefined }) {
+  const workspace = useWorkspace();
+  const { state } = useEstim();
+  const open = openCaseChoices(view);
   if (!open.length) return null;
-  return <>{open.map(c => <CaseChoiceBox key={c.id} thread={c} compact={compact} onSelectCase={onSelectCase} />)}</>;
+  // PRICE_BEFORE_NEW_JOB: the price box (or "Gör ni detta?") of the conversation's draft is answered first.
+  if (!inTool && priceWaitsFirst(workspace, view.drafting, state.drafts[view.drafting.id])) return null;
+  return <>{open.map(c => <CaseChoiceBox key={c.id} thread={c} compact={compact} inTool={inTool} titled={!inTool || open.length > 1} onSelectCase={onSelectCase} />)}</>;
 }
 
-function CaseChoiceBox({ thread: t, compact = false, onSelectCase }: { thread: Thread; compact?: boolean; onSelectCase?: ((id: string) => void) | undefined }) {
+/** The cases whose new-job choice is still open ('vantar' or 'fraga'). */
+export function openCaseChoices(view: ConversationView): Thread[] {
+  return view.cases.filter(c => c.case?.conversation?.choice && c.case.conversation.choice.state !== 'eget');
+}
+
+function CaseChoiceBox({ thread: t, compact = false, inTool = false, titled = true, onSelectCase }: { thread: Thread; compact?: boolean; inTool?: boolean; titled?: boolean; onSelectCase?: ((id: string) => void) | undefined }) {
   const act = useCaseActions(onSelectCase);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -234,6 +245,17 @@ function CaseChoiceBox({ thread: t, compact = false, onSelectCase }: { thread: T
     setBusy(true); setError('');
     void act.choose(t, choice).then(out => { if (!out.ok) setError(caseActionMessage(out)); }).finally(() => setBusy(false));
   };
+  // In the draft's button row: the panel carries the heading, and the buttons match the other panels.
+  if (inTool) return <section className="case-choice-tool" aria-label={CASE_TEXT.choiceRegion} aria-busy={busy}>
+    {titled && <b>{CASE_TEXT.choiceTitle(caseTitle(t))}</b>}
+    {state === 'fraga' && <p className="small muted">{CASE_TEXT.choiceAsked}</p>}
+    {error && <p className="small" role="alert">{error}</p>}
+    <div className="visit-actions">
+      <Button type="button" className="visit-submit" disabled={busy} onClick={() => pick('samma')}>{CASE_TEXT.same}</Button>
+      <Button type="button" variant="outline" disabled={busy} onClick={() => pick('eget')}>{CASE_TEXT.own}</Button>
+      {state === 'vantar' && <Button type="button" variant="outline" disabled={busy} onClick={() => pick('fraga')}>{CASE_TEXT.ask}</Button>}
+    </div>
+  </section>;
   return <section className={`price-gap case-choice${compact ? ' price-gap-compact' : ''}`} aria-label={CASE_TEXT.choiceRegion} aria-busy={busy}>
     <div className="price-gap-head"><Icon name="warn" /><span><b>{CASE_TEXT.choiceTitle(caseTitle(t))}</b><span className="xs muted">{state === 'fraga' ? CASE_TEXT.choiceAsked : CASE_TEXT.choiceNote}</span></span></div>
     {error && <p className="small price-gap-error" role="alert">{error}</p>}
@@ -259,6 +281,11 @@ export function CaseQuotes({ view }: { view: ConversationView }) {
 }
 
 /** "Svarar på: Laddbox #1003" above the draft, while the conversation holds more than one case. */
+/** LOOK_FIXES part replying_in_box (new look, real company): the reply box shows "Svarar på" itself, so the views leave it out. */
+export function replyingInBoxOn(workspace: ReturnType<typeof useWorkspace>, newUi: boolean): boolean {
+  return newUi && workspace.mode === 'real' && featurePartVisible(workspace, 'LOOK_FIXES', 'replying_in_box');
+}
+
 export function ReplyingTo({ view }: { view: ConversationView }) {
   if (view.cases.length < 2) return null;
   return <p className="small muted case-replying">{CASE_TEXT.replyingTo}: {caseName(view.drafting)}</p>;

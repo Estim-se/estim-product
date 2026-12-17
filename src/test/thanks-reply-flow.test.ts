@@ -307,8 +307,9 @@ describe('write-reply in job mode with THANKS_NO_REPLY on and a hold for this cu
     expect(out.body).toMatchObject({ text: REPLY });
     expect(out.modelCalls).toBe(1);
     expect(holdReads()).toEqual([]);
-    // Today's seven flags; the draft flags are read for a job only.
-    expect(flagReads()).toBe(7);
+    // The seven flags read for every call and the four reply-rule flags (CUSTOMER_TIME_ACK, VISIT_PERSON_CHOICE,
+    // QUOTE_BASIS_TEXT, OTHER_JOB_QUESTION); the draft flags are read for a job only.
+    expect(flagReads()).toBe(11);
   });
 });
 

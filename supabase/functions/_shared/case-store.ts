@@ -118,6 +118,14 @@ export async function loadCases(
     const quoteOpen = c.status === 'skickad' || c.status === 'oppnad' || (last !== undefined && !last.decision);
     return inConversation.includes(c.id) ? { ...c, quoteOpen } : c;
   });
+  const choices = await db.from('case_choices').select('thread_id,state').eq('company_id', companyId)
+    .in('thread_id', inConversation);
+  if (choices.error) return caseSqlMissing(choices.error) ? { cases, conversations: true } : 'retry';
+  const choiceStates = new Map<string, CustomerCase['choiceState']>();
+  for (const choice of (choices.data ?? []) as { thread_id: string; state: string }[]) {
+    if (choice.state === 'vantar' || choice.state === 'fraga' || choice.state === 'eget') choiceStates.set(choice.thread_id, choice.state);
+  }
+  cases = cases.map(c => ({ ...c, choiceState: choiceStates.get(c.id) ?? null }));
   return { cases, conversations: true };
 }
 

@@ -13,6 +13,20 @@ export const QUIET_TIME_ZONE = 'Europe/Stockholm';
 export const QUIET_MIN_MINUTES = 30;
 export const QUIET_MAX_MINUTES = 12 * 60;
 
+/** AUTOREPLY_NATURAL_DELAY: a reply that would go out at once waits this long after the customer's message instead. */
+export const NATURAL_DELAY_MINUTES = { min: 2, max: 5 } as const;
+
+/**
+ * The wait for one reply, between NATURAL_DELAY_MINUTES.min and .max, in whole seconds. It is derived from the seed
+ * (the customer message's id), so the same message always gets the same wait and a retry never moves the time.
+ */
+export function naturalDelayMs(seed: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < seed.length; i++) { h ^= seed.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; }
+  const span = (NATURAL_DELAY_MINUTES.max - NATURAL_DELAY_MINUTES.min) * 60;
+  return (NATURAL_DELAY_MINUTES.min * 60 + (h % (span + 1))) * 1000;
+}
+
 export interface QuietHours { from: number; to: number }
 
 const DAY = 24 * 60;
@@ -75,8 +89,12 @@ export function planSendTime(i: { due: Date; now: Date; quiet: QuietHours | null
 }
 
 /** The due time before quiet hours: WhatsApp waits `wait` minutes (or, for older settings, `lead` before closing). */
-export function dueTime(i: { channel: 'whatsapp' | 'email'; mode: 'always' | 'deadline'; lastCustomerAt: Date; now: Date; waitMinutes: number; leadMinutes: number | null }): Date {
-  if (i.mode === 'always') return i.now;
+export function dueTime(i: { channel: 'whatsapp' | 'email'; mode: 'always' | 'deadline'; lastCustomerAt: Date; now: Date; waitMinutes: number; leadMinutes: number | null; naturalDelayMs?: number | undefined }): Date {
+  if (i.mode === 'always') {
+    // AUTOREPLY_NATURAL_DELAY: not at once, but a few minutes after the customer wrote; never earlier than now.
+    const natural = i.naturalDelayMs ? new Date(i.lastCustomerAt.getTime() + i.naturalDelayMs) : i.now;
+    return natural > i.now ? natural : i.now;
+  }
   if (i.channel === 'whatsapp' && i.leadMinutes !== null) return addMinutes(i.lastCustomerAt, WHATSAPP_WINDOW_MINUTES - i.leadMinutes);
   return addMinutes(i.lastCustomerAt, i.waitMinutes);
 }

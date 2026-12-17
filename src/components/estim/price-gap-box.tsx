@@ -6,6 +6,11 @@ import { commonRole, fieldValue, inactiveMatch, priceGapPayload, priceGapReady, 
 import { Icon } from './icon';
 import { onPriceGapFocus, takePriceGapFocus } from './price-gap-focus';
 import { useWorkspace } from './workspace-provider';
+import { useServerFn } from '@tanstack/react-start';
+import { jobBankOn } from '@/lib/job-bank';
+import { saveJobBank } from '@/lib/job-bank.functions';
+import { useCloseDeclinedChoice } from './close-declined-choice';
+import { declinesWholeJob } from '@/lib/price-before-job';
 import { featurePartVisible, featureVisible } from '@/lib/feature-flag';
 import { threadChannel } from '../../../supabase/functions/_shared/feature-flag';
 
@@ -24,6 +29,21 @@ export function PriceGapBox({ threadId, names, busy, compact = false, channel }:
   const part = threadChannel(channel);
   const declineOn = part !== null && featurePartVisible(workspace, 'PRICE_GAP_DECLINE', part);
   const [declined, setDeclined] = useState<Record<string, boolean>>({});
+  // JOB_BANK: "Vi gör inte detta" is also saved in the company's job bank (a failed save never stops the box).
+  const bankOn = jobBankOn(workspace, channel);
+  const saveBank = useServerFn(saveJobBank);
+  // PRICE_BEFORE_NEW_JOB: a new job the craftsman declines needs no "Nytt jobb" choice.
+  const closeChoice = useCloseDeclinedChoice();
+  // LOOK_FIXES part price_box_text (plan item 18): "er prislista", the tip on a row of its own, and "Tacka nej till
+  // förfrågan" with the same look as the main button. Off: today's texts and look.
+  const newText = featurePartVisible(workspace, 'LOOK_FIXES', 'price_box_text');
+  // LOOK_FIXES part price_box_switch (plan item 18): the switch "AI skriver svaret" (on at start) and the short button
+  // names "Spara pris" / "Tacka nej till förfrågan". Off, only the price or the no is saved and the person writes.
+  const switchOn = featurePartVisible(workspace, 'LOOK_FIXES', 'price_box_switch');
+  const [aiWrites, setAiWrites] = useState(true);
+  const writeReply = !switchOn || aiWrites;
+  // LOOK_FIXES part price_box_look: larger text and one calm group per item instead of boxes inside the box.
+  const look = featurePartVisible(workspace, 'LOOK_FIXES', 'price_box_look');
   const rate = Number(workspace.data?.company?.hourly_rate_ex_vat ?? 0);
   const namesKey = names.join('\u0000');
   const moments = workspace.data?.moments;
@@ -34,6 +54,8 @@ export function PriceGapBox({ threadId, names, busy, compact = false, channel }:
   const [rows, setRows] = useState<PriceGapRow[]>(start);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  // The saved interpretation, to tell a no to these items from a no to the whole job.
+  const [interpretation, setInterpretation] = useState<unknown>(null);
   // New names (another conversation, or a rerun that left other items) start a fresh form.
   useEffect(() => { setRows(start()); setAsNew({}); setDeclined({}); setError(''); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [threadId, namesKey]);
   // The unit of each item comes from the saved interpretation, read under the person's own access; "st" until then.
@@ -41,6 +63,7 @@ export function PriceGapBox({ threadId, names, busy, compact = false, channel }:
     let live = true;
     void supabase.from('threads').select('interpretation').eq('id', threadId).maybeSingle().then(res => {
       if (!live || res.error || !res.data) return;
+      setInterpretation(res.data.interpretation);
       const units = priceGapRows(names, res.data.interpretation);
       setRows(current => current.map(r => ({ ...r, unit: units.find(u => u.name === r.name)?.unit ?? r.unit })));
     });
@@ -80,14 +103,24 @@ export function PriceGapBox({ threadId, names, busy, compact = false, channel }:
   const declinedNames = declineOn ? rows.filter(r => declined[r.name]).map(r => r.name) : [];
   const ready = pricing.length ? priceGapReady(pricing) : declinedNames.length > 0;
 
+  // price_box_text: every item is ticked "Vi gör inte detta". One button then says what happens: a no to the whole
+  // request when these are all the job's items, else a no to this work only.
+  const onlyNo = newText && declinedNames.length > 0 && !pricing.length;
+  const noToAll = onlyNo && declinesWholeJob(interpretation, declinedNames, false);
+
   async function save(all = false) {
     if (locked || (!all && !ready)) return;
     setSaving(true); setError('');
     let some = false;
-    const toSave = all ? [] : pricing;
+    // price_box_text: a no to the request still saves the prices that were typed in, so the work is in the price list next time.
+    const toSave = all ? (newText ? pricing.filter(r => priceGapReady([r])) : []) : pricing;
     const decline = declineOn && (all || declinedNames.length) ? { items: all ? rows.map(r => r.name) : declinedNames, all } : undefined;
     try {
       await workspace.realStore.resolvePriceGap(threadId, async () => {
+        if (decline) await closeChoice(threadId, decline.items, decline.all);
+        // "Vi gör inte detta" is remembered as work the company does not do; a plain no to the request is not.
+        const never = decline ? (decline.all ? (newText ? declinedNames : []) : decline.items) : [];
+        if (bankOn && never.length) await saveBank({ data: { answers: never.map(name => ({ name, does: false })), source: 'svar' } }).catch(() => null);
         const fresh: PriceGapRow[] = [];
         // Switched-on items first: each is one update by id, so repeating it after a failure changes nothing more.
         for (const r of toSave) {
@@ -100,7 +133,7 @@ export function PriceGapBox({ threadId, names, busy, compact = false, channel }:
         const payload = priceGapPayload(fresh, threadId, new Date().toISOString().slice(0, 10), role);
         const res = await supabase.rpc('estim_import_prices', { payload: payload as never });
         if (res.error) throw new Error('save');
-      }, decline);
+      }, decline, ...(switchOn ? [aiWrites] : []));
     } catch {
       setError(some ? 'Allt sparades inte. Tryck på Spara igen, inget läggs till dubbelt.' : 'Kunde inte spara priset. Kontrollera värdena och försök igen.');
     } finally { setSaving(false); }
@@ -108,8 +141,8 @@ export function PriceGapBox({ threadId, names, busy, compact = false, channel }:
 
   // PRICE_BOX_COMPACT (test mode): one tight row per item on wide screens; the phone keeps its own compact layout.
   const tight = !compact && featureVisible(workspace, 'PRICE_BOX_COMPACT');
-  return <form ref={form} className={`price-gap${compact ? ' price-gap-compact' : ''}${tight ? ' price-gap-tight' : ''}`} aria-label="Pris saknas" aria-busy={locked} onSubmit={e => { e.preventDefault(); void save(); }}>
-    <div className="price-gap-head"><Icon name="warn" /><span><b>Pris saknas i prislistan</b><span className="xs muted">Ange pris så räknar AI:n offerten och skriver svaret. Priset sparas i prislistan.</span></span></div>
+  return <form ref={form} className={`price-gap${compact ? ' price-gap-compact' : ''}${tight ? ' price-gap-tight' : ''}${look ? ' price-gap-look' : ''}`} aria-label="Pris saknas" aria-busy={locked} onSubmit={e => { e.preventDefault(); void save(); }}>
+    <div className="price-gap-head"><Icon name="warn" /><span><b>Pris saknas i prislistan</b><span className="xs muted">{newText ? `Ange pris så sparas arbetet i er prislista och AI:n räknar offerten.${declineOn ? ` Kryssa i "Vi gör inte detta" om ni inte utför arbetet${bankOn ? ', så frågar AI:n inte om det igen' : ''}.` : ''}` : <>{switchOn && !aiWrites ? 'Ange pris så räknar AI:n offerten. Du skriver svaret själv.' : 'Ange pris så räknar AI:n offerten och skriver svaret.'} Priset sparas i prislistan.</>}</span></span></div>
     {rows.map((r, i) => {
       const id = `pg-${threadId}-${i}`;
       const price = unitPricePreview(r.hours, r.material, rate);
@@ -128,16 +161,22 @@ export function PriceGapBox({ threadId, names, busy, compact = false, channel }:
           <p className="xs muted">{asNew[r.name] ? 'Ett nytt moment läggs till. Det avstängda ligger kvar.' : 'Momentet slås på med värdena nedan. Du kan ändra dem först.'}</p>
         </div>}
         <label className="field" htmlFor={`${id}-h`}>Arbete (timmar per {unit})<input id={`${id}-h`} className="input sm" inputMode="decimal" value={r.hours} placeholder="0" disabled={out} onChange={e => change(i, { hours: e.target.value })} /></label>
-        <label className="field" htmlFor={`${id}-m`}>Material (kr per {unit}, exkl. moms)<input id={`${id}-m`} className="input sm" inputMode="decimal" value={r.material} placeholder="0" disabled={out} onChange={e => change(i, { material: e.target.value })} /></label>
+        <label className="field" htmlFor={`${id}-m`}>{newText ? `Material (kr per ${unit})` : `Material (kr per ${unit}, exkl. moms)`}<input id={`${id}-m`} className="input sm" inputMode="decimal" value={r.material} placeholder="0" disabled={out} onChange={e => change(i, { material: e.target.value })} /></label>
         <label className="row small price-gap-rot"><input type="checkbox" checked={r.rot} disabled={out} onChange={e => change(i, { rot: e.target.checked })} />ROT</label>
-        <p className="xs muted price-gap-sum" aria-live="polite">{out ? 'Ingår inte. Svaret säger att ni inte gör detta.' : price > 0 ? <>Pris per {unit}: <b>{kr(price)}</b> exkl. moms{rate > 0 ? ` (timpris ${kr(rate)})` : ''}</> : 'Ange timmar eller material.'}</p>
+        <p className={`xs muted price-gap-sum${newText ? ' price-gap-sum-row' : ''}`} aria-live="polite">{out ? 'Ingår inte. Svaret säger att ni inte gör detta.' : price > 0 ? <>Pris per {unit}: <b>{kr(price)}</b> exkl. moms{rate > 0 ? ` (timpris ${kr(rate)})` : ''}</> : newText ? 'Ange timmar eller material. Priser exkl. moms.' : 'Ange timmar eller material.'}</p>
       </fieldset>;
     })}
     {error && <p className="small price-gap-error" role="alert">{error}</p>}
+    {switchOn && <label className="price-gap-switch"><input type="checkbox" role="switch" className="price-gap-toggle" checked={aiWrites} disabled={locked} onChange={e => setAiWrites(e.target.checked)} aria-describedby={`pg-${threadId}-sw`} /><span><b>AI skriver svaret</b><span id={`pg-${threadId}-sw`} className="xs muted">Inget skickas förrän du godkänner.</span></span></label>}
     <div className="price-gap-foot">
-      <Button variant="prototype" type="submit" className="btn btn-primary btn-sm" disabled={locked || !ready}>{locked ? 'Sparar och skriver svar…' : declinedNames.length && !pricing.length ? 'Skriv svar' : 'Spara pris och skriv svar'}</Button>
-      {declineOn && <Button variant="prototype" type="button" className="btn btn-ghost btn-sm" disabled={locked}
-        onClick={() => { if (window.confirm('Tacka nej till hela förfrågan? AI:n skriver ett kort och vänligt nej utan pris. Inget skickas förrän du godkänner svaret.')) void save(true); }}>Tacka nej till hela förfrågan</Button>}
+      {onlyNo
+        // Nothing left to price: one button, named after what it does.
+        ? <Button variant="prototype" type="button" className="btn btn-primary btn-sm" disabled={locked} onClick={() => { if (!noToAll) void save(); else if (window.confirm(`Tacka nej till förfrågan? ${writeReply ? 'AI:n skriver ett kort och vänligt nej utan pris. Inget skickas förrän du godkänner svaret.' : 'Nejet sparas och du skriver svaret själv. Inget skickas förrän du skickar det.'}`)) void save(true); }}>{locked ? (writeReply ? 'Sparar och skriver svar…' : 'Sparar…') : noToAll ? 'Tacka nej till förfrågan' : 'Tacka nej till detta arbete'}</Button>
+        : <>
+      <Button variant="prototype" type="submit" className="btn btn-primary btn-sm" disabled={locked || !ready}>{locked ? (writeReply ? 'Sparar och skriver svar…' : 'Sparar…') : switchOn ? (declinedNames.length && !pricing.length ? 'Spara' : 'Spara pris') : declinedNames.length && !pricing.length ? 'Skriv svar' : 'Spara pris och skriv svar'}</Button>
+      {declineOn && <Button variant="prototype" type="button" className={newText || switchOn ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm'} disabled={locked}
+        onClick={() => { if (window.confirm(newText ? `Tacka nej till förfrågan? ${pricing.some(r => priceGapReady([r])) ? 'Priset du har angett sparas i prislistan. ' : ''}${writeReply ? 'AI:n skriver ett kort och vänligt nej utan pris. Inget skickas förrän du godkänner svaret.' : 'Nejet sparas och du skriver svaret själv. Inget skickas förrän du skickar det.'}` : `${switchOn ? 'Tacka nej till förfrågan' : 'Tacka nej till hela förfrågan'}? ${writeReply ? 'AI:n skriver ett kort och vänligt nej utan pris. Inget skickas förrän du godkänner svaret.' : 'Nejet sparas och du skriver svaret själv. Inget skickas förrän du skickar det.'}`)) void save(true); }}>{newText || switchOn ? 'Tacka nej till förfrågan' : 'Tacka nej till hela förfrågan'}</Button>}
+      </>}
       {locked && <span className="spin" role="status" aria-label="Arbetar" />}
     </div>
   </form>;

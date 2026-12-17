@@ -26,7 +26,7 @@ import {
   withDraftWarning,
 } from "./mail-identity.ts";
 import { normalizeMessageId } from "./unipile.ts";
-import { featureChannelsForCompany } from "./feature-flag.ts";
+import { featureChannelsForCompany, featureForCompany } from "./feature-flag.ts";
 import { callClaudeTool, MODELS } from "./anthropic.ts";
 import {
   CASE_UNPLACED_WARNING,
@@ -569,6 +569,9 @@ async function startLinkedJobs(db: SupabaseClient, companyId: string, jobs: stri
   }
 }
 
+/** estim_case_receive refuses a case that changed after it was routed; nothing was stored. */
+const CASE_REFUSED = /Wrong mode for thread|Not allowed|Case completed/;
+
 export async function ingestMail(
   db: SupabaseClient,
   mail: InboundMail,
@@ -754,11 +757,19 @@ export async function ingestMail(
 
   // CASES (email part): route the mail to its case before it is stored (see routeEmailCase). Flag off (or TEST_COMPANY
   // off with CASES unset): no read and no call, so today's call list is unchanged.
-  let caseRouting: CaseRouting | null = null;
-  if (!quarantine.quarantine && !unverified && !triageOtherThreadId) {
+  // A failed case read or a case the function refuses never costs the mail: the read is tried once more, a refused
+  // store is routed once more against the changed case, and after that the mail takes today's path below instead of
+  // asking the provider to retry until it gives up (plan item 6).
+  // Behind CASE_RECEIVE_RETRY (off by default, read only when such a failure happens): off is the earlier
+  // behaviour, where both failures ask the provider to retry.
+  let softCase: boolean | null = null;
+  const caseSoft = async (): Promise<boolean> =>
+    (softCase ??= await featureForCompany((n) => Deno.env.get(n), db, companyId, "CASE_RECEIVE_RETRY"));
+  const routeCase = async (): Promise<CaseRouting | null | "retry"> => {
     const caseChannels = await featureChannelsForCompany((n) => Deno.env.get(n), db, companyId, "CASES");
-    if (caseChannels.includes("email")) {
-      const caseHeaders = th ?? parseThreadHeaders(mail.headers ?? []);
+    if (!caseChannels.includes("email")) return null;
+    const caseHeaders = th ?? parseThreadHeaders(mail.headers ?? []);
+    for (let attempt = 0; attempt < 2; attempt++) {
       const routed = await routeEmailCase(db, {
         companyId,
         customerEmail: customer.email ?? mail.fromEmail,
@@ -769,13 +780,18 @@ export async function ingestMail(
         text: cleanText,
         mayClassify: async () => flood === "normal" && (await aiAllowed(db, companyId, known)),
       });
-      if (routed === "retry") return { retry: true };
-      caseRouting = routed;
+      if (routed !== "retry") return routed;
+      if (!(await caseSoft())) return "retry";
     }
-  }
+    console.error(`[${tag}] case routing failed, plain path`);
+    return null;
+  };
+  const firstRoute = !quarantine.quarantine && !unverified && !triageOtherThreadId ? await routeCase() : null;
+  if (firstRoute === "retry") return { retry: true };
+  let caseRouting: CaseRouting | null = firstRoute;
 
   let stored;
-  if (caseRouting) {
+  for (let attempt = 0; caseRouting && attempt < 2; attempt++) {
     const caseHeaders = th ?? parseThreadHeaders(mail.headers ?? []);
     const caseReplyIds = th ? replyIds : extractReplyCandidates(caseHeaders);
     const rfc = caseHeaders.messageId ?? null;
@@ -820,8 +836,16 @@ export async function ingestMail(
       if (caseSqlMissing(stored.error)) {
         caseRouting = null;
         stored = undefined;
+      } else if (stored.error && CASE_REFUSED.test(stored.error.message ?? "") && (await caseSoft())) {
+        // The case changed meanwhile (completed, another mode): route once more, then today's path.
+        console.error(`[${tag}] case receive refused`);
+        stored = undefined;
+        const again = attempt === 0 ? await routeCase() : null;
+        caseRouting = again === "retry" ? null : again;
+        continue;
       }
     }
+    break;
   }
   if (stored) {
     // stored through the case path above

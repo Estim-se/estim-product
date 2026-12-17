@@ -1,3 +1,4 @@
+import { customerTimeAcknowledgement } from './customer-time-ack.ts';
 // Shared automatic-reply policy, the same for every channel: is this reply, by its own content, a plain clarification
 // question or a simple acknowledgement? The job's confidence (interpret-request) describes the job and its price, not
 // the reply. A reply verified here may be sent automatically even when the confidence is "låg"
@@ -32,6 +33,7 @@ export interface ReplySafetyInput {
    * after a customer's question. It must name no time, day, date, booking or amount; anything else stays forbidden.
    */
   allowDefer?: boolean;
+  customerTimeAck?: boolean;
 }
 
 const MAX_WORDS = 60;
@@ -134,7 +136,7 @@ export function verifiedReplyKind(input: ReplySafetyInput): SafeReplyKind | null
   const b = input.allowDefer
     ? whole.split(/(?<=[.!?])\s+|\n+/).filter((part, i) => {
       const low = (i === 0 ? part.trim().replace(GREETING, '') : part.trim()).toLocaleLowerCase('sv').replace(/\s+/g, ' ').replace(/[.!,]+$/, '').trim();
-      if (!DEFER.some((r) => r.test(low))) return true;
+      if (!DEFER.some((r) => r.test(low)) && !(input.customerTimeAck && customerTimeAcknowledgement(low, [{ from: 'kund', text: input.latestCustomer }]))) return true;
       deferrals++;
       return false;
     }).join('\n')

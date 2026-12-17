@@ -1,7 +1,7 @@
 // Public customer quote portal (/offert/$token, M3, flag QUOTE_PORTAL, off by default).
 // Shows locked quote snapshot, interactive add-ons & 1/2 ROT owners (no personnummer),
 // PDF download, prior sent versions history, and approve / proceed / decline actions.
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useServerFn } from '@tanstack/react-start';
 import { Button } from '@/components/ui/button';
 import { kr } from '@/lib/quote';
@@ -12,6 +12,7 @@ import {
   hasOptionalLines,
   hasRotEligibleWork,
   PORTAL_TOKEN_RE,
+  portalFirstName,
   type PortalDecision,
   type PortalQuoteView,
 } from '@/lib/quote-portal';
@@ -59,6 +60,7 @@ export function QuotePortalPage({ token }: { token: string }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [openHistoryId, setOpenHistoryId] = useState<string | null>(null);
+  const thanks = useRef<HTMLElement>(null);
 
   useEffect(() => {
     let active = true;
@@ -167,6 +169,7 @@ export function QuotePortalPage({ token }: { token: string }) {
       }
       setView(res.view);
       setDeclineOpen(false);
+      if (res.view.thanks_in_place) requestAnimationFrame(() => thanks.current?.scrollIntoView({ block: 'nearest' }));
     } catch {
       setError('Något gick fel. Försök igen.');
     } finally {
@@ -207,12 +210,12 @@ export function QuotePortalPage({ token }: { token: string }) {
               <b>Giltighetstiden har gått ut ({svDate(view.expires_at)}).</b> Svara direkt på meddelandet om du vill ha en uppdaterad offert.
             </div>
           )}
-          {view.status === 'accepted' && (
+          {view.status === 'accepted' && !view.thanks_in_place && (
             <div className="mt-5 rounded-xl bg-[#E8F1EA] p-4 text-sm text-[#3C6E4A]" role="status">
               <b>Tack {view.decided_name}!</b> Offerten godkändes {view.decided_at ? svDate(view.decided_at) : ''}. En bekräftelse med kvitto-PDF skickas till dig och {view.company.name} hör av sig för nästa steg.
             </div>
           )}
-          {view.status === 'proceeded' && (
+          {view.status === 'proceeded' && !view.thanks_in_place && (
             <div className="mt-5 rounded-xl bg-[#E8F1EA] p-4 text-sm text-[#3C6E4A]" role="status">
               <b>Tack {view.decided_name}!</b> {view.company.name} har fått besked att du vill gå vidare med prisuppskattningen och återkommer om nästa steg.
             </div>
@@ -222,7 +225,7 @@ export function QuotePortalPage({ token }: { token: string }) {
               Offerten har dragits in. Hör av dig till {view.company.name} om du har frågor.
             </div>
           )}
-          {view.status === 'declined' && (
+          {view.status === 'declined' && !view.thanks_in_place && (
             <div className="mt-5 rounded-xl bg-[#F8ECE8] p-4 text-sm text-[#8A3A2E]" role="status">
               <b>Du har avböjt denna {estimate ? 'prisuppskattning' : 'offert'}.</b> {view.company.name} har meddelats.
               {view.decided_reason && <div className="mt-1 text-xs">Angiven anledning: {view.decided_reason}</div>}
@@ -384,6 +387,17 @@ export function QuotePortalPage({ token }: { token: string }) {
             {totals.av > 0 && 'ROT-avdrag förutsätter att du har rätt till avdraget enligt Skatteverkets regler. '}
             {view.company.terms_text}
           </section>
+
+          {/* PORTAL_THANKS: the thanks sits where the decision buttons were, so the customer sees that something happened. */}
+          {view.thanks_in_place && (view.status === 'accepted' || view.status === 'proceeded' || view.status === 'declined') && (
+            <section ref={thanks} className={`mt-6 rounded-xl p-5 text-sm ${view.status === 'declined' ? 'bg-[#F8ECE8] text-[#8A3A2E]' : 'bg-[#E8F1EA] text-[#3C6E4A]'}`} role="status">
+              {portalFirstName(view.decided_name) && <b>Tack {portalFirstName(view.decided_name)}! </b>}
+              {view.status === 'accepted' && <>Offerten godkändes {view.decided_at ? svDate(view.decided_at) : ''}. En bekräftelse med kvitto-PDF skickas till dig och {view.company.name} hör av sig för nästa steg.</>}
+              {view.status === 'proceeded' && <>{view.company.name} har fått besked att du vill gå vidare med prisuppskattningen och återkommer om nästa steg.</>}
+              {view.status === 'declined' && <>Du har avböjt denna {estimate ? 'prisuppskattning' : 'offert'}. {view.company.name} har meddelats.
+                {view.decided_reason && <div className="mt-1 text-xs">Angiven anledning: {view.decided_reason}</div>}</>}
+            </section>
+          )}
 
           {/* Action panel (open quotes only) */}
           {isOpen && (

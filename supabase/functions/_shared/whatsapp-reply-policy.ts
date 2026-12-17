@@ -103,18 +103,20 @@ function grounding(c: Commitment, messages: ReplyMessage[]): string | null {
   return null;
 }
 
-export function whatsappCommitmentProblems(text: string, messages: ReplyMessage[], declared: unknown): string[] {
+export function whatsappCommitmentProblems(text: string, messages: ReplyMessage[], declared: unknown, acknowledged?: (sentence: string) => boolean): string[] {
   const problems: string[] = [];
   const commitments = (Array.isArray(declared) ? declared : []).filter((c): c is Commitment =>
     !!c && typeof c === 'object' && typeof (c as Commitment).quote === 'string' && ['kundens_onskemal', 'forslag', 'bekraftat'].includes((c as Commitment).kind));
   const reply = norm(text);
   for (const c of commitments) {
+    if (acknowledged?.(c.quote)) continue;
     if (!c.quote.trim() || !reply.includes(norm(c.quote))) { problems.push('Åtagenderegel: varje angiven tid eller överenskommelse ska citera svaret ordagrant'); continue; }
     if (c.kind === 'kundens_onskemal' && CONFIRMED.test(c.quote)) problems.push('Åtagenderegel: bekräfta inte kundens önskade tid; säg att du återkommer');
     const ground = grounding(c, messages);
     if (ground) problems.push(ground);
   }
   for (const s of sentences(text)) {
+    if (acknowledged?.(s)) continue;
     if (TIME_OR_COMMITMENT.test(s) && !commitments.some(c => c.quote.trim() && norm(s).includes(norm(c.quote))))
       problems.push('Åtagenderegel: ange underlaget för varje tid, datum eller åtagande i commitments');
   }

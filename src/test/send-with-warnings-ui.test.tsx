@@ -1,6 +1,6 @@
 // Send with warnings (flag SEND_WITH_WARNINGS, parts email and whatsapp) in the Inbox and the phone view: a draft that
 // waits for review keeps its plain-Swedish lines. With the part on for the thread's channel the button is free for a
-// person and the box ends with "Det här svaret skickas inte automatiskt. …" instead of "Se över utkastet."; with the
+// person and the warning lines remain without extra instructions; with the
 // part off everything is as before. Hem has its own test in hem.test.tsx; the send itself is checked in
 // send-with-warnings.test.ts and on the SQL.
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -30,7 +30,7 @@ vi.mock('@/integrations/supabase/client', () => ({
 import { Composer } from '@/components/estim/composer';
 import { MobileThread } from '@/components/estim/mobile-thread';
 import { REVIEW_NOTE } from '@/lib/warning-text';
-import { SEND_WITH_WARNINGS_TEXT } from '@/lib/send-with-warnings';
+const REMOVED_SEND_NOTE = 'Det här svaret skickas inte automatiskt. Skicka det själv när du har kontrollerat punkterna ovan.';
 
 afterEach(() => { cleanup(); fx.store = null; fx.data = null; });
 
@@ -38,7 +38,7 @@ const TID = '33333333-3333-4333-8333-333333333333';
 const DRAFT_TEXT = 'Hej Anna, tack för bilderna. Vi kan komma på tisdag.';
 // What write-reply saved: the rules' own texts (one of them with the common misspelling of "Åtaganderegel").
 const SAVED_WARNINGS = ['Åtagenderegel: ange underlaget för varje tid, datum eller åtagande i commitments', 'Dokumentvalet är inte tillåtet'];
-const PLAIN_LINES = ['Utkastet nämner en tid eller något firman lovat. Kontrollera att det stämmer med samtalet.', 'Ett dokument som AI:n valde kunde inte bifogas.'];
+const PLAIN_LINES = ['Se över tider och dagar i utkastet. Kontrollera även andra löften mot konversationen, så att inget felaktigt utlovas.', 'Ett dokument som AI:n valde kunde inte bifogas.'];
 
 type Parts = Record<string, string[]> | null;
 function snapshot(parts: Parts, channel: 'email' | 'wa') {
@@ -83,7 +83,8 @@ const button = (mobile = false) => screen.getByRole('button', { name: mobile ? /
 /** The warning box above the draft, found by its last line: its lines in order. */
 function boxLines(lastLine: string) {
   const box = screen.getByText(lastLine).closest('.flag')!;
-  return Array.from(box.querySelectorAll('.cmp-warn-line')).map(line => line.textContent);
+  // The lines to check, then the closing note (a row of its own, .cmp-warn-note).
+  return Array.from(box.querySelectorAll('.cmp-warn-line, .cmp-warn-note')).map(line => line.textContent);
 }
 
 describe('send with warnings in the Inbox', () => {
@@ -97,16 +98,16 @@ describe('send with warnings in the Inbox', () => {
       expect(button().disabled).toBe(true);
       expect(button().getAttribute('aria-describedby')).toBe(`send-why-${TID}`);
       expect(screen.getByRole('tooltip').textContent).toBe('Avstängd: ändra texten enligt varningen innan du skickar.');
-      expect(screen.queryByText(SEND_WITH_WARNINGS_TEXT.open)).toBeNull();
+      expect(screen.queryByText(REMOVED_SEND_NOTE)).toBeNull();
     }
   });
 
-  it('frees the button for a person with the part on for the channel; the lines stay and the box says the reply is not sent automatically', () => {
+  it('frees the button for a person with the part on for the channel; the lines stay and no extra send instructions appear', () => {
     setup({ SEND_WITH_WARNINGS: ['email'] });
     render(<Live />);
     expect(button().disabled).toBe(false);
     expect(screen.queryByRole('tooltip')).toBeNull();
-    expect(boxLines(SEND_WITH_WARNINGS_TEXT.open)).toEqual([...PLAIN_LINES, SEND_WITH_WARNINGS_TEXT.open]);
+    expect(boxLines(PLAIN_LINES[0]!)).toEqual(PLAIN_LINES);
     expect(screen.queryByText(REVIEW_NOTE)).toBeNull();
     // The draft is still the AI's, unedited, and the rules' own texts are never shown.
     expect(fx.store!.getSnapshot().drafts[TID]).toMatchObject({ text: DRAFT_TEXT, edited: false, review: true });
@@ -139,7 +140,7 @@ describe('send with warnings in the Inbox', () => {
     setup({ SEND_WITH_WARNINGS: ['whatsapp'] }, 'wa');
     render(<Live />);
     expect(button().disabled).toBe(false);
-    expect(boxLines(SEND_WITH_WARNINGS_TEXT.open)).toEqual([...PLAIN_LINES, SEND_WITH_WARNINGS_TEXT.open]);
+    expect(boxLines(PLAIN_LINES[0]!)).toEqual(PLAIN_LINES);
   });
 
   it('shows no box for a draft a person edited, with or without the part', () => {
@@ -149,7 +150,7 @@ describe('send with warnings in the Inbox', () => {
       store.actions.update(s => { s.drafts[TID] = { ...s.drafts[TID]!, edited: true }; });
       render(<Live />);
       expect(button().disabled).toBe(false);
-      expect(screen.queryByText(SEND_WITH_WARNINGS_TEXT.open)).toBeNull();
+      expect(screen.queryByText(REMOVED_SEND_NOTE)).toBeNull();
       expect(screen.queryByText(REVIEW_NOTE)).toBeNull();
       expect(screen.queryByText(PLAIN_LINES[0]!)).toBeNull();
     }
@@ -174,15 +175,15 @@ describe('send with warnings in the phone view', () => {
     render(<Live mobile />);
     expect(button(true).disabled).toBe(false);
     expect(screen.queryByText(REVIEW_NOTE)).toBeNull();
-    expect(screen.queryByText(SEND_WITH_WARNINGS_TEXT.open)).toBeNull();
+    expect(screen.queryByText(REMOVED_SEND_NOTE)).toBeNull();
     expect(screen.queryByText(PLAIN_LINES[0]!)).toBeNull();
   });
 
-  it('shows the lines and that the reply is not sent automatically with the part on for the channel', () => {
+  it('shows only the warning lines with the part on for the channel', () => {
     setup({ SEND_WITH_WARNINGS: ['email'] });
     render(<Live mobile />);
     expect(button(true).disabled).toBe(false);
-    expect(boxLines(SEND_WITH_WARNINGS_TEXT.open)).toEqual([...PLAIN_LINES, SEND_WITH_WARNINGS_TEXT.open]);
+    expect(boxLines(PLAIN_LINES[0]!)).toEqual(PLAIN_LINES);
     expect(screen.queryByText(REVIEW_NOTE)).toBeNull();
     expect(screen.queryByText(/Åtagenderegel|Dokumentvalet/)).toBeNull();
   });
@@ -190,10 +191,10 @@ describe('send with warnings in the phone view', () => {
   it('needs the part of the thread\'s own channel ("wa" is WhatsApp)', () => {
     setup({ SEND_WITH_WARNINGS: ['email'] }, 'wa');
     render(<Live mobile />);
-    expect(screen.queryByText(SEND_WITH_WARNINGS_TEXT.open)).toBeNull();
+    expect(screen.queryByText(REMOVED_SEND_NOTE)).toBeNull();
     cleanup();
     setup({ SEND_WITH_WARNINGS: ['whatsapp'] }, 'wa');
     render(<Live mobile />);
-    expect(boxLines(SEND_WITH_WARNINGS_TEXT.open)).toEqual([...PLAIN_LINES, SEND_WITH_WARNINGS_TEXT.open]);
+    expect(boxLines(PLAIN_LINES[0]!)).toEqual(PLAIN_LINES);
   });
 });

@@ -47,7 +47,9 @@ export function useConversationLink(id: string | undefined, price = false): bool
   const inData = !!id && !!workspace.data?.threads.some(t => t.id === id);
   const loaded = !workspace.loading && !!workspace.data;
 
-  const giveUp = workspace.mode !== 'real' || !!workspace.error;
+  // While the session is still being read the workspace is in its start state (demo, loading): that is not a reason
+  // to give up, or a link opened in a new tab (every mail link) would always land in Inkorgen without its conversation.
+  const giveUp = (!workspace.loading && workspace.mode !== 'real') || !!workspace.error;
 
   useEffect(() => {
     if (!id || done) return;

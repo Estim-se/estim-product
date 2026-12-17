@@ -24,6 +24,8 @@ import { loadConversation, formatConversation, type ConversationMessage } from '
 import { matchCatalogByName, priceGapOn } from '../_shared/price-gap.ts';
 import { channelOn, featureChannelsForCompany, featurePartsForCompany } from '../_shared/feature-flag.ts';
 import { declineFact, declinedState, mergeDecline, parseDecline, withoutDeclined } from '../_shared/price-decline.ts';
+import { JOB_ASK_FIELD, JOB_NO_FIELD, jobBankFact, readJobBank, splitByBank } from '../_shared/job-bank.ts';
+import { missingPriceItems } from '../_shared/price-gap.ts';
 import { SIGNATURE_NAME_FIELD, SIGNATURE_NAME_RULE, signatureName, signatureNameFact, withSignatureName } from '../_shared/signature-name.ts';
 import { QUESTION_ANSWERS_FIELD, parseQuestionAnswers, questionListPrompt, readQuestionList, updateQuestionList, withQuestionAnswers } from '../_shared/question-list.ts';
 import { REPLY_NEEDED_RULE, replyNeededAnswer, withReplyNeededIf } from '../_shared/thanks-only.ts';
@@ -109,7 +111,9 @@ Deno.serve(async (req) => {
   }
   // PRICE_GAP_DECLINE (test mode, per channel; _shared/price-decline.ts): work a person declined in the price box stays
   // out of the job, and a declined request gets no quote. The choice is a signed-in member's, never a job's.
-  const declineOn = priceGapOn(new Set(declineList), thread.data.channel);
+  // JOB_BANK (test mode, per channel; _shared/job-bank.ts): a no in "Gör ni detta?" declines the item here the same way.
+  const jobBankOn = channelOn(await featureChannelsForCompany(flagEnv, db, companyId, "JOB_BANK"), thread.data.channel);
+  const declineOn = priceGapOn(new Set(declineList), thread.data.channel) || jobBankOn;
   let decline = declineOn ? declinedState(previous) : { items: [], all: false };
   if (input?.declined_items !== undefined || input?.decline_all !== undefined) {
     const chosen = declineOn && !auth.jobId ? parseDecline(input) : null;
@@ -240,6 +244,20 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
       if (fact) facts.push(["info", fact]);
       out = { ...out, items, declined_items: decline.items, declined_all: decline.all } as typeof out;
     }
+    // JOB_BANK: work still in the job without a price-list link is checked against the company's job bank. A no
+    // there takes the work out of the job for this run (kept apart in job_bank_no, so a changed bank is read again
+    // next time) and the reply says it is not included; work the bank does not know is kept for write-reply, which
+    // asks the craftsman before the customer. Read only when such work exists; a bank that cannot be read (table not
+    // applied) asks and declines nothing.
+    if (jobBankOn && !decline.all) {
+      const unlinked = missingPriceItems({ items: out.items }).map((i) => i.name);
+      const bank = unlinked.length ? await readJobBank(db, companyId) : null;
+      const split = bank ? splitByBank(unlinked, bank) : { ask: [], no: [] };
+      const bankFact = jobBankFact(split.no);
+      if (bankFact) facts.push(["info", bankFact]);
+      out = { ...out, ...(split.no.length ? { items: withoutDeclined(out.items, { items: split.no, all: false }).items } : {}),
+        [JOB_ASK_FIELD]: split.ask, [JOB_NO_FIELD]: split.no } as typeof out;
+    }
     // A quote is created whenever at least one item matches the catalog,
     // also for "fragor" and "platsbesok"; the reply then gives an approximate price.
     {
@@ -256,7 +274,9 @@ ${previousItems.length ? previousItems.map(i => `- ${i.moment_id ?? 'ej i katalo
             // Hand edits are told from the AI's lines by the AI's own lines of its previous run (quote_ai_lines).
             // The saved version cannot be used for that: it is the merged one and already carries the hand edits.
             // Before the first run with the flag on, the latest AI version in audit_log is the AI's own lines.
-            const merged = mergeQuoteLines(base.current, aiQuoteLines(previous) ?? base.lastAi, lines as MergeLine[], choices);
+            // QUOTE_EDIT_CHOICE (test mode, per channel): changed hours, quantity or price on a line also asks "Välj pris".
+            const editedChoice = channelOn(await featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_EDIT_CHOICE"), thread.data.channel);
+            const merged = mergeQuoteLines(base.current, aiQuoteLines(previous) ?? base.lastAi, lines as MergeLine[], choices, { editedChoice });
             merged.notes.forEach((n) => facts.push(['warn', n]));
             // estim_job_quote ignores keep_settings until its SQL exists; estim_quote takes the current settings.
             const saved = auth.jobId

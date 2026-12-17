@@ -44,7 +44,8 @@ export function interpretRequest(threadId: string, priceChoice?: { name: string;
 }
 
 /** Core flow step 3: write the reply. Amounts are checked in code on the server. */
-export function writeReply(threadId: string, variant: "std" | "kort" | "formell", channel: "email" | "sms" | "wa") {
+export function writeReply(threadId: string, variant: "std" | "kort" | "formell", channel: "email" | "sms" | "wa", questionMode?: "ask" | "price") {
   return call<{ text: string; why: string; answered_questions: string[]; warnings: string[]; needs_review: boolean }>(
-    "write-reply", { thread_id: threadId, variant, channel });
+    // QUESTION_CONTROL: "Fråga kunden igen" / "Skicka offerten ändå" (sent only when a person chose one).
+    "write-reply", { thread_id: threadId, variant, channel, ...(questionMode ? { question_mode: questionMode } : {}) });
 }

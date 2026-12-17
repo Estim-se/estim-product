@@ -12,9 +12,11 @@ const reply = read("supabase/functions/write-reply/index.ts");
 describe("one source for the shared reply rules", () => {
   const rules = ["REPLY_SOURCES_RULE", "REPLY_COMMITMENTS_RULE", "REPLY_MATERIAL_RULE"];
 
+  // The material rule is the default; QUOTE_BASIS_TEXT may pass its own wording in its place (o.quoteBasisRule).
+  const use = (r: string) => r === 'REPLY_MATERIAL_RULE' ? '${o.quoteBasisRule ?? REPLY_MATERIAL_RULE}' : `\${${r}}`;
   it("WhatsApp's conversation rules use the three shared rules", () => {
     const wa = prompts.slice(prompts.indexOf("const whatsappFocus = o.channel === 'wa' ? `"), prompts.indexOf("const emailJobRules"));
-    for (const r of rules) expect(wa).toContain(`\${${r}}`);
+    for (const r of rules) expect(wa).toContain(use(r));
     expect(prompts).toMatch(/const REPLY_SOURCES_RULE = `- Källor: /);
     expect(prompts).toMatch(/const REPLY_COMMITMENTS_RULE = `- Tider och åtaganden: /);
     expect(prompts).toMatch(/const REPLY_MATERIAL_RULE = `- Materialregeln gäller HELA svaret/);
@@ -31,7 +33,7 @@ describe("one source for the shared reply rules", () => {
   it("email gets them only with jobScope", () => {
     const email = prompts.slice(prompts.indexOf("const emailJobRules"), prompts.indexOf("return `Du skriver svar"));
     expect(email).toContain("o.channel === 'email' && o.jobScope ? `");
-    for (const r of rules) expect(email).toContain(`\${${r}}`);
+    for (const r of rules) expect(email).toContain(use(r));
     expect(prompts).toContain("${whatsappFocus}${emailJobRules}");
   });
 });
@@ -46,7 +48,7 @@ describe("write-reply", () => {
   it("runs the same checks and review rule, and asks for the same fields as WhatsApp", () => {
     expect(reply).toContain("if (channel === 'wa' || emailScope) problems.push(...whatsappContentProblems(");
     expect(reply).toContain("const reviewProblems = withoutCraftsmanNotices(problems);");
-    expect(reply).toContain("needs_review: channel === 'wa' || emailScope ? whatsappNeedsReview(reviewProblems) :");
+    expect(reply).toContain("needs_review: (channel === 'wa' || emailScope ? whatsappNeedsReview(reviewProblems) :");
     expect(reply.match(/\.\.\.JOB_REPLY_FIELDS/g)).toHaveLength(2);
     expect(reply).toMatch(/const JOB_REPLY_FIELDS = \{ material_product_reference: [\s\S]*commitments: /);
   });

@@ -430,3 +430,62 @@ describe('write-reply: question-list notices do not block approval', () => {
     expect(gateFor('email', result, true).ok).toBe(true);
   });
 });
+
+describe('customer timing, person visits and natural quote basis flags', () => {
+  it('keeps the old material prompt off and replaces it on only for the selected channel', async () => {
+    state.env = { QUOTE_BASIS_TEXT: 'email' };
+    state.replies = [response('Jag kontrollerar försäkringsuppgifterna och återkommer.')];
+    await draft();
+    expect(state.calls[0]?.system).toContain('Priset bygger på standardmaterial från vår prislista.');
+    state.calls = []; state.replies = [response('Jag kontrollerar försäkringsuppgifterna och återkommer.')];
+    state.env = { QUOTE_BASIS_TEXT: 'whatsapp' };
+    await draft();
+    expect(state.calls[0]?.system).toContain('Förklara prisunderlaget naturligt');
+    expect(state.calls[0]?.system).not.toContain('Priset bygger på standardmaterial från vår prislista.');
+  });
+  it('keeps the old new-request rule off and rewrites a turned-away question only on the selected channel', async () => {
+    state.env = { OTHER_JOB_QUESTION: 'email' };
+    state.replies = [response('Hör du av dig separat om laddboxen så tittar vi på det.')];
+    await draft();
+    expect(state.calls).toHaveLength(1);
+    expect(state.calls[0]?.system).toContain('svara bara om det nya jobbet');
+    state.calls = []; state.env = { OTHER_JOB_QUESTION: 'whatsapp' };
+    state.replies = [response('Hör du av dig separat om laddboxen så tittar vi på det.'), response('Jag kontrollerar försäkringsuppgifterna och återkommer.')];
+    await draft();
+    expect(state.calls).toHaveLength(2);
+    expect(state.calls[0]?.system).toContain('Det är aldrig ett skäl att avvisa kunden');
+    expect(state.calls[0]?.system).not.toContain('svara bara om det nya jobbet');
+    expect(state.saved?.['text']).toBe('Jag kontrollerar försäkringsuppgifterna och återkommer.');
+  });
+  it('rewrites autonomous visit proposals without any send', async () => {
+    state.env = { VISIT_PERSON_CHOICE: 'whatsapp' };
+    state.extra = { recommended_action: 'platsbesok' };
+    state.replies = [response('Vi vill gärna göra ett platsbesök. Föreslå en tid.'), response('Jag kontrollerar försäkringsuppgifterna och återkommer.')];
+    await draft();
+    expect(state.calls).toHaveLength(2);
+    expect(state.calls[0]?.messages.some(m => m.content.includes('rekommendationen är endast till hantverkaren'))).toBe(true);
+    expect(state.saved?.['text']).toBe('Jag kontrollerar försäkringsuppgifterna och återkommer.');
+    expect(state.writes.every(t => ['drafts', 'threads'].includes(t))).toBe(true);
+  });
+  it('removes only the evidence-declaration warning for the reported grounded acknowledgement', async () => {
+    state.env = { JOB_SCOPE: 'email', CUSTOMER_TIME_ACK: 'email' };
+    state.latest = 'Skulle nästa vecka på förmiddagar passa?';
+    // The fixture's customer also asks for a price, so the reply is asked for once more; the same text comes back.
+    const ack = 'Vad gäller nästa vecka på förmiddagar stämmer jag av det internt och återkommer med besked om det passar.';
+    state.replies = [response(ack), response(ack)];
+    if (!state.handler) throw new Error('handler');
+    const res = await state.handler(new Request('https://test.example/write-reply', { method: 'POST', body: JSON.stringify({ thread_id: 'test-thread', channel: 'email' }) }));
+    expect(res.status).toBe(200);
+    expect(state.saved?.['text']).toBe('Vad gäller nästa vecka på förmiddagar stämmer jag av det internt och återkommer med besked om det passar.');
+    expect(state.saved?.['warnings']).not.toContain('Åtagenderegel: ange underlaget för varje tid, datum eller åtagande i commitments');
+  });
+  it('keeps an autonomous email visit blocked when retries do not remove it, even without JOB_SCOPE', async () => {
+    state.env = { VISIT_PERSON_CHOICE: 'email' };
+    state.extra = { recommended_action: 'platsbesok' };
+    state.replies = [response('Vi vill göra ett platsbesök.'), response('Vi vill göra ett platsbesök.')];
+    if (!state.handler) throw new Error('handler');
+    await state.handler(new Request('https://test.example/write-reply', { method: 'POST', body: JSON.stringify({ thread_id: 'test-thread', channel: 'email' }) }));
+    expect(state.saved?.['needs_review']).toBe(true);
+    expect(state.saved?.['warnings']).toContain('Platsbesöksregel: hantverkaren måste välja datum och tid innan ett nytt besök föreslås; be inte kunden föreslå tider');
+  });
+});

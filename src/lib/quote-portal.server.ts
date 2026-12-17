@@ -18,6 +18,7 @@ import {
 } from './quote-portal';
 import { portalAppUrl } from './quote-portal-flag.server';
 import { decidePortalQuote } from './portal-choice.server';
+import { featureForCompany } from './test-company.server';
 
 type Env = Record<string, string | undefined>;
 
@@ -62,7 +63,7 @@ async function loadCompanyLogo(admin: SupabaseClient, companyId: string) {
 export async function lookupPortalQuote(
   admin: SupabaseClient,
   token: string,
-  opts: { markOpened?: boolean } = {},
+  opts: { markOpened?: boolean; env?: Record<string, string | undefined> } = {},
 ): Promise<{ status: 'invalid' } | { status: 'ok'; view: PortalQuoteView }> {
   if (!PORTAL_TOKEN_RE.test(token)) return { status: 'invalid' };
   const hash = hashPortalToken(token);
@@ -71,6 +72,16 @@ export async function lookupPortalQuote(
   if (res.error) return { status: 'invalid' };
   const parsed = sanitizePortalLookup(res.data);
   if (parsed.status === 'invalid') return parsed;
+  // PORTAL_THANKS (test mode, off by default): where the thanks is shown after a decision. Read for the quote's own
+  // company; a failed read keeps today's page.
+  const companyId = res.data && typeof res.data === 'object' ? (res.data as Record<string, unknown>)['company_id'] : null;
+  if (typeof companyId === 'string' && companyId) {
+    try {
+      if (await featureForCompany(admin, companyId, 'PORTAL_THANKS', opts.env ?? process.env)) parsed.view.thanks_in_place = true;
+    } catch {
+      // today's page
+    }
+  }
   if (opts.markOpened && parsed.view.status === 'open') {
     try {
       await dyn.rpc('estim_quote_portal_mark_opened', { p_token_hash: hash });

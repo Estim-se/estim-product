@@ -16,6 +16,8 @@ export interface Draft {
   sending?: boolean;
   /** Written by a person after the previous reply was sent; the AI does not rewrite it. */
   manual?: boolean;
+  /** Written by a person from an empty box (src/lib/own-draft.ts); display only, behind OWN_DRAFT_NO_LABEL. */
+  own?: boolean;
 }
 export type MobileScreen = "lock" | "list" | "thread" | "done";
 export type DesktopPath = "/" | "/offerter" | "/kanaler" | "/installningar";

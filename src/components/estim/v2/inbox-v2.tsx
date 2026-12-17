@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { featurePartVisible, featureVisible } from '@/lib/feature-flag';
 import { List } from 'lucide-react';
 import { consumeOpenFromHem, onOpenFromHem } from './open-from-hem';
 import { inboxChannels } from './inbox-channels';
 import demo from '@/data/demo.json';
-import { channelIcon, filterThreads, waitingThreads, type Thread } from '@/data/inbox';
+import { channelIcon, filterThreads, type Thread } from '@/data/inbox';
+import { waitingForPerson } from '@/lib/hem';
 import { customerKeyOf, latestActivityOrder } from '@/lib/inbox-layout';
 import { collapsedCount, nextDraftCompact, visibleRecent } from '@/lib/inbox-thread-view';
 import { telHref } from '@/lib/real-presentation';
@@ -15,6 +17,12 @@ import { isOwnerRole } from '@/lib/owner-ai-settings';
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu';
 import { AppShell } from '../app-shell';
 import { Icon } from '../icon';
+import { ONGOING_TEXT, craftsmanSteps, ongoingItems, ongoingOn } from '@/lib/ongoing';
+import { canUseAiDraft } from '@/lib/can-use-ai-draft';
+import { jobAskVisible } from '@/lib/job-bank';
+import { priceGapVisible } from '@/lib/price-gap';
+import { caseTitle } from '@/lib/case-conversations';
+import { OngoingList } from '../ongoing-list';
 import { useHistoryArrived, useLoadOlderOnScroll, useOlderMessagesStart, useShowAfter, useThreadHistory } from '../thread-history-hook';
 import { useEstim } from '../store-provider';
 import { scrollPane, scrollPort, scrolledDown, useOnScroll, useStayAtPaneEnd } from '../scroll-pane';
@@ -31,7 +39,8 @@ import { SamtalCallPane } from '../samtal-inbox';
 import { pendingCallThreads, SAMTAL_ITEM, useSamtalCalls } from '../samtal-inbox-data';
 import { Avatar, Btn, Pill, Sheet } from './index';
 import { activeInList, casesCover, conversationCard, conversationEntries, conversationKey, WON_OPEN_TEXT, wonStaysOpen, type ConversationMessage } from '@/lib/case-conversations';
-import { CaseChoiceBoxes, CaseHistories, CaseLabels, CaseMessageMenu, CaseQuotes, ReplyingTo, caseTags, useCaseConversation } from '../case-conversation';
+import { useNewUi } from '@/lib/new-ui';
+import { CaseChoiceBoxes, CaseHistories, CaseLabels, CaseMessageMenu, CaseQuotes, ReplyingTo, replyingInBoxOn, caseTags, useCaseConversation } from '../case-conversation';
 
 const chLabel = (ch: string) => (demo.channels as Record<string, string[]>)[ch]?.[0] ?? ch;
 
@@ -39,7 +48,8 @@ export function InboxV2() {
   const { state, actions } = useEstim();
   const { threads, sel: selected, filter } = state;
   const workspace = useWorkspace(), real = workspace.mode === 'real';
-  const waiting = waitingThreads(threads).length;
+  const waitingList = useMemo(() => waitingForPerson(threads, state.drafts), [threads, state.drafts]);
+  const waiting = waitingList.length;
   const current = threads.find(t => t.id === selected);
   const [newRequest, setNewRequest] = useState<false | { prefill?: RequestPrefill }>(false);
   const [mobileThread, setMobileThread] = useState(() => consumeOpenFromHem() && Boolean(current));
@@ -66,7 +76,10 @@ export function InboxV2() {
     // Won jobs live under Vunna and are left out of the active lists.
     // CASES: a won case with something unread (a question after the win) stays in the active lists; without cases no
     // thread carries a conversation and this is today's rule.
-    const list = callsOnly ? all.filter(t => t.id.startsWith(SAMTAL_ITEM)) : wonOnly ? filterThreads(all, 'vunna') : filterThreads(all, filter).filter(activeInList);
+    // "Väntar på dig" also lists what the number counts under CASES (a draft on a won case, a pending case choice).
+    const active = new Set(filterThreads(all, filter).filter(activeInList).map(t => t.id));
+    if (filter === 'mig') for (const t of waitingList) active.add(t.id);
+    const list = callsOnly ? all.filter(t => t.id.startsWith(SAMTAL_ITEM)) : wonOnly ? filterThreads(all, 'vunna') : all.filter(t => active.has(t.id));
     const byCustomer = new Map<string, Thread[]>();
     for (const t of all) { const k = customerKeyOf(t); byCustomer.set(k, [...(byCustomer.get(k) ?? []), t]); }
     // CASES: one card per conversation; its lead case (the one waiting for you, else the newest), its title and the
@@ -80,7 +93,7 @@ export function InboxV2() {
       seen.set(k, card ? { key: k, primary: card.lead, all: mine, title: card.title, count: card.conversations } : { key: k, primary: t, all: mine });
     }
     return [...seen.values()];
-  }, [callItems, orderedThreads, filter, callsOnly, wonOnly]);
+  }, [callItems, orderedThreads, filter, callsOnly, wonOnly, waitingList]);
 
   // Customers in "Alla", shown as a quiet number beside the filter.
   const allCount = useMemo(() => new Set([...callItems, ...orderedThreads].filter(t => t.status !== 'vunnen').map(customerKeyOf)).size, [callItems, orderedThreads]);
@@ -147,7 +160,7 @@ export function InboxV2() {
         {callSel ? <div className="v2-card v2-scroll"><MobileBack onBack={() => { setMobileThread(false); setCallSel(null); }} /><SamtalCallPane id={callSel} onDone={id => { setCallSel(null); if (id) actions.select(id); }} /></div>
           : current && showingHub ? <div className="v2-card v2-ib-hubcard v2-scroll">
             <MobileBack onBack={() => { setMobileThread(false); setViewingHubKey(null); }} />
-            <CustomerHub customerName={current.name} customerInitials={current.ini} customerPlace={current.place} threads={customerThreads} selectedThreadId={current.id} real={real}
+            <CustomerHub customerName={current.name} customerInitials={current.ini} customerPlace={current.place} threads={customerThreads} allThreads={orderedThreads} selectedThreadId={current.id} real={real}
               onSelectThread={id => { actions.select(id); setViewingHubKey(null); }}
               onNewConversation={() => {
                 if (!real) { actions.simNew(); return; }
@@ -208,6 +221,7 @@ function nameRow(band: HTMLElement | null): NameRow {
 
 export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => void }) {
   const { state, actions } = useEstim();
+  const newUi = useNewUi();
   const workspace = useWorkspace(), real = workspace.mode === 'real';
   const tel = real ? telHref(t.phone) : null;
   const isWon = t.status === 'vunnen';
@@ -290,6 +304,18 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
 
   const contact = [t.phone, t.email].filter(v => v && v !== '—');
   const openAsks = t.asks.filter(a => !a[1]).map(a => String(a[0]));
+  // ONGOING_LIST: "Pågående" instead of "Öppna frågor" (open asks plus promises and visits from sent replies); off or
+  // unread ticks: today's row.
+  const ongoing = real && ongoingOn(workspace, t.ch) && Boolean(workspace.data?.ongoingClosed);
+  // What only the craftsman can do next: the names the boxes above the draft ask about, and new jobs to place.
+  const stepDraft = real && canUseAiDraft(rt.msgs) ? state.drafts[rt.id] : undefined;
+  const stepJobAsk = stepDraft ? jobAskVisible(workspace, rt.ch, stepDraft) : [];
+  const ongoingSteps = ongoing ? craftsmanSteps({
+    jobAsk: stepJobAsk,
+    missing: stepDraft && !stepJobAsk.length ? priceGapVisible(workspace.data?.priceGapChannels, rt.ch, stepDraft) : [],
+    newJobs: conv ? conv.cases.filter(c => c.case?.conversation?.choice?.state === 'vantar').map(caseTitle) : [],
+  }) : [];
+  const ongoingShown = ongoing && ongoingItems({ asks: openAsks, msgs, steps: ongoingSteps, closed: workspace.data?.ongoingClosed?.closed ?? [] }).length > 0;
   // CASES: each case's quote instead of the open thread's line (CaseQuotes).
   const quoteLine = !conv && t.q ? `Offertutkast #${t.q.nr}, ${kr(calc(t.q).betala)} efter ROT` : null;
   const caseQuotes = Boolean(conv?.cases.some(c => c.q));
@@ -364,7 +390,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
     </header>
     {bandGap > 0 && <div aria-hidden="true" style={{ height: bandGap }} />}
 
-    <div className="v2-ib-stack v2-scroll">
+    <div className={`v2-ib-stack v2-scroll${featurePartVisible(workspace, 'LOOK_FIXES', 'top_cards') ? ' v2-ib-stack-fit' : ''}`}>
       {conv && <><CaseHistories view={conv} openId={t.id} /><CaseLabels view={conv} threads={state.threads} /></>}
       <section className="v2-card v2-ib-sum" aria-labelledby={`kj-${t.id}`}>
         <div className="v2-ib-sum-head">
@@ -375,7 +401,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
           <dt><Icon name="user" />Kund</dt><dd><Avatar name={t.name || '?'} />{t.name}</dd>
           {contact.length > 0 && <><dt><Icon name="phone" />Kontakt</dt><dd>{contact.join(', ')}</dd></>}
           {t.addr && t.addr !== '—' && <><dt><Icon name="home" />Adress</dt><dd>{t.addr}</dd></>}
-          {openAsks.length > 0 && <><dt><Icon name="check" />Öppna frågor</dt><dd><ul className="v2-ib-asks">{openAsks.map((a, i) => <li key={i}><span className="v2-ib-ring" aria-hidden="true" />{a}</li>)}</ul></dd></>}
+          {ongoing ? ongoingShown && <><dt><Icon name="check" />{ONGOING_TEXT.title}</dt><dd><OngoingList channel={t.ch} asks={openAsks} msgs={msgs} steps={ongoingSteps} /></dd></> : openAsks.length > 0 && <><dt><Icon name="check" />Öppna frågor</dt><dd><ul className="v2-ib-asks">{openAsks.map((a, i) => <li key={i}><span className="v2-ib-ring" aria-hidden="true" />{a}</li>)}</ul></dd></>}
         </dl>
       </section>
 
@@ -404,7 +430,8 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
         </div>
       </section>
 
-      {conv && <><CaseChoiceBoxes view={conv} /><ReplyingTo view={conv} /></>}
+      {/* With a draft open the choice sits in the draft's button row (DraftTools). */}
+      {conv && <>{!(pending && real && newUi) && <CaseChoiceBoxes view={conv} />}{!(pending && replyingInBoxOn(workspace, newUi)) && <ReplyingTo view={conv} />}</>}
       <div ref={panel} className={`v2-ib-reply${pending ? ' v2-ib-reply-dark' : ''}`}>
         {pending ? <Composer thread={rt} /> : <StatusCard thread={rt} />}
       </div>
@@ -415,7 +442,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
       {farUp && !(pending && draftCompact) && <button type="button" className="v2-ib-tobottom" aria-label="Till senaste meddelandet" title="Till senaste meddelandet" onClick={() => panel.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })}><ArrowDown aria-hidden="true" /></button>}
       {pending && draftCompact && <button type="button" className="v2-ib-draftbar" onClick={() => panel.current?.scrollIntoView({ block: 'end', behavior: 'smooth' })}>
         <span className="v2-ib-draftbar-icon"><Icon name="spark" /></span>
-        <span className="min-w-0"><b>Svarsutkast</b><span className="v2-ib-draftbar-peek truncate">{draft?.text.trim() || 'Väntar på dig'}</span><svg className="v2-ib-draftbar-down" viewBox="0 0 40 8" aria-hidden="true"><path d="M3 1.5 L20 6.5 L37 1.5" /></svg></span>
+        <span className="min-w-0"><b>Svarsutkast</b><span className="v2-ib-draftbar-peek truncate">{draft?.text.trim() || (draft?.own && featureVisible(workspace, 'OWN_DRAFT_NO_LABEL') ? '' : 'Väntar på dig')}</span><svg className="v2-ib-draftbar-down" viewBox="0 0 40 8" aria-hidden="true"><path d="M3 1.5 L20 6.5 L37 1.5" /></svg></span>
       </button>}
     </div>
 

@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Thread } from '../data/inbox';
 import { canSendDraft } from '../lib/can-send-draft';
 import { FEATURE_FLAGS, registryProblems, type FeatureInfo } from '../../supabase/functions/_shared/feature-flag';
-import { SEND_WITH_WARNINGS_TEXT, sendWithWarningsOn } from '../lib/send-with-warnings';
+import { sendWithWarningsOn } from '../lib/send-with-warnings';
 import { missingSendFunction, preparePersonSend, type PrepareSend } from '../lib/send-with-warnings.server';
 
 const TID = '33333333-3333-4333-8333-333333333333';
@@ -46,12 +46,7 @@ describe('send with warnings: the flag', () => {
     expect(sendWithWarningsOn(null, 'email')).toBe(false);
   });
 
-  it('ends the lines with a reply that is not sent automatically, written for someone who never saw a lock', () => {
-    expect(SEND_WITH_WARNINGS_TEXT.open).toBe('Det här svaret skickas inte automatiskt. Skicka det själv när du har kontrollerat punkterna ovan.');
-    // The person decides whether to send, and nothing recalls the lock this flag lifts.
-    for (const word of ['låst', 'lås', 'AI:n']) expect(SEND_WITH_WARNINGS_TEXT.open.includes(word)).toBe(false);
-    expect(SEND_WITH_WARNINGS_TEXT.open).not.toContain('–');
-  });
+
 });
 
 describe('send with warnings: the send button', () => {

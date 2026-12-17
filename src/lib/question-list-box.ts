@@ -53,7 +53,9 @@ export function questionListFor(workspace: WorkspaceLike, thread: { id: string; 
   if (!part || !featurePartVisible(workspace, QUESTION_LIST_FLAG, part)) return null;
   const stored = workspace?.data?.questionLists?.[thread.id];
   if (!stored) return null;
-  const list = readQuestionList(stored);
+  // QUESTION_CONTROL: a question a person removed is never shown (none exist while that flag was never on).
+  const read = readQuestionList(stored);
+  const list = read.items.some(q => q.removed) ? { items: read.items.filter(q => !q.removed) } : read;
   return list.items.length ? list : null;
 }
 
@@ -90,6 +92,8 @@ export interface QuestionRow {
   answer: string | null;
   /** A likely answer the next reply confirms (the question is still asked). */
   likely: string | null;
+  /** QUESTION_CONTROL: a person closed it; `answer` is then the person's own words, if any. */
+  byPerson: boolean;
 }
 
 /** One row per question with its Swedish status and the customer's quoted answer where there is one. */
@@ -98,7 +102,8 @@ export function questionRows(list: QuestionList): QuestionRow[] {
     id: q.id,
     text: q.text,
     status: q.status,
-    statusText: QUESTION_STATUS_TEXT[q.status],
+    statusText: q.by === 'person' ? 'Klar' : QUESTION_STATUS_TEXT[q.status],
+    byPerson: q.by === 'person',
     answer: ANSWERED.includes(q.status) && q.evidence ? q.evidence : null,
     likely: q.status !== 'besvarad' && q.status !== 'vet_inte' && q.status !== 'uppskattat' && q.likely && q.evidence ? q.evidence : null,
   }));
@@ -107,4 +112,39 @@ export function questionRows(list: QuestionList): QuestionRow[] {
 /** What the craftsman needs to know (an estimate, unanswered after two asks, "does not know"), from the shared module. */
 export function questionNotices(list: QuestionList): string[] {
   return craftsmanNotices(list);
+}
+
+/** QUESTION_CONTROL (plan item 9): the craftsman may close questions and choose the next reply, per thread channel. */
+export function questionControlOn(workspace: WorkspaceLike, thread: { ch: unknown }): boolean {
+  const part = threadChannel(thread.ch);
+  return Boolean(part) && featurePartVisible(workspace, 'QUESTION_CONTROL', part!);
+}
+
+/** A question the craftsman can still act on: not yet answered by the customer or closed by a person. */
+export function questionOpen(status: QuestionStatus): boolean {
+  return status === 'oppen' || status === 'stalld' || status === 'obesvarad' || status === 'vet_inte';
+}
+
+/** With QUESTION_CONTROL: every question is closed, so the folded box says "Alla frågor besvarade". */
+export function allQuestionsClosed(list: QuestionList): boolean {
+  return list.items.every(q => !questionOpen(q.status));
+}
+
+/** With QUESTION_CONTROL the box is gone once the quote reached the customer (a sent message carrying the quote). */
+export function quoteSent(messages: readonly { from: string; quote?: unknown }[]): boolean {
+  return messages.some(m => m.from !== 'kund' && m.from !== 'sys' && Boolean(m.quote));
+}
+
+export const QUESTION_CONTROL_TEXT = {
+  allDone: 'Alla frågor besvarade',
+  done: 'Markera som besvarad', remove: 'Ta bort frågan', answer: 'Skriv svaret själv',
+  save: 'Spara svar', cancel: 'Avbryt',
+  askAgain: 'Fråga kunden igen', priceAnyway: 'Skicka offerten ändå',
+  busy: 'AI:n arbetar med konversationen. Försök igen om en stund.',
+  missing: 'Det gick inte att spara. Funktionen är inte aktiverad i databasen ännu.',
+  failed: 'Det gick inte att spara. Försök igen.',
+} as const;
+
+export function questionEditError(reason: string): string {
+  return reason === 'busy' ? QUESTION_CONTROL_TEXT.busy : reason === 'missing' ? QUESTION_CONTROL_TEXT.missing : QUESTION_CONTROL_TEXT.failed;
 }

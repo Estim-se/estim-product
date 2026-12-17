@@ -5,6 +5,7 @@
 import type { CardMail, CardSection } from './email-card';
 import { calc, type Quote } from './quote';
 import { handPriceText, listPriceText, priceSum, type PriceChoiceSums } from './price-choice';
+import { questionsDone, readQuestionList } from '../../supabase/functions/_shared/question-list';
 
 /** Channels whose customer messages show in Inkorgen and get notices. SMS is hidden; Samtal has its own flow. */
 export const NOTIFY_CHANNELS = ['email', 'wa', 'form'] as const;
@@ -146,6 +147,24 @@ export function reviewOf(pendingSender: unknown, unverifiedAudit: boolean): Thre
   return source === 'unverified' ? 'unverified' : 'approve';
 }
 
+const AMOUNT = /\d[\d\s.,]*\s*(?:kr\b|kronor\b|sek\b|:-)/i;
+
+/**
+ * QUESTION_NOTICE: whether a draft only asks the customer the questions that decide the price, so there is no quote
+ * to review yet. The draft carries no amount, and either the saved question list (QUESTION_LIST) still has something
+ * to ask or wait for, or, without a list (QUESTIONS_FIRST alone), the interpretation lists follow-up questions and the
+ * draft asks something.
+ */
+export function questionRound(interpretation: unknown, draftText: string): boolean {
+  const text = draftText.trim();
+  if (!text || AMOUNT.test(text)) return false;
+  const i = interpretation && typeof interpretation === 'object' ? interpretation as { question_list?: unknown; follow_up_questions?: unknown } : null;
+  if (!i) return false;
+  const list = readQuestionList(i.question_list);
+  if (list.items.length) return !questionsDone(list);
+  return Array.isArray(i.follow_up_questions) && i.follow_up_questions.some(q => typeof q === 'string' && q.trim()) && text.includes('?');
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Mail content
 
@@ -155,6 +174,8 @@ export interface NoticeContent {
   kind: NoticeKind;
   /** PRICE_NOTICE_SHORT (test mode): the price notices get a short heading; the details stay in the intro. */
   shortHeading?: boolean;
+  /** PRICE_NOTICE_FIRST (test mode), price_gap only: "Pris saknas" and "Lägg till pris" come before the customer's message. */
+  priceFirst?: boolean;
   channel: string;
   /** No earlier customer message in the conversation: a new request. */
   firstContact: boolean;
@@ -174,6 +195,11 @@ export interface NoticeContent {
   choices?: PriceChoiceSums[];
   /** case_choice only: the sent, unanswered quote's number, if available. */
   parentQuoteNr?: string | null;
+  /**
+   * QUESTION_NOTICE, draft only: the draft only asks the price-deciding questions. 'manual': it waits for a person;
+   * 'auto': it is queued to go out automatically.
+   */
+  questions?: 'manual' | 'auto';
 }
 
 const VIA: Record<string, string> = { email: 'e-post', wa: 'WhatsApp', form: 'webbformulär' };
@@ -326,7 +352,7 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
       links: true,
       meta: [clean(c.customerName, 80) || null, VIA[c.channel] ? `via ${VIA[c.channel]}` : null, whenText(c.message.at, input.now)].filter(Boolean).join(' · '),
     });
-    if (c.kind === 'draft' && lines) sections.push({
+    if (c.kind === 'draft' && lines && !c.questions) sections.push({
       kind: 'button',
       ...button('Granska och skicka offerten'),
       note: 'Inget skickas till kunden utan ditt godkännande.',
@@ -402,7 +428,9 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
           ? `estim har läst ${whose}, men följande arbete saknar pris i din prislista. Lägg till priset i estim så att svaret kan skrivas klart.`
           : `estim har läst ${whose}, men följande arbeten saknar pris i din prislista. Lägg till priserna i estim så att svaret kan skrivas klart.`],
         // Same layout as the quote draft notice: request, customer rows, then the items in place of the price lines.
-        sections: [...sections, { kind: 'lines', label: 'Pris saknas', lines: missing }],
+        sections: c.priceFirst
+          ? [{ kind: 'lines', label: 'Pris saknas', lines: missing }, { kind: 'button', label: 'Lägg till pris', url: `${input.threadUrl}&pris=1` }, ...sections]
+          : [...sections, { kind: 'lines', label: 'Pris saknas', lines: missing }],
         button: { label: 'Lägg till pris', url: `${input.threadUrl}&pris=1` },
         buttonNote: 'Inget svar skickas till kunden förrän du har lagt till priset och godkänt svaret.',
         footer,
@@ -429,6 +457,26 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
     };
   }
 
+  // QUESTION_NOTICE: the draft only asks questions, so the mail shows them and no quote lines, total or quote button.
+  if (c.questions) {
+    const auto = c.questions === 'auto';
+    sections.push({ kind: 'quote', label: 'Frågor till kunden', text: oneLine(c.draftText, MAX_QUOTE_CHARS) });
+    return {
+      subject: c.firstContact ? `Ny förfrågan${job ? `: ${job}` : ''}${job && address ? `, ${address}` : ''}` : subjectBase,
+      card: {
+        preheader: auto ? 'estim ställer frågor till kunden innan priset räknas fram.' : 'estim har skrivit frågor till kunden. Granska och skicka dem.',
+        pill: { text: 'Frågor till kunden', tone: 'amber' },
+        heading: c.firstContact ? `Ny förfrågan från ${name}` : `Nytt meddelande från ${name}`,
+        intro: [auto
+          ? 'estim behöver veta lite mer innan priset kan räknas fram och ställer frågorna till kunden. Du får ett nytt mejl när offertutkastet är klart att granska.'
+          : 'estim behöver veta lite mer innan priset kan räknas fram och har skrivit frågor till kunden. Granska frågorna och skicka dem när de ser rätt ut.'],
+        sections,
+        button: button(auto ? 'Öppna konversationen' : 'Granska frågorna'),
+        buttonNote: auto ? 'Svaret med frågorna skickas automatiskt.' : 'Inget skickas till kunden utan ditt godkännande.',
+        footer,
+      },
+    };
+  }
   if (lines) sections.push({ kind: 'lines', label: 'Utkast', lines: lines.lines, total: lines.total, pay: lines.pay });
   else if (c.draftText.trim()) sections.push({ kind: 'quote', label: 'Utkast', text: oneLine(c.draftText, MAX_QUOTE_CHARS) });
   const check = clean(c.check, 200);

@@ -6,12 +6,16 @@ import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
 import { realDelivery } from '@/lib/real-presentation';
 import { useNewUi } from '@/lib/new-ui';
+import { featurePartVisible } from '@/lib/feature-flag';
 import { WON_OPEN_TEXT, wonStaysOpen } from '@/lib/case-conversations';
 
 export function StatusCard({ thread: t }: { thread: Thread }) {
   const { actions } = useEstim();
   const workspace=useWorkspace();
   const newUi=useNewUi();
+  // LOOK_FIXES part draft_loading (plan item 26): the loading sits in a box with the draft's height, so the page does
+  // not jump when the small row is replaced by the draft.
+  if(workspace.mode==='real'&&t.status==='analys'&&featurePartVisible(workspace,'LOOK_FIXES','draft_loading'))return <div className="statuscard statuscard-draft" role="status" aria-busy="true"><b className="statuscard-draft-title">Svarsutkast</b><div className="statuscard-draft-box"><span className="spin" /><span>AI läser och skriver…</span></div><div className="small muted">Inget skickas utan ditt godkännande</div></div>;
   if(workspace.mode==='real'&&t.status==='analys')return <div className="statuscard"><div className="row"><span className="spin" /><div><b>AI läser och skriver…</b><div className="small muted">Inget skickas utan ditt godkännande</div></div></div></div>;
   if(workspace.mode==='real'&&t.deliveryError)return <div className="statuscard" role="alert"><b>{t.deliveryError}</b></div>;
   // The handover brief is demo-only; real won threads get the plain card. CASES covering the channel: questions stay in

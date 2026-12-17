@@ -26,6 +26,10 @@ export interface TrackedQuestion {
   evidence: string | null;
   /** True when evidence is only a likely answer that the next reply should confirm. */
   likely: boolean;
+  /** QUESTION_CONTROL: a person closed the question (status 'besvarad'); evidence is then the person's own answer, or null. */
+  by?: 'person';
+  /** QUESTION_CONTROL: a person removed the question; it is never asked and never shown. */
+  removed?: boolean;
 }
 
 export interface QuestionList { items: TrackedQuestion[] }
@@ -64,6 +68,8 @@ export function readQuestionList(value: unknown): QuestionList {
       asked_at: typeof q['asked_at'] === 'string' ? q['asked_at'] : null,
       evidence: typeof q['evidence'] === 'string' ? q['evidence'].slice(0, MAX_EVIDENCE) : null,
       likely: q['likely'] === true,
+      ...(q['by'] === 'person' ? { by: 'person' as const } : {}),
+      ...(q['removed'] === true ? { removed: true } : {}),
     });
     if (items.length >= MAX_ITEMS) break;
   }
@@ -183,6 +189,20 @@ export function replyPlan(list: QuestionList, messages: readonly ListMessage[]):
   return { ask, remind, closed, waiting };
 }
 
+/** QUESTION_CONTROL: what a person may choose for the next reply while questions remain. */
+export type QuestionMode = 'ask' | 'price';
+
+/**
+ * "Fråga kunden igen": the list this one reply is planned from. A question settled as unanswered may be asked once
+ * more (as a gentle reminder); questions a person or the customer closed stay closed.
+ */
+export function askAgainList(list: QuestionList): QuestionList {
+  return { items: list.items.map(q => q.status === 'obesvarad' ? { ...q, status: 'stalld' as const, asked: Math.min(q.asked, MAX_ASKS - 1) } : q) };
+}
+
+/** "Skicka offerten ändå": the line that replaces the list's block, so the reply asks nothing and gives the price. */
+export const PRICE_ANYWAY_LINE = 'FRÅGELISTA: Hantverkaren har valt att ge pris nu. Ställ inga prisavgörande följdfrågor i det här svaret.';
+
 /** True when nothing is left to ask or wait for: every question is answered, estimated, unknown or settled as unanswered. */
 export function questionsDone(list: QuestionList): boolean {
   return list.items.every(q => CLOSED_STATUSES.includes(q.status));
@@ -229,7 +249,7 @@ export function questionListBlock(list: QuestionList, messages: readonly ListMes
   }
   if (plan.closed.length) {
     lines.push('KLART (fråga aldrig igen):');
-    for (const q of plan.closed) lines.push(`- ${q.text} (${q.status === 'besvarad' ? 'besvarad' : q.status === 'vet_inte' ? 'kunden vet inte'
+    for (const q of plan.closed) lines.push(`- ${q.text} (${q.removed ? 'hantverkaren har tagit bort frågan' : q.by === 'person' ? (q.evidence ? `hantverkaren har själv svarat: "${q.evidence}"; använd det, men säg inte att kunden sagt det` : 'hantverkaren har markerat den som besvarad') : q.status === 'besvarad' ? 'besvarad' : q.status === 'vet_inte' ? 'kunden vet inte'
       : q.status === 'uppskattat' ? `kunden har angett en uppskattning: "${q.evidence ?? ''}"` : 'obesvarad, hantverkaren tar det'})`);
     if (plan.closed.some(q => q.status === 'uppskattat')) lines.push('Uppskattningar är kundens svar: fråga inte om dem igen, men säg gärna vad priset bygger på (t.ex. "Vi räknar med 6 vägguttag").');
   }

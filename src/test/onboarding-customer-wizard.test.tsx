@@ -12,7 +12,7 @@ const fx = vi.hoisted(() => ({
   adminGet: vi.fn(), adminList: vi.fn(), navigate: vi.fn(), role: 'ägare' as string, names: vi.fn(),
   priceOffer: false,
 }));
-vi.mock('@/lib/autoreply-price.functions', () => ({ getAutoReplyPriceAvailable: async () => ({ enabled: fx.priceOffer }), getAutoReplyPrice: vi.fn(), saveAutoReplyPrice: vi.fn() }));
+vi.mock('@/lib/autoreply-price.functions', () => ({ saveAutoReplyPriceKinds: vi.fn(), getAutoReplyPriceAvailable: async () => ({ enabled: fx.priceOffer }), getAutoReplyPrice: vi.fn(), saveAutoReplyPrice: vi.fn() }));
 vi.mock('@tanstack/react-start', () => {
   const chain = (): Record<string, unknown> => { const c: Record<string, unknown> = {}; for (const k of ['middleware', 'inputValidator', 'server', 'client']) c[k] = () => c; c['handler'] = () => vi.fn(); return c; };
   return { useServerFn: (fn: unknown) => fn, createServerFn: chain, createMiddleware: chain };

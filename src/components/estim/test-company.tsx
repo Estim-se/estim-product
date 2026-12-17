@@ -3,10 +3,10 @@
 import { useMemo, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useServerFn } from '@tanstack/react-start';
-import { Link, useNavigate } from '@tanstack/react-router';
+import { Link, useNavigate, useSearch } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
 import { createTestCompany, loadFeatureTests, setFeatureTest, type FeatureTestsPanel } from '@/lib/test-company.functions';
-import { FEATURE_SORTS, FEATURE_STATE_TEXT, NO_TEST_COMPANY_MESSAGE, SECRET_HELP, featureEventText, featureSections, type FeatureSort, type FeatureTestRow } from '@/lib/test-company-rules';
+import { FEATURE_FILTERS, filterFeatureRows, type FeatureFilter, FEATURE_SORTS, FEATURE_STATE_TEXT, NO_TEST_COMPANY_MESSAGE, SECRET_HELP, featureEventText, featureSections, type FeatureSort, type FeatureTestRow } from '@/lib/test-company-rules';
 import { useWorkspace } from './workspace-provider';
 import { Icon } from './icon';
 import { Loading } from './v2/scope';
@@ -62,6 +62,9 @@ function applyChange(panel: Extract<FeatureTestsPanel, { enabled: true }>, chang
  * it is on for. Pilots see nothing about it but the feature itself; the history at the bottom is for admins only.
  */
 export function FeatureTestsPage() {
+  const search = useSearch({ from: '/admin' });
+  const navigate = useNavigate({ from: '/admin' });
+  const filter: FeatureFilter = FEATURE_FILTERS.find(([key]) => key === search.testkanal)?.[0] ?? 'all';
   const read = useServerFn(loadFeatureTests), write = useServerFn(setFeatureTest);
   const client = useQueryClient();
   const query = useQuery({ queryKey: ['feature-tests'], queryFn: () => read(), staleTime: 30_000, retry: false });
@@ -79,7 +82,7 @@ export function FeatureTestsPage() {
     onSettled: () => void client.invalidateQueries({ queryKey: ['feature-tests'] }),
   });
   const rows = useMemo(() => query.data?.enabled ? query.data.rows : [], [query.data]);
-  const sections = useMemo(() => featureSections(rows, sort, term), [rows, sort, term]);
+  const sections = useMemo(() => featureSections(filterFeatureRows(rows, filter), sort, term), [rows, sort, term, filter]);
   if (query.isPending) return <Loading label="Läser testerna…" className="mt24" />;
   if (query.error) return <div className="admin-empty"><h2>Tester</h2><p role="alert">{query.error instanceof Error ? query.error.message : 'Testerna kunde inte läsas.'}</p></div>;
   if (!query.data?.enabled) return <div className="admin-empty"><h2>Tester</h2><p>Testföretag är inte påslaget i den här miljön.</p></div>;
@@ -109,15 +112,17 @@ export function FeatureTestsPage() {
     {error && <p className="flag" role="alert">{error}</p>}
     {rows.length > 0 && <div className="ft-tools">
       <label className="admin-search"><Icon name="search" /><span className="sr-only">Sök test</span><input className="input" type="search" placeholder="Sök namn, beskrivning, grupp eller företag" value={term} onChange={e => setTerm(e.target.value)} /></label>
+      <label className="field">Visa<select className="input sm" value={filter} onChange={e => { const value = e.target.value; void navigate({ search: prev => { const { testkanal: _filter, ...rest } = prev; return value === 'all' ? rest : { ...rest, testkanal: value }; }, replace: true }); }}>{FEATURE_FILTERS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
       <label className="field">Sortera<select className="input sm" value={sort} onChange={e => setSort(e.target.value as FeatureSort)}>{FEATURE_SORTS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></label>
     </div>}
+    {rows.length > 0 && <p className="small muted">E-post och WhatsApp visar kanalens egna flaggor. Gemensamt för kanaler visar ändringar som gäller båda. Övrigt omfattar bland annat administration och kundportalen.</p>}
     {!rows.length && <p className="muted">Inga funktioner har testläge ännu. En ny implementation läggs i FEATURE_FLAGS (supabase/functions/_shared/feature-flag.ts) och syns då här.</p>}
-    {rows.length > 0 && !sections.length && <p className="muted">Inga tester matchar sökningen.</p>}
-    {blocks.map(block => <section key={block.key} className="admin-dash-section" aria-label={block.title}>
-      <div className="admin-wa-head">
+    {rows.length > 0 && !sections.length && <p className="muted">Inga tester matchar sökningen och filtret.</p>}
+    {blocks.map(block => <details key={block.key} className="admin-dash-section ft-section">
+      <summary className="admin-wa-head">
         <h2>{block.title}</h2>
         <span className="admin-tab-n">{block.rows.length}</span>
-      </div>
+      </summary>
       <ul className="card mt12 admin-dash-stack ft-rows">{block.rows.map(row => {
         const locked = row.state === 'live' || row.state === 'off';
         const addable = panel.companies.filter(c => !row.pilots.some(p => p.id === c.id));
@@ -144,9 +149,9 @@ export function FeatureTestsPage() {
           </div>
         </li>;
       })}</ul>
-    </section>)}
-    {panel.events.length > 0 && <section className="admin-dash-section" aria-labelledby="feature-tests-history">
-      <div className="admin-wa-head"><h2 id="feature-tests-history">Senaste ändringar</h2></div>
+    </details>)}
+    {panel.events.length > 0 && <details className="admin-dash-section ft-section">
+      <summary className="admin-wa-head"><h2 id="feature-tests-history">Senaste ändringar</h2></summary>
       <p className="small muted mt8">Bara plattformsadmin ser historiken. Företagen ser inget av den.</p>
       <div className="card mt12 admin-dash-stack">
         <ol className="admin-events">{panel.events.map((event, i) => <li key={`${event.at}-${i}`}>
@@ -154,6 +159,6 @@ export function FeatureTestsPage() {
           <span>{featureEventText(event)}</span>
         </li>)}</ol>
       </div>
-    </section>}
+    </details>}
   </div>;
 }

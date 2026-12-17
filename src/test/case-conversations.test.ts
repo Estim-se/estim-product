@@ -18,6 +18,10 @@ import {
   caseTitle,
   conversationCard,
   conversationEntries,
+  conversationQuotes,
+  noReplyInProgress,
+  quoteTabs,
+  replyElsewhere,
   conversationIndex,
   conversationOn,
   conversationTitle,
@@ -82,9 +86,52 @@ describe('titles and cards', () => {
     expect(entries.map(t => [t.id, t.job])).toEqual([['b', 'Laddbox +1 till'], ['c', 'Jobb c']]);
   });
 
+  it('the overview shows a conversation as won only when every case in it is won', () => {
+    const won = thread('a', { status: 'vunnen', case: conv('a') });
+    const sent = thread('b', { status: 'skickad', job: 'Laddbox', case: conv('a') });
+    expect(conversationEntries([won, sent]).map(t => [t.id, t.status])).toEqual([['b', 'skickad']]);
+    expect(conversationEntries([won, { ...sent, status: 'vunnen' }]).map(t => [t.id, t.status])).toEqual([['a', 'vunnen']]);
+  });
+
   it('a won case with something unread stays in the active list (cases only)', () => {
     expect(activeInList({ status: 'vunnen', read: false, case: conv('a') })).toBe(true);
     expect(activeInList({ status: 'vunnen', read: true, case: conv('a') })).toBe(false);
+  });
+});
+
+describe('the quote drawer in a conversation of several cases', () => {
+  const q = (nr: string) => ({ nr, owners: 1, addOn: false, prisform: 'ungefar' as const, lines: [] });
+  const a = thread('a', { job: 'Elcentral', q: q('1004'), case: conv('a', { title: 'Elcentral' }) });
+  const b = thread('b', { job: 'Laddbox', q: q('1007'), case: conv('a', { title: 'Laddbox' }) });
+  const c = thread('c', { job: 'Uttag', case: conv('a', { title: 'Uttag' }) });
+  it('lists the cases with a quote, and nothing with fewer than two', () => {
+    expect(quoteTabs({ cases: [a, b, c] }, 'b')).toEqual([{ id: 'a', label: 'Elcentral · #1004', current: false }, { id: 'b', label: 'Laddbox · #1007', current: true }]);
+    expect(quoteTabs({ cases: [a, c] }, 'a')).toEqual([]);
+    expect(quoteTabs(null, 'a')).toEqual([]);
+  });
+  it('only the case the reply is written for can attach its quote', () => {
+    expect(replyElsewhere({ drafting: b }, 'a')?.id).toBe('b');
+    expect(replyElsewhere({ drafting: b }, 'b')).toBeNull();
+    expect(replyElsewhere(null, 'a')).toBeNull();
+  });
+});
+
+describe('a conversation\'s quotes on its card and attaching after a sent reply', () => {
+  const q = (nr: string) => ({ nr, owners: 1, addOn: false, prisform: 'ungefar' as const, lines: [] });
+  const won = thread('a', { status: 'vunnen', q: q('1004'), case: conv('a') });
+  const sent = thread('b', { status: 'skickad', q: q('1006'), case: conv('a'), msgs: [{ from: 'vv', time: '', text: 'Offert', quote: true }] });
+  const draft = thread('c', { status: 'svar', q: q('1007'), case: conv('a') });
+  it('lists every quote with its state, won ones to the right', () => {
+    expect(conversationQuotes([won, sent, draft], sent).map(x => [x.nr, x.state])).toEqual([['1006', 'Skickad'], ['1007', 'Utkast'], ['1004', 'Vunnen']]);
+    expect(conversationQuotes([won], won)).toEqual([]);
+    expect(conversationQuotes([thread('x', { q: q('1') }), thread('y', { q: q('2') })], thread('x', { q: q('1') }))).toEqual([]);
+  });
+  it('a quote can start a reply only while no case has one in progress', () => {
+    expect(noReplyInProgress({ cases: [won, sent] }, {})).toBe(true);
+    expect(noReplyInProgress({ cases: [won, sent] }, { b: { text: '' } })).toBe(true);
+    expect(noReplyInProgress({ cases: [won, sent] }, { b: { text: 'Hej' } })).toBe(false);
+    expect(noReplyInProgress({ cases: [won, sent] }, { a: { text: '', manual: true } })).toBe(false);
+    expect(noReplyInProgress(null, {})).toBe(false);
   });
 });
 

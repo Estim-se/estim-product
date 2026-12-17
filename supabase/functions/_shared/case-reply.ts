@@ -208,6 +208,14 @@ export function caseChoiceWaits(input: { state: CaseChoiceState | null; askFirst
   return calc(input.quote).inkl > 0 && priceNeeded(input.messages, input.quote);
 }
 
+/**
+ * PRICE_BEFORE_NEW_JOB: the new-job choice gives way while a price is missing or "Gör ni detta?" is open, so the
+ * craftsman prices or declines first; the choice is asked for on the run after it.
+ */
+export function priceBeforeChoice(input: { choiceWait: boolean; missing: number; jobAsk: number }): boolean {
+  return input.choiceWait && (input.missing > 0 || input.jobAsk > 0);
+}
+
 /** 'fraga': the price line of the reply that asks the customer. */
 export function caseChoiceAskLine(parentNr: string | null): string {
   const quote = parentNr ? `offert #${parentNr}` : 'offerten kunden redan har fått';

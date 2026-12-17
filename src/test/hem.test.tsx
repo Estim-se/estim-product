@@ -3,10 +3,11 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import type { Thread } from '@/data/inbox';
 import type { Draft } from '@/lib/estim-store';
 import { canSendDraft } from '@/lib/can-send-draft';
-import { daysSinceQuoteSent, isRowTap, quoteDraftThreads, sentAgoText, unreadThreads } from '@/lib/hem';
+import { daysSinceQuoteSent, isRowTap, pendingDraftThreads, quoteDraftThreads, sentAgoText, unreadThreads, waitingForPerson } from '@/lib/hem';
+import { waitingThreads } from '@/data/inbox';
 
 // `features` is the workspace's flag view (send-with-warnings.test.tsx in this file); absent everywhere else.
-const fx = vi.hoisted(() => ({ send: vi.fn(), select: vi.fn(), navigate: vi.fn(), editDraft: vi.fn(), delAtt: vi.fn(), openDrawer: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> }, ws: { drafts: [] as unknown[], documentLibrary: [] as unknown[] } as { drafts: unknown[]; documentLibrary: unknown[]; features?: unknown } }));
+const fx = vi.hoisted(() => ({ mode: 'real' as 'real' | 'demo', send: vi.fn(), select: vi.fn(), navigate: vi.fn(), editDraft: vi.fn(), delAtt: vi.fn(), openDrawer: vi.fn(), state: { threads: [] as unknown[], drafts: {} as Record<string, unknown> }, ws: { drafts: [] as unknown[], documentLibrary: [] as unknown[] } as { drafts: unknown[]; documentLibrary: unknown[]; features?: unknown } }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => fx.navigate,
   Link: ({ to, children, className }: React.PropsWithChildren<{ to: string; className?: string }>) => <a href={to} className={className}>{children}</a>,
@@ -17,10 +18,10 @@ vi.mock('@tanstack/react-query', async () => ({ useQuery: () => ({ data: [] }), 
 vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: fx.state, actions: { send: fx.send, select: fx.select, editDraft: fx.editDraft, delAtt: fx.delAtt, openDrawer: fx.openDrawer } }) }));
 // Hem exists only in the new look; its embedded composer must render that look whatever VITE_NEW_UI the run has.
 vi.mock('@/lib/new-ui', async orig => ({ ...(await orig<typeof import('@/lib/new-ui')>()), useNewUi: () => true }));
-vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [], drafts: fx.ws.drafts, documentLibrary: fx.ws.documentLibrary, features: fx.ws.features } }) }));
+vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: fx.mode, data: { company: { id: 'c1' }, profile: { display_name: 'Kim Egenvall' }, messages: [], drafts: fx.ws.drafts, documentLibrary: fx.ws.documentLibrary, features: fx.ws.features } }) }));
 
 import { HemPage } from '@/components/estim/v2/hem-page';
-import { SEND_WITH_WARNINGS_TEXT } from '@/lib/send-with-warnings';
+const REMOVED_SEND_NOTE = 'Det här svaret skickas inte automatiskt. Skicka det själv när du har kontrollerat punkterna ovan.';
 
 const thread = (o: Partial<Thread> = {}): Thread => ({
   id: 't1', name: 'Anna Berg', ini: 'AB', ch: 'email', chs: ['email'], time: '16:08', place: '', addr: '', phone: '', email: 'a@b.se',
@@ -30,7 +31,7 @@ const draft = (o: Partial<Draft> = {}): Draft => ({ text: 'Hej!', v: 'std', ch: 
 const show = (t: Thread, d: Draft) => { fx.state = { threads: [t], drafts: { [t.id]: d } }; return render(<HemPage />); };
 
 // jsdom's window is 1024 wide (a computer); a test that makes it a phone width puts that back here.
-afterEach(() => { cleanup(); vi.clearAllMocks(); window.innerWidth = 1024; fx.ws = { drafts: [], documentLibrary: [], features: undefined }; });
+afterEach(() => { cleanup(); vi.clearAllMocks(); fx.mode = 'real'; window.innerWidth = 1024; fx.ws = { drafts: [], documentLibrary: [], features: undefined }; });
 
 describe('Hem: Svarsutkast', () => {
   it('sends nothing without a click, and exactly once per click on Skicka (one tap on the computer, no dialog)', () => {
@@ -59,6 +60,22 @@ describe('Hem: Svarsutkast', () => {
     expect(fx.send).not.toHaveBeenCalled();
     // Again: the confirmation's Skicka sends once.
     fireEvent.click(screen.getByRole('button', { name: 'Skicka till Anna Berg' }));
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Skicka' }));
+    expect(fx.send).toHaveBeenCalledExactlyOnceWith('t1');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it.each([false, true])('demo mobile sends only after confirmation (expanded=%s)', expanded => {
+    fx.mode = 'demo';
+    window.innerWidth = 390;
+    show(thread(), draft());
+    if (expanded) fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
+    const label = expanded ? 'Skicka till Anna Berg (granskat)' : 'Skicka till Anna Berg';
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(fx.send).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Avbryt' }));
+    expect(fx.send).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: label }));
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Skicka' }));
     expect(fx.send).toHaveBeenCalledExactlyOnceWith('t1');
     expect(screen.queryByRole('alertdialog')).toBeNull();
@@ -160,18 +177,18 @@ describe('Hem: Svarsutkast', () => {
   const withFeatures = (parts: Record<string, string[]>) => { fx.ws = { drafts: [], documentLibrary: [], features: { on: [], parts, testCompany: false, testCompanies: true } }; };
   // The row's button; the expanded review has a second one with the same name.
   const sendButton = () => screen.getAllByRole('button', { name: /^Skicka till Anna Berg/ })[0] as HTMLButtonElement;
-  const expand = () => fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' }));
-  const warnLines = () => Array.from(document.querySelectorAll('.v2-hem-review-warn li')).map(li => li.textContent);
+  // The lines to check sit behind the "Kontrollera" button of the draft's tool row.
+  const expand = () => { fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Berg' })); const k = screen.getByRole('button', { name: /^Kontrollera/ }); if (k.getAttribute('aria-expanded') !== 'true') fireEvent.click(k); };
+  const warnLines = () => Array.from(document.querySelectorAll('.draft-tool-warnings li')).map(li => li.textContent);
 
-  it('frees Skicka when SEND_WITH_WARNINGS is on for the channel: the lines to check, then that the reply is not sent automatically', () => {
+  it('frees Skicka when SEND_WITH_WARNINGS is on for the channel: the lines to check, without extra send instructions', () => {
     withFeatures({ SEND_WITH_WARNINGS: ['email'] });
     show(thread(), waiting);
     expect(sendButton().disabled).toBe(false);
     expand();
     expect(warnLines()).toEqual([
-      'Utkastet nämner en tid eller något firman lovat. Kontrollera att det stämmer med samtalet.',
+      'Se över tider och dagar i utkastet. Kontrollera även andra löften mot konversationen, så att inget felaktigt utlovas.',
       'Ett dokument som AI:n valde kunde inte bifogas.',
-      SEND_WITH_WARNINGS_TEXT.open,
     ]);
     expect(screen.queryByText(/Se över utkastet/)).toBeNull();
     // One tap sends the draft as it is.
@@ -185,22 +202,22 @@ describe('Hem: Svarsutkast', () => {
     expect(sendButton().disabled).toBe(true);
     expand();
     expect(warnLines()).toEqual([
-      'Utkastet nämner en tid eller något firman lovat. Kontrollera att det stämmer med samtalet.',
+      'Se över tider och dagar i utkastet. Kontrollera även andra löften mot konversationen, så att inget felaktigt utlovas.',
       'Ett dokument som AI:n valde kunde inte bifogas.',
     ]);
-    expect(screen.queryByText(SEND_WITH_WARNINGS_TEXT.open)).toBeNull();
+    expect(screen.queryByText(REMOVED_SEND_NOTE)).toBeNull();
     cleanup();
     withFeatures({ SEND_WITH_WARNINGS: ['email'] });
     show(thread({ ch: 'wa', chs: ['wa'] }), { ...waiting, ch: 'wa' });
     expect(sendButton().disabled).toBe(true);
     expand();
-    expect(screen.queryByText(SEND_WITH_WARNINGS_TEXT.open)).toBeNull();
+    expect(screen.queryByText(REMOVED_SEND_NOTE)).toBeNull();
     cleanup();
     withFeatures({ SEND_WITH_WARNINGS: ['whatsapp'] });
     show(thread({ ch: 'wa', chs: ['wa'] }), { ...waiting, ch: 'wa' });
     expect(sendButton().disabled).toBe(false);
     expand();
-    expect(warnLines()).toHaveLength(3);
+    expect(warnLines()).toHaveLength(2);
   });
 
   it('shows no line about automatic sending for a draft a person edited', () => {
@@ -209,7 +226,7 @@ describe('Hem: Svarsutkast', () => {
     expect(sendButton().disabled).toBe(false);
     expand();
     expect(warnLines()).toHaveLength(2);
-    expect(screen.queryByText(SEND_WITH_WARNINGS_TEXT.open)).toBeNull();
+    expect(screen.queryByText(REMOVED_SEND_NOTE)).toBeNull();
   });
 
   it('explains why sending is off, and gives no reason when it is allowed', () => {
@@ -390,5 +407,35 @@ describe('Hem: Nya förfrågningar', () => {
     render(<HemPage />);
     expect(screen.getByText(/Nils Ny/)).toBeTruthy();
     expect(screen.queryByText(/Vera Vunnen/)).toBeNull();
+  });
+});
+
+describe('Inkorgens antal: allt som väntar på dig', () => {
+  const inCase = (id: string, conversation = id, choice: 'vantar' | null = null): NonNullable<Thread['case']> =>
+    ({ kind: 'huvud', parentId: null, relatedId: null, completedAt: null, conversation: { id: conversation, title: null, links: [], choice: choice ? { state: choice, parentId: 'p' } : null, borrowed: [] } });
+
+  it('is exactly the waiting threads without cases', () => {
+    const threads = [thread({ id: 'a' }), thread({ id: 'b', status: 'oppnad' }), thread({ id: 'c', status: 'oppnad', autopilot: true }), thread({ id: 'd', status: 'vunnen' }), thread({ id: 'e', status: 'skickad' })];
+    const drafts = { d: draft({ edited: true }), e: draft() };
+    expect(waitingForPerson(threads, drafts)).toEqual(waitingThreads(threads));
+  });
+
+  it('counts a draft on a won case and a pending case choice, so it is never below Hem\'s Svarsutkast', () => {
+    const threads = [
+      thread({ id: 'a', case: inCase('a') }),
+      thread({ id: 'won', status: 'vunnen', case: inCase('won') }),
+      thread({ id: 'choice', status: 'skickad', case: inCase('choice', 'choice', 'vantar') }),
+      thread({ id: 'quiet', status: 'vunnen', case: inCase('quiet') }),
+    ];
+    const drafts = { a: draft(), won: draft({ text: 'x', edited: true }), choice: draft({ text: '' }) };
+    expect(waitingForPerson(threads, drafts).map(t => t.id)).toEqual(['a', 'won', 'choice']);
+    expect(waitingThreads(threads).map(t => t.id)).toEqual(['a']);
+    expect(pendingDraftThreads(threads, drafts)).toHaveLength(3);
+    expect(waitingForPerson(threads, drafts).length).toBeGreaterThanOrEqual(pendingDraftThreads(threads, drafts).length);
+  });
+
+  it('counts a conversation with two waiting cases once', () => {
+    const threads = [thread({ id: 'a', case: inCase('a', 'k') }), thread({ id: 'b', case: inCase('b', 'k') })];
+    expect(waitingForPerson(threads, {})).toHaveLength(1);
   });
 });

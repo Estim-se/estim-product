@@ -59,6 +59,13 @@ export interface PortalQuoteView {
   decided_reason: string | null;
   has_accepted_pdf: boolean;
   history: PortalHistoryItem[];
+  /** PORTAL_THANKS (test mode): the thanks is shown where the decision buttons were, with the first name only. */
+  thanks_in_place?: boolean;
+}
+
+/** "Anna" from "Anna Svensson": the first word of the name, or the whole name when it is one word. */
+export function portalFirstName(name: string | null | undefined): string {
+  return (name ?? '').trim().split(/\s+/)[0] ?? '';
 }
 
 export const PORTAL_TOKEN_RE = /^[0-9a-f]{64}$/;

@@ -10,8 +10,9 @@ import { ScrollJump } from './scroll-jump';
 import { ConfirmDialog } from './confirm-dialog';
 import { useHistoryArrived, useLoadOlderOnScroll, useOlderMessagesStart, useShowAfter, useThreadHistory } from './thread-history-hook';
 import { WorkspaceContext } from './workspace-context';
+import { useNewUi } from '@/lib/new-ui';
 import { wonStaysOpen, type ConversationMessage } from '@/lib/case-conversations';
-import { CaseChoiceBoxes, CaseHistories, CaseLabels, CaseMessageMenu, ReplyingTo, caseTags, useCaseConversation } from './case-conversation';
+import { CaseChoiceBoxes, CaseHistories, CaseLabels, CaseMessageMenu, ReplyingTo, replyingInBoxOn, caseTags, useCaseConversation } from './case-conversation';
 
 export function Conversation({ thread, contained = false, header }: { thread: Thread; contained?: boolean; header?: ReactNode }) {
   const { state, actions } = useEstim();
@@ -28,6 +29,8 @@ export function Conversation({ thread, contained = false, header }: { thread: Th
   const shown = start ? msgs.filter(m => (m.sentAt ?? '') >= start) : msgs;
   const workspace = useContext(WorkspaceContext);
   const loadingOlder = Boolean(workspace?.threadHistoryInfo?.(thread.id).loadingOlder);
+  // With the new look and a draft open, the new-job choice sits in the draft's button row.
+  const newUi = useNewUi();
   const list = useRef<HTMLDivElement>(null);
   const loadOlder = workspace?.loadOlderMessages;
   const showOlder = useCallback(async () => { if (start && loadOlder) await loadOlder(thread.id); }, [start, loadOlder, thread.id]);
@@ -86,7 +89,7 @@ export function Conversation({ thread, contained = false, header }: { thread: Th
     })}</div>
   </>;
   const reply = conv
-    ? <><CaseChoiceBoxes view={conv} /><ReplyingTo view={conv} />{pending ? <Composer thread={rt} /> : <StatusCard thread={rt} />}</>
+    ? <>{!(pending && newUi && workspace?.mode === 'real') && <CaseChoiceBoxes view={conv} />}{!(pending && workspace && replyingInBoxOn(workspace, newUi)) && <ReplyingTo view={conv} />}{pending ? <Composer thread={rt} /> : <StatusCard thread={rt} />}</>
     : pending ? <Composer thread={thread} /> : <StatusCard thread={thread} />;
   const labels = conv ? <><CaseHistories view={conv} openId={thread.id} /><CaseLabels view={conv} threads={state.threads} /></> : null;
   if (!contained) return <div className="conv">{labels}{messages}{reply}</div>;

@@ -71,6 +71,8 @@ export interface CustomerCase {
   conversation?: string | null;
   /** A quote was sent and the customer has not answered it (sent_quotes without a decision, or 'skickad'/'oppnad'). */
   quoteOpen?: boolean;
+  /** The craftsman already asked whether this existing job belongs in the parent's quote. */
+  choiceState?: 'vantar' | 'fraga' | 'eget' | null;
 }
 
 /** One entry of a classifier answer that case-classify.ts accepted: a case id from the list it was shown, or 'new';
@@ -379,6 +381,31 @@ export function planCase(
       : [];
     return { route, links, conversationAnchor, joins, choiceParent, unplaced: rest.unplaced ?? unplaced };
   };
+
+  // Choosing a separate quote is not requesting another job. Keep the answer in the existing case while a
+  // person confirms the choice. Only an explicit answer and one recently asked case qualify; ambiguous or
+  // conflicting classifier entries remain manual rather than silently creating another quote.
+  if (sql && opts.messageText) {
+    const active = activeCompanyMessage(opts.latestCompany, shown);
+    const waiting = shown.filter(c => c.choiceState === 'fraga' && active?.caseIds.includes(c.id));
+    const choiceAnswer = /(?:^|[.!?\n]\s*)(?:ja[, ]+)?(?:den|det|denna|detta|jobbet)\s+(?:(?:kan|vill|ska)\s+(?:vi|ni|jag)\s+)?(?:kan\s+)?(?:läggas?|lägga|bli|vara|gå|tas?)\s+(?:till\s+|med\s+)?(?:i\s+|som\s+|på\s+)?(?:en\s+)?(?:egen|separat|samma)\s+offert\s*[.!?]?(?=\s*$|\s*\n)/iu;
+    const customerText = stripQuoted(opts.messageText);
+    // A choice substring alone cannot override evidence of new work. The only additional text code can safely
+    // recognise here is a bare measurement answer; anything else stays with the classifier's existing route.
+    const remainder = customerText.replace(choiceAnswer, ' ').trim();
+    const measurementWords = new Set(['ca', 'cirka', 'ungefär', 'meter', 'm', 'cm', 'mm', 'hög', 'högt', 'höjd',
+      'bred', 'brett', 'bredd', 'lång', 'långt', 'längd', 'diameter', 'omkrets', 'och', 'i', 'är', 'den', 'det',
+      'ett', 'en', 'två', 'tre', 'fyra', 'fem', 'sex', 'sju', 'åtta', 'nio', 'tio']);
+    const remainingWords = remainder.toLocaleLowerCase('sv').match(/\p{L}+/gu) ?? [];
+    const onlyMeasurement = /\d/u.test(remainder) && /\b(?:meter|cm|mm|höjd|bredd|längd|diameter|omkrets|m)\b/iu.test(remainder)
+      && remainingWords.every(word => measurementWords.has(word));
+    if (waiting.length === 1 && usable.length <= 1 && (!remainder || onlyMeasurement) && choiceAnswer.test(customerText)) {
+      const target = waiting[0]!;
+      const conflict = usable.some(a => a.caseId !== target.id);
+      return plan({ mode: 'join', target: target.id, kind: target.kind, routedBy: 'rule', confidence: 1,
+        manualOnly: true, basis }, { unplaced: unplaced || conflict });
+    }
+  }
 
   // Short replies without job words ("Ja, kör", "Okej", "Tack, det låter bra") follow the conversation's latest
   // context: the case(s) the company's latest message covered (or the single one the company asked a question about),

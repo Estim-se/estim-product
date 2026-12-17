@@ -52,9 +52,9 @@ describe('draft warnings in plain Swedish', () => {
   });
 
   it('tells the person what is wrong with the draft', () => {
-    expect(warningLine(TIME_MENTIONED)).toBe('Utkastet nämner en tid eller något firman lovat. Kontrollera att det stämmer med samtalet.');
+    expect(warningLine(TIME_MENTIONED)).toBe('Se över tider och dagar i utkastet. Kontrollera även andra löften mot konversationen, så att inget felaktigt utlovas.');
     expect(warningLine(TIME_MENTIONED.replace('Åtagenderegel', 'Åtaganderegel'))).toBe(warningLine(TIME_MENTIONED));
-    expect(warningLine(TIME_PROMISED)).toBe('Utkastet lovar eller bekräftar en tid som firman inte har gett i samtalet.');
+    expect(warningLine(TIME_PROMISED)).toBe('Utkastet lovar eller bekräftar en tid som firman inte har gett i konversationen.');
     expect(warningLine('Dokumentvalet är inte tillåtet')).toBe('Ett dokument som AI:n valde kunde inte bifogas.');
     expect(warningLine('Dokumentregel: lova inga dokument som inte väljs för utskick'))
       .toBe('Utkastet säger att ett dokument bifogas, men inget följer med. Bifoga dokumentet eller ta bort meningen.');
@@ -80,14 +80,14 @@ describe('draft warnings in plain Swedish', () => {
 
   it('reads the texts the shared rules return, not only copies of them', () => {
     expect(warningLines(whatsappCommitmentProblems('Vi kan komma på tisdag.', history, [])))
-      .toEqual(['Utkastet nämner en tid eller något firman lovat. Kontrollera att det stämmer med samtalet.']);
+      .toEqual(['Se över tider och dagar i utkastet. Kontrollera även andra löften mot konversationen, så att inget felaktigt utlovas.']);
     expect(warningLines(whatsappContentProblems('Gäller det byte av alla 23 uttag?', [
       ...history, { from: 'ai', text: 'Gäller det byte av alla 23 uttag?' },
     ], null))).toEqual(['Utkastet ställer en fråga som firman redan har ställt.']);
     expect(warningLines(whatsappContentProblems('I priset ingår arbete, material och framkörning.', history, null)))
       .toEqual(['Utkastet säger att material ingår utan att ange vilken produkt.']);
     expect(warningLines(whatsappClaimProblems('Försäkringen täcker 10 000 kr.', history)))
-      .toEqual(['Utkastet säger vad försäkringen täcker. Det har firman inte sagt i samtalet.']);
+      .toEqual(['Utkastet säger vad försäkringen täcker. Det har firman inte sagt i konversationen.']);
     expect(warningLines(countedQuestionsProblems('Jag har två frågor.')))
       .toEqual(['Utkastet räknar antalet frågor. Skriv i stället att ni behöver veta lite mer.']);
     expect(warningLines(reminderProblems('Du har inte svarat på min fråga än.')))

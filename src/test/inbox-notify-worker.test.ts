@@ -618,3 +618,66 @@ describe('runInboxNotify case choice and one mail per conversation (CASES)', () 
     expect(toOwner.find(m => m.subject === CHOICE_SUBJECT)!.text).toContain('en tidigare offert');
   });
 });
+
+describe('runInboxNotify question round (QUESTION_NOTICE, plan item 5)', () => {
+  const ASK = 'Hej Karin! För att kunna räkna på det behöver vi veta lite mer: är väggen bärande?';
+  const LIST = { question_list: { items: [{ id: 'q1', text: 'Är väggen bärande?', status: 'oppen', asked: 0, asked_at: null, evidence: null, likely: false }] } };
+  const ON = { ...ENV, QUESTION_NOTICE: 'email', QUESTION_LIST: 'email' };
+  const build = (o: { queued?: boolean; earlier?: boolean; channel?: string } = {}) => {
+    const s = setup();
+    s.db.tables['channel_autoreply_jobs'] = [];
+    s.db.thread('t1', { channel: o.channel ?? 'email', draft: ASK });
+    s.db.tables['threads']!.find(t => t['id'] === 't1')!['interpretation'] = LIST;
+    if (o.queued) s.db.tables['channel_autoreply_jobs']!.push({ company_id: 'c1', thread_id: 't1', trigger_message_id: 'm-t1', status: 'pending' });
+    if (o.earlier) {
+      s.db.tables['messages']!.push({ id: 'm-old', company_id: 'c1', thread_id: 't1', channel: 'email', from: 'kund', text: 'Hej', created_at: ago(300), provider_message_id: null });
+      s.db.tables['inbox_notices']!.push({ company_id: 'c1', thread_id: 't1', message_id: 'm-old', kind: 'draft', created_at: ago(299) });
+    }
+    return s;
+  };
+
+  it('off: today\'s draft notice, and nothing extra is read', async () => {
+    const { db, sent, deps } = build();
+    const tables: string[] = [];
+    const from = db.from;
+    db.from = (table: string) => { tables.push(table); return from(table); };
+    await runInboxNotify(deps);
+    expect(sent[0]!.html).toContain('Offertutkast klart');
+    expect(tables).not.toContain('channel_autoreply_jobs');
+  });
+
+  it('on, the draft waits for a person: "Frågor till kunden" with "Granska frågorna"', async () => {
+    const { sent, deps } = build();
+    await runInboxNotify({ ...deps, env: ON });
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.html).toContain('Frågor till kunden');
+    expect(sent[0]!.html).toContain('Granska frågorna');
+    expect(sent[0]!.html).not.toContain('Offertutkast klart');
+  });
+
+  it('on for another channel, or without the question flags for the channel: today\'s notice', async () => {
+    const wa = build({ channel: 'wa' });
+    await runInboxNotify({ ...wa.deps, env: ON });
+    expect(wa.sent[0]!.html).toContain('Offertutkast klart');
+    const alone = build();
+    await runInboxNotify({ ...alone.deps, env: { ...ENV, QUESTION_NOTICE: 'email' } });
+    expect(alone.sent[0]!.html).toContain('Offertutkast klart');
+  });
+
+  it('queued to go out automatically: one mail for the new request that says the AI asks', async () => {
+    const { sent, deps } = build({ queued: true });
+    await runInboxNotify({ ...deps, env: ON });
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.html).toContain('ställer frågorna till kunden');
+    expect(sent[0]!.html).not.toContain('Granska frågorna');
+  });
+
+  it('queued to go out automatically later in the round: no mail, and the message is recorded once', async () => {
+    const { db, sent, deps } = build({ queued: true, earlier: true });
+    await runInboxNotify({ ...deps, env: ON });
+    expect(sent).toHaveLength(0);
+    expect(db.tables['inbox_notices']!.some(n => n['message_id'] === 'm-t1')).toBe(true);
+    await runInboxNotify({ ...deps, env: ON });
+    expect(sent).toHaveLength(0);
+  });
+});

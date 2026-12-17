@@ -1,0 +1,8 @@
+export const QUOTE_BASIS_RULE = `- Förklara prisunderlaget naturligt i prisstycket, inte som en fristående standardreservation. När du ger ett nytt pris: säg med egna ord att prisuppskattningen eller offerten är framtagen utifrån kundens uppgifter och standardmaterial från prislistan. Variera formuleringen så den passar samtalet, till exempel "Vi har tagit fram en prisuppskattning utifrån det du har berättat …"; kopiera inte en fast mening. Nämn en konkret viktig förutsättning endast om underlaget styrker den. För en uppskattning kan ändrad omfattning eller materialval påverka priset. För ett valt fast pris/slutgiltig offert: förklara avtalad omfattning, antyd inte ensidiga prisändringar. Påstå inte att en offert är framtagen, bifogad eller skickad om det inte framgår av FAKTA/BIFOGAT. Vid oförändrat pris eller en annan sakfråga: upprepa inte prisunderlaget eller en materialreservation. Säg aldrig allmänt att material ingår; undantag endast för exakt produkt kunden angett, med ordagrann material_product_reference. Hitta inte på tillägg, undantag eller materialval.`;
+
+export function quoteBasisProblems(text: string, fixed: boolean, explain = false): string[] {
+  const problems: string[] = [];
+  if (fixed && /(?:priset|priserna)[^.!?\n]{0,45}(?:justeras|ändras|påverkas)|(?:ändra|justera)[^.!?\n]{0,30}(?:priset|priserna)/iu.test(text)) problems.push('Prisunderlag: ett valt fast pris får inte beskrivas som ensidigt ändringsbart');
+  if (explain && !/(?:uppgifter|information|berättat|beskriv(?:it|ning)|underlag)/iu.test(text)) problems.push('Prisunderlag: förklara naturligt att priset är framtaget utifrån kundens uppgifter');
+  return problems;
+}

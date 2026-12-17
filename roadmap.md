@@ -1,5 +1,20 @@
 # Prototype rebuild
 
+## Check draft warnings (17 Dec)
+- [x] Add reversible visit-local checks through shared DraftTools for Inbox, Hem and phone, behind LOOK_FIXES.review_checks; count remaining, fold on last check and reopen with check icon. No send-rule changes.
+- [x] Browser check with real DraftTools and synthetic data passed: count, final-check fold, reopen/undo, new-text reset and flag off, desktop and phone; build OK.
+- [x] Independent review: fixed old checks returning after A→B→A draft/warning changes; browser restoration check and build passed, regression added.
+- [ ] Ordinary isolated test launcher refuses the sandbox user; added regressions need CI. Publish/enable from main after approval.
+
+## Duplicate job after asking the customer (17 Dec)
+- [x] Clarify WhatsApp impact: CASES whatsapp off retains today's receive; on shares the routing fix, not delivery or the 24-hour rule.
+- [x] Review fixes: only bare measurement answers may accompany a code-recognised quote choice; unrelated new-work evidence keeps its route. Log regression follows CASE_CLASSIFY_VERSION.
+- [x] Share choice-state context and a conservative same/separate-quote reply rule across email/WhatsApp; synthetic direct checks keep the existing case and manual approval.
+- [x] Add pure routing and email/WhatsApp adapter regressions; no UI-only deduplication (Hem and Inkorg read the same cases).
+- [ ] Isolated regressions cannot start: the required launcher fails to enable loopback as an unprivileged user. Run the four case regression files in CI; no isolation bypass.
+- [ ] Inlogged preview verification unavailable: user-managed Supabase cannot mint a preview session. Automatic build passed.
+- [ ] Existing duplicate #1010/#1009 remains: live cleanup needs approval. Deploy the changed shared receive rules from main with the channel owner's approval; no SQL required.
+
 ## Current production requests (2026-12-15)
 - [x] Apply Cases publication SQL unchanged; verify all four tables are published.
 - [x] Read-only Phase 1 readiness review completed: SQL compatible, executable SQL/rollback match prior review; explicit-off published flag state unverified and no verified admin MFA. No support migration, secret or deployment changes.
@@ -420,3 +435,133 @@
 - [x] Raden om ny adress och tidigare offert hamnar i svarsutkastet (write-reply) när kundens senaste mejl kom in till en annan brevlåda; mottagningen sparar adressen (nylas-webhook) och email-send skickar den godkända texten oförändrad som nytt mejl. Bakom MAILBOX_CHANGE_REPLY; saknad tabell = som förut.
 - [ ] Väntar på användaren: docs/channels/message-mailbox.sql körs i huvudprojektet (tabellen fanns inte 2026-12-10 11:15 UTC); utkastet godkänns; därefter driftsätts nylas-webhook, write-reply och email-send från huvudprojektet.
 - [ ] Inte kontrollerat: riktigt mejl in och utkast efter brevlådebyte (kräver tabellen och driftsatta funktioner).
+
+## Efter testet: kvarvarande punkter i ordning (2026-12-16)
+Each behaviour change sits behind its own flag in FEATURE_FLAGS (group "Efter testet"), off by default; rules in docs/after-test-flags.md.
+
+- [x] 17, 5, 6 (rest), 20, 11: errors the craftsman meets
+- [x] 31, 28, 29, 19 (price box before the questions); 27 was already done in #392
+- [x] 26, 30, 14, 16, 21 (rest), 18 (texts only)
+- [ ] 18 rest: the switch "AI skriver svaret" and the visual redo; waits on a look at the box in the app
+- [ ] 4 and 10: card height, clipped border, quote card width; need the signed-in app to see them
+- [ ] 11: read the logs for why no draft was written (read-only)
+- [ ] 5: the Edge notifyDraftReady path is unchanged (mail pipeline)
+- [ ] 2, 15 (rest), 9, 22, 23: new features; wait on the user's decisions (2 needs new SQL from the main project)
+- [ ] Edge functions (write-reply, interpret-request, nylas-webhook) need deploying from the main project after merge
+- The user takes: SEND_WITH_WARNINGS for D Test's email, the mail receive test at level 3, trying Cases in the app
+
+### Andra omgången (2026-12-16)
+- [x] 6: flagga CASE_RECEIVE_RETRY. 4, 10, 18: nya delar i LOOK_FIXES. 9: QUESTION_CONTROL. 2: AUTOREPLY_NATURAL_DELAY. 22 + 19: JOB_BANK. 15: PROCEED_CARD.
+- [ ] Apply docs/channels/question-control.sql and docs/channels/job-bank.sql from the main project (waits on the user; never run anywhere yet).
+- [ ] Deploy write-reply, interpret-request and nylas-webhook after merge (waits on the merge).
+- [ ] 23: build from docs/channels/mail-history-import.md (waits on the mail owner's yes and a reviewed SQL proposal).
+- [ ] 4, 10, 18, 15, 22: look at them signed in (the sandbox cannot sign in to this project).
+
+## Customer timing, site visits and quote basis (approved 2026-12-17)
+- [x] Grounded customer-time acknowledgement behind CUSTOMER_TIME_ACK; preserve other warnings and send gates. Stored warning and split-sentence customer request verified read-only; synthetic browser check passed.
+- [x] Internal visit recommendation and person-selected date/time drafts behind VISIT_PERSON_CHOICE; desktop/phone synthetic browser checks passed.
+- [ ] Durable rejection waits on reviewed docs/channels/visit-person-choice.sql applied from main; missing storage disables the action rather than pretending to save.
+- [x] Natural quote-basis instructions behind QUOTE_BASIS_TEXT; fixed-price guard and exact-product rules preserved. Real model output not exercised.
+- [ ] Required isolated regressions: bun run test as lovable is blocked before Vitest by denied loopback setup. No bypass or passing claim. New regression tests retained.
+- [ ] Signed-in checks, live AI output, SQL application, write-reply deployment and flag activation wait on main-project approval. No live writes, secrets or deployments in this draft.
+
+## Site-visit panel corrections (2026-12-17)
+- [x] Replace locale-dependent native date/time field with Swedish calendar and explicit 00–23 hour/minute choices; use neutral recommendation styling and consistent buttons.
+- [x] Preserve existing quote/person text and insert the visit proposal before its sign-off; refuse past or incomplete selected times, rechecked on click.
+- [x] Synthetic browser checks at desktop and phone widths: explicit 24-hour choice, past dates disabled, past times refused, quote explanation/sign-off retained, neutral panel and warnings.
+- [ ] Required isolated regressions blocked before Vitest by sandbox loopback permissions (also as lovable); signed-in customer-data verification remains unavailable.
+
+## Compact draft support (2026-12-17)
+- [x] Add Frågor till kunden to the shared question panel header and rename the warning panel header Kontrollera utkast, both beside the close button; button labels stay short.
+- [x] Follow-up: visit attention now means an unresolved choice, not an unopened panel; remove local added/opened state so regeneration immediately restores the choice. Generic visit text, Angående timing cleanup and shared warning header row added.
+- [x] Follow-up synthetic browser at 1280/748/390/320px verifies attention through open/close and immediate in-place regeneration, Angående cleanup, generic proposal, preserved quote and warning title/close row. Review fix preserves confirmed bookings with unrelated follow-ups.
+- [ ] Follow-up required regressions blocked before Vitest by sandbox loopback permission; signed-in flow unavailable and rejection still waits on the reviewed SQL from main. No live or settled records changed.
+- [x] Read saved visit proposals when reopening Inbox/Hem/phone; suppress repeated recommendation, replace pending timing acknowledgement on insertion, keep introduction/time together and show question progress as answered/total.
+- [x] Update visit heading/instruction to Dennis's wording and remove repetitive approval/help footers from visit, questions, saved draft, price choice and next-step boxes; preserve actionable warnings, failures and disabled states.
+- [x] Reserve a separate line for the shared close button so it cannot overlap question status or any panel content.
+- [x] Synthetic browser checks with actual shared components at 1280/635/390/320px: reopening keeps the visit resolved, quote/signature remain, pending time removed, visit lines adjacent, question 1/2→2/2 styling, new copy and non-overlapping close button. Independent review's Swedish-boundary finding fixed and browser exercised.
+- [ ] Required isolated regressions remain blocked before Vitest by denied loopback setup; live signed-in check waits on an available permitted session. No settled messages, live data, permissions, secrets or deployments changed.
+- [x] Platsbesök label and question-mark icon for Frågor; all buttons stay purple including unopened visits and selected panels. Only count/unopened circles are light red; the completed checkmark circle is green. Synthetic checks use the app's stylesheet; signed-in verification remains unavailable.
+- [x] Short labels Frågor/Besök/Min text/Kontrollera, counts/checkmark, two columns on narrow phones; one panel at a time in the new Inbox, Hem and phone thread. Older appearance retains existing boxes.
+- [x] Closing warnings only folds the panel; changed warnings reopen it. Existing flags, choices, draft text and send gates stay unchanged.
+- [x] Synthetic browser checks: single panel, preserved time and quote draft, changed warnings reopen; controls fit at 320/390/723 px and desktop. Review finding fixed: question actions keep the embedded question body accessible.
+- [ ] Required isolated regressions blocked before Vitest by sandbox loopback permission; signed-in verification unavailable. Document warning confirmed in D Test with empty final document_ids; raw rejected model selection is not retained, so exact cause cannot be established from saved output. No document delivery change.
+
+## Hem mobile demo send (2026-12-17)
+- [x] Confirmed demo sets confirmation state but hid its dialog; mount the same confirmation in both modes and retain all send gates. Regression covers row/review, cancel and exactly one confirmed send.
+- [x] Synthetic browser with the real Hem component: demo row and review at 390px both open confirmation, cancel sends nothing, confirmed send calls once; desktop remains one-tap. Build OK.
+- [ ] Required isolated tests blocked before Vitest by sandbox loopback permissions. Actual signed-in demo entry remains unavailable; direct page opens login.
+
+## Utkastets hjälptext och platsbesöksrubrik (2026-12-17)
+- [x] Ta bort extra text om manuell sändning i Inkorg, Hem och telefonvyn; sändregler och varningar oförändrade.
+- [x] Lägg ”Platsbesök rekommenderas för:” i panelhuvudet bredvid krysset, utan dubbel rubrik.
+- [x] Rubriken ligger bredvid krysset i webbläsarkontroll med exempeldata på 1280/748/390/320 px; automatisk kompilering OK.
+- [ ] Ordinarie tester blockerade innan start av sandlådans loopback-behörighet; inloggad kontroll ej gjord.
+
+## Villkorat tidsbesked vid platsbesök (2026-12-17)
+- [x] Utöka befintlig rensning till ”Om tisdag passar … återkommer …” vid tillägg av platsbesök; behåll offert, övrig text och bekräftade bokningar. Ingen ny AI-generering.
+- [x] Lägg regressioner för bildens formulering, andra dagar och bevarade bokningar/dokumentlöften.
+- [x] Webbläsarkontroll med riktig platsbesöksruta och exempeldata vid 1280/802/390 px: gammalt tidsbesked borta; offert, bekräftad bokning och signatur kvar; vald tid infogad. Automatisk kompilering OK.
+- [ ] Ordinarie tester blockerade före Vitest av sandlådans loopback-behörighet.
+
+## Knappraden: hanterat platsbesök, nytt jobb, frågor om annat jobb (2026-12-17)
+- [x] Platsbesök stays in the row with a check once the proposal is in the draft; "Ändra tider" replaces the proposal (never a second one). Times are not prefilled: only the draft text holds them.
+- [x] The CASES new-job choice is the row's "Nytt jobb" entry (opens first while waiting); views without the row keep the old box.
+- [x] OTHER_JOB_QUESTION (email/whatsapp, off): write-reply never turns away a question about another job; a reply that still does is rewritten, else kept for a person.
+- [ ] Not built: showing the customer's unanswered question on its own under Kontrollera. The earlier job disappearing from a thread without CASES is left to CASES.
+- [ ] Tests written but not run: the isolated launcher is refused in the sandbox. Checked instead with a script on the pure rules and Playwright on synthetic data (desktop, 390, 320 px). Not deployed; write-reply needs deploying and the flag ticking.
+
+## Pågående, Möjlig fortsättning och tider i platsbesöksrutan (2026-12-17)
+- [x] ONGOING_LIST (email/whatsapp, off): the v2 conversation card's "Öppna frågor" becomes "Pågående" (Väntar på dig / Väntar på kunden / Bokat) with sent promises to come back and the sent visit proposal, derived in code from shown messages; never from a draft.
+- [x] LOOK_FIXES part merge_hint_off hides "Möjlig fortsättning"; manual merging unchanged.
+- [x] The Platsbesök panel shows the proposed dates and times, read from the draft text.
+- [ ] The tick that closes a point needs docs/channels/ongoing-closed.sql applied from the main project; until then the list shows without ticks and points stay. Hem does not show the list yet.
+- [ ] Tests written (src/test/ongoing.test.ts) but not run: the isolated launcher is refused in the sandbox. Pure rules checked by script, the list by Playwright on synthetic data. Not seen signed in; flags not ticked.
+
+## Offertens uppdragsnamn (2026-12-17)
+- [x] QUOTE_JOB_NAME (email/whatsapp, off, group Kundportalen): a sent quote's "Uppdrag" is the interpretation's job title instead of the mail subject. "Re:"-style prefixes are removed when only the subject exists. Sent quotes are unchanged.
+- [ ] Not changed: the conversation's heading in the inbox without CASES still shows the mail subject. Tests written, not run (launcher refused). Not seen in a sent mail.
+
+## Knappraden efter skickat svar (2026-12-17)
+- [x] Platsbesök no longer asks for a choice when a proposal was already sent: check, the sent times and "Föreslå nya tider". The other row entries (Frågor, Kontrollera, Sparad text, Nytt jobb) were checked and do not have this fault.
+- [x] LOOK_FIXES part draft_height: the reply box is as high as its text (84-240px).
+- [x] LOOK_FIXES part settings_indent: choices under an auto-reply switch are indented.
+- [ ] Tests updated, not run (launcher refused); checked with Playwright on synthetic data only.
+
+## Platsbesök i knappraden (2026-12-17, later)
+- [x] Platsbesök is hidden when a proposal was already sent (replaces "Föreslå nya tider"), and while questions to the customer are open (needs QUESTION_LIST for the channel; without it the client cannot see the question round).
+- [x] Customer hub: the won check shows only when every case of the conversation is won.
+- [x] Pen beside the quote's name in the quote drawer (QUOTE_JOB_NAME); needs docs/channels/quote-job-name.sql applied from the main project to save.
+- [x] ONGOING_LIST: the customer's question about a site visit waits under "Väntar på dig" until a proposal is sent.
+- [ ] Not seen signed in; the pen is not checked in a browser.
+- [ ] Tests updated, not run (launcher refused).
+
+## Offerter i offertrutan (2026-12-17)
+- [x] CASES: row of the conversation's quotes at the top of the quote drawer; switching blocked while edits are unsaved; "Bifoga" only for the case the reply is written for.
+- [x] After a sent reply (no case has a reply in progress), "Bifoga" starts that case's own reply with the quote attached.
+- [x] Customer overview card lists all the conversation's quotes with state, won ones to the right.
+- [ ] Open: attaching another case's quote while a reply is already in progress elsewhere is still off.
+- [ ] Tests written, not run (launcher refused); not seen in a browser.
+- [x] Settings → AI: quiet-hours off text is "Svar skickas dygnet runt."; no text under the wait row with AUTOREPLY_NATURAL_DELAY.
+- [x] Light prices: two sub-settings (price-list prices, estimate with estimate quote); final quote always manual; owner-only save kept; SQL proposal checked against WhatsApp path.
+- [x] Give the user the full step list with prompts for taking this draft into the main project (merge, SQL files in order, edge deploys, flags).
+- [x] Inbox number: the menu's and "Väntar på dig"'s count use one rule (waitingForPerson), never below Hem's Svarsutkast under CASES.
+- [x] "Nästa steg" card (PROCEED_CARD): shared visit time list (no past days, 24 h), Platsbesök shows as chosen, purple buttons, "Förslag på nästa steg:" inside the card, Följdfrågor only when the AI can write.
+- [x] Decided 17 Dec: Följdfrågor stays hidden unless the customer wrote last; the AI does not write right after "Gå vidare".
+- [x] Price before new job: the "Nytt jobb" choice waits while the price box or "Gör ni detta?" is shown; declining the whole job in the price box closes the choice as its own case.
+- [x] Tests (17 Dec): run in a clean copy without .env (as the launcher does), src/test and the channel proposals pass; only the samtal-* suites cannot start here (they need a local Postgres via initdb).
+- [x] "Pågående": a job that waits on the craftsman (price missing, new-job choice) must not be listed under "Väntar på kunden".
+- [x] Hide every draft-tool button while the price box waits (PRICE_BEFORE_NEW_JOB).
+- [x] Go through all failing tests (Samtal only if this draft touched what it uses).
+- [x] Price box heading ("Pris saknas i prislistan"): purple with white text in the new look.
+- [x] Price box: make "Spara" versus "Tacka nej till förfrågan" clear when an item is ticked "Vi gör inte detta".
+- [x] "Svarar på: …": place it where it is seen (inside the reply box), without adding clutter.
+- [x] Price box heading: the title itself must be white (not only the box purple).
+- [x] While the price box waits: grey out / lock the composer footer (AI-förslag etc. must not start a new draft).
+- [x] Price box: field labels wrap ("Material (kr per st, exkl. moms)"); find a layout that does not.
+- [x] Price box: clearer intro (price is saved in the price list; a no is saved as work the company does not do) and clear buttons when an item is ticked "Vi gör inte detta" / when a price is typed.
+- [ ] Idea from the user, not built: treat obviously foreign work as "not done" from the company's trade (electrician, cleaning, builder). Needs a decision.
+- [x] "Spara svar" button (question box): same shape as "Avbryt", still purple.
+- [x] Wording when the AI asks the customer about a new job: kept "egen offert" (the customer's word); "ärende" is internal. Told the user.
+- [ ] Tests missing for the new price box behaviour (one button when every item is ticked; a no to the request keeps typed prices; ticked items saved in the job bank) and for the locked composer footer and "Svarar på" inside the box.
+- [ ] Not seen in a browser (17 Dec): price first, the Pågående steps, the purple price heading, "Svarar på" in the box, the answer-row buttons.

@@ -1,4 +1,6 @@
 import type { Thread } from '@/data/inbox';
+import { useOpenedLabel } from './use-opened-label';
+import { decisionStatus } from '@/lib/opened-label';
 import { channelIcon, threadStatus } from '@/data/inbox';
 import { Button } from '@/components/ui/button';
 import { Icon } from './icon';
@@ -6,6 +8,7 @@ import { avatarTone } from './v2/controls';
 import { realSentStatus } from '@/lib/real-presentation';
 import { formatFullSwedishDateTime } from '@/lib/format-time';
 import { calc, kr } from '@/lib/quote';
+import { conversationQuotes } from '@/lib/case-conversations';
 
 export function CustomerHub({
   customerName,
@@ -14,17 +17,21 @@ export function CustomerHub({
   selectedThreadId,
   onSelectThread,
   onNewConversation,
+  allThreads,
   real = false,
 }: {
   customerName: string;
   customerInitials: string;
   customerPlace?: string;
   threads: Thread[];
+  /** CASES: every thread, so a conversation's card can list all its quotes; without it the card is today's. */
+  allThreads?: readonly Thread[];
   selectedThreadId: string;
   onSelectThread: (id: string) => void;
   onNewConversation?: () => void;
   real?: boolean;
 }) {
+  const openedLabelOn = useOpenedLabel();
   return (
     <div className="customer-hub">
       <div className="card tight thead customer-hub-head">
@@ -46,13 +53,14 @@ export function CustomerHub({
       </div>
       <div className="customer-hub-list mt8" role="region" aria-label={`Konversationer för ${customerName}`}>
         {threads.map(t => {
-          const status = real && t.status === 'skickad' ? realSentStatus(t) : threadStatus(t);
+          const status = (real && openedLabelOn ? decisionStatus(t) : null) ?? (real && t.status === 'skickad' ? realSentStatus(t) : threadStatus(t));
           const last = [...t.msgs].reverse().find(m => m.text);
           const who = last?.from === 'kund' ? '' : last?.from === 'ai' ? 'AI: ' : 'Du: ';
           const isSelected = t.id === selectedThreadId;
           const quoteAmount = t.q ? calc(t.q) : null;
           const isWaiting = t.status === 'svar' || (t.status === 'oppnad' && !t.autopilot);
           const isWon = t.status === 'vunnen';
+          const quotes = allThreads ? conversationQuotes(allThreads, t) : [];
 
           return (
             <Button
@@ -80,7 +88,7 @@ export function CustomerHub({
                 <div className="row between mt8 thread-bottom">
                   <span className="thread-pills">
                     <span className={`chip ${status[1]}`}>{status[0]}</span>
-                    {t.q && <span className="chip chip-line">Offert #{t.q.nr}{quoteAmount ? ` · ${kr(quoteAmount.betala)}` : ''}</span>}
+                    {quotes.length > 0 ? quotes.map(x => <span key={x.id} className="chip chip-line" data-state={x.state}>Offert #{x.nr} · {kr(calc(x.quote).betala)} · {x.state}</span>) : t.q && <span className="chip chip-line">Offert #{t.q.nr}{quoteAmount ? ` · ${kr(quoteAmount.betala)}` : ''}</span>}
                     {t.autopilot && <span className="ai-tag"><Icon name="spark" />Auto</span>}
                   </span>
                   <span className="hub-arrow" aria-hidden="true">

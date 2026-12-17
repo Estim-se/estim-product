@@ -53,6 +53,7 @@ async function renderPortal(opts: {
   decision: string;
   prisform?: 'fast' | 'ungefar';
   decidedName?: string | null;
+  thanksInPlace?: boolean;
 }) {
   const prisform = opts.prisform ?? 'ungefar';
   const parsed = sanitizePortalLookup({
@@ -69,6 +70,7 @@ async function renderPortal(opts: {
     history: [],
   });
   if (parsed.status !== 'ok') throw new Error('lookup not accepted');
+  if (opts.thanksInPlace) parsed.view.thanks_in_place = true;
   portalMock.mockResolvedValue({ enabled: true, status: 'ok', view: parsed.view });
   render(<QuotePortalPage token={TOKEN} />);
   await screen.findByRole('heading', {
@@ -129,5 +131,33 @@ describe('QuotePortalPage customer copy', () => {
       'Tack Anna Lind! Estim El AB har fått besked att du vill gå vidare med prisuppskattningen och återkommer om nästa steg.',
     );
     expect(banner.textContent).not.toContain('platsbesök');
+  });
+});
+
+describe('the thanks after a decision (PORTAL_THANKS, plan item 14)', () => {
+  it('today: the thanks is the banner at the top, with the whole name', async () => {
+    await renderPortal({ status: 'proceeded', decision: 'proceeded', decidedName: 'Anna Svensson' });
+    expect(screen.getByRole('status').textContent).toContain('Tack Anna Svensson!');
+    expect(screen.getByRole('status').tagName).toBe('DIV');
+  });
+
+  it.each(['accepted', 'proceeded', 'declined'] as const)('with the flag a %s quote thanks by first name where the buttons were', async decision => {
+    await renderPortal({ status: decision, decision, decidedName: 'Anna Svensson', thanksInPlace: true, prisform: decision === 'accepted' ? 'fast' : 'ungefar' });
+    const thanks = screen.getAllByRole('status');
+    expect(thanks).toHaveLength(1);
+    expect(thanks[0]!.tagName).toBe('SECTION');
+    expect(thanks[0]!.textContent).toContain('Tack Anna!');
+    expect(document.body.textContent).not.toContain('Tack Anna Svensson!');
+    // Below the terms, where the action panel sits for an open quote.
+    const terms = Array.from(document.querySelectorAll('section')).find(x => x.textContent?.includes('Villkor:'));
+    expect(terms && (terms.compareDocumentPosition(thanks[0]!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+  });
+
+  it('a one-word name is used whole, and no name gives no greeting', async () => {
+    await renderPortal({ status: 'proceeded', decision: 'proceeded', decidedName: 'Anna', thanksInPlace: true });
+    expect(screen.getByRole('status').textContent).toContain('Tack Anna!');
+    cleanup();
+    await renderPortal({ status: 'declined', decision: 'declined', decidedName: null, thanksInPlace: true });
+    expect(screen.getByRole('status').textContent).not.toContain('Tack');
   });
 });

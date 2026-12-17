@@ -1,3 +1,4 @@
+import { DraftTools } from '../draft-tools';
 import { useQuery } from '@tanstack/react-query';
 import { markOpenFromHem } from './open-from-hem';
 import { Link, useNavigate } from '@tanstack/react-router';
@@ -8,7 +9,7 @@ import { channelIcon, type Thread } from '@/data/inbox';
 import { canSendDraft } from '@/lib/can-send-draft';
 import { MOBILE_BREAKPOINT } from '@/hooks/use-mobile';
 import { GENERIC_WARNING, warningLines } from '@/lib/warning-text';
-import { SEND_WITH_WARNINGS_TEXT, sendWithWarningsOn } from '@/lib/send-with-warnings';
+import { sendWithWarningsOn } from '@/lib/send-with-warnings';
 import { waHoursLeft } from '@/lib/channel-rules';
 import { isRowTap, pendingDraftThreads, quoteDraftThreads, ROW_TAP_IGNORE, unreadThreads } from '@/lib/hem';
 import { calc, kr } from '@/lib/quote';
@@ -26,7 +27,9 @@ import { quoteMetaFromData, quoteSummary } from '@/lib/quotes-overview';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import { ConfirmDialog } from '../confirm-dialog';
 import { Composer } from '../composer';
-import { AttachedQuoteCard } from './attached-quote-card';
+import { AttachedQuoteCard, attachedQuoteTitle } from './attached-quote-card';
+import { priceBeforeJobOn } from '@/lib/price-before-job';
+import { featurePartVisible } from '@/lib/feature-flag';
 import { DraftOpenedPointer } from './draft-opened-pointer';
 import { resumeOnboarding } from '@/lib/onboarding.functions';
 import { customerOnboardingOpen } from '@/lib/onboarding-customer';
@@ -35,14 +38,14 @@ import { useCustomerOnboarding } from './use-customer-onboarding';
 import { canUseAiDraft } from '@/lib/can-use-ai-draft';
 import { priceGapVisible, withoutPriceGap } from '@/lib/price-gap';
 import { PriceGapBox } from '../price-gap-box';
+import { JobBankBox } from '../job-bank-box';
+import { jobAskVisible, withoutJobAsk } from '@/lib/job-bank';
 import { priceChoiceVisible, withoutPriceChoice } from '@/lib/price-choice';
 import { PriceChoiceBox } from '../price-choice-box';
 import { PortalChoiceBox } from '../portal-choice-box';
-import { PersonDraftBox } from '../person-draft-box';
-import { QuestionListBox } from '../question-list-box';
 import { caseTitle, casesCover, conversationTitle, hasWaitingChoice, withoutCaseChoiceWait } from '@/lib/case-conversations';
 import { caseLabel } from '@/lib/thread-cases';
-import { CaseChoiceBoxes, CaseHistories, CaseLabels, ReplyingTo, useCaseConversation } from '../case-conversation';
+import { CaseHistories, CaseLabels, ReplyingTo, replyingInBoxOn, useCaseConversation } from '../case-conversation';
 
 // Anbud cards are downloaded only when ANBUD_ENABLED is on and there are tenders to show.
 const HemTenderItem = lazy(() => import('./hem-tenders').then(m => ({ default: m.HemTenderItem })));
@@ -188,18 +191,18 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
   const reviewedMaySend = real && sendWithWarningsOn(workspace, rt.ch);
   const gate = canSendDraft(rt, d, real, reviewedMaySend);
   // Price box (PRICE_GAP_BOX): empty with the flag off, so the review is unchanged.
-  const gap = real && canUseAiDraft(convMsgs) ? priceGapVisible(workspace.data?.priceGapChannels, rt.ch, d) : [];
+  // Job bank (JOB_BANK): empty with the flag off; it comes before the price box.
+  const jobAsk = real && canUseAiDraft(convMsgs) ? jobAskVisible(workspace, rt.ch, d) : [];
+  const gap = real && canUseAiDraft(convMsgs) && !jobAsk.length ? priceGapVisible(workspace.data?.priceGapChannels, rt.ch, d) : [];
   // Price choice (QUOTE_KEEP_EDITS): empty with the flag off.
   const choice = real && canUseAiDraft(convMsgs) && !gap.length ? priceChoiceVisible(workspace.data?.quoteKeepEditsChannels, rt.ch, d) : [];
   const choiceWait = Boolean(conv && hasWaitingChoice(conv.cases));
-  const rawWarn = gap.length ? withoutPriceGap(d?.warn) : choice.length ? withoutPriceChoice(d?.warn) : d?.warn ?? [];
+  const rawWarn = jobAsk.length ? withoutJobAsk(d?.warn) : gap.length ? withoutPriceGap(d?.warn) : choice.length ? withoutPriceChoice(d?.warn) : d?.warn ?? [];
   // Shown to the person in plain Swedish (src/lib/warning-text.ts); the saved texts stay as they are. A draft held for
   // review always says why, also when only the question list's notices were left.
   const shownWarn = warningLines(choiceWait ? withoutCaseChoiceWait(rawWarn) : rawWarn);
   const warn = shownWarn.length || !(real && d?.review && !d.edited) ? shownWarn : [GENERIC_WARNING];
-  // With SEND_WITH_WARNINGS on for this channel a person may send a draft that waits for review as it is: the list ends
-  // with the line that says the reply waits for them (the same line as in the Composer's box).
-  const warnLines = d && reviewedMaySend && d.review && !d.edited && warn.length ? [...warn, SEND_WITH_WARNINGS_TEXT.open] : warn;
+  const warnLines = warn;
   const quoteAttIndex = d?.att.findIndex(a => a.startsWith('Offert')) ?? -1;
   const withQuote = Boolean(rt.q && quoteAttIndex >= 0);
   const otherAtts = (d?.att ?? []).map((label, index) => ({ label, index })).filter(({ index }) => !(withQuote && index === quoteAttIndex));
@@ -221,6 +224,10 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
   const [confirmSend, setConfirmSend] = useState(false);
   const sendTapped = () => { if (isMobile) setConfirmSend(true); else onSend(rt.id); };
   const startEditing = () => { setView('reply'); setEditing(true); };
+  // PRICE_BEFORE_NEW_JOB: while the price box or "Gör ni detta?" waits, the reply is not edited here either (as the inbox's locked bottom row).
+  const priceLocks = (jobAsk.length > 0 || gap.length > 0) && priceBeforeJobOn(workspace, rt.ch);
+  // LOOK_FIXES part estimate_label: an estimate is called "Prisuppskattning #…" wherever this row names the attached quote.
+  const quoteName = rt.q ? attachedQuoteTitle(`Offert #${rt.q.nr}`, rt.q.prisform, featurePartVisible(workspace, 'LOOK_FIXES', 'estimate_label')) : '';
   // A tap anywhere on the row opens or closes the review, like Granska/Dölj. Swipes and scrolls (the press moved),
   // text selection, the row's own controls, the open review and portalled menus are left alone.
   const pressStart = useRef<{ x: number; y: number } | null>(null);
@@ -247,7 +254,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
   const inEditor = editing && view === 'reply' && Boolean(d);
   const showDraftLabel = gap.length === 0 && choice.length === 0 && !(choiceWait && !d?.text?.trim() && !aiBusy);
   const decision = <div className="v2-hem-review-decision">
-    <Btn variant="tonal" className={`v2-hem-review-edit${editing ? ' is-done' : ''}`} {...(editing ? { icon: 'check' } : {})} aria-label={editing ? `Avsluta redigering till ${rt.name}` : `Redigera svarsutkast till ${rt.name}`} title={editing ? 'Klar' : 'Redigera svarsutkast'} disabled={!d || Boolean(d.busy)} onClick={() => editing ? setEditing(false) : startEditing()}><span className="v2-hem-edit-label">{editing ? 'Klar' : 'Redigera'}</span></Btn>
+    <Btn variant="tonal" className={`v2-hem-review-edit${editing ? ' is-done' : ''}`} {...(editing ? { icon: 'check' } : {})} aria-label={editing ? `Avsluta redigering till ${rt.name}` : `Redigera svarsutkast till ${rt.name}`} title={editing ? 'Klar' : 'Redigera svarsutkast'} disabled={!d || Boolean(d.busy) || (!editing && priceLocks)} onClick={() => editing ? setEditing(false) : startEditing()}><span className="v2-hem-edit-label">{editing ? 'Klar' : 'Redigera'}</span></Btn>
     {!editing && <SendHelp whatsapp={Boolean(gate.note) && !d?.busy && !d?.sending} reason={!gate.ok ? gate.reason : undefined}><Btn variant="primary" className="confirm-send" onClick={sendTapped} disabled={!gate.ok || Boolean(d?.sending)} aria-label={`Skicka till ${rt.name} (granskat)`}>{d?.sending ? 'Skickar…' : 'Skicka'}</Btn></SendHelp>}
   </div>;
   return <article className={`v2-hem-item${expanded ? ' is-open' : ''}`} onPointerDown={e => { pressStart.current = { x: e.clientX, y: e.clientY }; }} onClick={onRowClick}>
@@ -255,7 +262,7 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
     <div className="v2-hem-item-body">
       <div className="v2-hem-item-line">
         <h3 className="v2-hem-item-title">{withQuote ? `Offert till ${rt.name}` : `Svara ${rt.name}`}</h3>
-        {!(real && (d?.ch ?? rt.ch) === 'sms') && <Pill icon={channelIcon(d?.ch ?? rt.ch)}>{channelName(d?.ch ?? rt.ch)}</Pill>}{withQuote && rt.q && <Pill>Offert #{rt.q.nr}</Pill>}{caseLink && <Pill>{caseLink.text}</Pill>}{gap.length > 0 && <Pill icon="warn" tone="warn">Pris saknas</Pill>}{choiceWait && <Pill icon="warn" tone="warn">Nytt jobb</Pill>}{hoursLeft !== null && <Pill icon="warn" tone="warn">Svara inom {hoursLeft < 1 ? '1 h' : `${hoursLeft} h`}</Pill>}
+        {!(real && (d?.ch ?? rt.ch) === 'sms') && <Pill icon={channelIcon(d?.ch ?? rt.ch)}>{channelName(d?.ch ?? rt.ch)}</Pill>}{withQuote && rt.q && <Pill>{quoteName}</Pill>}{caseLink && <Pill>{caseLink.text}</Pill>}{gap.length > 0 && <Pill icon="warn" tone="warn">Pris saknas</Pill>}{choiceWait && <Pill icon="warn" tone="warn">Nytt jobb</Pill>}{hoursLeft !== null && <Pill icon="warn" tone="warn">Svara inom {hoursLeft < 1 ? '1 h' : `${hoursLeft} h`}</Pill>}
       </div>
       {gate.note && <div className="v2-hem-wa-note"><WaWindowNote /></div>}
       {summaryJob && <p className="v2-hem-item-sum">{summaryJob}</p>}
@@ -276,21 +283,19 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
         {lastIn && <button type="button" className="v2-hem-review-tabs" aria-label={view === 'reply' ? 'Visa mottaget' : 'Visa svarsutkast'} onClick={() => setView(v => v === 'reply' ? 'received' : 'reply')}>
           <span data-on={view === 'received'}>Mottaget</span><span data-on={view === 'reply'}>Svarsutkast</span>
         </button>}
-        {d && !editing && <Btn variant="tonal" icon="edit" className="v2-hem-review-pencil" aria-label={`Redigera svaret till ${rt.name}`} title="Redigera svarsutkast" disabled={Boolean(d.busy)} onClick={startEditing} />}
+        {d && !editing && <Btn variant="tonal" icon="edit" className="v2-hem-review-pencil" aria-label={`Redigera svaret till ${rt.name}`} title="Redigera svarsutkast" disabled={Boolean(d.busy) || priceLocks} onClick={startEditing} />}
       </div>}
       {view === 'received' && lastIn ? <>
         <p className="v2-hem-review-label">Senast mottaget från {rt.name}</p>
         <p className="v2-hem-review-text">{lastIn.text?.trim() || 'Inget innehåll.'}</p>
       </> : <>
       {editing && d ? <div className="v2-ib-reply v2-ib-reply-dark v2-hem-composer"><Composer thread={rt} embedded footer={decision} /></div> : <>
-      {conv && <CaseChoiceBoxes view={conv} onSelectCase={onSelectReview} />}
-      {conv && <ReplyingTo view={conv} />}
+      {conv && (replyingInBoxOn(workspace, true) ? <div className="case-replying-strong"><ReplyingTo view={conv} /></div> : <ReplyingTo view={conv} />)}
       {real && <PortalChoiceBox thread={rt} />}
-      {real && <PersonDraftBox thread={rt} />}
-      {real && <QuestionListBox thread={rt} short />}
+      {real && <DraftTools thread={rt} priceWaits={jobAsk.length > 0 || gap.length > 0} warnings={warnLines} onSelectCase={onSelectReview} />}
       {showDraftLabel && <p className="v2-hem-review-label">Meddelande som skickas</p>}
       {aiBusy && gap.length === 0 && choice.length === 0 && <p className="v2-hem-review-busy" role="status"><span className="spin" aria-hidden="true" /><span>AI uppdaterar svarsutkastet…</span></p>}
-      {gap.length > 0 ? <PriceGapBox threadId={rt.id} names={gap} busy={Boolean(d?.busy)} channel={rt.ch} /> : choice.length > 0 ? <PriceChoiceBox threadId={rt.id} names={choice} busy={Boolean(d?.busy)} /> : (d?.text?.trim() || (!aiBusy && !choiceWait)) && <p className={`v2-hem-review-text${aiBusy ? ' is-busy' : ''}`}>{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
+      {jobAsk.length > 0 ? <JobBankBox threadId={rt.id} names={jobAsk} busy={Boolean(d?.busy)} /> : gap.length > 0 ? <PriceGapBox threadId={rt.id} names={gap} busy={Boolean(d?.busy)} channel={rt.ch} /> : choice.length > 0 ? <PriceChoiceBox threadId={rt.id} names={choice} busy={Boolean(d?.busy)} /> : (d?.text?.trim() || (!aiBusy && !choiceWait)) && <p className={`v2-hem-review-text${aiBusy ? ' is-busy' : ''}`}>{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
       {withQuote && rt.q && d && <AttachedQuoteCard label={d.att[quoteAttIndex]!} quote={rt.q} onOpen={() => actions.openDrawer(rt.id)} />}
       {(otherAtts.length > 0 || waDocs.length > 0) && <div className="v2-hem-review-atts">
         <p className="v2-hem-review-label">Bilagor</p>
@@ -306,11 +311,10 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
         </div>
       </div>}
       {real && d && <DraftAttachments threadId={rt.id} channel={d.ch} look="hem" readOnly />}
-      {warnLines.length ? <ul className="v2-hem-review-warn">{warnLines.map(w => <li key={w}><Icon name="warn" />{w}</li>)}</ul> : null}
       </>}
       </>}
       {!inEditor && <div className="v2-hem-review-foot">
-        {d && !(real && d.ch === 'sms') && <p className="v2-hem-review-recv v2-hem-muted m-0 text-sm"><Icon name={channelIcon(d.ch)} />Skickas via {d.ch === 'email' ? 'e-post' : channelName(d.ch)}{withQuote && rt.q ? ` med Offert #${rt.q.nr}` : ''}</p>}
+        {d && !(real && d.ch === 'sms') && <p className="v2-hem-review-recv v2-hem-muted m-0 text-sm"><Icon name={channelIcon(d.ch)} />Skickas via {d.ch === 'email' ? 'e-post' : channelName(d.ch)}{withQuote && rt.q ? ` med ${quoteName}` : ''}</p>}
         <div className="v2-hem-review-actions">
           <div className="v2-hem-review-nav">
             {rt.q && <Btn variant="tonal" icon="offert" onClick={() => actions.openDrawer(rt.id)}>Offertutkast</Btn>}
@@ -322,9 +326,9 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
     </div>}
     {located && <DraftOpenedPointer target={panel} />}
     {real && (rt.deliveryError ?? t.deliveryError) && <p className="v2-hem-error" role="alert"><Icon name="warn" />{rt.deliveryError ?? t.deliveryError}</p>}
-    {real && <ConfirmDialog open={confirmSend} onOpenChange={setConfirmSend} title={`Skicka svaret till ${rt.name}?`}
+    <ConfirmDialog open={confirmSend} onOpenChange={setConfirmSend} title={`Skicka svaret till ${rt.name}?`}
       description="Vill du läsa igenom svaret först? Välj Avbryt och tryck på Granska." confirmLabel="Skicka"
-      onConfirm={() => { setConfirmSend(false); onSend(rt.id); }} />}
+      onConfirm={() => { setConfirmSend(false); onSend(rt.id); }} />
   </article>;
 }
 

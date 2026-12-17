@@ -68,7 +68,7 @@ export const AUTO_REPLY_TEXTS = {
   },
   quiet: {
     toggle: 'Inga autosvar mellan vissa tider',
-    off: 'AI:n svarar dygnet runt.',
+    off: 'Svar skickas dygnet runt.',
     between: 'Tysta mellan',
     and: 'och',
     fromLabel: 'Inga autosvar från',
