@@ -2088,6 +2088,46 @@ export type Database = {
           },
         ]
       }
+      quote_job_names: {
+        Row: {
+          company_id: string
+          name: string
+          thread_id: string
+          updated_at: string
+          updated_by: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          name: string
+          thread_id: string
+          updated_at?: string
+          updated_by: string
+        }
+        Update: {
+          company_id?: string
+          name?: string
+          thread_id?: string
+          updated_at?: string
+          updated_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quote_job_names_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "quote_job_names_thread_id_fkey"
+            columns: ["thread_id"]
+            isOneToOne: true
+            referencedRelation: "threads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       quotes: {
         Row: {
           add_on: boolean
@@ -5719,6 +5759,10 @@ export type Database = {
         Returns: Json
       }
       estim_quote: { Args: { payload: Json; tid: string }; Returns: number }
+      estim_quote_job_name: {
+        Args: { p_name: string; tid: string }
+        Returns: Json
+      }
       estim_quote_pdf_cleanup: {
         Args: { p_limit?: number; p_orphan_hours?: number }
         Returns: {
