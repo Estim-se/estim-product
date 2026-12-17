@@ -945,6 +945,51 @@ export type Database = {
           },
         ]
       }
+      company_job_bank: {
+        Row: {
+          ask_again_at: string | null
+          company_id: string
+          created_at: string
+          created_by: string | null
+          does: boolean
+          id: string
+          name: string
+          source: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          ask_again_at?: string | null
+          company_id?: string
+          created_at?: string
+          created_by?: string | null
+          does: boolean
+          id?: string
+          name: string
+          source?: string
+          updated_at?: string
+        }
+        Update: {
+          ask_again_at?: string | null
+          company_id?: string
+          created_at?: string
+          created_by?: string | null
+          does?: boolean
+          id?: string
+          name?: string
+          source?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_job_bank_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       company_members: {
         Row: {
           company_id: string
