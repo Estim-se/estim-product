@@ -34,7 +34,7 @@ use the editor.
 - New features must not change existing ones: the tender engine (analysis, quantities, catalog, calculation, export), WhatsApp (receiving, sending, routing on phone_number_id), email via Nylas, the inbox, quotes and documents.
 - New features are built as their own modules behind their own flag (off by default), use the existing entry points and only add new tables.
 - A new feature may use the test mode (optional; a plain on/off secret stays fine). If it does, follow docs/feature-flags.md completely: list it in `FEATURE_FLAGS` (with `parts` when it is switched part by part) and guard every entry point (`requireFeature`/`requireFeaturePart`, `featureVisible`/`featurePartVisible`, `featureForCompany`/`featurePartsForCompany`), never only some of them.
-- Changes to the n8n flows, email and channels need an explicit yes from the developer working on them; agents ask before touching them.
+- Changes to the n8n flows and channels other than email (such as WhatsApp, SMS and phone) need an explicit yes from the developer working on them; agents ask before touching them.
 - After every merge: run the tender tests locally (totals unchanged) and all WhatsApp and email tests.
 - Tests run the same in every terminal: `vitest.config.ts` normalises a lower-case Windows drive letter, so `vi.mock` applies; never trust a local result where mocks did not apply.
 
