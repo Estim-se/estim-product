@@ -5069,6 +5069,46 @@ export type Database = {
           },
         ]
       }
+      visit_person_choices: {
+        Row: {
+          company_id: string
+          rejected_at: string
+          rejected_by: string
+          scope: string
+          thread_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          rejected_at?: string
+          rejected_by: string
+          scope: string
+          thread_id: string
+        }
+        Update: {
+          company_id?: string
+          rejected_at?: string
+          rejected_by?: string
+          scope?: string
+          thread_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "visit_person_choices_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "visit_person_choices_thread_id_fkey"
+            columns: ["thread_id"]
+            isOneToOne: true
+            referencedRelation: "threads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       whatsapp_requests: {
         Row: {
           company_id: string
@@ -5970,6 +6010,16 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      estim_visit_person_reject: {
+        Args: {
+          expected_items: Json
+          expected_job: string
+          expected_place: string
+          scope_key: string
+          tid: string
+        }
+        Returns: Json
       }
       estim_withdraw_sent_quote: {
         Args: { p_sent_quote_id: string }
