@@ -4977,6 +4977,46 @@ export type Database = {
           },
         ]
       }
+      thread_ongoing_closed: {
+        Row: {
+          closed_at: string
+          closed_by: string
+          company_id: string
+          item: string
+          message_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          closed_at?: string
+          closed_by: string
+          company_id: string
+          item: string
+          message_id: string
+        }
+        Update: {
+          closed_at?: string
+          closed_by?: string
+          company_id?: string
+          item?: string
+          message_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "thread_ongoing_closed_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "thread_ongoing_closed_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       threads: {
         Row: {
           asks: NonNullable<Json>
@@ -5667,6 +5707,10 @@ export type Database = {
       }
       estim_norm_phone: { Args: { p: string }; Returns: string }
       estim_onboard: { Args: { payload: Json }; Returns: string }
+      estim_ongoing_close: {
+        Args: { item_key: string; mid: string }
+        Returns: Json
+      }
       estim_prepare_auto_send: { Args: { jid: string }; Returns: string }
       estim_prepare_send: { Args: { tid: string }; Returns: string }
       estim_prepare_send_reviewed: { Args: { tid: string }; Returns: string }
