@@ -69,9 +69,26 @@ export const FEATURE_FLAGS = {
   // write-reply → reply safety (_shared/reply-safety.ts): "we will come back" without a time, day, booking or amount counts
   // as an acknowledgement, so it may go out automatically; the option is passed in, never a channel argument.
   REPLY_DEFER_OK: { label: 'Återkommer räknas som kvittens (utan tid eller belopp)', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  CUSTOMER_TIME_ACK: { label: 'Kundens önskade tid får återges utan bekräftelse', group: 'Priser i AI-utkast', added: '2026-12-17', parts: ['email', 'whatsapp'] },
+  VISIT_PERSON_CHOICE: { label: 'Hantverkaren väljer eller nekar platsbesök', group: 'Inkorgen', added: '2026-12-17', parts: ['email', 'whatsapp'] },
+  QUOTE_BASIS_TEXT: { label: 'Naturlig förklaring av offertens underlag', group: 'Priser i AI-utkast', added: '2026-12-17', parts: ['email', 'whatsapp'] },
+  // write-reply (_shared/other-job-question.ts): a customer's question about another job of the conversation is answered
+  // or met with "vi återkommer", never turned away or sent to a separate thread; earlier jobs' prices still stay out.
+  OTHER_JOB_QUESTION: { label: 'Frågor om ett annat jobb avvisas inte: AI:n svarar eller återkommer', group: 'Inkorgen', added: '2026-12-17', parts: ['email', 'whatsapp'] },
+  // Display only (src/lib/ongoing.ts): the conversation card's "Öppna frågor" becomes "Pågående": promises to come back
+  // and proposed site visits from sent replies, derived in code; a person's tick needs docs/channels/ongoing-closed.sql.
+  ONGOING_LIST: { label: 'Pågående: löften om att återkomma och föreslagna platsbesök i konversationens kort', group: 'Inkorgen', added: '2026-12-17', parts: ['email', 'whatsapp'] },
   // interpret-request and write-reply: a saved list of price-deciding questions (open, asked, answered, does not know,
   // unanswered); asks what is open, reminds once, never asks again, tells the craftsman (_shared/question-list.ts).
   QUESTION_LIST: { label: 'Frågelista: AI:n håller reda på ställda och besvarade frågor', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
+  // The box "Frågor till kunden" lets the craftsman close a question (answered, removed, or with an answer of their own)
+  // and choose "Fråga kunden igen" or "Skicka offerten ändå" (src/lib/question-control*.ts, write-reply's question_mode).
+  // Needs QUESTION_LIST for the channel and docs/channels/question-control.sql; without the SQL the buttons do nothing.
+  QUESTION_CONTROL: { label: 'Frågelistan: hantverkaren styr frågorna själv', group: 'Priser i AI-utkast', added: '2026-12-16', parts: ['email', 'whatsapp'] },
+  // Job bank (_shared/job-bank.ts, SQL docs/channels/job-bank.sql): work without a price that the bank does not know is
+  // asked of the craftsman ("Gör ni detta?") before the customer gets detail questions, a no in the bank declines the
+  // work, and every answer is saved. Read by interpret-request, write-reply, the box above the draft and Inställningar.
+  JOB_BANK: { label: 'Jobbank: AI:n frågar hantverkaren "Gör ni detta?" innan kunden får detaljfrågor', group: 'Priser i AI-utkast', added: '2026-12-16', parts: ['email', 'whatsapp'] },
   // Cases (docs/channels/thread-cases-display.md, #362): an incoming message is routed to the right cases of its
   // conversation before it is stored (_shared/case-routing.ts and case-store.ts; the email adapter in
   // _shared/inbound-pipeline.ts, the WhatsApp adapter in src/lib/case-whatsapp.server.ts), and interpret-request,
@@ -89,6 +106,52 @@ export const FEATURE_FLAGS = {
   // SQL in docs/channels/send-with-warnings.sql, and without it today's lock). The AI still never sends such a reply
   // itself: the functions that reserve an automatic send are unchanged. The part is the thread's channel.
   SEND_WITH_WARNINGS: { label: 'Varningar låser inte Skicka: en person får skicka, AI:n skickar aldrig själv', group: 'Inkorgen', added: '2026-12-15', parts: ['email', 'whatsapp'] },
+  // The inbox notice worker (src/lib/inbox-notify*.ts): while a draft only asks the price-deciding questions (QUESTIONS_FIRST
+  // or QUESTION_LIST covers the channel) the notice mail says "Frågor till kunden" instead of "Offertutkast klart"; when the
+  // reply is queued to go out automatically only the first message of a new request gets a mail. The part is the channel.
+  QUESTION_NOTICE: { label: 'Notismejl under frågerundan: "Frågor till kunden" i stället för "Offertutkast klart"', group: 'Notismejl', added: '2026-12-16', parts: ['email', 'whatsapp'] },
+  // Display only (src/lib/inbox-notify.ts): in the notice mail "Pris saknas" the missing prices and the button
+  // "Lägg till pris" come before the customer's message, in the HTML and the text version alike.
+  PRICE_NOTICE_FIRST: { label: 'Notismejlet "Pris saknas": priserna och knappen före kundens meddelande', group: 'Notismejl', added: '2026-12-16' },
+  // Display only (src/lib/own-draft.ts, composer.tsx, v2/inbox-v2.tsx): a draft a person writes from an empty box
+  // shows no "Väntar på dig", neither as the label in the draft's heading nor in the folded "Svarsutkast" row.
+  OWN_DRAFT_NO_LABEL: { label: 'Inget "Väntar på dig" på ett utkast man skriver själv', group: 'Inkorgen', added: '2026-12-16' },
+  // write-reply (_shared/price-decline.ts): work the company declined is told to the customer once; later replies leave
+  // it out unless the customer asks about it, and never mention it when the customer writes it is solved elsewhere.
+  DECLINE_ONCE: { label: 'Ett nej sägs en gång: avböjt arbete upprepas inte i senare svar', group: 'Priser i AI-utkast', added: '2026-12-16', parts: ['email', 'whatsapp'] },
+  // interpret-request (_shared/quote-merge.ts; needs QUOTE_KEEP_EDITS for the channel): a quote line whose hours,
+  // quantity or price a person changed counts as a hand price, so the next AI version asks "Välj pris" for it too.
+  QUOTE_EDIT_CHOICE: { label: 'Prisval även när bara timmar eller antal ändrats på en rad', group: 'Priser i AI-utkast', added: '2026-12-16', parts: ['email', 'whatsapp'] },
+  // The composer (src/lib/prisform-redraft.ts): when the quote is final ("Slutgiltig offert") and a draft a person
+  // changed still speaks of an estimate, a row offers "Skriv om" through the same path as the draft's own rewrite.
+  PRISFORM_REDRAFT: { label: 'Slutgiltig offert: erbjud att skriva om ett ändrat utkast som nämner prisuppskattning', group: 'Priser i AI-utkast', added: '2026-12-16' },
+  // write-reply (needs PRICE_GAP_BOX for the channel): work without a price shows the price box already in the question
+  // round (QUESTIONS_FIRST / QUESTION_LIST), so the craftsman can add a price or decline before the customer is asked.
+  // write-reply, the draft's button row and the price boxes (needs CASES and PRICE_GAP_BOX or JOB_BANK for the channel):
+  // a missing price or "Gör ni detta?" is asked before the new-job choice; a declined job closes the choice.
+  PRICE_BEFORE_NEW_JOB: { label: 'Pris först: prisrutan besvaras före "Nytt jobb" och svarets övriga knappar, och ett avböjt jobb behöver inget val', group: 'Priser i AI-utkast', added: '2026-12-17', parts: ['email', 'whatsapp'] },
+  PRICE_GAP_FIRST: { label: 'Prisrutan före frågorna: pris saknas visas innan kunden får detaljfrågor', group: 'Priser i AI-utkast', added: '2026-12-16', parts: ['email', 'whatsapp'] },
+  // The customer's quote page (src/components/estim/quote-portal-page.tsx, read in lookupPortalQuote for the quote's
+  // company): after a decision the thanks is shown where the buttons were, with the first name only.
+  // src/lib/quote-delivery.server.ts: a sent quote's "Uppdrag" (mail card, portal, PDF) is the interpretation's job title
+  // instead of the conversation's first subject; read when the quote is sent, so earlier quotes keep theirs.
+  QUOTE_JOB_NAME: { label: 'Offertens uppdrag heter som jobbet, inte som mejlets ämne', group: 'Kundportalen', added: '2026-12-17', parts: ['email', 'whatsapp'] },
+  PORTAL_THANKS: { label: 'Kundportalen: tacket visas där kunden tryckte, med förnamnet', group: 'Kundportalen', added: '2026-12-16' },
+  // Display only, one part per change from the test (text and look in the inbox): the suggestion box's buttons, the
+  // price box's texts, the opened label, the message menu and the loading in the draft box.
+  LOOK_FIXES: { label: 'Text och utseende i inkorgen', group: 'Inkorgen', added: '2026-12-16', parts: ['suggestion_buttons', 'price_box_text', 'opened_label', 'move_menu', 'draft_loading', 'top_cards', 'quote_card_width', 'price_box_switch', 'price_box_look', 'merge_hint_off', 'draft_height', 'settings_indent', 'replying_in_box', 'estimate_label', 'review_checks'] },
+  // The channel auto-reply enqueue hook (_shared/channel-autoreply-enqueue.ts, timing in channel-autoreply-timing.ts):
+  // with "AI svarar på alla" the reply goes out 2-5 minutes after the customer's message (a time fixed per message)
+  // instead of at once. The wait for a manual reply, quiet hours, the WhatsApp window and every send check are unchanged.
+  AUTOREPLY_NATURAL_DELAY: { label: 'Autosvar efter 2–5 minuter i stället för direkt', group: 'Automatiska svar', added: '2026-12-16', parts: ['email', 'whatsapp'] },
+  // Display and drafts only (src/lib/proceed-card.ts, src/components/estim/proceed-card.tsx): the event "X vill gå vidare
+  // med prisuppskattning #N" is a card, and the latest one offers Platsbesök (times into a reply draft), Slutgiltig
+  // offert (opens the quote as a final quote) and Följdfrågor (a question draft). Nothing is sent from the card.
+  PROCEED_CARD: { label: '"Kunden vill gå vidare" som kort med nästa steg', group: 'Inkorgen', added: '2026-12-16', parts: ['email', 'whatsapp'] },
+  // The mail pipeline (_shared/inbound-pipeline.ts; only where CASES covers email): a failed case read is tried once
+  // more and a case estim_case_receive refuses is routed once more, then the mail takes the plain path instead of
+  // asking the provider to retry. Read only when such a failure happens. WhatsApp does not use this pipeline.
+  CASE_RECEIVE_RETRY: { label: 'Mejl tappas inte när ärendesorteringen misslyckas (ett omförsök, sedan vanlig väg)', group: 'Inkorgen', added: '2026-12-16' },
   // Admin Support Mode (src/lib/support/): a platform admin opens a company's customer view read-only. Checked per
   // target company with featureForCompany by the support gateway; every access is recorded in support_access_events
   // (docs/access/support-access-events.sql), and without that table the view does not open.
@@ -104,7 +167,19 @@ export const FEATURE_FLAGS = {
 } as const satisfies Record<string, FeatureInfo>;
 
 /** Names shown on the page for parts; a part without one is shown with a capital first letter. */
-const PART_LABELS: Record<string, string> = { email: 'E-post', whatsapp: 'WhatsApp', sms: 'SMS' };
+const PART_LABELS: Record<string, string> = {
+  review_checks: 'Kontrollera: bocka av punkter i inkorgen, Hem och telefonvyn',
+  email: 'E-post', whatsapp: 'WhatsApp', sms: 'SMS',
+  suggestion_buttons: 'Lika knappar i förslagsrutan', price_box_text: 'Prisrutans texter', opened_label: 'Beslut i stället för "Öppnad"',
+  move_menu: 'Meny med tre prickar på meddelandet', draft_loading: 'Laddning i utkastrutan',
+  top_cards: 'Korten överst i konversationen: höjd efter innehållet', quote_card_width: 'Offertkortet i meddelandet över hela bredden',
+  price_box_switch: 'Prisrutan: omkopplaren "AI skriver svaret" och korta knappar', price_box_look: 'Prisrutan: större text och lugnare gruppering',
+  merge_hint_off: 'Rutan "Möjlig fortsättning" visas inte',
+  draft_height: 'Svarsrutan är så hög som texten (högst som idag)',
+  settings_indent: 'Inställningar: underval får indrag under sin omkopplare',
+  replying_in_box: 'Flera jobb: "Svarar på" visas i svarsrutan, under AI:ns sammanfattning',
+  estimate_label: 'Bifogad prisuppskattning heter "Prisuppskattning #…" i utkastet (inkorgen och Hem)',
+};
 
 type Registry = typeof FEATURE_FLAGS;
 /** A listed flag with parts: read with requireFeaturePart / featurePartVisible / featurePartsForCompany. */

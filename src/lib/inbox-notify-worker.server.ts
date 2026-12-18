@@ -11,6 +11,7 @@ import {
   decideConversation,
   isNoticeKind,
   noticeMail,
+  questionRound,
   reviewOf,
   storedKind,
   type ConversationCase,
@@ -218,13 +219,25 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
   // company: the live channels, plus those ticked on the page "Tester" (one read, only while TEST_COMPANY is on and a
   // channel is left to the page). Unset: the reads below are exactly as before.
   // PRICE_NOTICE_SHORT (test mode): the companies whose price notices get the short heading; no read while it is off.
-  const [gapByCompany, choiceByCompany, casesByCompany, shortHeading] = await Promise.all([
+  const [gapByCompany, choiceByCompany, casesByCompany, shortHeading, priceFirst] = await Promise.all([
     featureChannelsPerCompany(db, companyIds, 'PRICE_GAP_BOX', env),
     featureChannelsPerCompany(db, companyIds, 'QUOTE_KEEP_EDITS', env),
     featureChannelsPerCompany(db, companyIds, 'CASES', env),
     featurePerCompany(db, companyIds, 'PRICE_NOTICE_SHORT', env),
+    // PRICE_NOTICE_FIRST (test mode): the missing prices and their button come before the customer's message.
+    featurePerCompany(db, companyIds, 'PRICE_NOTICE_FIRST', env),
   ]);
   const casesOn = (companyId: string, channel: string) => channelOn(casesByCompany.get(companyId) ?? [], channel);
+  // QUESTION_NOTICE (test mode, per channel): the draft notice of a question round. Only while it is on for some
+  // company are QUESTIONS_FIRST and QUESTION_LIST read too; a channel counts when one of them covers it as well.
+  const questionNotice = await featureChannelsPerCompany(db, companyIds, 'QUESTION_NOTICE', env);
+  const anyQuestionNotice = [...questionNotice.values()].some(list => list.length > 0);
+  const [askFirstBy, askListBy] = anyQuestionNotice
+    ? await Promise.all([featureChannelsPerCompany(db, companyIds, 'QUESTIONS_FIRST', env), featureChannelsPerCompany(db, companyIds, 'QUESTION_LIST', env)])
+    : [new Map<string, never[]>(), new Map<string, never[]>()];
+  const questionNoticeOn = (companyId: string, channel: string) => channelOn(questionNotice.get(companyId) ?? [], channel)
+    && (channelOn(askFirstBy.get(companyId) ?? [], channel) || channelOn(askListBy.get(companyId) ?? [], channel));
+
   const casePending = threadIds.flatMap(tid => {
     const m = newest.get(tid)!;
     return casesOn(m.company_id, m.channel) ? [{ companyId: m.company_id, threadId: tid }] : [];
@@ -401,7 +414,21 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
       }
     }
 
+    // QUESTION_NOTICE: the drafts that only ask questions, and which of them are queued to go out automatically
+    // (a pending auto-reply job bound to the conversation's newest customer message). A failed or missing read: none.
+    const askOnly = new Set(toSend.filter(d => d.outcome === 'draft' && questionNoticeOn(companyId, d.messages[d.messages.length - 1]!.channel)
+      && questionRound(d.thread.interpretation, draftText.get(d.thread.id) ?? '')).map(d => d.thread.id));
+    const autoQueued = new Set<string>();
+    if (askOnly.size) {
+      const queued = await db.from('channel_autoreply_jobs').select('thread_id,trigger_message_id').eq('company_id', companyId).in('thread_id', [...askOnly]).eq('status', 'pending');
+      if (!queued.error) for (const j of (queued.data ?? []) as { thread_id: string; trigger_message_id: string }[]) autoQueued.add(`${j.thread_id}:${j.trigger_message_id}`);
+    }
+
     for (const d of toSend) {
+      const firstContact = !earlierList.some(e => new Set(d.memberIds).has(e.thread_id) && ms(e.created_at) < ms(d.allMessages[0]!.created_at));
+      const questions = askOnly.has(d.thread.id) ? (autoQueued.has(`${d.thread.id}:${d.messages[d.messages.length - 1]!.id}`) ? 'auto' as const : 'manual' as const) : null;
+      // The AI asks the questions itself: one mail for the new request, none for each question, reminder or answer.
+      if (questions === 'auto' && !firstContact) { result.recorded += d.allMessages.filter(m => claimed.has(m.id)).length; continue; }
       const audit = await db.from('audit_log').insert({
         company_id: companyId, event: NOTICE_EVENT,
         after: { thread_id: d.thread.id, key: `inbox:${d.messages[0]!.id}`, transport: 'resend', source: 'inbox_notify', kind: d.outcome },
@@ -416,8 +443,9 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
       const content: NoticeContent = {
         kind: d.outcome as NoticeKind,
         ...(shortHeading.get(d.thread.company_id) ? { shortHeading: true } : {}),
+        ...(priceFirst.get(d.thread.company_id) ? { priceFirst: true } : {}),
         channel: newestMsg.channel,
-        firstContact: !earlierList.some(e => memberSet.has(e.thread_id) && ms(e.created_at) < ms(d.allMessages[0]!.created_at)),
+        firstContact,
         customerName: customer?.name ?? null,
         address: customer?.address || d.thread.place || customer?.place || null,
         job: d.thread.job,
@@ -426,6 +454,7 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
         draftText: draftText.get(d.thread.id) ?? '',
         check: checkOf(d.thread.interpretation),
       };
+      if (questions) content.questions = questions;
       if (d.outcome === 'case_choice') content.parentQuoteNr = parentQuoteNr.get(d.thread.id) ?? null;
       if (d.outcome === 'price_gap') {
         const items = missingPriceItems(d.thread.interpretation);

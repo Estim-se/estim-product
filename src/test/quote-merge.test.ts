@@ -199,3 +199,46 @@ describe('what interpret-request keeps between runs', () => {
   });
 });
 
+
+describe('changed hours ask "Välj pris" (QUOTE_EDIT_CHOICE, plan item 28)', () => {
+  const ai = [{ t: 'Dra ny el till kök', typ: 'arbete', q: 4, u: 'h', p: 650, rot: true }, { t: 'Resa', typ: 'resa', q: 1, u: 'st', p: 400 }];
+  const hand = { ...ai[0]!, q: 6 };
+  const current = [hand, ai[1]!];
+  const fresh = [{ ...ai[0]!, q: 5 }, ai[1]!];
+
+  it('without the option a line with changed hours is kept with a note, as today', () => {
+    const out = mergeQuoteLines(current, ai, fresh);
+    expect(out.lines[0]).toEqual(hand);
+    expect(out.conflicts).toEqual([]);
+    expect(out.notes).toHaveLength(1);
+  });
+
+  it('with the option the person chooses between their hours and the price list\'s line', () => {
+    const out = mergeQuoteLines(current, ai, fresh, {}, { editedChoice: true });
+    expect(out.lines[0]).toEqual(hand);
+    expect(out.conflicts).toEqual([{ name: 'Dra ny el till kök', hand, list: [fresh[0]] }]);
+    expect(priceChoiceWarnings(out.conflicts)).toEqual(['Välj pris: Dra ny el till kök']);
+    const sums = priceChoiceSums(out.conflicts[0]!);
+    expect(handPriceText(sums)).toBe('6 h x 650 kr');
+    expect(listPriceText(sums)).toBe('5 tim x 650 kr');
+  });
+
+  it('asks also when the AI proposes the same line as before', () => {
+    expect(mergeQuoteLines(current, ai, ai, {}, { editedChoice: true }).conflicts).toHaveLength(1);
+  });
+
+  it('follows the choice: the price list replaces the line, the own hours stay without asking again', () => {
+    const list = mergeQuoteLines(current, ai, fresh, { 'dra ny el till kök': 'list' }, { editedChoice: true });
+    expect(list.lines[0]).toEqual(fresh[0]);
+    expect(list.conflicts).toEqual([]);
+    const own = mergeQuoteLines(current, ai, fresh, { 'dra ny el till kök': 'hand' }, { editedChoice: true });
+    expect(own.lines[0]).toEqual(hand);
+    expect(own.conflicts).toEqual([]);
+    expect(own.kept).toHaveLength(1);
+  });
+
+  it('does not ask when the AI\'s new line is what the person set, or for an untouched line', () => {
+    expect(mergeQuoteLines(current, ai, [hand, ai[1]!], {}, { editedChoice: true }).conflicts).toEqual([]);
+    expect(mergeQuoteLines(ai, ai, fresh, {}, { editedChoice: true }).conflicts).toEqual([]);
+  });
+});

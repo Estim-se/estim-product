@@ -5,6 +5,7 @@ import type { Thread } from '@/data/inbox';
 import { chooseDraftHold } from '@/lib/person-draft.functions';
 import { holdFor, holdPart, personDraftBox, personDraftKeepOn, type HoldChoice, type PersonDraftInfo } from '@/lib/person-draft';
 import { warningLines } from '@/lib/warning-text';
+import { featurePartVisible } from '@/lib/feature-flag';
 import { Icon } from './icon';
 import { useEstim } from './store-provider';
 import { useWorkspace } from './workspace-provider';
@@ -16,19 +17,20 @@ export const PERSON_DRAFT_TEXT = {
   suggestionNote: 'Din text ligger kvar i utkastet tills du väljer.',
   kept: 'Nytt meddelande från kunden. Ditt utkast är kvar.',
   keptNote: 'AI:n fick inget nytt förslag:',
-  undo: 'Din text från utkastet är sparad.',
-  undoAi: 'Utkastet visar AI:s text.',
+  undo: 'Nytt utkast genererat.',
+  undoAi: 'Din tidigare text är sparad:',
   undoEmpty: 'Utkastet är tomt.',
   show: 'Visa förslaget',
   hide: 'Dölj förslaget',
   useAi: 'Använd AI:s text',
+  /** LOOK_FIXES part suggestion_buttons (plan item 30): the new name, and the three buttons look the same. */
+  useAiReply: 'Använd AI:s svar',
   keepMine: 'Behåll min text',
   showMine: 'Visa min text',
   hideMine: 'Dölj min text',
   takeBack: 'Ta tillbaka min text',
   keepAi: 'Behåll AI:s text',
   failed: 'Valet kunde inte sparas. Försök igen.',
-  note: 'Inget skickas till kunden.',
 } as const;
 
 /**
@@ -57,6 +59,9 @@ export function PersonDraftBox({ thread, compact = false }: { thread: Thread; co
   if (!info || !part) return null;
 
   const T = PERSON_DRAFT_TEXT;
+  // LOOK_FIXES part suggestion_buttons: every button in the row gets the same look; off, today's mix.
+  const equal = featurePartVisible(workspace, 'LOOK_FIXES', 'suggestion_buttons');
+  const main = equal ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm';
   const mineInDraft = info.kind !== 'undo';
   const hasText = Boolean(draft?.text.trim());
   const busy = working || Boolean(draft?.busy);
@@ -68,7 +73,7 @@ export function PersonDraftBox({ thread, compact = false }: { thread: Thread; co
       .finally(() => setWorking(false));
   };
   const toggle = (which: 'mine' | 'suggestion') => setShown((s) => (s === which ? null : which));
-  const title = info.kind === 'suggestion' ? T.suggestion : info.kind === 'kept' ? T.kept : T.undo;
+  const title = info.kind === 'suggestion' ? T.suggestion : info.kind === 'kept' ? T.kept : hasText ? T.undo : 'Din tidigare text är sparad.';
   const note = info.kind === 'suggestion' ? T.suggestionNote : info.kind === 'kept' ? T.keptNote : hasText ? T.undoAi : T.undoEmpty;
   const warnings = (list: readonly string[]) => <ul className="xs person-draft-warn">{warningLines(list).map((w) => <li key={w}>{w}</li>)}</ul>;
 
@@ -84,15 +89,14 @@ export function PersonDraftBox({ thread, compact = false }: { thread: Thread; co
     <div className="price-gap-foot">
       {!mineInDraft && <>
         <Button variant="prototype" className="btn btn-ghost btn-sm" aria-expanded={shown === 'mine'} disabled={busy} onClick={() => toggle('mine')}>{shown === 'mine' ? T.hideMine : T.showMine}</Button>
-        <Button variant="prototype" className="btn btn-primary btn-sm" disabled={busy} onClick={() => pick('person')}>{T.takeBack}</Button>
+        <Button variant="prototype" className={main} disabled={busy} onClick={() => pick('person')}>{T.takeBack}</Button>
       </>}
       {info.suggestion && <>
         <Button variant="prototype" className="btn btn-ghost btn-sm" aria-expanded={shown === 'suggestion'} disabled={busy} onClick={() => toggle('suggestion')}>{shown === 'suggestion' ? T.hide : T.show}</Button>
-        <Button variant="prototype" className="btn btn-primary btn-sm" disabled={busy} onClick={() => pick('ai')}>{T.useAi}</Button>
+        <Button variant="prototype" className={main} disabled={busy} onClick={() => pick('ai')}>{equal ? T.useAiReply : T.useAi}</Button>
       </>}
       {(mineInDraft || hasText) && <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => pick('discard')}>{mineInDraft ? T.keepMine : T.keepAi}</Button>}
       {working && <span className="spin" role="status" aria-label="Arbetar" />}
     </div>
-    <p className="xs muted price-choice-note">{T.note}</p>
   </section>;
 }

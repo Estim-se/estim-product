@@ -69,6 +69,9 @@ function queues<T extends MergeLine>(lines: readonly T[]): Map<string, T[]> {
  *  - without a price (0 kr) it is replaced in place by the price list's lines;
  *  - with a price set by hand, `choices[x]` decides: "list" replaces it in place, "hand" keeps it alone (reported in
  *    `kept`), and without a choice it is kept alone and reported in `conflicts` for a person to choose.
+ * With `opts.editedChoice` (flag QUOTE_EDIT_CHOICE) case b) asks too: an edited line that fresh has with another
+ * quantity or price follows `choices[its name]` ("list" takes fresh's line, "hand" keeps it and reports it in `kept`),
+ * and without a choice it is kept and reported in `conflicts`.
  * Lines of lastAi that are gone from current (removed by hand) stay removed, with a note when fresh has them.
  * Lines of fresh that are in neither are new: inserted before the first travel line (typ "resa"), otherwise last.
  * Without current or without lastAi the result is fresh.
@@ -76,6 +79,7 @@ function queues<T extends MergeLine>(lines: readonly T[]): Map<string, T[]> {
 export function mergeQuoteLines<T extends MergeLine>(
   current: readonly T[] | null | undefined, lastAi: readonly T[] | null | undefined, fresh: readonly T[],
   choices: Readonly<Record<string, PriceUse>> = {},
+  opts: { editedChoice?: boolean } = {},
 ): { lines: T[]; notes: string[]; conflicts: PriceConflict<T>[]; kept: PriceConflict<T>[] } {
   if (!Array.isArray(current) || !Array.isArray(lastAi)) return { lines: [...fresh], notes: [], conflicts: [], kept: [] };
   const ai = queues(lastAi as readonly T[]);
@@ -115,6 +119,15 @@ export function mergeQuoteLines<T extends MergeLine>(
     if (!before) { if (!takeFresh(k) && meetsPriceList(line)) continue; lines.push(line); continue; }
     if (!same(line, before)) {
       const next = takeFresh(k);
+      // QUOTE_EDIT_CHOICE: a line whose hours, quantity or price a person changed, that the AI's new version prices
+      // differently, is a hand price too: a person chooses between it and the price list's line, as for "Ej i prislista".
+      if (opts.editedChoice && next && !same(line, next)) {
+        const use = choices[name(line.t)];
+        if (use === 'list') { lines.push(next); continue; }
+        (use === 'hand' ? kept : conflicts).push({ name: line.t.trim(), hand: line, list: [next] });
+        lines.push(line);
+        continue;
+      }
       if (next && Number(next.q) !== Number(before.q)) notes.push(`AI föreslår ${amount(Number(next.q))} ${next.u ?? ''} för ${line.t}. Kontrollera.`.replace(/\s+/g, ' '));
       if (!next && meetsPriceList(line)) continue;
       lines.push(line);

@@ -19,8 +19,8 @@ import * as Dialog from '@radix-ui/react-dialog';
 import { Btn, Card, Progress, Sheet, Tile } from './v2';
 import { ChannelAutoReplyRows } from './channel-autoreply-settings';
 import { LightPriceRow } from './autoreply-price-row';
-import { useLightPriceOffer } from './use-autoreply-price-settings';
-import { lightPricesFromDraft } from '@/lib/autoreply-price';
+import { useLightPriceOffers } from './use-autoreply-price-settings';
+import { lightPricesFromDraft, priceKindsFromDraft, priceKindsToDraft, type PriceKind } from '@/lib/autoreply-price';
 import { STATUS_TEXT, useWhatsAppAdmin } from './whatsapp-admin';
 import type { WhatsAppRequestStatus } from '@/lib/whatsapp-onboarding';
 import { useInviteeNames } from './use-invitee-names';
@@ -493,8 +493,10 @@ function AiStep({ data, companyId, register, applied, markDirty }: StepProps) {
   const [whatsapp, setWhatsapp] = useState(() => autoReplyFromDraft('whatsapp', aiDraft['whatsapp']));
   const [email, setEmail] = useState(() => autoReplyFromDraft('email', aiDraft['email']));
   // Light prices (flag AUTOREPLY_LIGHT_PRICES): staged with the step and written when the onboarding is applied.
-  const offerPrices = useLightPriceOffer();
+  const { offer: offerPrices, kinds: offerKinds } = useLightPriceOffers();
   const [prices, setPrices] = useState(() => lightPricesFromDraft(aiDraft['light_prices']));
+  const [kinds, setKinds] = useState(() => priceKindsFromDraft(aiDraft['price_kinds']));
+  const kindProps = (c: 'whatsapp' | 'email') => offerKinds ? { kind: kinds[c], onKind: (key: keyof PriceKind) => { markDirty(); setKinds(k => ({ ...k, [c]: { ...k[c], [key]: !k[c][key] } })); } } : {};
   register(async () => {
     if (!applied) {
       await saveStep('ai', {
@@ -502,6 +504,7 @@ function AiStep({ data, companyId, register, applied, markDirty }: StepProps) {
         whatsapp: autoReplyToDraft(whatsapp),
         email: autoReplyToDraft(email),
         ...(offerPrices ? { light_prices: prices } : {}),
+        ...(offerPrices && offerKinds ? { price_kinds: priceKindsToDraft(kinds) } : {}),
       });
     }
   });
@@ -512,12 +515,12 @@ function AiStep({ data, companyId, register, applied, markDirty }: StepProps) {
     <section className="v2-ob-autoreply" aria-label="AI svarar själv på WhatsApp">
       <h2>WhatsApp</h2>
       <ChannelAutoReplyRows setting={whatsapp} isOwner={!applied} onChange={next => { markDirty(); setWhatsapp(next); }} />
-      {offerPrices && whatsapp.mode !== 'off' && <LightPriceRow channel="whatsapp" checked={prices.whatsapp} disabled={applied} onToggle={() => { markDirty(); setPrices(p => ({ ...p, whatsapp: !p.whatsapp })); }} />}
+      {offerPrices && whatsapp.mode !== 'off' && <LightPriceRow channel="whatsapp" {...kindProps('whatsapp')} checked={prices.whatsapp} disabled={applied} onToggle={() => { markDirty(); setPrices(p => ({ ...p, whatsapp: !p.whatsapp })); }} />}
     </section>
     <section className="v2-ob-autoreply" aria-label="AI svarar själv på mejl">
       <h2>Mejl</h2>
       <ChannelAutoReplyRows setting={email} isOwner={!applied} onChange={next => { markDirty(); setEmail(next); }} />
-      {offerPrices && email.mode !== 'off' && <LightPriceRow channel="email" checked={prices.email} disabled={applied} onToggle={() => { markDirty(); setPrices(p => ({ ...p, email: !p.email })); }} />}
+      {offerPrices && email.mode !== 'off' && <LightPriceRow channel="email" {...kindProps('email')} checked={prices.email} disabled={applied} onToggle={() => { markDirty(); setPrices(p => ({ ...p, email: !p.email })); }} />}
     </section>
     <p className="v2-ob-hint">Inställningarna sparas som utkast och aktiveras först när onboardingen godkänns.</p>
   </>;

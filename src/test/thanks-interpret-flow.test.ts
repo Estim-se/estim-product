@@ -129,15 +129,15 @@ describe('interpret-request with THANKS_NO_REPLY off', () => {
     expect(flagReads()).toEqual([]);
     await run('wa', { THANKS_NO_REPLY: 'test', TEST_COMPANY: '1' });
     // One read for every flag left to the page; this one is among them and, ticked, turns the part on.
-    expect(flagReads()).toHaveLength(8);
+    expect(flagReads()).toHaveLength(9);
     expect('reply_needed' in state.calls[0]!.tool.input_schema.properties).toBe(false);
     state.ticks.add('THANKS_NO_REPLY_WHATSAPP');
     await run('wa', { THANKS_NO_REPLY: 'test', TEST_COMPANY: '1' });
-    expect(flagReads()).toHaveLength(8);
+    expect(flagReads()).toHaveLength(9);
     expect('reply_needed' in state.calls[0]!.tool.input_schema.properties).toBe(true);
     await run('wa', { THANKS_NO_REPLY: 'whatsapp', TEST_COMPANY: '1' });
-    // A live part answers without a read; the other seven flags are still left to the page.
-    expect(flagReads()).toHaveLength(7);
+    // A live part answers without a read; the other eight flags (JOB_BANK joined them 2026-12-16) are still left to the page.
+    expect(flagReads()).toHaveLength(8);
   });
 });
 

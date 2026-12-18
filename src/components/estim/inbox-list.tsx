@@ -1,4 +1,6 @@
 import { useMemo } from 'react';
+import { useOpenedLabel } from './use-opened-label';
+import { decisionStatus } from '@/lib/opened-label';
 import { Button } from '@/components/ui/button';
 import { channelIcon, filterThreads, threadStatus, type InboxFilter, type Thread } from '@/data/inbox';
 import { Icon } from './icon';
@@ -83,7 +85,8 @@ function CustomerThreadItem({ group, selected, onSelect, real }: {
   real: boolean;
 }) {
   const t = group.primary;
-  const status = real&&t.status==='skickad'?realSentStatus(t):threadStatus(t);
+  const openedLabelOn = useOpenedLabel();
+  const status = (real && openedLabelOn ? decisionStatus(t) : null) ?? (real && t.status === 'skickad' ? realSentStatus(t) : threadStatus(t));
   let last: Thread['msgs'][number] | undefined;
   for (let i = t.msgs.length - 1; i >= 0; i--) {
     if (t.msgs[i]?.text) { last = t.msgs[i]; break; }

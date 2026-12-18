@@ -1,3 +1,4 @@
+import { QuoteJobName } from './quote-job-name';
 import { Fragment, useEffect, useState } from 'react';
 import { useNavigate, useRouterState } from '@tanstack/react-router';
 import { Button } from '@/components/ui/button';
@@ -13,6 +14,8 @@ import { replaceableFor } from '@/lib/price-choice';
 import { PriceReplaceButton } from './price-choice-box';
 import { useReplaceableLines } from './price-choice-hook';
 import { refusalText, type QuoteSaveRefusal } from '@/lib/portal-choice';
+import { caseTitle, noReplyInProgress, quoteTabs, replyElsewhere } from '@/lib/case-conversations';
+import { useCaseConversation } from './case-conversation';
 
 export function QuoteDrawer() {
   const { state, actions } = useEstim();
@@ -25,6 +28,8 @@ export function QuoteDrawer() {
   const newUi = useNewUi(), v2 = newUi ? 'ui-v2 v2-drawer ' : '';
   const pathname = useRouterState({ select: s => s.location.pathname });
   const t = state.threads.find(t => t.id === state.drawer), q = t?.q;
+  // CASES: the conversation's other quotes can be opened from the drawer; null without cases (today's drawer).
+  const conv = useCaseConversation(t);
   // LAZY_INBOX: older quote versions and the conversation are read when the drawer opens.
   useThreadHistory(t?.id);
   // QUOTE_KEEP_EDITS: lines kept at the person's own price can be replaced with the price list's; none with the flag off.
@@ -48,7 +53,12 @@ export function QuoteDrawer() {
   const draft = state.drafts[t.id];
   const attached = Boolean(draft?.att.includes(quoteAtt));
   const savedClean = justSaved && !dirty;
-  const hasDraft = Boolean(draft);
+  const tabs = quoteTabs(conv, t.id);
+  // The conversation's one reply is written for another case: this quote is saved here but not attached there.
+  const elsewhere = replyElsewhere(conv, t.id);
+  // A reply was sent and no case has one in progress: attaching starts this case's own reply, written by the person.
+  const startsReply = real && noReplyInProgress(conv, state.drafts);
+  const hasDraft = startsReply || (Boolean(draft) && !elsewhere);
   const draftBusy = Boolean(real && draft?.busy);
   const draftSending = Boolean(real && draft?.sending);
   const save = (retry = false) => {
@@ -88,7 +98,13 @@ export function QuoteDrawer() {
   const c = calc(q, true), c0 = calc(q, false), hasAdd = q.lines.some(l => l.opt);
   const canShowConv = newUi && !inInbox;
   return <><div className={`${v2}dr-ov`} onClick={actions.closeDrawer} />{canShowConv && convOpen && <QuoteConversation thread={t} onClose={() => setConvOpen(false)} />}<section className={`${v2}drawer`} role="dialog" aria-modal="true" aria-labelledby="quote-heading">
-    <div className="dr-h"><div><div className="eyebrow">Offert #{q.nr}</div><h2 id="quote-heading" className="overlay-heading">{t.job} · {t.name}</h2><div className="small muted mt4">{real?'Priser exkl. moms. Varje ändring sparas som en ny version.':'Priser exkl. moms. AI:n räknar om svaret till kunden när du ändrar.'}</div></div><Button variant="prototype" className="xbtn" aria-label="Stäng offert" onClick={actions.closeDrawer}><Icon name="x" /></Button></div>
+    <div className="dr-h"><div><div className="eyebrow">Offert #{q.nr}</div><h2 id="quote-heading" className="overlay-heading"><QuoteJobName thread={t} /> · {t.name}</h2><div className="small muted mt4">{real?'Priser exkl. moms. Varje ändring sparas som en ny version.':'Priser exkl. moms. AI:n räknar om svaret till kunden när du ändrar.'}</div></div><Button variant="prototype" className="xbtn" aria-label="Stäng offert" onClick={actions.closeDrawer}><Icon name="x" /></Button></div>
+    {tabs.length > 0 && <nav className="quote-cases" aria-label="Offerter i konversationen">
+      <div className="quote-cases-row">{tabs.map(tab => <button key={tab.id} type="button" className={`quote-case${tab.current ? ' on' : ''}`} aria-current={tab.current ? 'true' : undefined} disabled={!tab.current && (dirty || saving || draftBusy)}
+        onClick={() => { if (tab.current) return; actions.closeDrawer(); actions.openDrawer(tab.id); }}>{tab.label}</button>)}</div>
+      {dirty && <p className="quote-cases-note">Spara ändringarna för att byta offert.</p>}
+      {elsewhere && !startsReply && <p className="quote-cases-note">Svaret i inkorgen gäller {caseTitle(elsewhere)}. Den här offerten kan sparas men inte bifogas där.</p>}
+    </nav>}
     {newUi && <div className="v2-drawer-total" role="status">Kunden betalar <b>{kr(calc(q).betala)}</b> inkl. moms efter ROT</div>}
     <div className="dr-b">{refusal && <div className="flag" role="alert"><Icon name="warn" /><span>{refusalText(refusal)} Dina ändringar finns kvar. Stäng utan att spara för att se den senaste versionen, eller spara dina ändringar ovanpå den. <Button variant="prototype" className="btn btn-ghost btn-xs" disabled={saving || draftBusy} onClick={() => save(true)}>Ladda om och spara mina ändringar</Button></span></div>}<div className="lrow h"><span>Rad</span><span>Antal</span><span className="line-price">À-pris</span><span>ROT</span><span /></div>
       {q.lines.map((l, i) => { if (l.opt) return null; const row = replaceableFor(l, replaceable); return <Fragment key={`${i}-${q.lines.length}`}><QuoteLineRow line={l} index={i} />{row && <PriceReplaceButton threadId={t.id} row={row} disabled={dirty || saving || draftBusy} why={dirty ? 'Spara offerten först' : undefined} onDone={() => setOpened(null)} />}</Fragment>; })}
@@ -98,7 +114,7 @@ export function QuoteDrawer() {
       {q.prisform !== 'fast' && <div className="flag mt8"><Icon name="info" /><span>Prisuppskattning (ej slutgiltig). Enligt konsumenttjänstlagen får ett ungefärligt pris överskridas med högst 15 %.</span></div>}
       <div className="card mt16 mini-q"><div className="r"><span>Kunden betalar utan tillval</span><span>{kr(c0.betala)}</span></div>{hasAdd && <div className="r"><span>Med tillval</span><span>{kr(c.betala)}</span></div>}<div className="r av"><span>ROT-avdrag {hasAdd ? 'med tillval' : ''}</span><span>−{kr(c.av)}</span></div><div className="xs muted mt8">ROT: 30 % av arbetet inkl. moms, max 50 000 kr per ägare och år.</div></div>
       {real&&<section className="mt16"><h3>Versionshistorik</h3>{workspace.data?.quotes.filter(v=>v.thread_id===t.id).map(v=><div key={v.id} className="quote-version-card small mt8"><button type="button" className="quote-version-btn" aria-expanded={shownVersion===v.id} onClick={()=>setShownVersion(x=>x===v.id?null:v.id)}><span>Version {v.version}</span><span className="quote-version-meta"><span>{new Date(v.created_at).toLocaleString('sv-SE')}</span><span className={`quote-version-chev${shownVersion===v.id?' open':''}`} aria-hidden="true"><Icon name="chev" /></span></span></button>{shownVersion===v.id&&<VersionView lines={(v.lines??[]) as Quote['lines']} owners={v.owners} />}</div>)}</section>}
-    </div><div className="dr-f"><span className={`dr-f-status small muted${statusOk && !(draftBusy && dirty) ? ' ok' : ''}`}>{draftBusy && dirty ? <span className="spin" aria-hidden="true" /> : statusOk ? <Icon name="check" /> : null}<span>{statusText}</span></span><div className="row dr-f-actions">{canShowConv && <Button variant="prototype" className="btn btn-ghost" aria-pressed={convOpen} onClick={() => setConvOpen(o => !o)}><Icon name="chatt" />{convOpen ? 'Dölj konversation' : 'Konversation'}</Button>}{showSecondary && (inInbox ? <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={() => { const id = t.id; actions.closeDrawer(); actions.select(id); void navigate({ to: '/inkorg' }); }}><Icon name="inbox" />Inkorgen</Button>)}{!dirty && hasDraft ? (attached ? <Button variant="prototype" className="btn btn-primary" onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className={`btn btn-primary${savedClean ? ' confirm-send armed' : ''}`} disabled={saving || draftSending} onClick={() => { actions.addAtt(t.id, quoteAtt); actions.closeDrawer(); actions.toast(`${quoteAtt} bifogad till utkastet`); }}><Icon name="plus" />Bifoga</Button>) : savedClean ? <Button variant="prototype" className="btn btn-primary" onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-primary" disabled={saving || draftBusy} onClick={() => save()}><Icon name="check" />{saving ? 'Sparar…' : 'Spara'}</Button>}</div></div>
+    </div><div className="dr-f"><span className={`dr-f-status small muted${statusOk && !(draftBusy && dirty) ? ' ok' : ''}`}>{draftBusy && dirty ? <span className="spin" aria-hidden="true" /> : statusOk ? <Icon name="check" /> : null}<span>{statusText}</span></span><div className="row dr-f-actions">{canShowConv && <Button variant="prototype" className="btn btn-ghost" aria-pressed={convOpen} onClick={() => setConvOpen(o => !o)}><Icon name="chatt" />{convOpen ? 'Dölj konversation' : 'Konversation'}</Button>}{showSecondary && (inInbox ? <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-ghost" disabled={saving} onClick={() => { const id = t.id; actions.closeDrawer(); actions.select(id); void navigate({ to: '/inkorg' }); }}><Icon name="inbox" />Inkorgen</Button>)}{!dirty && hasDraft ? (attached ? <Button variant="prototype" className="btn btn-primary" onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className={`btn btn-primary${savedClean ? ' confirm-send armed' : ''}`} disabled={saving || draftSending} onClick={() => { if (startsReply) { if (draft) actions.editDraft(t.id, draft.text); else actions.startDraft(t.id, t.ch, ''); } actions.addAtt(t.id, quoteAtt); actions.closeDrawer(); actions.toast(`${quoteAtt} bifogad till utkastet`); }}><Icon name="plus" />Bifoga</Button>) : savedClean ? <Button variant="prototype" className="btn btn-primary" onClick={actions.closeDrawer}><Icon name="x" />Stäng</Button> : <Button variant="prototype" className="btn btn-primary" disabled={saving || draftBusy} onClick={() => save()}><Icon name="check" />{saving ? 'Sparar…' : 'Spara'}</Button>}</div></div>
   </section></>;
 }
 

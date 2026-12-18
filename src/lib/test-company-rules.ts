@@ -116,6 +116,24 @@ export function featureEventText(event: FeatureEvent): string {
 export type FeatureSort = 'nyast' | 'aldst' | 'namn';
 export const FEATURE_SORTS: [FeatureSort, string][] = [['nyast', 'Nyast först'], ['aldst', 'Äldst först'], ['namn', 'A–Ö']];
 
+export const FEATURE_FILTERS = [
+  ['all', 'Alla'], ['email', 'E-post'], ['whatsapp', 'WhatsApp'],
+  ['shared', 'Gemensamt för kanaler'], ['other', 'Övrigt'],
+] as const;
+export type FeatureFilter = typeof FEATURE_FILTERS[number][0];
+
+/** Presentation only: channel parts stay separate; plain inbox/price flags affect both channels.
+ * CASE_RECEIVE_RETRY is email-only despite having no channel part. Admin and portal flags are separate. */
+export function featureArea(row: FeatureTestRow): Exclude<FeatureFilter, 'all'> {
+  if (row.name.endsWith('_EMAIL') || row.name === 'CASE_RECEIVE_RETRY') return 'email';
+  if (row.name.endsWith('_WHATSAPP')) return 'whatsapp';
+  if (['Inkorgen', 'Priser i AI-utkast', 'Notismejl', 'Automatiska svar'].includes(row.group ?? '')) return 'shared';
+  return 'other';
+}
+export function filterFeatureRows(rows: FeatureTestRow[], filter: FeatureFilter): FeatureTestRow[] {
+  return filter === 'all' ? rows : rows.filter(row => featureArea(row) === filter);
+}
+
 const byName = (a: string, b: string) => a.localeCompare(b, 'sv', { sensitivity: 'base' });
 function compare(sort: FeatureSort, a: { added: string; title: string }, b: { added: string; title: string }): number {
   if (sort === 'namn') return byName(a.title, b.title) || a.added.localeCompare(b.added);

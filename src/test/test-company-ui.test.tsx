@@ -12,7 +12,7 @@ const fx = vi.hoisted(() => ({
   load: vi.fn(), write: vi.fn(), preview: vi.fn(),
   mark: vi.fn(), create: vi.fn(), tests: vi.fn(), tick: vi.fn(),
   refresh: vi.fn(async () => undefined), navigate: vi.fn(),
-  search: {} as { foretag?: string; visa?: string },
+  search: {} as { foretag?: string; visa?: string; testkanal?: string },
   data: null as null | Record<string, unknown>,
 }));
 vi.mock(import('@tanstack/react-start'), async (importOriginal) => ({ ...(await importOriginal()), useServerFn: ((fn: unknown) => fn) as never }));
@@ -153,7 +153,29 @@ describe('the page "Tester"', () => {
   const names = new Map([[OWN, 'Prov AB'], [VOLT, 'Volt El'], [AMP, 'Ampere AB']]);
   const panel = (env: Record<string, string> = {}, ticks: { company_id: string; flag: string; enabled_at: string }[] = [], own: typeof company | null = company, events: unknown[] = []) =>
     ({ enabled: true, sqlMissing: false, company: own, companies, events, rows: featureTestRows(listed, env, ticks, own?.id ?? null, names) });
-  const labels = (view: ReturnType<typeof show>) => view.getAllByRole('checkbox').map(box => box.closest('li')?.querySelector('b')?.textContent);
+  const openGroups = (view: ReturnType<typeof show>) => { for (const group of view.container.querySelectorAll('details')) group.open = true; };
+  const labels = (view: ReturnType<typeof show>) => { openGroups(view); return view.getAllByRole('checkbox').map(box => box.closest('li')?.querySelector('b')?.textContent); };
+
+  it('starts every group closed and stores the channel filter in the address', async () => {
+    fx.tests.mockResolvedValue(panel());
+    const view = show(<FeatureTestsPage />);
+    await view.findByText('Prov AB');
+    expect(view.container.querySelectorAll('details')).toHaveLength(2);
+    expect([...view.container.querySelectorAll('details')].every(group => !group.open)).toBe(true);
+    fireEvent.change(view.getByLabelText('Visa'), { target: { value: 'email' } });
+    const call = fx.navigate.mock.calls[0]?.[0];
+    expect(call.replace).toBe(true);
+    expect(call.search({ visa: 'tester', foretag: OWN })).toEqual({ visa: 'tester', foretag: OWN, testkanal: 'email' });
+    expect(fx.tick).not.toHaveBeenCalled();
+  });
+
+  it('reads the filter from the address and leaves no empty groups', async () => {
+    fx.search = { visa: 'tester', testkanal: 'email' };
+    fx.tests.mockResolvedValue(panel());
+    const view = show(<FeatureTestsPage />);
+    expect(await view.findByText('Inga tester matchar sökningen och filtret.')).toBeDefined();
+    expect(view.container.querySelectorAll('details')).toHaveLength(0);
+  });
 
   it('says Live is set in the secrets, groups flags and sorts newest first, oldest first or A–Ö', async () => {
     fx.tests.mockResolvedValue(panel({ AVTAL: 'live', BILDER: 'off' }));
@@ -165,6 +187,7 @@ describe('the page "Tester"', () => {
     ]));
     expect(view.getByText('Pilotföretagen märker inte att de är piloter, de ser bara funktionen.')).toBeDefined();
     expect(view.getByText('Prov AB').closest('p')?.textContent).toContain('Bockarna gäller ditt testföretag Prov AB');
+    openGroups(view);
     expect(view.getByRole('heading', { level: 2, name: 'Samtal' })).toBeDefined();
     expect(view.getByRole('heading', { level: 2, name: 'Övriga funktioner' })).toBeDefined();
     expect(labels(view)).toEqual(['Offert från samtal', 'Uppdrag från samtal', 'Avtalsmallar', 'Bilder i offerten']);
@@ -179,7 +202,7 @@ describe('the page "Tester"', () => {
   it('locks live and off, and ticks the others at once, going back if the save fails', async () => {
     fx.tests.mockResolvedValue(panel({ AVTAL: 'live', BILDER: 'off' }));
     const view = show(<FeatureTestsPage />);
-    const box = async (label: string) => within((await view.findByText(label)).closest('li')!).getByRole('checkbox') as HTMLInputElement;
+    const box = async (label: string) => { const text = await view.findByText(label); openGroups(view); return within(text.closest('li')!).getByRole('checkbox') as HTMLInputElement; };
     expect((await box('Avtalsmallar')).disabled).toBe(true);
     expect((await box('Avtalsmallar')).checked).toBe(true);
     expect((await box('Bilder i offerten')).disabled).toBe(true);
@@ -202,7 +225,8 @@ describe('the page "Tester"', () => {
       [{ at: '2026-12-13T09:00:00Z', flag: 'AVTAL', label: 'Avtalsmallar', company: 'Volt El', enabled: true, actor: 'Dennis' }]));
     fx.tick.mockResolvedValue({});
     const view = show(<FeatureTestsPage />);
-    const row = within((await view.findByText('Avtalsmallar', { selector: 'b' })).closest('li')!);
+    await view.findByText('Avtalsmallar', { selector: 'b' }); openGroups(view);
+    const row = within(view.getByText('Avtalsmallar', { selector: 'b' }).closest('li')!);
     expect(row.getByText('Volt El')).toBeDefined();
     fireEvent.click(row.getByRole('button', { name: 'Stäng av Avtalsmallar för Volt El' }));
     await waitFor(() => expect(fx.tick).toHaveBeenCalledWith({ data: { name: 'AVTAL', on: false, companyId: VOLT } }));
@@ -228,6 +252,7 @@ describe('the page "Tester"', () => {
     fx.tests.mockResolvedValue(panel({}, [], null));
     const view = show(<FeatureTestsPage />);
     expect(await view.findByText(/Du har inget aktivt testföretag/)).toBeDefined();
+    openGroups(view);
     expect(view.getAllByRole('checkbox').every(box => (box as HTMLInputElement).disabled)).toBe(true);
   });
 

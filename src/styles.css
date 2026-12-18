@@ -346,7 +346,9 @@ select.input{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xml
 .cmp-h .why{font-size:12.5px;color:var(--ink2);line-height:1.45}
 .cmp-b{padding:0 16px 12px}
 .cmp-warn{display:grid;gap:2px;min-width:0}
-.cmp-warn-line{display:block}
+.cmp-warn-line{display:block;position:relative;padding-left:12px}
+.cmp-warn-line::before{content:"·";position:absolute;left:0;font-weight:700}
+.cmp-warn-note{display:block;font-style:italic;margin-top:4px}
 .cmp-b textarea{field-sizing:content;width:100%;border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:14.5px;line-height:1.55;resize:vertical;outline:none;background:var(--thread-tone-15);min-height:180px}
 .cmp-b textarea:focus{border-color:var(--ink);box-shadow:0 0 0 4px var(--thread-tone-16)}
 .tools{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;align-items:center}
@@ -497,6 +499,9 @@ select.input{appearance:none;background-image:url("data:image/svg+xml,%3Csvg xml
 .kop{display:flex;align-items:center;gap:10px;padding:9px 0;border-top:1px solid var(--line);font-size:13.5px}
 .kop:first-of-type{border-top:0}
 .kop .grow{display:flex;flex-direction:column;line-height:1.3}
+/* LOOK_FIXES part settings_indent: a choice that belongs to the switch above it. */
+.kop.kop-sub{margin-left:22px}
+.kop.kop-sub2{margin-left:44px}
 .kop .grow span{font-size:12px;color:var(--muted)}
 .chcard{display:flex;flex-direction:column;gap:10px}
 .chcard .top{display:flex;align-items:center;gap:12px}
@@ -1329,6 +1334,11 @@ a.admin-kpi:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .ft-tools .admin-search{flex:1 1 260px}
 .ft-tools .field{flex:none}
 .ft-tools .field select{width:auto;min-width:140px}
+.ft-section > summary{cursor:pointer;list-style:none;justify-content:flex-start;gap:10px;padding:10px 0}
+.ft-section > summary::before{content:'›';font-size:22px;line-height:1;transition:transform .15s}
+.ft-section[open] > summary::before{transform:rotate(90deg)}
+.ft-section > summary:focus-visible{outline:2px solid var(--ink);outline-offset:4px;border-radius:4px}
+.ft-section > summary h2{flex:1;min-width:0}
 .ft-rows{list-style:none;margin-bottom:0}
 .ft-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px 16px;align-items:start;padding:14px 0;border-top:1px solid var(--line)}
 .ft-rows .ft-row:first-child{border-top:0}
@@ -1434,6 +1444,8 @@ a.admin-kpi:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 /* PRICE_GAP_DECLINE: the row of a declined item fades and keeps only its name and the note. */
 .price-gap-decline{grid-column:1/-1;gap:6px}
 .price-gap-declined .field,.price-gap-declined .price-gap-rot{opacity:.45}
+/* LOOK_FIXES price_box_text: the tip sits on a row of its own, never beside the ROT box. */
+.price-gap .price-gap-row .price-gap-sum-row{grid-column:1/-1;align-self:auto}
 @media (max-width:560px){.price-gap-row{grid-template-columns:minmax(0,1fr)}.price-gap-rot{padding-bottom:0}}
 /* PORTAL_CHOICE_VERSION: the customer's portal choice above the draft (portal-choice-box.tsx). */
 .portal-choice{border:1px solid var(--line);border-radius:12px;padding:12px;margin:8px 0;gap:8px}.portal-choice p{margin:0}.portal-choice .price-gap-foot{flex-wrap:wrap}
@@ -1444,3 +1456,106 @@ a.admin-kpi:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .price-choice-row{border:1px solid var(--line);border-radius:12px;padding:12px;min-width:0}.price-choice-row legend{font-size:13px;font-weight:600;padding:0 6px;overflow-wrap:anywhere}.price-choice-options{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}.price-choice-option{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;border:1px solid var(--line);border-radius:10px;padding:10px;cursor:pointer;font-size:13px;min-width:0}.price-choice-option.on{border-color:var(--ink);box-shadow:inset 0 0 0 1px var(--ink)}.price-choice-text{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}.price-choice-sum{white-space:nowrap}.price-choice-note,.price-choice-wait{margin:0}.price-gap-compact .price-choice-options{grid-template-columns:minmax(0,1fr)}
 @media (max-width:560px){.price-choice-options{grid-template-columns:minmax(0,1fr)}}
 .price-replace{display:flex;gap:10px;align-items:center;justify-content:flex-end;padding:4px 0 8px;border-bottom:1px solid var(--line)}.price-replace .btn svg{width:14px;height:14px}.price-replace-body{display:grid;gap:4px}.price-replace-body p{margin:8px 0 0}.price-replace-line{display:flex;justify-content:space-between;gap:12px;margin-top:6px}
+
+/* LOOK_FIXES draft_loading: the AI's loading state takes the draft box's place and height (status-card.tsx). */
+.statuscard.statuscard-draft{display:flex;flex-direction:column;flex-wrap:nowrap;justify-content:flex-start;align-items:stretch;gap:8px;min-height:232px}
+.statuscard-draft-box{flex:1;display:flex;align-items:center;justify-content:center;gap:8px;min-height:140px;border:1px solid var(--line);border-radius:10px;font-size:13.5px}
+/* LOOK_FIXES part price_box_switch (plan item 18): the switch stands directly above the buttons with its help text. */
+.price-gap-switch{display:flex;align-items:center;gap:10px;font-size:14px;cursor:pointer}.price-gap-switch>span{display:grid;gap:1px}
+.price-gap-toggle{appearance:none;width:36px;height:20px;margin:0;border-radius:999px;background:var(--line);position:relative;flex:none;cursor:pointer;transition:background .15s}.price-gap-toggle::after{content:'';position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);transition:transform .15s}.price-gap-toggle:checked{background:var(--v2-ok,#2f7d4f)}.price-gap-toggle:checked::after{transform:translateX(16px)}.price-gap-toggle:focus-visible{outline:2px solid currentColor;outline-offset:2px}.price-gap-toggle:disabled{opacity:.5;cursor:default}
+/* LOOK_FIXES part price_box_look (plan item 18): text as large as the draft's, one group per item with a single line
+   above it instead of a box inside the box, and less small grey text. */
+.price-gap-look{gap:16px;font-size:15px;line-height:1.5}
+.price-gap-look .price-gap-head{font-size:16px}.price-gap-look .price-gap-head .xs{font-size:14.5px}
+.price-gap-look .xs{font-size:14px}.price-gap-look .small{font-size:14.5px}
+.price-gap-look .price-gap-row{border:0;border-top:1px solid var(--line);border-radius:0;padding:14px 0 0;margin:0;gap:12px 14px}
+.price-gap-look .price-gap-row legend{float:left;width:100%;grid-column:1/-1;padding:0;font-size:16px}
+.price-gap-look .price-gap-row .field{font-size:14px;gap:4px}
+.price-gap-look .price-gap-row .input{height:40px;font-size:15px}
+.price-gap-look .price-gap-rot{padding-bottom:10px}
+.price-gap-look .price-gap-sum{font-size:14.5px}
+.price-gap-look .price-gap-foot{flex-wrap:wrap;padding-top:2px}
+.price-gap-look .price-gap-foot .btn{min-height:40px;font-size:14.5px}
+.price-gap-look.price-gap-compact .price-gap-rot{padding-bottom:0}
+/* QUESTION_CONTROL (plan item 9): the three small buttons per question, the own answer and the two choices. */
+.question-list-actions{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+/* With room, a question's buttons (klar, ta bort, svara) stand to the right of its text, before the status; the answer
+   form and the quoted answer take the whole row. Narrow boxes and the phone's compact list keep them underneath. */
+.question-list-body{container-type:inline-size}
+@container (min-width: 520px){
+  .question-list:not(.question-list-compact) .question-list-item{grid-template-columns:minmax(0,1fr) auto auto;column-gap:8px;align-items:start}
+  .question-list:not(.question-list-compact) .question-list-item>*{grid-column:1/-1}
+  .question-list:not(.question-list-compact) .question-list-line{display:contents}
+  .question-list:not(.question-list-compact) .question-list-line>span:first-child{grid-column:1;grid-row:1}
+  .question-list:not(.question-list-compact) .question-list-status{grid-column:3;grid-row:1;align-self:center}
+  .question-list:not(.question-list-compact) .question-list-actions{grid-column:2;grid-row:1;flex-wrap:nowrap}
+  .question-list:not(.question-list-compact) .question-list-actions:has(.question-list-write){grid-column:1/-1;grid-row:auto}
+}
+.question-list-act{display:inline-grid;place-items:center;width:30px;height:30px;border:1px solid var(--line);border-radius:8px;background:none;color:inherit;cursor:pointer}
+.question-list-act svg{width:15px;height:15px}.question-list-act:disabled{opacity:.5;cursor:default}
+.question-list-act:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.question-list-write{display:flex;flex-wrap:wrap;gap:6px;align-items:center;width:100%}.question-list-write .input{flex:1 1 180px;min-width:0}
+.question-list-next{display:flex;flex-wrap:wrap;gap:8px}
+@media (pointer:coarse){.question-list-act{width:40px;height:40px}}
+.question-list-problem{margin:0;color:#b42318}
+/* JOB_BANK (plan item 22): the box "Gör ni det här jobbet?" above the draft; it shares the price box's calmer look. */
+.job-bank-row{border:0;border-top:1px solid var(--line);margin:0;padding:14px 0 0;display:grid;gap:10px;min-width:0}
+.job-bank-row legend{float:left;width:100%;padding:0;font-size:16px;font-weight:600;overflow-wrap:anywhere}
+.job-bank-choice{display:flex;flex-wrap:wrap;gap:8px 20px;clear:both}.job-bank-choice label{gap:6px}
+.job-bank-row .field{font-size:14px;gap:4px;max-width:420px}.job-bank-row .input{height:40px;font-size:15px}
+.job-bank-help{margin:0}
+.job-bank-list{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.job-bank-list li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;gap:10px;align-items:center;min-width:0}
+.job-bank-list li>span:first-child{overflow-wrap:anywhere;min-width:0}
+.job-bank-list select,.job-bank-add select{width:auto;min-width:150px}
+.job-bank-note{display:block}
+.job-bank-filter{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 12px}
+.job-bank-chip{border:1px solid var(--line);background:transparent;color:inherit;border-radius:999px;padding:6px 12px;font-size:14px;cursor:pointer}
+.job-bank-chip[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.job-bank-add{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.job-bank-add .input{flex:1 1 220px;min-width:0}
+/* PROCEED_CARD (plan item 15): the customer's "vill gå vidare" as a card with the next steps under it. */
+.proceed{align-self:stretch;display:grid;gap:10px;justify-items:center;margin:6px 0}
+.proceed-card{display:grid;gap:12px;width:100%;max-width:560px;padding:14px 16px;border-radius:16px;background:#e6f4ea;color:#14532d;border:1px solid #b7dfc3}.proceed-head{display:flex;align-items:center;gap:12px;min-width:0}
+.proceed-icon{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#2f7d4f;color:#fff;flex:none}.proceed-icon svg{width:18px;height:18px}
+.proceed-text{display:grid;gap:2px;min-width:0;font-size:15px;overflow-wrap:anywhere}
+.proceed-next{display:grid;gap:8px;min-width:0;padding-top:12px;border-top:1px solid #b7dfc3}
+.proceed-label{font-weight:600}
+.proceed-buttons{display:flex;flex-wrap:wrap;gap:8px}
+.proceed-visit{display:grid;gap:8px;border:1px solid var(--line);border-radius:14px;padding:12px;background:var(--card);color:var(--ink)}.proceed-visit p{margin:0}
+.proceed-visit .input{max-width:260px}
+
+/* Site-visit choices are neutral recommendations, not yellow warning panels. */
+.visit-choice{display:grid;gap:12px;border:1px solid var(--line2);border-radius:12px;padding:16px;background:var(--card);color:var(--ink);font-size:14px;line-height:1.5}
+.visit-choice p{margin:0}.visit-heading{display:flex;align-items:flex-start;gap:10px}.visit-heading>svg{width:18px;height:18px;flex:none;margin-top:2px;color:var(--muted)}.visit-heading>div{min-width:0}.visit-heading b{font-size:14px;font-weight:600}.visit-heading p{color:var(--muted);overflow-wrap:anywhere}
+.visit-slots{display:grid;gap:8px;margin-bottom:12px}.visit-slot{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.visit-date{width:172px;justify-content:flex-start}.visit-time{display:flex;align-items:center;border:1px solid var(--line2);border-radius:6px;background:var(--card);height:36px}.visit-time select{width:52px;height:34px;border:0;background:transparent;color:var(--ink);font-size:14px;padding:0 4px;cursor:pointer}.visit-time select:focus-visible{outline:2px solid var(--ink);outline-offset:1px;border-radius:4px}.visit-actions{display:flex;flex-wrap:wrap;gap:8px}.visit-actions>button{height:36px;border-radius:6px;font-size:13px;padding:0 12px}
+.flag:has(>.cmp-warn){background:var(--card);color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:12px;gap:10px;font-size:13px;line-height:1.5}.flag:has(>.cmp-warn)>svg{color:var(--tender-pdf-warning-ink);width:18px;height:18px}.flag .cmp-warn{gap:6px}.flag .cmp-warn-note{font-style:normal}
+@media(max-width:480px){.visit-choice{padding:12px}.visit-actions>button:first-child{width:100%}.visit-actions>button{white-space:normal;height:auto;min-height:36px}.visit-date{width:156px}}
+
+.visit-actions>.visit-submit{background:var(--ink);color:var(--card);border:1px solid var(--ink)}.visit-actions>button:not(.visit-submit){background:var(--card);color:var(--ink);border:1px solid var(--line2)}.visit-actions>button:disabled{opacity:.45;cursor:not-allowed}
+.ui-v2 .v2-ib-reply-dark .composer .flag:has(>.cmp-warn){background:var(--card);color:var(--ink);border:1px solid var(--line2);border-radius:10px}
+.ui-v2 .v2-hem-review-warn{border:1px solid var(--line2);border-radius:10px;padding:12px;background:var(--card);gap:6px}.ui-v2 .v2-hem-review-warn li{color:var(--ink)}.ui-v2 .v2-hem-review-warn .v2-hem-review-note{color:var(--muted)}
+
+/* Short draft support controls: one disclosure at a time, no horizontal scrolling. */
+.draft-tools{margin:10px 0;min-width:0}.draft-tools-row{display:flex;flex-wrap:wrap;gap:6px}.draft-tool{display:inline-flex;align-items:center;gap:6px;min-height:34px;padding:6px 10px;border:1px solid var(--line2);border-radius:8px;background:var(--card);color:var(--ink);font-size:12px;font-weight:500;white-space:nowrap}.draft-tool>svg{width:15px;height:15px;flex:none}.draft-tool.is-open{background:var(--bg);border-color:var(--ink)}.draft-tool-count{display:inline-grid;place-items:center;min-width:18px;height:18px;border-radius:6px;background:var(--bg);font-size:11px}.draft-tool-complete{font-size:12px}.draft-tool:focus-visible,.draft-tool-close:focus-visible{outline:2px solid var(--ink);outline-offset:2px}.draft-tool-panel{position:relative;margin-top:8px;padding:12px;border:1px solid var(--line2);border-radius:10px;background:var(--card);color:var(--ink)}.draft-tool-panel[hidden]{display:none}.draft-tool-close{position:absolute;top:7px;right:7px;display:grid;place-items:center;width:28px;height:28px;border-radius:6px;background:var(--card);z-index:1}.draft-tool-close svg{width:16px;height:16px}.draft-tool-panel>.visit-choice,.draft-tool-panel>.person-draft,.draft-tool-panel>.question-list{border:0;margin:0;padding:0;background:transparent}.draft-tool-panel .visit-heading,.draft-tool-panel .price-gap-head{padding-right:30px}.draft-tool-panel .question-list-head{display:none}.draft-tool-panel .question-list-body{padding-top:20px}.draft-tool-warnings{padding-right:24px;font-size:13px;line-height:1.5}.draft-tool-warnings ul{margin:8px 0;padding-left:18px;display:grid;gap:6px}.draft-tool-warnings p{margin:8px 0 0}
+@media(max-width:480px){.draft-tools-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}.draft-tool{justify-content:center;min-width:0;font-size:12px}.draft-tool-panel{padding:10px}}
+.case-choice-tool{display:grid;gap:10px;font-size:14px;line-height:1.5}.case-choice-tool+.case-choice-tool{margin-top:14px;padding-top:14px;border-top:1px solid var(--line2)}.case-choice-tool p{margin:0}.case-choice-tool b{font-size:14px;font-weight:600}
+
+.visit-times { margin: 4px 0 0; padding: 0; list-style: none; display: grid; gap: 2px; font-weight: 600; }
+
+/* QUOTE_JOB_NAME: the pen beside the quote's name in the quote drawer. */
+.quote-job-name { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; }
+.quote-job-name-edit { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: inherit; opacity: 0.6; cursor: pointer; }
+.quote-job-name-edit:hover, .quote-job-name-edit:focus-visible { opacity: 1; background: color-mix(in oklab, currentColor 10%, transparent); }
+.quote-job-name-edit svg { width: 15px; height: 15px; }
+.quote-job-name.is-editing { display: flex; flex-direction: column; align-items: stretch; gap: 4px; }
+.quote-job-name-input { width: 100%; min-width: 0; font: inherit; }
+.quote-job-name-problem { font-size: 13px; font-weight: 400; color: var(--destructive); }
+
+/* CASES: the conversation's quotes at the top of the quote drawer. */
+.quote-cases { padding: 0 24px 10px; }
+@media (max-width: 600px) { .quote-cases { padding: 0 16px 10px; } }
+.quote-cases-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.quote-case { max-width: 100%; padding: 6px 10px; border: 1px solid var(--line, rgba(0,0,0,.12)); border-radius: 8px; background: none; font: inherit; font-size: 13px; color: inherit; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.quote-case.on { border-color: var(--ink); background: var(--ink); color: var(--card, #fff); cursor: default; }
+.quote-case:disabled:not(.on) { opacity: .5; cursor: not-allowed; }
+.quote-cases-note { margin: 6px 0 0; font-size: 12.5px; color: var(--muted); }

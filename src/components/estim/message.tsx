@@ -3,7 +3,8 @@ import { channelIcon, type Message as InboxMessage, type Thread } from "@/data/i
 import { Icon } from "./icon";
 import { AiSymbol } from "./ai-symbol";
 import { useWorkspace } from "./workspace-provider";
-import { featureVisible } from "@/lib/feature-flag";
+import { featurePartVisible, featureVisible } from "@/lib/feature-flag";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { messageParagraphs } from "@/lib/message-paragraphs";
 import { companyInitials } from "@/lib/real-presentation";
 import { formatFullSwedishDateTime } from "@/lib/format-time";
@@ -11,6 +12,8 @@ import { SentDocument } from "./sent-document";
 import { MailAttachment } from "./mail-attachment";
 import { SentAttachments } from "./sent-attachments";
 import { SentQuoteBox } from "./sent-quote-box";
+import { ProceedCard } from "./proceed-card";
+import { isProceedEvent, proceedCardOn } from "@/lib/proceed-card";
 import { remainingPlainAttachments } from "@/lib/mail-attachments";
 import { Button } from "@/components/ui/button";
 import type { ReactNode } from "react";
@@ -41,6 +44,8 @@ export function Message({
   ) : (
     m.time
   );
+  // PROCEED_CARD (plan item 15, per thread channel): the customer's "vill gå vidare" is a card with the next steps.
+  if (real && isProceedEvent(m) && proceedCardOn(workspace, t.ch)) return <ProceedCard message={m} thread={t} time={timestamp} />;
   if (m.from === "sys")
     return (
       <div className="sys">
@@ -86,7 +91,18 @@ export function Message({
             </>
           )}
           {caseMenu}
-          {!caseMenu && onSplit && (
+          {/* LOOK_FIXES part move_menu (plan item 21): the link becomes one choice in a three-dots menu, as with CASES. */}
+          {!caseMenu && onSplit && featurePartVisible(workspace, "LOOK_FIXES", "move_menu") && (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className="case-msg-menu" aria-label="Fler val för meddelandet" title="Fler val för meddelandet"><Icon name="more" /></button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="ui-v2 v2-menu">
+                <DropdownMenuItem onSelect={onSplit}>Flytta till nytt ärende</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          )}
+          {!caseMenu && onSplit && !featurePartVisible(workspace, "LOOK_FIXES", "move_menu") && (
             <Button
               variant="prototype"
               className="msg-split"

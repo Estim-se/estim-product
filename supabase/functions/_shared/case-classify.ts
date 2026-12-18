@@ -16,7 +16,7 @@ import {
   type LatestCompanyMessage,
 } from './case-routing.ts';
 
-export const CASE_CLASSIFY_VERSION = 'case-classify-2';
+export const CASE_CLASSIFY_VERSION = 'case-classify-3';
 /** Only the start of the message is shown to the model. */
 export const CASE_MESSAGE_CHARS = 4000;
 /** Only the start of the company's latest message is shown to the model. */
@@ -38,6 +38,9 @@ Om firmans senaste meddelande visas (med vilka ärenden det gällde):
 - Ett kort svar utan egna jobbord (t.ex. "Ja, kör", "Okej", "Tack, det låter bra") gäller det eller de ärenden som firmans senaste meddelande handlade om.
 - Gällde firmans senaste meddelande flera ärenden men ställde en fråga som bara gäller ett av dem, gäller kundens korta svar det ärendet; annars gäller svaret alla ärendena som firmans senaste meddelande handlade om.
 - Välj aldrig ett äldre ärende utanför firmans senaste meddelande för ett kort svar utan egna jobbord.
+- När ett ärende väntar på kundens val av samma eller egen offert gäller kundens svar det befintliga ärendet.
+  "Egen offert" är då ett besked om offertens uppdelning, inte ett nytt jobb. Även mått och andra svar på firmans
+  frågor hör till det ärendet. Använd dess nyckel med foljdfraga, aldrig new enbart för att kunden väljer egen offert.
 Gissa inte. Är du osäker på vilket ärende något gäller, lämna det utanför listan.`;
 
 export const CASE_CLASSIFY_TOOL = {
@@ -103,6 +106,7 @@ export function caseClassifyPrompt(
       nr ? `Offert #${nr}` : 'ingen offert',
       c.status === 'vunnen' ? 'vunnen (kunden har godkänt offerten)' : c.quoteOpen ? 'offerten skickad, kunden har inte svarat' : 'pågående',
       c.kind === 'tillagg' ? 'tillägg' : null,
+      c.choiceState === 'fraga' ? 'väntar på kundens val: samma eller egen offert för detta jobb' : null,
       c.job ? oneLine(c.job, 80) : null,
       c.lastActivity ? `senast ${c.lastActivity.slice(0, 10)}` : null,
     ].filter(Boolean);

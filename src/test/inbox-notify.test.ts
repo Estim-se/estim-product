@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  GIVE_UP_MS, SETTLE_MS, decideConversation, decideThread, isNoticeKind, kr, noticeMail, reviewOf, storedKind, whenText, withoutLinks,
+  GIVE_UP_MS, SETTLE_MS, decideConversation, decideThread, isNoticeKind, kr, noticeMail, questionRound, reviewOf, storedKind, whenText, withoutLinks,
   type NoticeContent, type ThreadFacts,
 } from '@/lib/inbox-notify';
 import { inboxNotifyEnabled } from '@/lib/inbox-notify-flag.server';
@@ -551,5 +551,71 @@ describe('decideConversation (CASES)', () => {
       item('t2', { draftText: '', thanksOnly: true, newestAt: NOW - 2 * 60_000 }),
     ], NOW);
     expect(allThanks).toEqual({ winner: expect.objectContaining({ id: 't2' }), outcome: 'no_reply_needed' });
+  });
+});
+
+describe('question round notice (QUESTION_NOTICE, plan item 5)', () => {
+  const ASK = 'Hej Karin! Tack för din förfrågan. För att kunna räkna på det behöver vi veta lite mer: är väggen bärande, och hur lång är den?';
+  const open = { question_list: { items: [
+    { id: 'q1', text: 'Är väggen bärande?', status: 'stalld', asked: 1, asked_at: null, evidence: null, likely: false },
+    { id: 'q2', text: 'Hur lång är väggen?', status: 'oppen', asked: 0, asked_at: null, evidence: null, likely: false },
+  ] } };
+  const done = { question_list: { items: open.question_list.items.map(q => ({ ...q, status: 'besvarad', evidence: 'ja' })) } };
+
+  it('is a question round while the list has something left and the draft carries no amount', () => {
+    expect(questionRound(open, ASK)).toBe(true);
+    expect(questionRound(done, ASK)).toBe(false);
+    expect(questionRound(open, 'Hej! Priset blir 12 500 kr.')).toBe(false);
+    expect(questionRound(open, '  ')).toBe(false);
+    expect(questionRound(null, ASK)).toBe(false);
+  });
+
+  it('without a saved list it needs follow-up questions and a draft that asks', () => {
+    expect(questionRound({ follow_up_questions: ['Är väggen bärande?'] }, ASK)).toBe(true);
+    expect(questionRound({ follow_up_questions: ['Är väggen bärande?'] }, 'Tack, vi återkommer.')).toBe(false);
+    expect(questionRound({ follow_up_questions: [] }, ASK)).toBe(false);
+  });
+
+  it('a draft waiting for a person says "Frågor till kunden" and "Granska frågorna", with no quote lines or total', () => {
+    const { subject, html, text, card } = render(karin({ questions: 'manual', draftText: ASK }));
+    expect(subject).toBe('Ny förfrågan: Riva vägg mellan kök och vardagsrum, Svartbäcksgatan 18');
+    expect(card.pill?.text).toBe('Frågor till kunden');
+    expect(card.heading).toBe('Ny förfrågan från Karin Svensson');
+    expect(card.button?.label).toBe('Granska frågorna');
+    expect(text).toContain('är väggen bärande');
+    for (const out of [html, text]) {
+      expect(out).not.toContain('Offertutkast klart');
+      expect(out).not.toContain('skicka offerten');
+      expect(out).not.toContain('Summa exkl. moms');
+      expect(out).not.toContain('Rivning av vägg');
+    }
+  });
+
+  it('a reply the AI sends itself says so and offers no review button', () => {
+    const { card, text } = render(karin({ questions: 'auto', draftText: ASK }));
+    expect(card.intro[0]).toContain('ställer frågorna till kunden');
+    expect(card.button?.label).toBe('Öppna konversationen');
+    expect(text).not.toContain('Granska frågorna');
+  });
+
+  it('without the field the draft notice is today\'s', () => {
+    expect(render(karin()).card.pill?.text).toBe('Offertutkast klart');
+  });
+});
+
+describe('price notice order (PRICE_NOTICE_FIRST, plan item 20)', () => {
+  const gap = (over: Partial<NoticeContent> = {}) => karin({ kind: 'price_gap', firstContact: false, missing: [{ name: 'Installation av laddbox', quantity: 1, unit: 'st' }], ...over });
+
+  it('puts the missing prices and the button before the customer\'s message, in HTML and text alike', () => {
+    for (const out of [render(gap({ priceFirst: true })).html, render(gap({ priceFirst: true })).text]) {
+      const item = out.indexOf('Installation av laddbox'), button = out.indexOf('Lägg till pris'), message = out.indexOf('riva väggen');
+      expect(item).toBeGreaterThan(-1);
+      expect(item).toBeLessThan(message);
+      expect(button).toBeLessThan(message);
+    }
+  });
+
+  it('keeps today\'s order without the field', () => {
+    for (const out of [render(gap()).html, render(gap()).text]) expect(out.indexOf('riva väggen')).toBeLessThan(out.indexOf('Installation av laddbox'));
   });
 });

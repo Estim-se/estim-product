@@ -11,7 +11,7 @@ const fx = vi.hoisted(() => ({
   anbud: true,
   priceOffer: false,
 }));
-vi.mock('@/lib/autoreply-price.functions', () => ({ getAutoReplyPriceAvailable: async () => ({ enabled: fx.priceOffer }), getAutoReplyPrice: vi.fn(), saveAutoReplyPrice: vi.fn() }));
+vi.mock('@/lib/autoreply-price.functions', () => ({ saveAutoReplyPriceKinds: vi.fn(), getAutoReplyPriceAvailable: async () => ({ enabled: fx.priceOffer }), getAutoReplyPrice: vi.fn(), saveAutoReplyPrice: vi.fn() }));
 vi.mock('@tanstack/react-start', () => ({ useServerFn: (fn: unknown) => fn }));
 vi.mock('@/lib/onboarding.functions', () => ({
   adminGetOnboarding: fx.get, adminStartOnboarding: fx.start, adminSaveOnboardingStep: fx.saveStep, adminMarkOnboardingStep: fx.markStep, adminSaveOnboardingAdmin: fx.saveAdmin,

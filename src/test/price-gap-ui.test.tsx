@@ -163,6 +163,18 @@ describe('resolvePriceGap', () => {
     expect(store.getSnapshot().drafts[id]?.busy).toBeFalsy();
   });
 
+  it('with the reply switched off it saves and interprets, writes no reply and leaves an empty draft for the person', async () => {
+    const { store, ai, id } = setup();
+    await store.resolvePriceGap(id, async () => {}, undefined, false);
+    expect(ai.interpret).toHaveBeenCalledTimes(1);
+    expect(ai.write).not.toHaveBeenCalled();
+    const d = store.getSnapshot().drafts[id];
+    expect(d).toMatchObject({ text: '', edited: true, manual: true, warn: [] });
+    expect(d?.busy).toBeFalsy();
+    expect(priceGapVisible(['email'], 'email', d)).toEqual([]);
+    expect(store.getSnapshot().threads[0]?.status).toBe('svar');
+  });
+
   it('reruns nothing and clears busy when the save fails', async () => {
     const { store, ai, id } = setup();
     await expect(store.resolvePriceGap(id, async () => { throw new Error('save'); })).rejects.toThrow('save');
@@ -173,13 +185,13 @@ describe('resolvePriceGap', () => {
 });
 
 describe('Composer price box', () => {
-  function mount(channels: string[] | undefined, moments: Record<string, unknown>[] = [], warn: string[] = gapDraft.warn) {
+  function mount(channels: string[] | undefined, moments: Record<string, unknown>[] = [], warn: string[] = gapDraft.warn, parts?: Record<string, string[]>) {
     const store = createRealStore();
     store.connect(vi.fn(async () => null), async () => {});
     const ai = { interpret: vi.fn(async () => null), write: vi.fn(async () => null) };
     store.connectAi(ai);
     fx.store = store;
-    fx.data = { ...(channels ? { priceGapChannels: channels } : {}), company: { hourly_rate_ex_vat: 600 }, moments, drafts: [] };
+    fx.data = { ...(channels ? { priceGapChannels: channels } : {}), company: { hourly_rate_ex_vat: 600 }, moments, drafts: [], ...(parts ? { features: { on: [], parts, testCompany: true, testCompanies: true } } : {}) };
     const t = initialThreads()[0];
     if (!t) throw new Error('Missing fixture');
     store.actions.update(s => {
@@ -213,6 +225,29 @@ describe('Composer price box', () => {
     expect(fx.rpc).not.toHaveBeenCalled();
     expect(ai.interpret).not.toHaveBeenCalled();
     expect(ai.write).not.toHaveBeenCalled();
+  });
+
+  // PRICE_BEFORE_NEW_JOB: the reply's own controls (attach, AI-förslag, channel, Skicka) wait while a price is asked for.
+  it('locks the bottom row while the price box is shown and the flag covers the channel', () => {
+    mount(['email'], [], gapDraft.warn, { PRICE_BEFORE_NEW_JOB: ['email'] });
+    expect(screen.getByRole('form', { name: 'Pris saknas' })).toBeTruthy();
+    const foot = document.querySelector('.cmp-f');
+    expect(foot?.classList.contains('cmp-f-waits')).toBe(true);
+    expect(foot?.hasAttribute('inert')).toBe(true);
+    expect(foot?.getAttribute('aria-disabled')).toBe('true');
+  });
+
+  it('leaves the bottom row alone with the flag off, on another channel, or when no price is asked for', () => {
+    mount(['email']);
+    expect(document.querySelector('.cmp-f')?.classList.contains('cmp-f-waits')).toBe(false);
+    expect(document.querySelector('.cmp-f')?.hasAttribute('inert')).toBe(false);
+    cleanup();
+    mount(['email'], [], gapDraft.warn, { PRICE_BEFORE_NEW_JOB: ['whatsapp'] });
+    expect(document.querySelector('.cmp-f')?.classList.contains('cmp-f-waits')).toBe(false);
+    cleanup();
+    mount(['email'], [], ['Kontrollera adressen'], { PRICE_BEFORE_NEW_JOB: ['email'] });
+    expect(screen.queryByRole('form', { name: 'Pris saknas' })).toBeNull();
+    expect(document.querySelector('.cmp-f')?.classList.contains('cmp-f-waits')).toBe(false);
   });
 
   it('keeps the reply box, Försök igen and the warning when the flag is off', () => {

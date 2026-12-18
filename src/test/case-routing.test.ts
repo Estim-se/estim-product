@@ -179,6 +179,57 @@ describe('case routing without a signal: a conversation of its own, as before', 
 });
 
 describe('what the classifier is shown', () => {
+  it.each(['en egen offert', 'samma offert'])('an answer choosing %s stays in the existing waiting job, even when classified as new', choice => {
+    const waiting = { ...C_SENT, id: 'tree', choiceState: 'fraga' as const };
+    const text = `Ca. 5 meter hög, två meter diameter.\nDen kan vi lägga i ${choice}.`;
+    const plan = planCase(reply('c-open'), [C_OPEN, waiting], [said('new', 'ny_forfragan', [text], true)], {
+      messageText: text, latestCompany: { text: 'Vill du lägga trädfällningen i samma offert eller en egen offert?', caseIds: ['tree'] },
+    });
+    expect(plan.route).toMatchObject({ mode: 'join', target: 'tree', manualOnly: true });
+    expect(plan.choiceParent).toBeNull();
+    expect(plan.links).toEqual([]);
+    expect(plan.unplaced).toBe(true);
+  });
+
+  it('does not turn an unrelated new job into the pending quote choice', () => {
+    const waiting = { ...C_SENT, choiceState: 'fraga' as const };
+    const plan = planCase(reply('c-sent'), [waiting], [said('new', 'ny_forfragan', ['Vi vill också bygga en carport'], true)], {
+      messageText: 'Vi vill också bygga en carport som en egen offert.',
+      latestCompany: { text: 'Samma eller egen offert?', caseIds: ['c-sent'] },
+    });
+    expect(plan.route.mode).toBe('new');
+  });
+
+  it('does not discard a new request alongside an answer to the quote question', () => {
+    const waiting = { ...C_SENT, choiceState: 'fraga' as const };
+    const text = 'Den kan vi lägga i en egen offert.\nDessutom behöver vi en carport.';
+    const plan = planCase(reply('c-sent'), [waiting], [said('new', 'ny_forfragan', [text], true)], {
+      messageText: text, latestCompany: { text: 'Samma eller egen offert?', caseIds: ['c-sent'] },
+    });
+    expect(plan.route.mode).toBe('new');
+  });
+
+  it('keeps explicit unrelated work even when the last sentence resembles a choice answer', () => {
+    const waiting = { ...C_SENT, choiceState: 'fraga' as const };
+    const text = 'Vi behöver bygga en carport.\nDen kan vi lägga i en egen offert.';
+    const plan = planCase(reply('c-sent'), [waiting], [said('new', 'ny_forfragan', [text], true)], {
+      messageText: text, latestCompany: { text: 'Samma eller egen offert?', caseIds: ['c-sent'] },
+    });
+    expect(plan.route.mode).toBe('new');
+  });
+
+  it.each(['no waiting choice', 'two waiting choices', 'no company context', 'stale company context', 'SQL missing'])('does not infer a choice target with %s', variant => {
+    const waiting = { ...C_SENT, choiceState: variant === 'no waiting choice' ? null : 'fraga' as const };
+    const other = { ...C_OPEN, choiceState: variant === 'two waiting choices' ? 'fraga' as const : null };
+    const plan = planCase(reply('c-sent'), [waiting, other], [said('new', 'ny_forfragan', ['egen offert'], true)], {
+      messageText: 'Den kan vi lägga i en egen offert.', conversations: variant !== 'SQL missing',
+      latestCompany: variant === 'no company context' ? null : { text: 'Samma eller egen offert?',
+        caseIds: variant === 'two waiting choices' ? ['c-sent', 'c-open'] : ['c-sent'],
+        ...(variant === 'stale company context' ? { sentAt: '2026-12-01T00:00:00Z' } : {}) },
+    });
+    expect(plan.route.mode).toBe('new');
+  });
+
   it('with a signal every open or won case of the conversation, never only the anchor', () => {
     const conv = [C_OPEN, C_SENT, C_WON, C_DONE, OUTSIDE];
     expect(classifierCases(reply('c-won'), conv).map(c => c.id)).toEqual(['c-open', 'c-sent', 'c-won']);

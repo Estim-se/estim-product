@@ -13,6 +13,11 @@ import { canWithdrawSentQuote } from '@/lib/quote-withdraw';
 import { SentQuotePdfButton } from './sent-quote-pdf-button';
 import { WithdrawQuoteButton } from './withdraw-quote';
 import { WorkspaceContext } from './workspace-context';
+import { featurePartVisible } from '@/lib/feature-flag';
+
+/** LOOK_FIXES part quote_card_width (plan item 10): the card takes the message's whole width. Read from the context
+ * directly, so the box also renders where no workspace is provided. */
+const useWide = () => (featurePartVisible(useContext(WorkspaceContext), 'LOOK_FIXES', 'quote_card_width') ? ' qcard-wide' : '');
 import { Button } from '@/components/ui/button';
 
 type Props = { messageId: string | undefined; thread: Thread; real: boolean };
@@ -50,11 +55,12 @@ function SentQuoteActions({ messageId, thread, pdf }: { messageId: string; threa
 
 /** Today's box: the conversation's latest quote version. */
 function LatestQuoteBox({ messageId, thread: t, real }: Props) {
+  const wide = useWide();
   if (!t.q) return null;
   const quoteCalc = calc(t.q);
   const isEstimate = t.q.prisform !== 'fast';
   return (
-    <div className="qcard">
+    <div className={`qcard${wide}`}>
       <div className="row between">
         <b>{isEstimate ? `Prisuppskattning #${t.q.nr}` : `Offert #${t.q.nr}`}</b>
         {!real && <span className="xs muted">länk · BankID</span>}
@@ -93,10 +99,11 @@ function SnapshotBox(props: Props & { messageId: string }) {
 function SentBox({ view, messageId, thread }: { view: SentQuoteView; messageId: string; thread: Thread }) {
   const fallbackJob = thread.job;
   const [open, setOpen] = useState(false);
+  const wide = useWide();
   const pointer = useRef<{ x: number; y: number; selection: string; dragged: boolean } | null>(null);
   return (
     <div
-      className="qcard cursor-pointer"
+      className={`qcard cursor-pointer${wide}`}
       onPointerDown={(event) => {
         pointer.current = { x: event.clientX, y: event.clientY, selection: window.getSelection()?.toString() ?? '', dragged: false };
       }}

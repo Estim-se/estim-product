@@ -1,4 +1,5 @@
 import { hideSmsThreads } from "./hide-sms";
+import { forgetOwnDraft, isOwnDraft, markOwnDraft, startsOwnDraft } from "./own-draft";
 import { canUseAiDraft } from "./can-use-ai-draft";
 import { MERGE_KEPT_EDITED_TOAST, MERGE_REDRAFT_TOAST, mergeRedraft } from "./merge-redraft";
 import { initial, type EstimState, type Draft, type DesktopPath } from "./estim-store";
@@ -29,7 +30,7 @@ import { HOLD_REFUSED, holdBeforeRewrite, holdPart, personDraftKeepOn } from "./
 export interface RealAi {
   /** `priceChoice` (QUOTE_KEEP_EDITS): the person's choice between their own price and the price list's. */
   interpret(id: string, priceChoice?: { name: string; use: "hand" | "list" }[], decline?: { items: string[]; all: boolean }): Promise<unknown>;
-  write(id: string, v: Draft["v"], ch: "email" | "sms" | "wa"): Promise<unknown>;
+  write(id: string, v: Draft["v"], ch: "email" | "sms" | "wa", questionMode?: "ask" | "price"): Promise<unknown>;
 }
 
 const strings = (value: unknown): string[] =>
@@ -85,7 +86,10 @@ export function workspaceState(data: WorkspaceData, previous: EstimState): Estim
       edited: d.edited,
       warn,
       review: d.needs_review && warn.length > 0,
+      // A person's own text from an empty box; the mark goes when the AI writes the draft again.
+      ...(d.edited && isOwnDraft(d.thread_id) ? { own: true } : {}),
     };
+    if (!d.edited) forgetOwnDraft(d.thread_id);
   }
 
   // Pre-index all related collections in O(N) maps so hydration scales linearly instead of O(T*M + T*A).
@@ -319,7 +323,7 @@ export function createRealStore() {
     return false;
   };
   // Runs one AI reply for a thread; failures keep the thread usable for manual writing.
-  const aiReply = async (id: string, v: Draft["v"]) => {
+  const aiReply = async (id: string, v: Draft["v"], questionMode?: "ask" | "price") => {
     const d = state.drafts[id];
     if (!ai || !d || d.busy || !canUseAiDraft(state.threads.find(t => t.id === id)?.msgs ?? [])) return;
     const ch = d.ch === "sms" || d.ch === "wa" ? d.ch : "email";
@@ -331,7 +335,7 @@ export function createRealStore() {
       await queue;
       // PERSON_DRAFT_KEEP: a person's text is held first; when that is refused nothing is rewritten.
       if (!(await holdPersonText(id))) return;
-      const res = (await withTimeout(ai.write(id, v, ch))) as {
+      const res = (await withTimeout(questionMode ? ai.write(id, v, ch, questionMode) : ai.write(id, v, ch))) as {
         text?: unknown;
         why?: unknown;
         warnings?: unknown;
@@ -547,7 +551,9 @@ export function createRealStore() {
     });
   };
   // New request flow: analys -> interpret -> code-built quote -> reply draft -> svar. Never sends.
-  async function actions_runRequest(id: string, decline?: { items: string[]; all: boolean }) {
+  // `write` false (the price box with "AI skriver svaret" off): the request is interpreted, so the quote and a declined
+  // item are saved, but no reply is written; the box gives way to an empty draft the person writes in.
+  async function actions_runRequest(id: string, decline?: { items: string[]; all: boolean }, write = true) {
     if (!ai) return;
     // PERSON_DRAFT_KEEP: a person's text is held first; when that is refused nothing is run. Without a text to hold
     // nothing is awaited, so the thread turns "analys" at once as today.
@@ -559,11 +565,25 @@ export function createRealStore() {
     try {
       await withTimeout(decline ? ai.interpret(id, undefined, decline) : ai.interpret(id));
       const channel = state.drafts[id]?.ch;
-      await withTimeout(
-        ai.write(id, "std", channel === "sms" || channel === "wa" ? channel : "email"),
-      );
+      if (write) {
+        await withTimeout(
+          ai.write(id, "std", channel === "sms" || channel === "wa" ? channel : "email"),
+        );
+      } else {
+        await persist({ kind: "thread", id, status: "svar" });
+      }
     } catch {
       await aiFailed(id);
+      return;
+    }
+    if (!write) {
+      markOwnDraft(id);
+      patchDraft(id, (d) => ({ ...d, text: "", edited: true, manual: true, own: true, warn: [], busy: false }));
+      scheduleDraftSave(id);
+      update((s) => {
+        const t = s.threads.find((t) => t.id === id);
+        if (t) t.status = "svar";
+      });
       return;
     }
     try {
@@ -575,7 +595,7 @@ export function createRealStore() {
   // Price box (PRICE_GAP_BOX): save the prices, read them back, then rerun interpretation and reply. A failed save
   // rejects so the box keeps its values and shows the error; nothing is rerun and nothing is ever sent.
   // PRICE_GAP_DECLINE: `decline` carries the items a person declined (or the whole request) to the rerun.
-  const resolvePriceGap = async (id: string, save: () => Promise<void>, decline?: { items: string[]; all: boolean }) => {
+  const resolvePriceGap = async (id: string, save: () => Promise<void>, decline?: { items: string[]; all: boolean }, write = true) => {
     if (state.drafts[id]?.busy) return;
     patchDraft(id, (x) => ({ ...x, busy: true }));
     try {
@@ -585,7 +605,7 @@ export function createRealStore() {
       } catch {
         /* the rerun reads the price list on the server; the next reload catches up */
       }
-      await actions_runRequest(id, decline);
+      await actions_runRequest(id, decline, write);
     } finally {
       patchDraft(id, (x) => (x.busy ? { ...x, busy: false } : x));
     }
@@ -873,13 +893,16 @@ export function createRealStore() {
       const channel = ch === "sms" || ch === "wa" ? ch : "email";
       state = {
         ...state,
-        drafts: { ...state.drafts, [id]: { text, v: "std", ch: channel, att: [], edited: true, warn: [], manual: true } },
+        drafts: { ...state.drafts, [id]: { text, v: "std", ch: channel, att: [], edited: true, warn: [], manual: true, own: true } },
       };
+      markOwnDraft(id);
       notify();
       scheduleDraftSave(id);
     },
     editDraft(id: string, text: string) {
-      patchDraft(id, (d) => ({ ...d, text, edited: true }));
+      const own = startsOwnDraft(state.drafts[id], text);
+      if (own) markOwnDraft(id);
+      patchDraft(id, (d) => ({ ...d, text, edited: true, ...(own ? { own: true } : {}) }));
       scheduleDraftSave(id);
     },
     addAtt(id: string, value: string) {
@@ -1186,6 +1209,12 @@ export function createRealStore() {
     // "Försök igen": rerun only the missing steps (a saved quote means interpretation already ran).
     retryAi,
     resolvePriceGap,
+    // QUESTION_CONTROL: "Fråga kunden igen" ('ask') or "Skicka offerten ändå" ('price') from the box "Frågor till
+    // kunden"; one reply through the same path as a rewrite, with the person's choice. Nothing is sent.
+    questionReply(id: string, mode: "ask" | "price") {
+      const d = state.drafts[id];
+      return d ? aiReply(id, d.v, mode) : Promise.resolve();
+    },
     resolvePriceChoice,
     chooseHold,
     caseAction,

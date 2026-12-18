@@ -51,7 +51,7 @@ export function PriceChoiceBox({ threadId, names, busy, compact = false }: { thr
       <Button variant="prototype" type="submit" className="btn btn-primary btn-sm" disabled={locked || !priceChoiceReady(rows, picks)}>{locked ? 'Uppdaterar offerten och skriver svar…' : 'Godkänn val'}</Button>
       {locked && <span className="spin" role="status" aria-label="Arbetar" />}
     </div>
-    <p className="xs muted price-choice-note">Priser exkl. moms. Inget skickas till kunden.</p>
+    <p className="xs muted price-choice-note">Priser exkl. moms.</p>
   </form>;
 }
 

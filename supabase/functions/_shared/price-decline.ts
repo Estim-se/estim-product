@@ -74,3 +74,37 @@ export function declinedItemsLine(choice: DeclineChoice): string {
     ? `INGÅR INTE: Företaget utför inte följande. Säg kort och vänligt att det inte ingår och prissätt bara resten: ${choice.items.join(', ')}.`
     : '';
 }
+
+// DECLINE_ONCE (plan item 31): a declined item is told to the customer once. Later replies leave it out unless the
+// customer asks about it, and never bring it up when the customer writes that it is solved elsewhere.
+
+const TOLD_NO = /\b(inte|ej|tyvärr|kan inte|utför inte)\b/i;
+const STOP = new Set(['installation', 'montering', 'byte', 'arbete', 'jobb', 'och', 'med', 'för', 'till', 'utan']);
+const words = (name: string) => key(name).split(/[^a-zåäö0-9]+/).filter(w => w.length >= 4 && !STOP.has(w));
+
+/**
+ * The declined items the company has already said no to: a sent company message (from 'vv' or 'ai') with a sentence
+ * that names the item (one of its distinctive words) and says no. A mention without a no (a question about it) does
+ * not count, so the no is always said once.
+ */
+export function declineTold(choice: DeclineChoice, messages: readonly { from: string; text: string }[]): string[] {
+  if (choice.all) return [];
+  const sentences = messages.filter(m => m.from === 'vv' || m.from === 'ai').flatMap(m => m.text.split(/(?<=[.!?])\s+|\n+/)).map(s => s.toLowerCase());
+  return choice.items.filter(name => {
+    const w = words(name);
+    return w.length > 0 && sentences.some(s => TOLD_NO.test(s) && w.some(x => s.includes(x)));
+  });
+}
+
+/** write-reply's context lines for declined items when DECLINE_ONCE covers the channel. */
+export function declinedItemsLineOnce(choice: DeclineChoice, messages: readonly { from: string; text: string }[]): string {
+  if (choice.all || !choice.items.length) return '';
+  const told = declineTold(choice, messages);
+  const fresh = choice.items.filter(name => !told.includes(name));
+  return [
+    fresh.length ? declinedItemsLine({ items: fresh, all: false }) : '',
+    told.length ? `INGÅR INTE (redan sagt till kunden): ${told.join(', ')}. Nämn det inte igen i det här svaret och prissätt det inte. `
+      + 'Enda undantaget: frågar kunden om det i sitt senaste meddelande, svara kort att ni inte utför det. '
+      + 'Skriver kunden att det är löst eller ordnat på annat håll, nämn det inte alls.' : '',
+  ].filter(Boolean).join('\n');
+}

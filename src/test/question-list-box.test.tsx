@@ -282,8 +282,9 @@ describe('the box above the draft', () => {
     fx.data = data;
     render(<Live />);
     const box = screen.getByText(/Se över utkastet\./).closest('.flag')!;
-    expect(box.textContent).toBe('Utkastet nämner en tid eller något firman lovat. Kontrollera att det stämmer med samtalet.Ett dokument som AI:n valde kunde inte bifogas.Se över utkastet.');
-    expect(box.querySelectorAll('.cmp-warn-line')).toHaveLength(3);
+    expect(box.textContent).toBe('Se över tider och dagar i utkastet. Kontrollera även andra löften mot konversationen, så att inget felaktigt utlovas.Ett dokument som AI:n valde kunde inte bifogas.Se över utkastet.');
+    expect(box.querySelectorAll('.cmp-warn-line')).toHaveLength(2);
+    expect(box.querySelector('.cmp-warn-note')?.textContent).toBe('Se över utkastet.');
     // The rules' own texts stay in the saved draft and are never shown.
     expect(screen.queryByText(/Åtagenderegel|Dokumentvalet/)).toBeNull();
     expect(screen.queryByText(/Ändra texten innan du skickar/)).toBeNull();
@@ -335,17 +336,21 @@ describe('the box above the draft', () => {
     expect(within(box()!).getByText('Hur många rum gäller det?')).toBeTruthy();
   });
 
-  it('is mounted once above the draft in the inbox, the phone view and Hem', () => {
+  it('is mounted once above the draft in the inbox and the phone view, and once in the new look\'s button row (also Hem\'s)', () => {
     const mounts: Record<string, string> = {
       'src/components/estim/composer.tsx': '{real&&<PersonDraftBox thread={t} />}{real&&<QuestionListBox thread={t} />}',
       'src/components/estim/mobile-thread.tsx': '{real&&<QuestionListBox thread={rt} compact />}',
-      'src/components/estim/v2/hem-page.tsx': '{real && <QuestionListBox thread={rt} short />}',
+      'src/components/estim/draft-tools.tsx': 'content: <QuestionListBox thread={thread} defaultOpen />',
     };
     for (const [file, mount] of Object.entries(mounts)) {
       const src = readFileSync(file, 'utf8');
       expect(src.split('<QuestionListBox').length - 1).toBe(1);
       expect(src).toContain(mount);
     }
+    // Hem shows the questions only through the button row.
+    const hem = readFileSync('src/components/estim/v2/hem-page.tsx', 'utf8');
+    expect(hem).not.toContain('<QuestionListBox');
+    expect(hem).toContain('<DraftTools thread={rt}');
   });
 });
 
@@ -398,5 +403,121 @@ describe('the workspace read', () => {
     const data = { ...snapshot(), lazy: true } as never;
     const merged = mergeThreadHistory(data, new Map([[TID, { messages: [], quotes: [], audit: [] }]]) as never);
     expect((merged as { questionLists?: unknown }).questionLists).toEqual({ [TID]: LIST });
+  });
+});
+
+// QUESTION_CONTROL (plan item 9): the craftsman closes questions and chooses the next reply.
+import { PRICE_ANYWAY_LINE, askAgainList, questionListBlock, readQuestionList, replyPlan, updateQuestionList } from '../../supabase/functions/_shared/question-list';
+import { allQuestionsClosed, questionControlOn, questionOpen, quoteSent } from '@/lib/question-list-box';
+import { FEATURE_FLAGS } from '../../supabase/functions/_shared/feature-flag';
+
+describe('QUESTION_CONTROL rules', () => {
+  const msgs = [
+    { from: 'kund', text: 'Hej, vad kostar det?', time: '2026-12-14T08:00:00Z' },
+    { from: 'ai', text: 'Finns det jordfelsbrytare?', time: '2026-12-14T08:30:00Z' },
+    { from: 'kund', text: 'Vi vill ha det klart i mars.', time: '2026-12-14T09:00:00Z' },
+  ];
+  const personList = { items: [
+    q('q1', 'Finns det jordfelsbrytare?', 'besvarad', { by: 'person', evidence: 'Ja, från 2015' }),
+    q('q2', 'Vill ni ha dimmer?', 'besvarad', { by: 'person', removed: true }),
+    q('q3', 'Hur stor är hallen?', 'oppen'),
+  ] } as QuestionList;
+
+  it('is a test-mode flag per channel', () => {
+    expect(FEATURE_FLAGS.QUESTION_CONTROL.parts).toEqual(['email', 'whatsapp']);
+  });
+
+  it('keeps a person\'s choice when the list is read and updated: the model can never reopen or re-add it', () => {
+    const stored = JSON.parse(JSON.stringify(personList));
+    const next = updateQuestionList(stored, ['Vill ni ha dimmer?', 'Finns det jordfelsbrytare?'], [{ question_id: 'q1', status: 'vet_inte', evidence: 'klart i mars' }], msgs);
+    expect(next.items).toHaveLength(3);
+    expect(next.items[0]).toMatchObject({ status: 'besvarad', by: 'person', evidence: 'Ja, från 2015' });
+    expect(next.items[1]).toMatchObject({ status: 'besvarad', by: 'person', removed: true });
+    expect(readQuestionList({ items: [{ id: 'q1', text: 'X?', by: 'modell', removed: 'ja' }] }).items[0]).not.toHaveProperty('by');
+  });
+
+  it('tells the AI the person\'s own answer and never asks a closed or removed question', () => {
+    const block = questionListBlock(personList, msgs);
+    expect(block).toContain('hantverkaren har själv svarat: "Ja, från 2015"');
+    expect(block).toContain('Vill ni ha dimmer? (hantverkaren har tagit bort frågan)');
+    expect(replyPlan(personList, msgs).ask.map(x => x.id)).toEqual(['q3']);
+  });
+
+  it('"Fråga kunden igen" may ask a question settled as unanswered once more; "Skicka offerten ändå" asks nothing', () => {
+    const settled = { items: [q('q4', 'Finns det jordfelsbrytare?', 'obesvarad', { asked: 2, asked_at: '2026-12-14T08:30:00Z' })] } as QuestionList;
+    expect(replyPlan(settled, msgs).remind).toEqual([]);
+    expect(replyPlan(askAgainList(settled), msgs).remind.map(x => x.id)).toEqual(['q4']);
+    expect(askAgainList(personList)).toEqual(personList);
+    expect(PRICE_ANYWAY_LINE).toContain('Ställ inga prisavgörande följdfrågor');
+  });
+
+  it('knows which questions are open, when all are closed and when the quote was sent', () => {
+    expect((['oppen', 'stalld', 'obesvarad', 'vet_inte'] as const).every(questionOpen)).toBe(true);
+    expect(questionOpen('besvarad') || questionOpen('uppskattat')).toBe(false);
+    expect(allQuestionsClosed(personList)).toBe(false);
+    expect(allQuestionsClosed({ items: personList.items.slice(0, 2) })).toBe(true);
+    expect(quoteSent([{ from: 'kund' }, { from: 'vv', quote: true }])).toBe(true);
+    expect(quoteSent([{ from: 'kund', quote: true }, { from: 'vv' }])).toBe(false);
+    expect(questionControlOn({ data: { features: { on: [], parts: { QUESTION_CONTROL: ['email'] }, testCompany: true, testCompanies: true } } }, { ch: 'email' })).toBe(true);
+    expect(questionControlOn({ data: { features: { on: [], parts: { QUESTION_CONTROL: ['email'] }, testCompany: true, testCompanies: true } } }, { ch: 'wa' })).toBe(false);
+  });
+
+  it('hides a removed question from the box', () => {
+    const ws = { data: { features: { on: [], parts: { QUESTION_LIST: ['email'] }, testCompany: true, testCompanies: true }, questionLists: { [TID]: personList } } };
+    expect(questionListFor(ws, { id: TID, ch: 'email' })?.items.map(x => x.id)).toEqual(['q1', 'q3']);
+  });
+});
+
+const control = vi.hoisted(() => ({ edit: vi.fn(async (_: unknown) => ({ ok: true })) }));
+vi.mock('@/lib/question-control.functions', () => ({ editQuestion: (input: unknown) => control.edit(input) }));
+
+describe('QUESTION_CONTROL in the box', () => {
+  const thread = { id: TID, ch: 'email', msgs: [{ from: 'kund', text: 'Hej', time: '08:00' }] } as never;
+  const ws = (parts: Record<string, string[]>) => ({ features: { on: [], parts, testCompany: true, testCompanies: true }, questionLists: { [TID]: LIST } });
+
+  it('is read-only while the flag is off for the channel', () => {
+    fx.data = ws({ QUESTION_LIST: ['email'], QUESTION_CONTROL: ['whatsapp'] });
+    render(<QuestionListBox thread={thread} />);
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+    expect(screen.queryByRole('button', { name: /Markera som besvarad/ })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Fråga kunden igen' })).toBeNull();
+  });
+
+  it('offers the three buttons on open questions only, and saves the choice without closing the box', async () => {
+    fx.data = ws({ QUESTION_LIST: ['email'], QUESTION_CONTROL: ['email'] });
+    render(<QuestionListBox thread={thread} />);
+    fireEvent.click(screen.getByRole('button', { expanded: false }));
+    expect(screen.getAllByRole('button', { name: /Markera som besvarad/ })).toHaveLength(4);
+    expect(screen.queryByRole('button', { name: 'Markera som besvarad: Hur många rum gäller det?' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Fråga kunden igen' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Skicka offerten ändå' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Ta bort frågan: Vill ni ha dimmer?' }));
+    await vi.waitFor(() => expect(control.edit).toHaveBeenCalledWith({ data: { threadId: TID, channel: 'email', questionId: 'q5', action: 'remove' } }));
+    await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Skriv svaret själv: Hur stor är hallen?' }) as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByRole('button', { name: 'Skriv svaret själv: Hur stor är hallen?' }));
+    fireEvent.change(screen.getByLabelText('Svar på: Hur stor är hallen?'), { target: { value: ' 8 kvm ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Spara svar' }));
+    await vi.waitFor(() => expect(control.edit).toHaveBeenLastCalledWith({ data: { threadId: TID, channel: 'email', questionId: 'q3', action: 'answer', answer: '8 kvm' } }));
+    expect(screen.getByRole('button', { expanded: true })).toBeTruthy();
+  });
+
+  it('keeps embedded questions accessible after either next-reply action', () => {
+    const reply = vi.fn();
+    fx.data = { ...ws({ QUESTION_LIST: ['email'], QUESTION_CONTROL: ['email'] }), realStore: undefined };
+    // The existing workspace mock reads realStore from fx.store.
+    fx.store = { questionReply: reply } as unknown as typeof fx.store;
+    render(<QuestionListBox thread={thread} defaultOpen />);
+    fireEvent.click(screen.getByRole('button', { name: 'Fråga kunden igen' }));
+    expect(reply).toHaveBeenCalledWith(TID, 'ask');
+    expect(screen.getByText('Hur många rum gäller det?')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Skicka offerten ändå' }));
+    expect(reply).toHaveBeenCalledWith(TID, 'price');
+    expect(screen.getByRole('button', { name: 'Fråga kunden igen' })).toBeTruthy();
+  });
+
+  it('is gone once the quote was sent', () => {
+    fx.data = ws({ QUESTION_LIST: ['email'], QUESTION_CONTROL: ['email'] });
+    const { container } = render(<QuestionListBox thread={{ id: TID, ch: 'email', msgs: [{ from: 'vv', text: 'Offert', time: '09:00', quote: true }] } as never} />);
+    expect(container.firstChild).toBeNull();
   });
 });

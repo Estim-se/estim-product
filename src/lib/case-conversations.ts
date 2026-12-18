@@ -175,7 +175,9 @@ export function conversationEntries<T extends Thread>(customerThreads: readonly 
     seen.add(key);
     if (!t.case?.conversation) { out.push(t); continue; }
     const cases = conversationCases(customerThreads, t);
-    const lead = conversationLead(cases, t);
+    // The entry stands for the whole conversation: it is won only when every case in it is won.
+    const shown = conversationLead(cases, t);
+    const lead = shown.status === 'vunnen' ? cases.find(c => c.status !== 'vunnen') ?? shown : shown;
     out.push({ ...lead, job: conversationTitle(cases, lead) });
   }
   return out;
@@ -206,6 +208,13 @@ export interface ConversationView {
 
 const firstAt = (t: Thread) => t.msgs.reduce((min, m) => (m.sentAt && m.sentAt < min ? m.sentAt : min), '￿');
 
+type CaseDraft = { text: string; manual?: boolean | undefined; edited?: boolean | undefined; warn?: readonly string[] | undefined; busy?: boolean | undefined } | undefined;
+/** A draft that counts as a reply in progress: text, a person's or the AI's work, or warnings. */
+export const caseHasDraft = (d: CaseDraft): boolean => Boolean(d && (d.text.trim() || d.manual || d.edited || d.warn?.length || d.busy));
+/** No case of the conversation has a reply in progress (a reply was sent and only the box for own text is left). */
+export const noReplyInProgress = (view: Pick<ConversationView, 'cases'> | null, drafts: Readonly<Record<string, CaseDraft>>): boolean =>
+  Boolean(view && !view.cases.some(c => caseHasDraft(drafts[c.id])));
+
 /** Null without conversation data for t: the view is today's. */
 export function conversationView(
   threads: readonly Thread[],
@@ -229,7 +238,7 @@ export function conversationView(
   entries.sort((a, b) => (a.message.sentAt ?? '').localeCompare(b.message.sentAt ?? '') || a.n - b.n);
   let newestCustomer: Thread | null = null;
   for (const e of entries) if (e.message.from === 'kund') newestCustomer = e.thread;
-  const hasDraft = (c: Thread) => { const d = drafts[c.id]; return Boolean(d && (d.text.trim() || d.manual || d.edited || d.warn?.length || d.busy)); };
+  const hasDraft = (c: Thread) => caseHasDraft(drafts[c.id]);
   // A case without a draft of its own does not hide another case's draft (a person's text, a reply in progress).
   const drafting = newestCustomer && (hasDraft(newestCustomer) || !cases.some(hasDraft))
     ? newestCustomer
@@ -380,3 +389,29 @@ export const CASE_TEXT = {
   choiceRegion: 'Nytt jobb i konversationen',
   borrowedTitle: 'Från tidigare ärenden',
 } as const;
+
+/** The quote drawer's row of quotes: one entry per case of the conversation that has a quote; empty with fewer than two. */
+export function quoteTabs(view: Pick<ConversationView, 'cases'> | null, openId: string): { id: string; label: string; current: boolean }[] {
+  const withQuote = (view?.cases ?? []).filter(c => c.q?.nr);
+  if (withQuote.length < 2) return [];
+  return withQuote.map(c => ({ id: c.id, label: `${caseTitle(c)} · #${c.q?.nr ?? ''}`, current: c.id === openId }));
+}
+/** The conversation's reply belongs to another case than the open quote's: this quote cannot be attached to it. */
+export function replyElsewhere(view: Pick<ConversationView, 'drafting'> | null, openId: string): Thread | null {
+  return view && view.drafting.id !== openId ? view.drafting : null;
+}
+
+export type ConversationQuote = { id: string; nr: string; quote: NonNullable<Thread['q']>; state: 'Utkast' | 'Skickad' | 'Vunnen' | 'Avslutad' };
+/**
+ * The quotes of t's conversation for its card in the customer overview: those not won first, won ones to the right.
+ * Empty with fewer than two quotes: the card then shows its one quote as today.
+ */
+export function conversationQuotes(threads: readonly Thread[], t: Thread): ConversationQuote[] {
+  if (!t.case?.conversation) return [];
+  const sent = (c: Thread) => c.msgs.some(m => m.from !== 'kund' && m.from !== 'sys' && Boolean(m.quote));
+  const rows = conversationCases(threads, t).flatMap((c): ConversationQuote[] => c.q?.nr
+    ? [{ id: c.id, nr: c.q.nr, quote: c.q, state: c.case?.completedAt ? 'Avslutad' : c.status === 'vunnen' ? 'Vunnen' : sent(c) ? 'Skickad' : 'Utkast' }] : []);
+  if (rows.length < 2) return [];
+  const done = (r: ConversationQuote) => (r.state === 'Vunnen' || r.state === 'Avslutad' ? 1 : 0);
+  return rows.map((r, i) => ({ r, i })).sort((a, b) => done(a.r) - done(b.r) || a.i - b.i).map(x => x.r);
+}

@@ -11,6 +11,10 @@ import {
 } from './quote-delivery-flag';
 import { generateQuotePdf } from './quote-pdf-server';
 import { caseParentQuoteNr } from './thread-cases.server';
+import { featurePartsForCompany } from './test-company.server';
+import { chosenJobName } from './quote-job-name';
+import { personJobName } from './quote-job-name.server';
+import { threadChannel } from '../../supabase/functions/_shared/feature-flag';
 
 export const QUOTE_PDF_BUCKET = 'quote-pdfs';
 const DEFAULT_VALIDITY_DAYS = 30;
@@ -101,6 +105,15 @@ export async function prepareSentQuoteDelivery(
   if (threadRes.error || !threadRes.data || quoteRes.error || !quoteRes.data || companyRes.error || !companyRes.data) {
     return fail('Offertunderlaget kunde inte läsas. Svaret skickades inte.');
   }
+  // QUOTE_JOB_NAME (off by default): "Uppdrag" is the job this quote is about, not the conversation's first subject.
+  // Off, or a failed read: today's threads.job and no extra read.
+  let job: string = threadRes.data.job;
+  const part = threadChannel(input.channel);
+  if (part && (await featurePartsForCompany(admin, input.companyId, 'QUOTE_JOB_NAME', env).catch(() => [] as string[])).includes(part)) {
+    const title = await (admin as unknown as SupabaseClient).from('threads').select('job_title:interpretation->>job_title').eq('id', input.threadId).eq('company_id', input.companyId).maybeSingle();
+    // A name a person gave in the quote drawer wins (docs/channels/quote-job-name.sql; none without the table).
+    job = chosenJobName(await personJobName(admin, input.companyId, input.threadId), title.error ? null : (title.data as { job_title?: unknown } | null)?.job_title, job);
+  }
   if (profileRes.error && !missingTable(profileRes.error.code)) {
     return fail('Företagets offertprofil kunde inte läsas. Svaret skickades inte.');
   }
@@ -142,7 +155,7 @@ export async function prepareSentQuoteDelivery(
     add_on: addOn,
     issued_at: issued.toISOString(),
     expires_at: expires.toISOString(),
-    job: threadRes.data.job,
+    job,
     company: {
       name: companyRes.data.name,
       email: companyRes.data.reply_to_email || mailboxEmail || null,

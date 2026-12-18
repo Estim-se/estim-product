@@ -2,6 +2,7 @@
 // Flag-off and uncovered channels must leave Hem and mobile unchanged. Synthetic data only.
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { CASE_CHOICE_WAIT_PREFIX } from '@/lib/case-conversations';
 import { useSyncExternalStore } from 'react';
 import { createRealStore } from '@/lib/real-store';
 import { CASE_TEXT, WON_OPEN_TEXT, type CaseActionResult } from '@/lib/case-conversations';
@@ -114,6 +115,7 @@ type Opts = {
   addOnB?: boolean;
   questionsForB?: QuestionList | null;
   quoteB?: boolean;
+  moreParts?: Record<string, string[]>;
 };
 
 function snapshot(opts: Opts = {}) {
@@ -121,6 +123,7 @@ function snapshot(opts: Opts = {}) {
     caseParts = ['email'],
     questionParts = ['email'],
     priceGapChannels = [],
+    moreParts = {},
     channel = 'email',
     tables = true,
     statusA = 'skickad',
@@ -148,6 +151,7 @@ function snapshot(opts: Opts = {}) {
   const parts: Record<string, string[]> = {};
   if (caseParts.length) parts['CASES'] = caseParts;
   if (questionParts.length) parts['QUESTION_LIST'] = questionParts;
+  Object.assign(parts, moreParts);
   const quotes = [
     { id: 'q1', company_id: 'c1', thread_id: A, nr: '1002', version: 1, owners: 1, add_on: false, prisform: 'ungefar', lines: [{ t: 'Elarbete', typ: 'arbete', q: 4, u: 'h', p: 650, rot: true }], status: 'skickad', created_at: '2026-12-14T08:30:00Z' },
     ...(quoteB ? [{ id: 'q2', company_id: 'c1', thread_id: B, nr: '1003', version: 1, owners: 1, add_on: addOnB, prisform: 'ungefar', lines: [{ t: 'Laddbox', typ: 'arbete', q: 2, u: 'h', p: 650, rot: true }], status: 'utkast', created_at: '2026-12-14T10:02:00Z' }] : []),
@@ -253,7 +257,8 @@ describe('Hem with CASES, PriceGapBox and short QuestionListBox', () => {
 
     // CaseChoiceBox works directly on Hem.
     const box = within(screen.getByRole('region', { name: CASE_TEXT.choiceRegion }));
-    expect(box.getByText(CASE_TEXT.choiceTitle('Laddbox'))).toBeTruthy();
+    // The title is the open panel's heading in the draft's tool row.
+    expect(screen.getByText(CASE_TEXT.choiceTitle('Laddbox'))).toBeTruthy();
     fx.answer = { ok: true, action: 'samma', threadId: A } satisfies CaseActionResult;
     await act(async () => { fireEvent.click(box.getByRole('button', { name: CASE_TEXT.same })); });
     await waitFor(() => expect(reload).toHaveBeenCalled());
@@ -282,6 +287,33 @@ describe('Hem with CASES, PriceGapBox and short QuestionListBox', () => {
     expect(unreadThreads(snap.threads).map(t => t.id)).toEqual([A]);
   });
 
+  it('asks for the price first: the "Nytt jobb" choice waits while the price box is shown, and comes back after it', () => {
+    const waiting = { priceGapChannels: ['email'], moreParts: { PRICE_BEFORE_NEW_JOB: ['email'] }, draftB: { text: '', warn: ['Pris saknas: Installation laddbox', `${CASE_CHOICE_WAIT_PREFIX} välj Lägg i samma offert, Eget ärende eller Fråga kunden.`], review: true } };
+    setup(waiting);
+    show(<HemPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Lind' }));
+    expect(screen.getByRole('form', { name: 'Pris saknas' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Nytt jobb/ })).toBeNull();
+    expect(screen.queryByRole('region', { name: CASE_TEXT.choiceRegion })).toBeNull();
+    // Every button of the row waits for the price.
+    expect(screen.queryByRole('group', { name: 'Stöd för svarsutkastet' })).toBeNull();
+    // The reply is not edited from Hem either while the price waits.
+    for (const edit of screen.getAllByRole('button', { name: /^Redigera sva/ })) expect((edit as HTMLButtonElement).disabled).toBe(true);
+    cleanup();
+    // Flag off: the choice is offered beside the price box, as before.
+    setup({ ...waiting, moreParts: {} });
+    show(<HemPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Lind' }));
+    for (const edit of screen.getAllByRole('button', { name: /^Redigera sva/ })) expect((edit as HTMLButtonElement).disabled).toBe(false);
+    expect(screen.getByRole('button', { name: /^Nytt jobb/ })).toBeTruthy();
+    cleanup();
+    // No price is asked for: the choice is offered as before.
+    setup({ moreParts: { PRICE_BEFORE_NEW_JOB: ['email'] } });
+    show(<HemPage />);
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Lind' }));
+    expect(screen.getByRole('button', { name: /^Nytt jobb/ })).toBeTruthy();
+  });
+
   it('shows PriceGapBox on Hem for an empty missing-price draft and saves without sending', async () => {
     fx.rpc.mockResolvedValue({ data: 1, error: null });
     const { ai, write } = setup({
@@ -303,17 +335,19 @@ describe('Hem with CASES, PriceGapBox and short QuestionListBox', () => {
     expect(write).not.toHaveBeenCalled();
   });
 
-  it('renders QuestionListBox on Hem as a short expandable row ("2 frågor öppna")', () => {
+  it('keeps the questions on Hem behind the "Frågor" button of the tool row ("1 av 3 besvarade")', () => {
     setup({ choice: null, questionsForB: QUESTIONS });
     show(<HemPage />);
     fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Lind' }));
-    const region = screen.getByRole('region', { name: 'Frågor till kunden' });
-    const btn = within(region).getByRole('button', { name: '2 frågor öppna' });
-    expect(region.classList.contains('question-list-short')).toBe(true);
+    const btn = screen.getByRole('button', { name: 'Frågor 1 av 3 besvarade' });
     expect(btn.getAttribute('aria-expanded')).toBe('false');
-    expect(within(region).queryByText('Var sitter elcentralen?')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Frågor till kunden' })).toBeNull();
+    // The panel is mounted but hidden until its button is pressed.
+    expect(screen.getByText('Var sitter elcentralen?').closest('[hidden]')).toBeTruthy();
     fireEvent.click(btn);
     expect(btn.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('Var sitter elcentralen?').closest('[hidden]')).toBeNull();
+    const region = screen.getByRole('region', { name: 'Frågor till kunden' });
     expect(within(region).getByText('Var sitter elcentralen?')).toBeTruthy();
     expect(within(region).getByText('Kunden: "fyra uttag"')).toBeTruthy();
   });

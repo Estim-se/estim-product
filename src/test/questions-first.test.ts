@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  QUESTION_ROUNDS, QUESTIONS_FIRST_FACTS_LINE, QUESTIONS_FIRST_PRICE_LINE, QUESTIONS_FIRST_PROBLEM, companyReplies, questionsFirst,
+  QUESTION_ROUNDS, QUESTIONS_FIRST_FACTS_LINE, QUESTIONS_FIRST_PRICE_LINE, QUESTIONS_FIRST_PROBLEM, companyReplies, priceBoxBeforeQuestions, questionsFirst,
 } from '../../supabase/functions/_shared/questions-first';
 import { FEATURE_FLAGS } from '../../supabase/functions/_shared/feature-flag';
 
@@ -48,5 +48,21 @@ describe('the instructions', () => {
 
   it('is a test-mode flag for email and WhatsApp', () => {
     expect(FEATURE_FLAGS.QUESTIONS_FIRST.parts).toEqual(['email', 'whatsapp']);
+  });
+});
+
+describe('the price box before the questions (PRICE_GAP_FIRST, plan item 19)', () => {
+  const round = { askFirst: true, caseAsk: false, choiceWait: false, missing: 1 };
+  it('comes first only in a question round with work that has no price', () => {
+    expect(priceBoxBeforeQuestions(round)).toBe(true);
+    expect(priceBoxBeforeQuestions({ ...round, missing: 0 })).toBe(false);
+    expect(priceBoxBeforeQuestions({ ...round, askFirst: false })).toBe(false);
+  });
+  it('never while a case choice asks the customer or waits for the craftsman', () => {
+    expect(priceBoxBeforeQuestions({ ...round, caseAsk: true })).toBe(false);
+    expect(priceBoxBeforeQuestions({ ...round, choiceWait: true })).toBe(false);
+  });
+  it('is a test-mode flag for email and WhatsApp', () => {
+    expect(FEATURE_FLAGS.PRICE_GAP_FIRST.parts).toEqual(['email', 'whatsapp']);
   });
 });

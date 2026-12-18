@@ -24,7 +24,7 @@ vi.mock('@/lib/support/support.functions', () => ({
 // Everything the form asks the server for on its own acts for the signed-in person's own company: refused in support mode.
 vi.mock('@/lib/email-client', () => ({ getEmailConnection: fx.blocked, startEmailConnect: fx.blocked, disconnectEmail: fx.blocked }));
 vi.mock('@/lib/channel-autoreply.functions', () => ({ getChannelAutoReply: fx.blocked, saveChannelAutoReply: fx.blocked }));
-vi.mock('@/lib/autoreply-price.functions', () => ({ getAutoReplyPrice: fx.blocked, saveAutoReplyPrice: fx.blocked, getAutoReplyPriceAvailable: fx.blocked }));
+vi.mock('@/lib/autoreply-price.functions', () => ({ getAutoReplyPrice: fx.blocked, saveAutoReplyPrice: fx.blocked, saveAutoReplyPriceKinds: fx.blocked, getAutoReplyPriceAvailable: fx.blocked }));
 vi.mock('@/lib/quote-settings.functions', () => ({ getQuoteProfileSettings: fx.blocked, saveQuoteProfileSettings: fx.blocked }));
 vi.mock('@/components/estim/company-logo', () => ({ CompanyLogo: () => <p>Egen logotyp</p> }));
 vi.mock('@/components/estim/workspace-provider', async () => ({ useWorkspace: (await import('@/components/estim/workspace-context')).useWorkspace }));

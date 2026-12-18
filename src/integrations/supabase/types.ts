@@ -653,6 +653,42 @@ export type Database = {
           },
         ]
       }
+      company_autoreply_price_kinds: {
+        Row: {
+          channel: string
+          company_id: string
+          estimates: boolean
+          list_prices: boolean
+          updated_at: string
+          updated_by: string | null
+        }
+        ComputedFields: never
+        Insert: {
+          channel: string
+          company_id: string
+          estimates?: boolean
+          list_prices?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Update: {
+          channel?: string
+          company_id?: string
+          estimates?: boolean
+          list_prices?: boolean
+          updated_at?: string
+          updated_by?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_autoreply_price_kinds_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       company_branding: {
         Row: {
           company_id: string
@@ -941,6 +977,51 @@ export type Database = {
             columns: ["invitation_id"]
             isOneToOne: true
             referencedRelation: "company_invitations"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      company_job_bank: {
+        Row: {
+          ask_again_at: string | null
+          company_id: string
+          created_at: string
+          created_by: string | null
+          does: boolean
+          id: string
+          name: string
+          source: string
+          updated_at: string
+        }
+        ComputedFields: never
+        Insert: {
+          ask_again_at?: string | null
+          company_id?: string
+          created_at?: string
+          created_by?: string | null
+          does: boolean
+          id?: string
+          name: string
+          source?: string
+          updated_at?: string
+        }
+        Update: {
+          ask_again_at?: string | null
+          company_id?: string
+          created_at?: string
+          created_by?: string | null
+          does?: boolean
+          id?: string
+          name?: string
+          source?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "company_job_bank_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
             referencedColumns: ["id"]
           },
         ]
@@ -2039,6 +2120,46 @@ export type Database = {
             columns: ["company_id"]
             isOneToOne: false
             referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      quote_job_names: {
+        Row: {
+          company_id: string
+          name: string
+          thread_id: string
+          updated_at: string
+          updated_by: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          name: string
+          thread_id: string
+          updated_at?: string
+          updated_by: string
+        }
+        Update: {
+          company_id?: string
+          name?: string
+          thread_id?: string
+          updated_at?: string
+          updated_by?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "quote_job_names_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "quote_job_names_thread_id_fkey"
+            columns: ["thread_id"]
+            isOneToOne: true
+            referencedRelation: "threads"
             referencedColumns: ["id"]
           },
         ]
@@ -4932,6 +5053,46 @@ export type Database = {
           },
         ]
       }
+      thread_ongoing_closed: {
+        Row: {
+          closed_at: string
+          closed_by: string
+          company_id: string
+          item: string
+          message_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          closed_at?: string
+          closed_by: string
+          company_id: string
+          item: string
+          message_id: string
+        }
+        Update: {
+          closed_at?: string
+          closed_by?: string
+          company_id?: string
+          item?: string
+          message_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "thread_ongoing_closed_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "thread_ongoing_closed_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       threads: {
         Row: {
           asks: NonNullable<Json>
@@ -5019,6 +5180,46 @@ export type Database = {
             foreignKeyName: "threads_suggested_merge_thread_id_fkey"
             columns: ["suggested_merge_thread_id"]
             isOneToOne: false
+            referencedRelation: "threads"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      visit_person_choices: {
+        Row: {
+          company_id: string
+          rejected_at: string
+          rejected_by: string
+          scope: string
+          thread_id: string
+        }
+        ComputedFields: never
+        Insert: {
+          company_id: string
+          rejected_at?: string
+          rejected_by: string
+          scope: string
+          thread_id: string
+        }
+        Update: {
+          company_id?: string
+          rejected_at?: string
+          rejected_by?: string
+          scope?: string
+          thread_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "visit_person_choices_company_id_fkey"
+            columns: ["company_id"]
+            isOneToOne: false
+            referencedRelation: "companies"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "visit_person_choices_thread_id_fkey"
+            columns: ["thread_id"]
+            isOneToOne: true
             referencedRelation: "threads"
             referencedColumns: ["id"]
           },
@@ -5225,6 +5426,16 @@ export type Database = {
           p_safe_kind?: string
         }
         Returns: string
+      }
+      estim_autoreply_price_allowed: {
+        Args: {
+          p_channel: string
+          p_company_id: string
+          p_draft_attachments: Json
+          p_draft_text: string
+          p_thread_id: string
+        }
+        Returns: boolean
       }
       estim_begin_tender_analysis: { Args: { tid: string }; Returns: string }
       estim_cancel_whatsapp_request: {
@@ -5582,10 +5793,22 @@ export type Database = {
       }
       estim_norm_phone: { Args: { p: string }; Returns: string }
       estim_onboard: { Args: { payload: Json }; Returns: string }
+      estim_ongoing_close: {
+        Args: { item_key: string; mid: string }
+        Returns: Json
+      }
       estim_prepare_auto_send: { Args: { jid: string }; Returns: string }
       estim_prepare_send: { Args: { tid: string }; Returns: string }
       estim_prepare_send_reviewed: { Args: { tid: string }; Returns: string }
+      estim_question_list_edit: {
+        Args: { action: string; answer?: string; qid: string; tid: string }
+        Returns: Json
+      }
       estim_quote: { Args: { payload: Json; tid: string }; Returns: number }
+      estim_quote_job_name: {
+        Args: { p_name: string; tid: string }
+        Returns: Json
+      }
       estim_quote_pdf_cleanup: {
         Args: { p_limit?: number; p_orphan_hours?: number }
         Returns: {
@@ -5801,6 +6024,27 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      estim_save_channel_autoreply_price_kinds: {
+        Args: {
+          p_channel: string
+          p_estimates: boolean
+          p_list_prices: boolean
+        }
+        Returns: {
+          channel: string
+          company_id: string
+          estimates: boolean
+          list_prices: boolean
+          updated_at: string
+          updated_by: string | null
+        }
+        SetofOptions: {
+          from: "*"
+          to: "company_autoreply_price_kinds"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       estim_save_invitation: {
         Args: {
           actor: string
@@ -5921,6 +6165,16 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      estim_visit_person_reject: {
+        Args: {
+          expected_items: Json
+          expected_job: string
+          expected_place: string
+          scope_key: string
+          tid: string
+        }
+        Returns: Json
       }
       estim_withdraw_sent_quote: {
         Args: { p_sent_quote_id: string }

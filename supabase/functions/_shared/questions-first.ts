@@ -55,3 +55,11 @@ export const QUESTIONS_FIRST_FACTS_LINE = 'FAKTA: Inga belopp i det här svaret.
 
 /** The problem write-reply's check returns when an amount slipped in anyway. */
 export const QUESTIONS_FIRST_PROBLEM = 'Fråga först: inga belopp ännu, ställ bara de prisavgörande frågorna';
+
+/**
+ * PRICE_GAP_FIRST (plan item 19): whether the price box may come before the questions. Only in a question round that
+ * would otherwise hide work without a price, and never while a case choice asks or waits.
+ */
+export function priceBoxBeforeQuestions(input: { askFirst: boolean; caseAsk: boolean; choiceWait: boolean; missing: number }): boolean {
+  return input.askFirst && !input.caseAsk && !input.choiceWait && input.missing > 0;
+}

@@ -6,6 +6,7 @@ import { Icon } from "./icon";
 import { useEstim } from "./store-provider";
 import { useWorkspace } from "./workspace-provider";
 import { personWroteDraft } from "@/lib/merge-redraft";
+import { featurePartVisible } from "@/lib/feature-flag";
 
 const HEADINGS = {
   form: "Godkänn avsändare (formulärmejl)",
@@ -28,7 +29,9 @@ const DESCRIPTIONS = {
  */
 export function EmailIdentityCard({ thread: t }: { thread: Thread }) {
   const { state, actions } = useEstim();
-  const { mode, data } = useWorkspace();
+  const workspace = useWorkspace();
+  const { mode, data } = workspace;
+  const hintOff = featurePartVisible(workspace, 'LOOK_FIXES', 'merge_hint_off');
   const pending = t.pendingSender ?? null;
   const [name, setName] = useState(pending?.name ?? "");
   const [email, setEmail] = useState(pending?.email ?? "");
@@ -55,9 +58,10 @@ export function EmailIdentityCard({ thread: t }: { thread: Thread }) {
   }, [pending, data?.customers, email, t.customerId]);
 
   const mergeTarget = useMemo(() => {
-    if (!t.suggestedMergeThreadId || t.suggestedMergeThreadId === t.id) return null;
+    // LOOK_FIXES part merge_hint_off: the hint is gone (one conversation holds several cases); manual merge stays.
+    if (hintOff || !t.suggestedMergeThreadId || t.suggestedMergeThreadId === t.id) return null;
     return state.threads.find((x) => x.id === t.suggestedMergeThreadId) ?? null;
-  }, [t.suggestedMergeThreadId, t.id, state.threads]);
+  }, [hintOff, t.suggestedMergeThreadId, t.id, state.threads]);
 
   const runBusy = (kind: "approve" | "merge", result: unknown) => {
     if (result && typeof (result as Promise<unknown>).finally === "function") {

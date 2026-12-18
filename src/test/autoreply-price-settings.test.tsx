@@ -5,12 +5,12 @@ import { CompanyForm } from '@/components/estim/company-form';
 
 // Inställningar → AI: the light price switch per channel (flag AUTOREPLY_LIGHT_PRICES), saved with the form.
 const fixture = vi.hoisted(() => ({
-  mutate: vi.fn(), refresh: vi.fn(), readAuto: vi.fn(), saveAuto: vi.fn(), readPrice: vi.fn(), savePrice: vi.fn(),
+  mutate: vi.fn(), refresh: vi.fn(), readAuto: vi.fn(), saveAuto: vi.fn(), readPrice: vi.fn(), savePrice: vi.fn(), saveKinds: vi.fn(),
   role: 'ägare' as string, whatsappAutoReply: false,
 }));
 vi.mock('@/lib/email-client', () => ({ getEmailConnection: vi.fn(async () => null), startEmailConnect: vi.fn(), disconnectEmail: vi.fn() }));
 vi.mock('@/lib/channel-autoreply.functions', () => ({ getChannelAutoReply: fixture.readAuto, saveChannelAutoReply: fixture.saveAuto }));
-vi.mock('@/lib/autoreply-price.functions', () => ({ getAutoReplyPrice: fixture.readPrice, saveAutoReplyPrice: fixture.savePrice, getAutoReplyPriceAvailable: vi.fn() }));
+vi.mock('@/lib/autoreply-price.functions', () => ({ saveAutoReplyPriceKinds: fixture.saveKinds, getAutoReplyPrice: fixture.readPrice, saveAutoReplyPrice: fixture.savePrice, getAutoReplyPriceAvailable: vi.fn() }));
 vi.mock('@/lib/quote-settings.functions', () => ({ getQuoteProfileSettings: vi.fn(async () => ({ enabled: false })), saveQuoteProfileSettings: vi.fn() }));
 vi.mock('@tanstack/react-start', async (importOriginal) => ({ ...await importOriginal<typeof import('@tanstack/react-start')>(), useServerFn: (fn: unknown) => fn }));
 vi.mock('@/components/estim/top-header', () => ({ TopHeader: () => null }));
@@ -84,5 +84,52 @@ describe('light prices in Inställningar → AI', () => {
     const view = renderAi();
     const price = await view.findByRole('switch', { name: PRICE_MAIL }) as HTMLButtonElement;
     expect(price.disabled).toBe(true);
+  });
+
+  // Price kinds (docs/channels/autoreply-price-kinds.sql): the switch is the heading of two choices.
+  describe('the two choices under the switch', () => {
+    const LIST = 'Priser ur prislistan (Mejl)', ESTIMATE = 'Prisuppskattning med offert (Mejl)';
+    const off = { listPrices: false, estimates: false };
+
+    it('are not offered while the SQL is missing', async () => {
+      fixture.readAuto.mockResolvedValue(mailOn);
+      fixture.readPrice.mockResolvedValue({ enabled: true, lightPrices: { whatsapp: false, email: true } });
+      const view = renderAi();
+      await view.findByRole('switch', { name: PRICE_MAIL });
+      expect(view.queryByRole('switch', { name: LIST })).toBeNull();
+      expect(view.queryByRole('switch', { name: ESTIMATE })).toBeNull();
+    });
+
+    it('show only while the switch is on, and are saved with the form', async () => {
+      fixture.readAuto.mockResolvedValue(mailOn);
+      fixture.readPrice.mockResolvedValue({ enabled: true, lightPrices: { whatsapp: false, email: false }, kinds: { whatsapp: off, email: off } });
+      fixture.savePrice.mockResolvedValue({ ok: true, channel: 'email', lightPrices: true });
+      fixture.saveKinds.mockResolvedValue({ ok: true, channel: 'email', kind: { listPrices: true, estimates: false } });
+      fixture.mutate.mockResolvedValue({}); fixture.refresh.mockResolvedValue(undefined);
+      const view = renderAi();
+      const price = await view.findByRole('switch', { name: PRICE_MAIL });
+      expect(view.queryByRole('switch', { name: LIST })).toBeNull();
+      fireEvent.click(price);
+      const list = view.getByRole('switch', { name: LIST });
+      expect(view.getByRole('switch', { name: ESTIMATE }).getAttribute('aria-checked')).toBe('false');
+      fireEvent.click(list);
+      expect(list.getAttribute('aria-checked')).toBe('true');
+      expect(fixture.saveKinds).not.toHaveBeenCalled();
+      fireEvent.click(view.getByRole('button', { name: 'Spara inställningar' }));
+      await waitFor(() => expect(fixture.saveKinds).toHaveBeenCalledWith({ data: { channel: 'email', listPrices: true, estimates: false } }));
+      expect(fixture.savePrice).toHaveBeenCalledWith({ data: { channel: 'email', lightPrices: true } });
+    });
+
+    it('a member who is not an owner cannot change them', async () => {
+      fixture.role = 'anställd';
+      fixture.readAuto.mockResolvedValue(mailOn);
+      fixture.readPrice.mockResolvedValue({ enabled: true, lightPrices: { whatsapp: false, email: true }, kinds: { whatsapp: off, email: off } });
+      const view = renderAi();
+      const list = await view.findByRole('switch', { name: LIST });
+      expect((list as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(list);
+      expect(list.getAttribute('aria-checked')).toBe('false');
+      expect(fixture.saveKinds).not.toHaveBeenCalled();
+    });
   });
 });

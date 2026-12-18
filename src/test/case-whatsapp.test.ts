@@ -81,6 +81,22 @@ describe('CASES whatsapp part off: today\'s receive, byte for byte', () => {
 describe('CASES whatsapp part on: the chat is the conversation', () => {
   const on = { CASES: 'whatsapp' };
 
+  it('a reply to the same/separate quote question stays in the existing case, also on WhatsApp', async () => {
+    const db = waDb({ ...chat({ status: 'skickad' }),
+      case_choices: [{ company_id: 'c1', thread_id: 'w-open', parent_thread_id: 'w-won', state: 'fraga' }],
+      messages: [{ id: 'out', company_id: 'c1', thread_id: 'w-open', from: 'vv', delivery_status: 'sent',
+        text: 'Samma eller egen offert?', sent_at: '2026-12-13T09:00:00Z', created_at: '2026-12-13T09:00:00Z' }],
+    });
+    const text = 'Ca. 5 meter hög, två meter diameter.\nDen kan vi lägga i en egen offert.';
+    const call = answer({ cases: [{ case: 'new', relation: 'ny_forfragan', separate: true, evidence: [text] }] });
+    await receiveIncoming(db, 'c1', { ...INPUT, text }, on, call);
+    expect(calls(db, 'estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'w-open', mode: 'join' })]);
+    expect(calls(db, 'estim_case_receive_new')).toEqual([]);
+    expect(calls(db, 'estim_receive')).toEqual([]);
+    expect(calls(db, 'estim_case_choice_open')).toEqual([]);
+    expect(db.rows('threads')).toHaveLength(2);
+  });
+
   it('the chat\'s current case is the newest open thread, else the latest', () => {
     expect(chatAnchor(chat().threads as never)).toBe('w-open');
     expect(chatAnchor([chat().threads[1]] as never)).toBe('w-won');

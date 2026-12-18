@@ -1019,7 +1019,8 @@ html:has(.ui-v2.v2-shell) body[data-scroll-locked] { margin-right: 0 !important;
 .ui-v2 .v2-hem-review-editor { width: 100%; min-width: 0; min-height: 160px; padding: 12px; border: 1px solid var(--v2-muted); border-radius: 8px; background: var(--v2-card); color: var(--v2-ink); font: 400 16px/1.5 var(--v2-font-body); resize: vertical; }
 .ui-v2 .v2-hem-review-editor:focus-visible { outline: 2px solid var(--v2-ink); outline-offset: 2px; }
 .ui-v2 .v2-hem-review-att, .ui-v2 .v2-hem-review-warn { margin: 0 0 4px; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 14px; }
-.ui-v2 .v2-hem-review-warn li { display: flex; gap: 6px; align-items: center; color: var(--v2-warn, #b45309); }
+.ui-v2 .v2-hem-review-warn li { display: flex; gap: 6px; align-items: flex-start; color: var(--v2-warn, #b45309); }
+.ui-v2 .v2-hem-review-warn .v2-hem-review-note { margin-top: 4px; }
 .ui-v2 .v2-quote-att { display: flex; align-items: center; gap: 6px; margin: 4px 0; padding: 8px 10px; border-radius: 12px; background: var(--v2-card); border: 1px solid var(--v2-tonal); min-width: 0; }
 .ui-v2 .v2-quote-att-in-composer { margin: 0; background: var(--v2-tile); }
 .ui-v2 .v2-quote-att-open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding: 4px 6px 4px 4px; margin: -4px 0 -4px -4px; border: 0; border-radius: 9px; background: transparent; color: var(--v2-ink); font: inherit; text-align: left; cursor: pointer; transition: background .15s; }
@@ -1825,6 +1826,70 @@ html:has(.ui-v2.v2-shell), html:has(.ui-v2.v2-shell) body { background: #fff; }
   .ui-v2 .v2-ib-band.v2-ib-band-arrow .v2-ib-back::after { content: ''; position: absolute; inset: 0 -8px; }
 }
 .ui-v2 .team-message-warn { background: var(--v2-risk-bg); border-color: var(--v2-risk-bg); color: var(--v2-risk); }
+
+/* LOOK_FIXES part top_cards (plan item 4): the conversation's boxes are as high as their content. The stack is a grid
+   with the column's height, and a grid shares free height between its rows, which made the customer card and
+   "Förberett för dig" tall with empty space in a short conversation. The customer card's outline is drawn inside the
+   card, because the scrolling stack has no top padding and clipped the outer line. */
+.ui-v2 .v2-ib-stack.v2-ib-stack-fit { align-content: start; }
+@media (min-width: 1280px) {
+  .ui-v2 .v2-ib-thread .v2-ib-stack-fit > .v2-ib-sum { box-shadow: inset 0 0 0 1px var(--v2-line); }
+}
+/* LOOK_FIXES part quote_card_width (plan item 10): the sent quote's card takes the message's whole width. */
+.msg .qcard.qcard-wide { max-width: none; width: 100%; }
+
+/* Draft disclosures share Skicka's palette; the open panel stays light for readable forms. */
+.ui-v2 .draft-tool { min-height: 38px; border-radius: 12px; padding: 0 12px; background: var(--v2-ink); color: var(--v2-card); border: 1px solid var(--v2-ink); font-weight: 500; }
+.ui-v2 .draft-tool:hover { background: var(--v2-dark-tonal); }
+/* LOOK_FIXES part replying_in_box: which job the reply is about, in the reply box under the AI's summary row. */
+.ui-v2 .composer > .case-replying { margin: 0; padding: 12px 18px 0; font-size: 13px; font-weight: 600; color: var(--v2-ink); }
+/* Hem's review names the job the same way: dark and semibold, close to the buttons under it. */
+.ui-v2 .case-replying-strong > .case-replying { margin: 0 0 -2px; font-size: 13px; font-weight: 600; color: var(--v2-ink); }
+.ui-v2 .composer > .case-replying + .cmp-b, .ui-v2 .v2-ib-reply-dark .composer > .case-replying + .cmp-b { padding-top: 6px; }
+/* The answer row in "Frågor till kunden": both buttons share one shape; saving is the purple one. */
+.ui-v2 .question-list-write .btn { height: 36px; min-height: 36px; padding: 0 14px; border-radius: 10px; font-size: 14px; font-weight: 500; box-shadow: none; }
+.ui-v2 .question-list-write .btn-primary { background: var(--v2-ink); color: var(--v2-card); border: 1px solid var(--v2-ink); }
+/* A box that asks the craftsman for an answer (price, "Gör ni detta?") has a heading that stands out: purple, white text. */
+.ui-v2 form.price-gap-look > .price-gap-head { background: var(--v2-ink); color: var(--v2-card); border-radius: 12px; padding: 12px 14px; }
+.ui-v2 form.price-gap-look > .price-gap-head b, .ui-v2 form.price-gap-look > .price-gap-head span, .ui-v2 form.price-gap-look > .price-gap-head svg { color: var(--v2-card); }
+.ui-v2 form.price-gap-look > .price-gap-head .muted { color: var(--v2-card); opacity: .82; }
+/* PRICE_BEFORE_NEW_JOB: while a price is asked for, the reply's own controls wait (greyed out, not clickable). */
+.ui-v2 .cmp-f.cmp-f-waits { opacity: .45; pointer-events: none; }
+/* The actions inside a draft tool or a next-step form follow Skicka: the app's dark purple, never black or white. */
+.ui-v2 .visit-actions > .visit-submit { background: var(--v2-ink); color: var(--v2-card); border-color: var(--v2-ink); }
+.ui-v2 .visit-actions > .visit-submit:hover { background: var(--v2-dark-tonal); }
+.ui-v2 .visit-actions > button:not(.visit-submit) { background: var(--v2-tonal); color: var(--v2-ink); border-color: var(--v2-tonal); }
+.ui-v2 .draft-tool.is-open { background: var(--v2-ink); color: var(--v2-card); outline: 2px solid var(--v2-ink); outline-offset: 2px; }
+.ui-v2 .draft-tool.needs-look { background: var(--v2-ink); color: var(--v2-card); border-color: var(--v2-ink); }
+.ui-v2 .draft-tool-count, .ui-v2 .draft-tool-complete, .ui-v2 .draft-tool-unopened { display: inline-grid; place-items: center; flex: none; width: 20px; min-width: 20px; height: 20px; border-radius: 50%; border: 1px solid color-mix(in srgb, var(--v2-risk) 25%, transparent); background: var(--v2-risk-bg); color: var(--v2-risk); font-size: 11px; font-weight: 600; }
+.ui-v2 .draft-tool-complete { border-color: color-mix(in srgb, var(--v2-ok) 25%, transparent); background: var(--v2-ok-bg); color: var(--v2-ok); }
+.ui-v2 .draft-warning-checks { list-style: none; padding: 0; margin: 0; }
+.ui-v2 .draft-warning-checks li { margin: 8px 0; }
+.ui-v2 .draft-warning-checks label { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
+.ui-v2 .draft-warning-checks input { flex: none; margin-top: 3px; accent-color: var(--v2-ok); width: 16px; height: 16px; }
+.ui-v2 .draft-warning-checks .is-checked span { color: var(--v2-muted); }
+.ui-v2 .draft-tool-progress { color: inherit; font-size: inherit; font-weight: inherit; font-variant-numeric: tabular-nums; }
+.ui-v2 .draft-tool-panel { background: var(--v2-card); color: var(--v2-ink); border: 1px solid var(--v2-ink); border-top-width: 3px; border-radius: 12px; }
+.ui-v2 .draft-tool-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; min-height: 28px; }
+.ui-v2 .draft-tool-close { position: static; flex: none; margin: 0 0 0 auto; background: var(--v2-ink); color: var(--v2-card); border-radius: 8px; }
+.ui-v2 .draft-tool-panel .question-list-body { padding-top: 0; }
+.ui-v2 .draft-tool:focus-visible, .ui-v2 .draft-tool-close:focus-visible { outline-color: var(--v2-ink); }
+
+/* ONGOING_LIST: "Pågående" in the conversation card, grouped by who the point waits for. */
+.ui-v2 .v2-ib-sum .v2-ib-facts dd:has(.ongoing) { display: block; }
+.ui-v2 .ongoing { display: grid; gap: 10px; min-width: 0; }
+.ui-v2 .ongoing-group { margin: 0 0 4px; font-size: 12px; font-weight: 600; letter-spacing: 0.02em; color: var(--v2-muted); }
+.ui-v2 .ongoing li > span:last-child { min-width: 0; overflow-wrap: anywhere; }
+.ui-v2 .ongoing-maybe { color: var(--v2-muted); }
+.ui-v2 .ongoing-tick { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-top: 1px; padding: 0; border: 1.5px solid var(--v2-muted-2); border-radius: 999px; background: transparent; color: transparent; cursor: pointer; flex: none; }
+.ui-v2 .ongoing-tick svg { width: 12px; height: 12px; }
+.ui-v2 .ongoing-tick:hover, .ui-v2 .ongoing-tick:focus-visible { color: var(--v2-ink); border-color: var(--v2-ink); }
+
+/* LOOK_FIXES part draft_height: the reply box is as high as its text, between three rows and today's 240px (then it
+   scrolls as before). Browsers without field-sizing keep today's fixed height. */
+@supports (field-sizing: content) {
+  .ui-v2 .composer.cmp-fit textarea { field-sizing: content; height: auto; min-height: 84px; max-height: 240px; }
+}
 
 /* Admin Support Mode in the customer's own workspace (src/components/estim/support/support-provider.tsx): the banner
    sits above the customer's pages, and the page frame gives up the banner's height so nothing scrolls twice. */

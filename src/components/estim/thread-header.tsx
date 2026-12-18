@@ -1,4 +1,6 @@
 import { useState } from 'react';
+import { useOpenedLabel } from './use-opened-label';
+import { decisionStatus } from '@/lib/opened-label';
 import type { Thread } from '@/data/inbox';
 import { threadStatus } from '@/data/inbox';
 import { Button } from '@/components/ui/button';
@@ -27,10 +29,11 @@ export function ThreadHeader({
 }) {
   const { actions } = useEstim();
   const workspace = useWorkspace(), real = workspace.mode === 'real';
+  const openedLabelOn = useOpenedLabel();
   // Only an owner switches automatic replies for a conversation; demo mode is unchanged.
   const autoLocked = real && !isOwnerRole(workspace.data?.role);
   const tel = real ? telHref(t.phone) : null;
-  const status = real && t.status === 'skickad' ? realSentStatus(t) : threadStatus(t);
+  const status = (real && openedLabelOn ? decisionStatus(t) : null) ?? (real && t.status === 'skickad' ? realSentStatus(t) : threadStatus(t));
   const [confirmOpen, setConfirmOpen] = useState(false);
   const isWon = t.status === 'vunnen';
   const hasMultiple = customerThreadsCount >= 1 && Boolean(onOpenHub);

@@ -16,6 +16,10 @@ import { readDraftHolds } from "./person-draft.server";
 import type { DraftHoldRow } from "./person-draft";
 import { readQuestionLists } from "./question-list.server";
 import type { QuestionLists } from "./question-list-box";
+import { readVisitRecommendations } from './visit-person-choice.server';
+import type { VisitRecommendations } from './visit-person-choice';
+import { readOngoingClosed } from './ongoing.server';
+import type { OngoingClosed } from './ongoing';
 import { readThreadCases } from "./thread-cases.server";
 import type { ThreadCaseRow } from "./thread-cases";
 import { readCaseConversations } from "./case-conversations.server";
@@ -76,6 +80,9 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         draftHolds: [] as DraftHoldRow[],
         // QUESTION_LIST: no company, no lists.
         questionLists: null as QuestionLists | null,
+        visitRecommendations: null as VisitRecommendations | null,
+        // ONGOING_LIST: no company, no ticks.
+        ongoingClosed: null as OngoingClosed | null,
         // CASES: no company, no cases.
         cases: null as ThreadCaseRow[] | null,
         caseChannels: [] as string[],
@@ -114,6 +121,13 @@ export const loadWorkspace = createServerFn({ method: "POST" })
         return channels.length ? readQuestionLists(db, cid, channels) : null;
       })
       .catch(() => null);
+    const visitsRead = featuresRead.then(view => {
+      const channels = viewChannels(view, 'VISIT_PERSON_CHOICE');
+      return channels.length ? readVisitRecommendations(db, cid, channels) : null;
+    }).catch(() => null);
+    // ONGOING_LIST (off by default; docs/channels/ongoing-closed.sql): the points a person ticked off in "Pågående",
+    // read only while the flag is on for a channel here. Null: no read, or it failed (the card shows today's list).
+    const ongoingRead = featuresRead.then(view => readOngoingClosed(db, cid, viewChannels(view, 'ONGOING_LIST'))).catch(() => null);
     // CASES (off by default; docs/channels/thread-cases.sql): the case rows of the listed threads, read beside wave 2
     // only while the flag covers a channel here; the same read with and without LAZY_INBOX. Null: no read, the table is
     // missing or the read failed, and every list stays as today.
@@ -191,6 +205,8 @@ export const loadWorkspace = createServerFn({ method: "POST" })
     const portalChoices = await portalChoicesRead;
     const draftHolds = await holdsRead;
     const questionLists = await questionListsRead;
+    const visitRecommendations = await visitsRead;
+    const ongoingClosed = await ongoingRead;
     const cases = await casesRead;
     const caseConversations = cases ? await caseConversationsRead : null;
     return {
@@ -228,6 +244,8 @@ export const loadWorkspace = createServerFn({ method: "POST" })
       draftHolds,
       // QUESTION_LIST: per conversation the question list (only lists with questions); null with the flag off.
       questionLists,
+      visitRecommendations,
+      ongoingClosed,
       // CASES: the case rows (null when not read) and the channels whose threads show cases (src/lib/thread-cases.ts).
       cases,
       caseChannels: cases ? (viewChannels(features, "CASES") as string[]) : [],

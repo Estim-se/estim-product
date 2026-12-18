@@ -110,7 +110,12 @@ function show(view: View) {
   const Live = views[view];
   const out = render(<Live />);
   // Hem shows the draft and the box once the review is open.
-  if (view === 'hem') fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Lind' }));
+  if (view === 'hem') {
+    fireEvent.click(screen.getByRole('button', { name: 'Granska Anna Lind' }));
+    // In the new look the box sits behind "Sparad text" in the draft's button row.
+    const saved = screen.queryByRole('button', { name: 'Sparad text' });
+    if (saved && saved.getAttribute('aria-expanded') !== 'true') fireEvent.click(saved);
+  }
   return out;
 }
 const box = () => screen.queryByRole('region', { name: REGION });
@@ -122,7 +127,7 @@ describe.each(['composer', 'mobile', 'hem'] as const)('the box in the %s', (view
     show(view);
     const region = screen.getByRole('region', { name: REGION });
     expect(region.textContent).toContain(PERSON_DRAFT_TEXT.suggestion);
-    expect(region.textContent).toContain(PERSON_DRAFT_TEXT.note);
+    expect(region.textContent).not.toContain('Inget skickas till kunden.');
     const r = inBox();
     expect(r.getByRole('button', { name: PERSON_DRAFT_TEXT.show })).toBeTruthy();
     expect(r.getByRole('button', { name: PERSON_DRAFT_TEXT.useAi })).toBeTruthy();

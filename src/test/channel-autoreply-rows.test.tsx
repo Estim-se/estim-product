@@ -79,7 +79,7 @@ describe('Mejl auto-reply rows', () => {
   it('quiet hours: switching on uses 21:00 to 07:00', () => {
     const onChange = vi.fn();
     render(<ChannelAutoReplyRows setting={email('always')} isOwner onChange={onChange} />);
-    expect(screen.getByText('AI:n svarar dygnet runt.')).toBeDefined();
+    expect(screen.getByText('Svar skickas dygnet runt.')).toBeDefined();
     fireEvent.click(screen.getByRole('switch', { name: 'Inga autosvar mellan vissa tider' }));
     expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ quietFrom: 1260, quietTo: 420 }));
   });

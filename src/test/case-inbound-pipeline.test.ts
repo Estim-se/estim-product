@@ -3,6 +3,7 @@
 // _shared/inbound_pipeline_test.ts; with CASES on for email the mail is routed to its case before it is stored, and a
 // database without docs/channels/thread-cases.sql keeps today's path. Synthetic data only.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CASE_CLASSIFY_VERSION } from '../../supabase/functions/_shared/case-classify.ts';
 
 type Row = Record<string, unknown>;
 interface DbResult { data: unknown; error: { code?: string; message: string } | null }
@@ -260,7 +261,7 @@ describe('CASES on for email: same mail thread', () => {
     expect(draftWarnings('won')).toEqual([]);
     expect(model.calls).toBe(1);
     // The classifier call is logged under the mail-sorting step without content.
-    expect(db.rows('ai_calls')).toEqual([expect.objectContaining({ step: 'triage-email', prompt_version: 'case-classify-2', input: { cases: 1 }, output: { accepted: true, entries: 1, rejected: 0 } })]);
+    expect(db.rows('ai_calls')).toEqual([expect.objectContaining({ step: 'triage-email', prompt_version: CASE_CLASSIFY_VERSION, input: { cases: 1 }, output: { accepted: true, entries: 1, rejected: 0 } })]);
   });
 
   it('a change on a won case becomes a new add-on thread linked as tillagg, with a notice to check', async () => {
@@ -389,22 +390,75 @@ describe('CASES on for email: fallbacks', () => {
     expect(rpcCalls('estim_receive')).toHaveLength(1);
   });
 
-  it('a case that changed meanwhile (completed, wrong mode) asks the provider to retry', async () => {
+  it('a case that changed meanwhile (completed, wrong mode) is routed once more and stored, never retried', async () => {
     caseOn();
+    env['CASE_RECEIVE_RETRY'] = 'live';
     db = pipelineDb(customerCases());
     db.fail('rpc.estim_case_receive', { code: 'P0001', message: 'Case completed' });
     model.answer = said('A', 'foljdfraga', 'när kommer ni');
     const out = await ingestMail(asClient(db), mail({ text: 'När kommer ni?', headers: replyTo('out-1@foretag.se') }), 'nylas');
+    expect(out.retry).toBeFalsy();
+    expect(rpcCalls('estim_case_receive')).toHaveLength(2);
+  });
+
+  it('a case the function keeps refusing takes today\'s path: the mail is stored and the provider is not asked to retry', async () => {
+    caseOn();
+    env['CASE_RECEIVE_RETRY'] = 'live';
+    db = pipelineDb(customerCases());
+    db.fail('rpc.estim_case_receive', { code: 'P0001', message: 'Wrong mode for thread' }, 2);
+    model.answer = said('A', 'foljdfraga', 'när kommer ni');
+    const out = await ingestMail(asClient(db), mail({ text: 'När kommer ni?', headers: replyTo('out-1@foretag.se') }), 'nylas');
+    expect(out.retry).toBeFalsy();
+    expect(rpcCalls('estim_case_receive')).toHaveLength(2);
+    expect(rpcCalls('estim_receive').length + rpcCalls('estim_receive_email').length).toBe(1);
+  });
+
+  it('a failed case read is tried once more and then succeeds', async () => {
+    caseOn();
+    env['CASE_RECEIVE_RETRY'] = 'live';
+    db = pipelineDb(customerCases());
+    db.fail('thread_cases.select', { code: '57014', message: 'timeout' });
+    const out = await ingestMail(asClient(db), mail({ headers: replyTo('out-1@foretag.se') }), 'nylas');
+    expect(out.retry).toBeFalsy();
+    expect(db.rows('messages').length).toBeGreaterThan(0);
+  });
+
+  it('a case read that keeps failing takes today\'s path instead of retrying for ever', async () => {
+    caseOn();
+    env['CASE_RECEIVE_RETRY'] = 'live';
+    db = pipelineDb(customerCases());
+    const before = db.rows('messages').length;
+    db.fail('thread_cases.select', { code: '57014', message: 'timeout' }, 2);
+    const out = await ingestMail(asClient(db), mail(), 'nylas');
+    expect(out.retry).toBeFalsy();
+    expect(rpcCalls('estim_case_receive')).toEqual([]);
+    expect(db.rows('messages').length).toBe(before + 1);
+  });
+
+  it('a database that is down still asks the provider to retry', async () => {
+    caseOn();
+    env['CASE_RECEIVE_RETRY'] = 'live';
+    db = pipelineDb(customerCases());
+    db.fail('thread_cases.select', { code: '57014', message: 'timeout' }, 2);
+    db.fail(/rpc\.estim_receive/, { code: '57014', message: 'timeout' });
+    const out = await ingestMail(asClient(db), mail(), 'nylas');
     expect(out.retry).toBe(true);
   });
 
-  it('a failed read retries instead of guessing', async () => {
+  it('with CASE_RECEIVE_RETRY off a refused case and a failed case read ask the provider to retry, as before', async () => {
     caseOn();
     db = pipelineDb(customerCases());
+    db.fail('rpc.estim_case_receive', { code: 'P0001', message: 'Case completed' });
+    model.answer = said('A', 'foljdfraga', 'när kommer ni');
+    const refused = await ingestMail(asClient(db), mail({ text: 'När kommer ni?', headers: replyTo('out-1@foretag.se') }), 'nylas');
+    expect(refused.retry).toBe(true);
+    expect(rpcCalls('estim_case_receive')).toHaveLength(1);
+    expect(rpcCalls('estim_receive').length + rpcCalls('estim_receive_email').length).toBe(0);
+
+    db = pipelineDb(customerCases());
     db.fail('thread_cases.select', { code: '57014', message: 'timeout' });
-    const out = await ingestMail(asClient(db), mail(), 'nylas');
-    expect(out.retry).toBe(true);
-    expect(db.calls.some(c => c.startsWith('rpc.'))).toBe(false);
+    const read = await ingestMail(asClient(db), mail({ headers: replyTo('out-1@foretag.se') }), 'nylas');
+    expect(read.retry).toBe(true);
   });
 
   it('an unverified sender is never routed into a case', async () => {
@@ -442,6 +496,27 @@ const SEPARATE = 'Vi vill också ha ny belysning i badrummet, men det är ett se
 const BOTH = 'Kan du ge info om vad ni använder för märke på laddbox? Jag tänker mig 5 spotlights.';
 
 describe('CASES on for email: one mail thread is one conversation with separate cases', () => {
+  it('a reply after Fråga kunden reuses the existing case and never creates another quote choice', async () => {
+    caseOn();
+    const initial = laddbox({ status: 'skickad' });
+    db = pipelineDb({ ...initial,
+      case_choices: [{ company_id: 'c1', thread_id: 'ladd', parent_thread_id: 'older', state: 'fraga' }],
+      messages: [{ ...initial.messages[0], text: 'Vill du lägga jobbet i samma offert eller en egen offert?',
+        delivery_status: 'sent', sent_at: '2026-12-10T09:00:00Z' }],
+    });
+    const text = 'Ca. 5 meter hög, två meter diameter.\nDen kan vi lägga i en egen offert.';
+    // Reproduce the wrong classifier answer: the code must not create a second job from the customer's choice.
+    model.answer = said('new', 'ny_forfragan', text, true);
+    await run(mail({ text, headers: replyTo('out-ladd@foretag.se') }));
+    expect(model.prompts[0]).toContain('väntar på kundens val: samma eller egen offert för detta jobb');
+    expect(rpcArgs('estim_case_receive')).toEqual([expect.objectContaining({ target_thread: 'ladd', mode: 'join' })]);
+    expect(rpcCalls('estim_receive_email')).toEqual([]);
+    expect(rpcCalls('estim_case_choice_open')).toEqual([]);
+    expect(db.rows('threads')).toHaveLength(1);
+    expect(db.rows('case_choices')[0]!['state']).toBe('fraga');
+    expect(rpcCalls('estim_record_email_sender_proof')).toEqual([]);
+  });
+
   it('replays the test: a separate job becomes a new case in the conversation, a reply about both reaches both', async () => {
     caseOn();
     db = pipelineDb(laddbox());

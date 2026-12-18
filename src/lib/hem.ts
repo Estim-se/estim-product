@@ -18,6 +18,18 @@ function caseWaiting(t: Thread, drafts: Record<string, Draft>): boolean {
   return false;
 }
 
+/**
+ * Everything that waits for the person, once per conversation: the menu's number and the inbox's "Väntar på dig".
+ * Without cases this is exactly waitingThreads. With CASES it also holds what Hem lists under Svarsutkast (a draft on a
+ * won case, a pending case choice), so the menu's number is never below Hem's.
+ */
+export function waitingForPerson<T extends Thread>(threads: readonly T[], drafts: Record<string, Draft>): T[] {
+  const list = threads.filter(t => t.status === 'svar' || (t.status === 'oppnad' && !t.autopilot) || caseWaiting(t, drafts));
+  if (!list.some(t => t.case?.conversation)) return list;
+  const seen = new Set<string>();
+  return list.filter(t => { const key = conversationKey(t); if (seen.has(key)) return false; seen.add(key); return true; });
+}
+
 /** Threads with a draft waiting for a person's approval, in the order the threads are given. With CASES on, multi-case
  * conversations appear once (for their answering case) and won-case drafts or pending case choices are included. */
 export function pendingDraftThreads(threads: Thread[], drafts: Record<string, Draft>, now = Date.now()) {

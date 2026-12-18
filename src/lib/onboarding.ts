@@ -71,6 +71,11 @@ export const STEP_SCHEMAS = {
     email: autoReplyChannelSchema(WAIT_LIMITS.max).optional(),
     // Light prices per channel (flag AUTOREPLY_LIGHT_PRICES); optional, so drafts saved before it still parse.
     light_prices: z.object({ whatsapp: z.boolean().optional(), email: z.boolean().optional() }).strict().optional(),
+    // The two choices under it (docs/channels/autoreply-price-kinds.sql); optional, so older drafts still parse.
+    price_kinds: z.object({
+      whatsapp: z.object({ list_prices: z.boolean(), estimates: z.boolean() }).strict().optional(),
+      email: z.object({ list_prices: z.boolean(), estimates: z.boolean() }).strict().optional(),
+    }).strict().optional(),
   }).strict(),
   tender: z.object({
     hourly_rate: amount(100000), material_markup: amount(1000), list_discount: amount(100),

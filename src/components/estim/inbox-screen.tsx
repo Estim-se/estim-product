@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollJump } from './scroll-jump';
 import { useNewUi } from '@/lib/new-ui';
 import { InboxV2 } from './v2/inbox-v2';
-import { waitingThreads } from '@/data/inbox';
+import { waitingForPerson } from '@/lib/hem';
 import { AppShell } from './app-shell';
 import { InboxList } from './inbox-list';
 import { Icon } from './icon';
@@ -27,7 +27,7 @@ export function InboxScreen() {
 function InboxScreenCurrent() {
   const { state, actions } = useEstim();
   const { threads, sel: selected, filter } = state;
-  const waiting = waitingThreads(threads).length;
+  const waiting = waitingForPerson(threads, state.drafts).length;
   const current = threads.find(t => t.id === selected);
   const workspace = useWorkspace(), real = workspace.mode === 'real';
   // false = closed; otherwise open, optionally prefilled with the customer whose hub is open.

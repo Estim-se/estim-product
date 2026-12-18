@@ -8,7 +8,8 @@ type AdminView = typeof ADMIN_VIEWS[number];
 // `foretag` opens one company; `visa` opens the new-company form, the deletion settings, the new-test-company form or
 // the page "Tester" (the last two only while TEST_COMPANY is on) instead.
 export const Route = createFileRoute('/admin')({
-  validateSearch: (search: Record<string, unknown>): { foretag?: string; visa?: AdminView } => ({
+  validateSearch: (search: Record<string, unknown>): { foretag?: string; visa?: AdminView; testkanal?: string } => ({
+    ...(typeof search['testkanal'] === 'string' ? { testkanal: search['testkanal'] } : {}),
     ...(typeof search['foretag'] === 'string' ? { foretag: search['foretag'] } : {}),
     ...(ADMIN_VIEWS.includes(search['visa'] as AdminView) ? { visa: search['visa'] as AdminView } : {}),
   }),

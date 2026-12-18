@@ -9,7 +9,8 @@ import {
   parseChannelAutoReplyFlag,
   type ChannelAutoReplyFlagChannel,
 } from "./channel-autoreply-flag.ts";
-import { dueTime, latestSendTime, planSendTime, quietHours, WHATSAPP_WAIT_MAX_MINUTES } from "./channel-autoreply-timing.ts";
+import { dueTime, latestSendTime, naturalDelayMs, planSendTime, quietHours, WHATSAPP_WAIT_MAX_MINUTES } from "./channel-autoreply-timing.ts";
+import { featurePartsForCompany } from "./feature-flag.ts";
 
 declare const Deno: { env: { get(name: string): string | undefined } };
 
@@ -178,8 +179,18 @@ export async function enqueueCompletedChannelAutoReplyEdge(
 
   // Same timing as the sending worker (channel-autoreply-timing.ts): wait, quiet hours, WhatsApp window.
   const waitLimit = row.channel === "whatsapp" ? WHATSAPP_WAIT_MAX_MINUTES : WAIT_MAX;
+  // AUTOREPLY_NATURAL_DELAY (test mode, per channel; plan item 2): "AI svarar på alla" no longer answers at once but
+  // 2-5 minutes after the customer's message, a time fixed per message. Read only for a reply that would go at once;
+  // a failed read is today's immediate reply. The wait for a manual reply ('deadline') is unchanged.
+  let natural: number | undefined;
+  if (mode === "always") {
+    try {
+      const parts = await featurePartsForCompany((n) => Deno.env.get(n), db, row.job.companyId, "AUTOREPLY_NATURAL_DELAY");
+      if (parts.includes(row.channel)) natural = naturalDelayMs(row.job.triggerMessageId);
+    } catch { /* today's timing */ }
+  }
   const due = dueTime({
-    channel: row.channel, mode, lastCustomerAt, now,
+    channel: row.channel, mode, lastCustomerAt, now, naturalDelayMs: natural,
     waitMinutes: clamp(row.setting.waitMinutes ?? DEFAULT_WAIT_MINUTES, WAIT_MIN, waitLimit),
     leadMinutes: row.channel === "whatsapp" && row.setting.waitMinutes === null
       ? clamp(row.setting.leadMinutes ?? DEFAULT_LEAD_MINUTES, LEAD_MIN, LEAD_MAX) : null,

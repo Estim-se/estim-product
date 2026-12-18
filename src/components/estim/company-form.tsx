@@ -20,6 +20,7 @@ import { useChannelAutoReplySettings } from './use-channel-autoreply-settings';
 import { useQuoteProfileSettings } from './use-quote-profile-settings';
 import { useAutoReplyPriceSettings } from './use-autoreply-price-settings';
 import { LightPriceRow } from './autoreply-price-row';
+import type { PriceKind } from '@/lib/autoreply-price';
 import { parseMutation } from '@/lib/real.schemas';
 import { isOwnerRole, OWNER_ONLY_TEXT, ownerRuleMessage } from '@/lib/owner-ai-settings';
 import { assertBoundedInput } from '@/lib/input-limits';
@@ -54,7 +55,7 @@ export function CompanyForm({onboarding=false,v2=false,activeSection,onSectionCh
  // Light prices (flag AUTOREPLY_LIGHT_PRICES): shown only where the channel replies automatically; saved with the form.
  const lightPrices=useAutoReplyPriceSettings(company?.id,workspace.mode==='real'&&!onboarding,isOwner);
  const autoReplyOn=(c:AutoReplyChannel)=>moduleChannel(c)?settingFor(channelDraft.settings,c).mode!=='off':c==='whatsapp'&&Boolean(company?.whatsapp_auto_reply);
- const priceRow=(c:AutoReplyChannel)=>lightPrices.enabled&&autoReplyOn(c)?<LightPriceRow channel={c} checked={lightPrices.values[c]} disabled={busy||!isOwner} onToggle={()=>lightPrices.toggle(c)}/>:null;
+ const priceRow=(c:AutoReplyChannel)=>lightPrices.enabled&&autoReplyOn(c)?<LightPriceRow channel={c} checked={lightPrices.values[c]} disabled={busy||!isOwner} onToggle={()=>lightPrices.toggle(c)} {...(lightPrices.kinds?{kind:lightPrices.kinds[c],onKind:(key:keyof PriceKind)=>lightPrices.toggleKind(c,key)}:{})}/>:null;
  const [showAll,setShowAll]=useState(false);
  const [query,setQuery]=useState(''),[openMoment,setOpenMoment]=useState<number|null>(null);
  // Switched-off items as saved sit under their own collapsed row; an item unticked now stays where it is until saved (the form remounts then).
