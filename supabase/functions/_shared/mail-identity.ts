@@ -323,3 +323,16 @@ export function decideThreadMatch(args: {
 
   return { kind: "new_thread", suggestedMergeThreadId: args.openThreadByFrom ?? null };
 }
+
+/**
+ * Whether triage called the mail a reply ("svar") without evidence of a conversation with us. The only evidence is
+ * the header join above (In-Reply-To / References to one of our threads' messages); a matching sender address, an
+ * open thread of that sender or a "Re:" subject is not. Such a mail is still stored, drafted and shown to a person,
+ * but records no auto-send proof (inbound-pipeline.ts), the same way an uncertain CASES route does.
+ */
+export function unverifiedReplyClaim(
+  category: string | null | undefined,
+  match: ThreadMatchResult | null | undefined,
+): boolean {
+  return category === "svar" && match?.kind !== "join";
+}
