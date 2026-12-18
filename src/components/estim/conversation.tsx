@@ -11,6 +11,7 @@ import { ConfirmDialog } from './confirm-dialog';
 import { useHistoryArrived, useLoadOlderOnScroll, useOlderMessagesStart, useShowAfter, useThreadHistory } from './thread-history-hook';
 import { WorkspaceContext } from './workspace-context';
 import { useNewUi } from '@/lib/new-ui';
+import { featureVisible } from '@/lib/feature-flag';
 import { wonStaysOpen, type ConversationMessage } from '@/lib/case-conversations';
 import { CaseChoiceBoxes, CaseHistories, CaseLabels, CaseMessageMenu, ReplyingTo, replyingInBoxOn, caseTags, useCaseConversation } from './case-conversation';
 
@@ -92,8 +93,9 @@ export function Conversation({ thread, contained = false, header }: { thread: Th
     ? <>{!(pending && newUi && workspace?.mode === 'real') && <CaseChoiceBoxes view={conv} />}{!(pending && workspace && replyingInBoxOn(workspace, newUi)) && <ReplyingTo view={conv} />}{pending ? <Composer thread={rt} /> : <StatusCard thread={rt} />}</>
     : pending ? <Composer thread={thread} /> : <StatusCard thread={thread} />;
   const labels = conv ? <><CaseHistories view={conv} openId={thread.id} /><CaseLabels view={conv} threads={state.threads} /></> : null;
-  if (!contained) return <div className="conv">{labels}{messages}{reply}</div>;
-  return <div className="contained-conversation">
+  const readable = featureVisible(workspace, 'INBOX_READABLE');
+  if (!contained) return <div className={`conv${readable ? ' conv-readable' : ''}`}>{labels}{messages}{reply}</div>;
+  return <div className={`contained-conversation${readable ? ' conv-readable' : ''}`}>
     <div ref={scroll} className="conv message-scroll" role="region" aria-label="Meddelanden" tabIndex={0} onScroll={() => {
       const el = scroll.current;
       if (!el) return;

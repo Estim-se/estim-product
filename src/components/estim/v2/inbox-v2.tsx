@@ -354,7 +354,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
   }, []));
   useEffect(() => { setCompact(false); setBandOpen(false); }, [t.id]);
 
-  return <article className="v2-ib-detail">
+  return <article className={`v2-ib-detail${featureVisible(workspace, 'INBOX_READABLE') ? ' conv-readable' : ''}`}>
     <header ref={band} className={`v2-ib-band${folded ? ' v2-ib-band-compact' : ''}${folded && beside ? ' v2-ib-band-one-row' : ''}${folded && beside === 'arrow' ? ' v2-ib-band-arrow' : ''}`}>
       <button type="button" className="v2-ib-back" onClick={onBack}><Icon name="back" /><span className="v2-ib-back-word">Inkorg</span></button>
       <div className="v2-ib-band-title min-w-0">

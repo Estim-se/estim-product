@@ -1439,8 +1439,10 @@ a.admin-kpi:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .price-gap-tight .price-gap-rot{padding-bottom:7px}
 .price-gap-tight .price-gap-sum{grid-column:auto;align-self:center;padding-bottom:2px}
 @media (max-width:720px){.price-gap-tight .price-gap-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto}.price-gap-tight .price-gap-sum{grid-column:1/-1}}
-/* INBOX_READABLE: the draft field (and the price box inside it) keeps a readable width. */
+/* INBOX_READABLE: messages and the complete reply box share one centered width. */
+.conv-readable{width:100%;max-width:960px;min-width:0;margin-inline:auto}
 .cmp-readable .cmp-ta{max-width:860px}
+.conv-readable .cmp-readable .cmp-ta{max-width:none}
 /* PRICE_GAP_DECLINE: the row of a declined item fades and keeps only its name and the note. */
 .price-gap-decline{grid-column:1/-1;gap:6px}
 .price-gap-declined .field,.price-gap-declined .price-gap-rot{opacity:.45}

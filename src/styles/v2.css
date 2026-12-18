@@ -1865,8 +1865,9 @@ html:has(.ui-v2.v2-shell), html:has(.ui-v2.v2-shell) body { background: #fff; }
 .ui-v2 .draft-tool-complete { border-color: color-mix(in srgb, var(--v2-ok) 25%, transparent); background: var(--v2-ok-bg); color: var(--v2-ok); }
 .ui-v2 .draft-warning-checks { list-style: none; padding: 0; margin: 0; }
 .ui-v2 .draft-warning-checks li { margin: 8px 0; }
-.ui-v2 .draft-warning-checks label { display: flex; align-items: flex-start; gap: 10px; cursor: pointer; }
-.ui-v2 .draft-warning-checks input { flex: none; margin-top: 3px; accent-color: var(--v2-ok); width: 16px; height: 16px; }
+.ui-v2 .draft-warning-checks label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.ui-v2 .draft-warning-checks input { flex: none; margin: 0; accent-color: var(--v2-ok); width: 16px; height: 16px; }
+.ui-v2 .draft-warning-checks label > span { min-width: 0; }
 .ui-v2 .draft-warning-checks .is-checked span { color: var(--v2-muted); }
 .ui-v2 .draft-tool-progress { color: inherit; font-size: inherit; font-weight: inherit; font-variant-numeric: tabular-nums; }
 .ui-v2 .draft-tool-panel { background: var(--v2-card); color: var(--v2-ink); border: 1px solid var(--v2-ink); border-top-width: 3px; border-radius: 12px; }
