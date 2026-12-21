@@ -439,3 +439,30 @@ describe('Inkorgens antal: allt som väntar på dig', () => {
     expect(waitingForPerson(threads, {})).toHaveLength(1);
   });
 });
+
+// IP-H: the Hem card "Kunden vill gå vidare" (PROCEED_CARD part 'hem', with the channel's part).
+describe('IP-H: Kunden vill gå vidare on Hem', () => {
+  const ev = { from: 'sys' as const, text: 'Anna vill gå vidare med prisuppskattning #1004 — Gärna tisdag', time: '10:00', sentAt: '2026-12-14T10:00:00Z' };
+  const sent = thread({ status: 'skickad', msgs: [{ from: 'kund', text: 'Hej', time: '09:00' }, { from: 'vv', text: 'Offert', time: '09:30', quote: true }, ev] as never });
+  const features = (parts: string[]) => ({ on: [], parts: { PROCEED_CARD: parts }, testCompany: true, testCompanies: true });
+  afterEach(() => { fx.ws.features = undefined; fx.mode = 'real'; });
+
+  it('lists the customer with the portal name, the card name and the message, and opens the conversation', () => {
+    fx.ws.features = features(['email', 'hem']);
+    fx.state = { threads: [sent], drafts: {} };
+    render(<HemPage />);
+    const card = screen.getByRole('button', { name: 'Öppna konversationen: Anna' });
+    expect(within(card).getByText('Anna vill gå vidare med prisuppskattning #1004')).toBeTruthy();
+    expect(within(card).getByText('Kund: Anna Berg')).toBeTruthy();
+    expect(within(card).getByText('Meddelande: Gärna tisdag')).toBeTruthy();
+    fireEvent.click(card);
+    expect(fx.select).toHaveBeenCalledWith('t1');
+  });
+
+  it('is not there without the part "hem" (today\'s Hem)', () => {
+    fx.ws.features = features(['email']);
+    fx.state = { threads: [sent], drafts: {} };
+    render(<HemPage />);
+    expect(screen.queryByText('Kunden vill gå vidare')).toBeNull();
+  });
+});

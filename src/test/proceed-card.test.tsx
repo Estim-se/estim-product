@@ -84,12 +84,15 @@ describe('the card', () => {
     }
   });
 
-  it('offers Följdfrågor only when the AI can write: the customer wrote last', () => {
+  it('IP-H (IR 16): the proceed counts as the customer writing last; without an AI path Följdfrågor opens an empty reply', () => {
     fx.parts = { PROCEED_CARD: ['email'] };
-    // The company wrote last (the sent quote), then the customer pressed "Gå vidare": nothing for the AI to answer.
+    // The company wrote last (the sent quote), then the customer pressed "Gå vidare": the AI has nothing to answer yet,
+    // so the person gets an empty reply of their own (TODO IP-F9: an AI draft that reads the portal message).
     const sent = { ...base(), q: null, msgs: [{ from: 'kund', text: 'Hej', time: '09:00' }, { from: 'vv', text: 'Offert', time: '09:30' }, event] };
     render(<Message message={event as never} thread={sent as never} />);
-    expect(screen.queryByRole('button', { name: 'Följdfrågor' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Följdfrågor' }));
+    expect(fx.actions.startDraft).toHaveBeenCalledWith(sent.id, 'email', '');
+    expect(fx.store.retryAi).not.toHaveBeenCalled();
     cleanup();
     const asked = { ...base(), q: null, msgs: [event, { from: 'kund', text: 'En fråga till', time: '10:30' }] };
     render(<Message message={event as never} thread={asked as never} />);
@@ -102,5 +105,56 @@ describe('the card', () => {
     const t = { ...base(), msgs: [event, { from: 'vv', text: 'Vi hörs', time: '11:00' }] };
     render(<Message message={event as never} thread={t as never} />);
     expect(screen.queryByText('Förslag på nästa steg:')).toBeNull();
+  });
+});
+
+// IP-H (IR 16 and the Hem card, PROCEED_CARD part 'hem').
+import { hemProceed, parseProceed, proceedHemOn } from '@/lib/proceed-card';
+
+describe('IP-H: the proceed event read in parts', () => {
+  it('splits name, number and the customer\'s message at the first " — " after the number', () => {
+    expect(parseProceed('Anna Svensson vill gå vidare med prisuppskattning #1004')).toEqual({ name: 'Anna Svensson', nr: '1004', message: null });
+    expect(parseProceed('Anna vill gå vidare med prisuppskattning #1004 — Kan ni komma i vecka 3 — gärna tisdag?')).toEqual({ name: 'Anna', nr: '1004', message: 'Kan ni komma i vecka 3 — gärna tisdag?' });
+    expect(parseProceed('Offert #1004 skickad')).toBeNull();
+  });
+
+  it('the card shows the heading in bold and the message under "Meddelande:"', () => {
+    fx.parts = { PROCEED_CARD: ['email'] };
+    const withMsg = { ...event, text: `${event.text} — Kan ni komma i vecka 3?` };
+    const { container } = render(<Message message={withMsg as never} thread={{ ...base(), msgs: [withMsg] } as never} />);
+    expect(container.querySelector('.proceed-text b')?.textContent).toBe('Anna Svensson vill gå vidare med prisuppskattning #1004');
+    expect(container.querySelector('.proceed-message')?.textContent).toBe('Meddelande: Kan ni komma i vecka 3?');
+  });
+
+  it('a text of another shape is shown as it is', () => {
+    fx.parts = { PROCEED_CARD: ['email'] };
+    const odd = { from: 'sys', text: 'Anna  vill gå vidare med prisuppskattning #1004', time: '10:00' };
+    const { container } = render(<Message message={odd as never} thread={{ ...base(), msgs: [odd] } as never} />);
+    expect(container.querySelector('.proceed-message')).toBeNull();
+  });
+});
+
+describe('IP-H: the Hem card "Kunden vill gå vidare"', () => {
+  const ws = (parts: string[]) => ({ data: { features: { on: [], parts: { PROCEED_CARD: parts }, testCompany: true, testCompanies: true } } });
+  const ev = { from: 'sys', text: 'Anna vill gå vidare med prisuppskattning #1004 — Gärna tisdag', sentAt: '2026-12-14T10:00:00Z' };
+
+  it('needs the part "hem" and the part of the thread\'s channel', () => {
+    expect(proceedHemOn(ws(['email', 'hem']), 'email')).toBe(true);
+    expect(proceedHemOn(ws(['email']), 'email')).toBe(false);
+    expect(proceedHemOn(ws(['hem']), 'email')).toBe(false);
+    expect(proceedHemOn(ws(['email', 'hem']), 'wa')).toBe(false);
+  });
+
+  it('names the portal name, and the card name only when it differs', () => {
+    expect(hemProceed({ name: 'Anna', status: 'skickad', msgs: [ev] })).toEqual({ name: 'Anna', nr: '1004', message: 'Gärna tisdag', cardName: null, at: ev.sentAt });
+    expect(hemProceed({ name: 'Anna Lind', status: 'skickad', msgs: [ev] })?.cardName).toBe('Anna Lind');
+  });
+
+  it('stays after a plain reply and leaves once a new version is sent, the case is completed or won', () => {
+    expect(hemProceed({ name: 'Anna', status: 'skickad', msgs: [ev, { from: 'vv', text: 'Vi återkommer' }] })).not.toBeNull();
+    expect(hemProceed({ name: 'Anna', status: 'skickad', msgs: [ev, { from: 'vv', text: 'Ny version', quote: true }] })).toBeNull();
+    expect(hemProceed({ name: 'Anna', status: 'skickad', msgs: [ev], case: { completedAt: '2026-12-15T10:00:00Z' } })).toBeNull();
+    expect(hemProceed({ name: 'Anna', status: 'vunnen', msgs: [ev] })).toBeNull();
+    expect(hemProceed({ name: 'Anna', status: 'skickad', msgs: [{ from: 'kund', text: 'Hej' }] })).toBeNull();
   });
 });

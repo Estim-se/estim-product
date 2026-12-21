@@ -47,10 +47,59 @@ export function visitDraftText(firstName: string, slots: readonly string[], sign
   return `${hello}\n\nTack för att du vill gå vidare. Innan vi ger en slutgiltig offert vill vi gärna titta på plats.\n\n${ask}\n\nSäg till om en annan tid passar bättre.${signature.trim() ? `\n\nMed vänlig hälsning\n${signature.trim()}` : ''}`;
 }
 
+/**
+ * IP-H (IR 16): the event's parts. The database builds the text as name + " vill gå vidare med prisuppskattning #" +
+ * number + (" — " + the customer's message), so the first " — " after the number separates the message; the name is
+ * what the customer typed in the portal (decided_name). null when the text has another shape: show it as it is.
+ */
+export function parseProceed(text: string): { name: string; nr: string; message: string | null } | null {
+  const m = /^(.+?) vill gå vidare med prisuppskattning #(\S+)(?: — ([\s\S]+))?$/u.exec(text.trim());
+  if (!m) return null;
+  const message = m[3]?.trim() ?? '';
+  return { name: m[1]!.trim(), nr: m[2]!, message: message || null };
+}
+
+type HemMsg = Msg & { quote?: boolean | undefined; sentAt?: string | undefined };
+
+/** IP-H: the Hem card "Kunden vill gå vidare" (PROCEED_CARD part 'hem', with the part of the thread's channel). */
+export function proceedHemOn(workspace: WorkspaceLike, channel: unknown): boolean {
+  return proceedCardOn(workspace, channel) && featurePartVisible(workspace, 'PROCEED_CARD', 'hem');
+}
+
+export interface HemProceed { name: string; nr: string; message: string | null; cardName: string | null; at: string | null }
+
+/**
+ * The Hem card for a case, or null. The latest proceed event counts until a quote is sent after it (a new version
+ * reached the customer), the case is completed, or the quote was accepted (the case is won). The portal name is
+ * shown; the customer card's name too when it differs.
+ */
+export function hemProceed(thread: { name?: string | undefined; status?: string | undefined; msgs: readonly HemMsg[]; case?: { completedAt?: string | null | undefined } | null | undefined }): HemProceed | null {
+  if (thread.status === 'vunnen' || thread.case?.completedAt) return null;
+  let at = -1;
+  thread.msgs.forEach((m, i) => { if (isProceedEvent(m)) at = i; });
+  if (at < 0) return null;
+  if (thread.msgs.slice(at + 1).some(m => (m.from === 'vv' || m.from === 'ai') && m.quote)) return null;
+  const event = thread.msgs[at]!;
+  const parsed = parseProceed(event.text);
+  const name = parsed?.name ?? (thread.name ?? '').trim();
+  const card = (thread.name ?? '').trim();
+  return {
+    name, nr: parsed?.nr ?? '', message: parsed?.message ?? null,
+    cardName: card && card.toLocaleLowerCase('sv') !== name.toLocaleLowerCase('sv') ? card : null,
+    at: event.sentAt ?? null,
+  };
+}
+
 export const PROCEED_TEXT = {
   next: 'Förslag på nästa steg:',
   visit: 'Platsbesök', final: 'Slutgiltig offert', questions: 'Följdfrågor',
   visitIntro: 'Välj en eller flera tider att föreslå kunden.',
   addTime: 'Lägg till en tid', toDraft: 'Lägg tiderna i ett svarsutkast',
   replace: 'Det finns redan ett utkast. Ersätt texten med förslaget på tider?',
+  // IP-H (IR 16)
+  heading: (name: string, nr: string) => `${name} vill gå vidare med prisuppskattning #${nr}`,
+  message: 'Meddelande:',
+  hemTitle: 'Kunden vill gå vidare',
+  hemCard: (name: string) => `Kund: ${name}`,
+  hemOpen: 'Öppna konversationen',
 } as const;
