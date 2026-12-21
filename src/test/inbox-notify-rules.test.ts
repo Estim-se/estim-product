@@ -364,8 +364,11 @@ describe('runInboxNotify, flag off or for the other channel: exactly today', () 
     const email = await runWith(EMAIL, 'wa');
     expect(email.sent).toEqual(todayWa.sent);
     expect(email.notices).toEqual(todayWa.notices);
-    // Only the heartbeat moves (it covers the email pipeline); no rule read touches the WhatsApp conversations.
-    expect(email.log.filter(l => !l.startsWith('inbox_notify_heartbeat'))).toEqual(todayWa.log.filter(l => !l.startsWith('inbox_notify_heartbeat')));
+    // Only the global parts move (the heartbeat, which covers the email pipeline, and the catch-up read of messages
+    // that left the window); no rule read touches the WhatsApp conversations.
+    const global = (l: string) => l.startsWith('inbox_notify_heartbeat') || l.includes('in(channel,wa,form)');
+    expect(email.log.filter(l => !global(l))).toEqual(todayWa.log.filter(l => !global(l)));
+    expect(email.log.filter(l => l.includes('in(channel,wa,form)'))).toHaveLength(1);
   });
 });
 
