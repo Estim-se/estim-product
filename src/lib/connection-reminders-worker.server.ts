@@ -32,6 +32,8 @@ export interface ConnectionRemindersResult {
   stopped: Partial<Record<StopReason, number>>;
 }
 
+/** A claim still without its recipient list after this long was left by a crash or a failed release: retried. */
+const STALE_CLAIM_MS = 60 * 60_000;
 /** A series older than the last step (plus slack for a missed run) is not read at all. */
 const LOOK_BACK_MS = (REMINDER_DAYS[REMINDER_DAYS.length - 1]! + 2) * DAY_MS;
 const MAX_RECIPIENTS = 20;
@@ -87,12 +89,22 @@ export async function runConnectionReminders(deps: ConnectionRemindersDeps): Pro
   for (const [companyId, startedIso] of series) {
     if (!(parts.get(companyId) ?? []).includes('email')) continue;
     const lostAt = Date.parse(startedIso);
-    const sent = await db.from('audit_log').select('after').eq('company_id', companyId).eq('event', REMINDER_EVENT).gte('created_at', startedIso);
+    const sent = await db.from('audit_log').select('id,after,created_at').eq('company_id', companyId).eq('event', REMINDER_EVENT).gte('created_at', startedIso);
     if (sent.error) { console.error('[connection-reminders]', { code: 'reminders-read-failed' }); continue; }
-    const steps = ((sent.data ?? []) as { after: Record<string, unknown> | null }[])
-      .filter(r => r.after?.['series'] === startedIso && typeof r.after?.['step'] === 'number').map(r => r.after!['step'] as number);
-    const step = dueStep(lostAt, steps, now);
-    if (step === null) continue;
+    const claims = ((sent.data ?? []) as { id: string; after: Record<string, unknown> | null; created_at: string }[])
+      .filter(r => r.after?.['series'] === startedIso && typeof r.after?.['step'] === 'number');
+    let step = dueStep(lostAt, claims.map(r => r.after!['step'] as number), now);
+    // No new step due: finish the latest one for owners it did not reach (after.sent lists who got it). A claim
+    // without that list is a run still sending, or, after STALE_CLAIM_MS, a crash or a failed release: retried for all.
+    let retry: { id: string; done: Set<string>; mails: number } | null = null;
+    if (step === null) {
+      const last = [...claims].sort((a, b) => (b.after!['step'] as number) - (a.after!['step'] as number))[0];
+      if (!last) continue;
+      const done = Array.isArray(last.after!['sent']) ? (last.after!['sent'] as unknown[]).filter((u): u is string => typeof u === 'string') : null;
+      if (done === null && now - Date.parse(last.created_at) < STALE_CLAIM_MS) continue;
+      step = last.after!['step'] as number;
+      retry = { id: last.id, done: new Set(done ?? []), mails: typeof last.after!['mails'] === 'number' ? last.after!['mails'] as number : 0 };
+    }
 
     // Checked at send time: the connection, a deliberate disconnect, the company and its owners.
     const [conn, disconnected, company, owners] = await Promise.all([
@@ -119,44 +131,55 @@ export async function runConnectionReminders(deps: ConnectionRemindersDeps): Pro
       return [{ to, userId: o.user_id }];
     });
     if (!recipients.length) { stop('no_owner'); continue; }
+    const targets = retry ? recipients.filter(r => !retry!.done.has(r.userId)) : recipients;
+    if (!targets.length) continue;
 
-    // Claim the step before sending. With the unique index a second claim of the same step fails (23505): another run
-    // has it. Without the index (SQL not applied yet) the daily schedule is the only guard.
+    // Claim a new step before sending. With the unique index a second claim of the same step fails (23505): another
+    // run has it. Without the index (SQL not applied yet) the daily schedule is the only guard. A retry reuses its row.
     const after = { series: startedIso, step, transport: 'resend' };
-    const claim = await db.from('audit_log').insert({ company_id: companyId, event: REMINDER_EVENT, after }).select('id').maybeSingle();
-    if (claim.error) {
-      if ((claim.error as { code?: string }).code !== '23505') console.error('[connection-reminders]', { code: 'claim-failed' });
-      continue;
+    let claimId: string | null = retry?.id ?? null;
+    if (!retry) {
+      const claim = await db.from('audit_log').insert({ company_id: companyId, event: REMINDER_EVENT, after }).select('id').maybeSingle();
+      if (claim.error) {
+        if ((claim.error as { code?: string }).code !== '23505') console.error('[connection-reminders]', { code: 'claim-failed' });
+        continue;
+      }
+      claimId = (claim.data as { id?: string } | null)?.id ?? null;
     }
-    const claimId = (claim.data as { id?: string } | null)?.id ?? null;
     const mailbox = String((conn.data as { email?: unknown } | null)?.email ?? '');
     const mail = reminderMail({ step, days: elapsedDays(lostAt, now), mailbox, companyName: (company.data as { name?: string } | null)?.name, reconnectUrl: `${url}/kanaler` });
     const card = { ...mail.card, appUrl: url };
     let mails = 0;
-    for (const r of recipients) {
+    const reached: string[] = [];
+    for (const r of targets) {
       for (let attempt = 0; attempt < 2; attempt++) {
         try {
           // The key names the user, never a position in the list, so a changed member order sends no duplicate.
           await send({ to: r.to, subject: mail.subject, html: cardMailHtml(card), text: cardMailText(card), idempotencyKey: `reconnect-reminder:${companyId}:${Math.floor(lostAt / 60_000)}:${step}:${r.userId}` });
           mails++;
+          reached.push(r.userId);
           break;
         } catch (e) {
           // 409: the same key was already accepted by Resend.
-          if (e instanceof Error && e.message === 'resend_409') { mails++; break; }
+          if (e instanceof Error && e.message === 'resend_409') { mails++; reached.push(r.userId); break; }
           console.error('[connection-reminders]', { code: 'send-failed', attempt, reason: e instanceof Error ? e.message.slice(0, 40) : 'unknown' });
         }
       }
     }
     if (!claimId) { result.mails += mails; if (mails) result.reminders++; continue; }
     if (!mails) {
-      // Nobody got it: give the step back so the next daily run tries again.
+      if (retry) continue; // the row keeps its list; the next run tries the missing owners again
+      // Nobody got it: give the step back so the next daily run tries again. If the delete fails, the claim without
+      // a recipient list is retried after STALE_CLAIM_MS.
       const undo = await db.from('audit_log').delete().eq('id', claimId);
       if (undo.error) console.error('[connection-reminders]', { code: 'release-failed' });
       continue;
     }
-    result.reminders++;
+    if (!retry) result.reminders++;
     result.mails += mails;
-    const counted = await db.from('audit_log').update({ after: { ...after, mails } }).eq('id', claimId);
+    // Who got it, so owners whose send failed are tried again on the next run (keyed by user id, never twice).
+    const sentTo = [...(retry?.done ?? []), ...reached];
+    const counted = await db.from('audit_log').update({ after: { ...after, mails: (retry?.mails ?? 0) + mails, sent: sentTo } }).eq('id', claimId);
     if (counted.error) console.warn('[connection-reminders]', { code: 'count-failed' });
   }
   return result;

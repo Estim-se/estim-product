@@ -146,7 +146,7 @@ describe('runConnectionReminders', () => {
     expect(sent[0]!.text).toContain('avbruten i 3 dagar');
     expect(sent[0]!.idempotencyKey).toMatch(/:2:u1$/);
     const audit = db.tables['audit_log']!.filter(a => a['event'] === 'Koppla-om-påminnelse skickad');
-    expect(audit).toEqual([expect.objectContaining({ after: { series: daysAgo(3.2), step: 2, transport: 'resend', mails: 1 } })]);
+    expect(audit).toEqual([expect.objectContaining({ after: { series: daysAgo(3.2), step: 2, transport: 'resend', mails: 1, sent: ['u1'] } })]);
     expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 0, mails: 0 });
     expect(sent).toHaveLength(1);
   });
@@ -157,7 +157,7 @@ describe('runConnectionReminders', () => {
     expect(await runConnectionReminders(early.deps)).toMatchObject({ reminders: 0 });
     const done = setup();
     done.db.lost(42);
-    done.db.tables['audit_log']!.push({ company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: daysAgo(1), after: { series: daysAgo(42), step: 6 } });
+    done.db.tables['audit_log']!.push({ company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: daysAgo(1), after: { series: daysAgo(42), step: 6, sent: ['u1'] } });
     expect(await runConnectionReminders(done.deps)).toMatchObject({ reminders: 0 });
   });
 
@@ -173,7 +173,7 @@ describe('runConnectionReminders', () => {
   it('a step another run already claimed is not sent again', async () => {
     const { db, sent, deps } = setup();
     db.lost(3.2);
-    db.tables['audit_log']!.push({ company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: daysAgo(1), after: { series: daysAgo(3.2), step: 2 } });
+    db.tables['audit_log']!.push({ company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: daysAgo(1), after: { series: daysAgo(3.2), step: 2, sent: ['u1'] } });
     // Read as sent: nothing due.
     expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 0 });
     // A claim that appears between the read and the insert hits the unique index.
@@ -189,6 +189,32 @@ describe('runConnectionReminders', () => {
     expect(await runConnectionReminders(race.deps)).toMatchObject({ reminders: 0, mails: 0 });
     expect(race.sent).toHaveLength(0);
     expect(sent).toHaveLength(0);
+  });
+
+  it('an owner whose send failed gets the step on the next run, keyed by user id; the others not again', async () => {
+    const { db, sent, deps } = setup();
+    db.tables['company_members']!.push({ company_id: 'c1', user_id: 'u3', role: 'ägare' });
+    db.lost(3.2);
+    deps.send.mockImplementation(async (m: SystemEmailInput) => { if (m.to === 'u3@firma.se') throw new Error('resend_down'); sent.push(m); return 'id'; });
+    expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 1, mails: 1 });
+    deps.send.mockImplementation(async (m: SystemEmailInput) => { sent.push(m); return 'id'; });
+    expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 0, mails: 1 });
+    expect(sent.map(m => m.idempotencyKey!.split(':').slice(-2).join(':'))).toEqual(['2:u1', '2:u3']);
+    const row = db.tables['audit_log']!.find(a => a['event'] === 'Koppla-om-påminnelse skickad')!;
+    expect(row['after']).toMatchObject({ step: 2, mails: 2, sent: ['u1', 'u3'] });
+    expect(await runConnectionReminders(deps)).toMatchObject({ mails: 0 });
+  });
+
+  it('a claim left without its recipient list (crash, failed release) is retried after an hour, not before', async () => {
+    const fresh = setup();
+    fresh.db.lost(3.2);
+    fresh.db.tables['audit_log']!.push({ id: 'x', company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: new Date(NOW - 10 * 60_000).toISOString(), after: { series: daysAgo(3.2), step: 2 } });
+    expect(await runConnectionReminders(fresh.deps)).toMatchObject({ mails: 0 });
+    const stale = setup();
+    stale.db.lost(3.2);
+    stale.db.tables['audit_log']!.push({ id: 'x', company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: new Date(NOW - 2 * 3_600_000).toISOString(), after: { series: daysAgo(3.2), step: 2 } });
+    expect(await runConnectionReminders(stale.deps)).toMatchObject({ mails: 1 });
+    expect(stale.db.tables['audit_log']!.find(a => a['id'] === 'x')!['after']).toMatchObject({ step: 2, mails: 1, sent: ['u1'] });
   });
 
   it('a reminder that reached nobody gives its step back for the next run; a 409 counts as sent', async () => {
