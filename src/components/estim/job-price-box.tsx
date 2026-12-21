@@ -1,0 +1,164 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useServerFn } from '@tanstack/react-start';
+import { Button } from '@/components/ui/button';
+import { supabase } from '@/integrations/supabase/client';
+import { kr } from '@/lib/quote';
+import { JOB_BANK_TEXT, type JobChoice } from '@/lib/job-bank';
+import { saveJobBank } from '@/lib/job-bank.functions';
+import { JOB_PRICE_TEXT as T, jobPriceReady, jobPriceRows, jobPriceSubmit, type JobPriceRow } from '@/lib/job-price';
+import { commonRole, fieldValue, inactiveMatch, priceGapPayload, reactivateMoment, unitPricePreview } from '@/lib/price-gap';
+import { declinesWholeJob } from '@/lib/price-before-job';
+import { featurePartVisible } from '@/lib/feature-flag';
+import { threadChannel } from '../../../supabase/functions/_shared/feature-flag';
+import { Icon } from './icon';
+import { useCloseDeclinedChoice } from './close-declined-choice';
+import { useWorkspace } from './workspace-provider';
+
+const CHOICES: [JobChoice, string][] = [['ja', JOB_BANK_TEXT.yes], ['inte_nu', JOB_BANK_TEXT.notNow], ['aldrig', JOB_BANK_TEXT.never]];
+
+type Saved = { rows: JobPriceRow[]; aiWrites: boolean };
+
+/**
+ * IP-H (IR 1): "Gör ni detta?" and the price in one form (JOB_BANK and PRICE_GAP_BOX both cover the channel). Per
+ * item Ja / Inte just nu / Nej; Ja opens the item's price fields inline, with "Slå på" where a switched-off price-list
+ * item carries the name. Items the job bank already does but that have no price are priced here too. One submit saves
+ * the bank answers, then the prices, then reruns the request once (realStore.resolvePriceGap). Nothing is sent.
+ * Typed values are kept in the store for the visit (IR 9), so a remount shows them again.
+ */
+export function JobPriceBox({ threadId, names, busy, compact = false, channel }: { threadId: string; names: string[]; busy: boolean; compact?: boolean; channel?: string | undefined }) {
+  const workspace = useWorkspace();
+  const save = useServerFn(saveJobBank);
+  const closeChoice = useCloseDeclinedChoice();
+  const part = threadChannel(channel);
+  // PRICE_GAP_DECLINE: a no to every item is sent as a no to the whole request only where the server takes it.
+  const declineOn = part !== null && featurePartVisible(workspace, 'PRICE_GAP_DECLINE', part);
+  // LOOK_FIXES price_box_switch: the switch "AI skriver svaret", as in the price box.
+  const switchOn = featurePartVisible(workspace, 'LOOK_FIXES', 'price_box_switch');
+  const rate = Number(workspace.data?.company?.hourly_rate_ex_vat ?? 0);
+  const moments = workspace.data?.moments;
+  const namesKey = names.join('\u0000');
+  const storeKey = `job-price\u0001${threadId}\u0001${namesKey}`;
+  const values = workspace.realStore?.boxValues;
+  const [interpretation, setInterpretation] = useState<unknown>(undefined);
+  const restored = values?.get<Saved>(storeKey);
+  const [rows, setRows] = useState<JobPriceRow[]>(() => restored?.rows ?? withOff(jobPriceRows(names, null), moments));
+  const [aiWrites, setAiWrites] = useState(restored?.aiWrites ?? true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const writeReply = !switchOn || aiWrites;
+  // A new thread or new names start from what was typed for them, or a fresh form.
+  useEffect(() => {
+    const kept = values?.get<Saved>(storeKey);
+    setRows(kept?.rows ?? withOff(jobPriceRows(names, null), moments));
+    setAiWrites(kept?.aiWrites ?? true);
+    setError('');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storeKey]);
+  useEffect(() => { values?.set(storeKey, { rows, aiWrites } satisfies Saved); }, [values, storeKey, rows, aiWrites]);
+  // The interpretation, read under the person's own access: units, and the items the bank already does without a price.
+  useEffect(() => {
+    let live = true;
+    void supabase.from('threads').select('interpretation').eq('id', threadId).maybeSingle().then(res => {
+      if (!live || res.error || !res.data) return;
+      const interp = res.data.interpretation;
+      setInterpretation(interp);
+      const fresh = withOff(jobPriceRows(names, interp), moments);
+      setRows(current => {
+        const byItem = new Map(current.map(r => [r.item, r]));
+        // Typed values stay; the unit and the extra rows come from the interpretation.
+        return fresh.map(r => { const c = byItem.get(r.item); return c ? { ...c, unit: c.unit === 'st' ? r.unit : c.unit } : r; });
+      });
+    });
+    return () => { live = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadId, namesKey]);
+  const off = useMemo(() => new Map(rows.map(r => [r.item, inactiveMatch(r.item, moments)] as const)), [rows, moments]);
+  const role = useMemo(() => commonRole(moments), [moments]);
+  const locked = busy || saving;
+  const ready = jobPriceReady(rows);
+  const change = (i: number, patch: Partial<JobPriceRow>) => setRows(all => all.map((r, n) => (n === i ? { ...r, ...patch } : r)));
+
+  async function submit() {
+    if (locked || !ready) return;
+    const { bank, declined, priced } = jobPriceSubmit(rows);
+    const whole = declined.length > 0 && !priced.length && declinesWholeJob(interpretation, declined, false);
+    if (whole && !window.confirm(`Tacka nej till förfrågan? ${writeReply ? 'AI:n skriver ett kort och vänligt nej utan pris. Inget skickas förrän du godkänner svaret.' : 'Nejet sparas och du skriver svaret själv. Inget skickas förrän du skickar det.'}`)) return;
+    setSaving(true); setError('');
+    let some = false;
+    try {
+      await workspace.realStore.resolvePriceGap(threadId, async () => {
+        // 1. The job bank answers.
+        if (bank.length) {
+          const out = await save({ data: { answers: bank, source: 'svar' } });
+          if (!out.ok) throw new Error(out.reason === 'missing' ? 'missing' : 'save');
+          some = true;
+        }
+        if (declined.length) await closeChoice(threadId, declined, whole);
+        // 2. The prices: switched-off items first (one update each, so a retry changes nothing more), then new ones.
+        const fresh: JobPriceRow[] = [];
+        for (const r of priced) {
+          const o = r.asNew ? null : off.get(r.item);
+          if (!o) { fresh.push(r); continue; }
+          await workspace.mutate({ kind: 'moment', moment: reactivateMoment(r, o, role) });
+          some = true;
+        }
+        if (fresh.length) {
+          const payload = priceGapPayload(fresh.map(r => ({ ...r, name: r.item })), threadId, new Date().toISOString().slice(0, 10), role);
+          const res = await supabase.rpc('estim_import_prices', { payload: payload as never });
+          if (res.error) throw new Error('save');
+        }
+      // 3. One rerun of the request.
+      }, declined.length ? { items: declined, all: whole && declineOn } : undefined, ...(switchOn ? [aiWrites] : []));
+      values?.delete(storeKey);
+    } catch (e) {
+      setError(e instanceof Error && e.message === 'missing' ? JOB_BANK_TEXT.missing : some ? T.partly : T.failed);
+    } finally { setSaving(false); }
+  }
+
+  return <form className={`price-gap price-gap-look job-bank job-price${compact ? ' price-gap-compact' : ''}`} aria-label={T.heading} aria-busy={locked} onSubmit={e => { e.preventDefault(); void submit(); }}>
+    <div className="price-gap-head"><Icon name="warn" /><span><b>{T.heading}</b><span className="xs muted">{T.intro}</span></span></div>
+    {rows.map((r, i) => {
+      const id = `jp-${threadId}-${i}`;
+      const o = off.get(r.item);
+      const unit = (!r.asNew && o?.unit) || r.unit;
+      const price = unitPricePreview(r.hours, r.material, rate);
+      return <fieldset key={r.item} className="job-bank-row price-gap-row" disabled={locked}>
+        <legend>{r.item}</legend>
+        {r.priceOnly
+          ? <p className="xs muted">{T.priceOnly}</p>
+          : <div className="job-bank-choice" role="radiogroup" aria-label={r.item}>
+              {CHOICES.map(([value, label]) => <label key={value} className="row small"><input type="radio" name={id} checked={r.choice === value} onChange={() => change(i, { choice: value })} />{label}</label>)}
+            </div>}
+        {!r.priceOnly && r.choice !== null && <label className="field" htmlFor={`${id}-n`}>{JOB_BANK_TEXT.saveAs}<input id={`${id}-n`} className="input sm" value={r.bankName} maxLength={200} onChange={e => change(i, { bankName: e.target.value })} /></label>}
+        {r.choice === 'ja' && <>
+          {o && <div className="price-gap-off">
+            <p className="xs">Det här momentet finns i prislistan men är avstängt ({fieldValue(o.hours) || '0'} h och {kr(o.material)} material per {o.unit}).</p>
+            <div className="price-gap-choice" role="radiogroup" aria-label={`Avstängt moment: ${r.item}`}>
+              <label className="row small"><input type="radio" name={`${id}-off`} checked={!r.asNew} onChange={() => change(i, { asNew: false })} />Slå på</label>
+              <label className="row small"><input type="radio" name={`${id}-off`} checked={r.asNew} onChange={() => change(i, { asNew: true })} />Lägg till som nytt</label>
+            </div>
+          </div>}
+          <label className="field" htmlFor={`${id}-h`}>Arbete (timmar per {unit})<input id={`${id}-h`} className="input sm" inputMode="decimal" value={r.hours} placeholder="0" onChange={e => change(i, { hours: e.target.value })} /></label>
+          <label className="field" htmlFor={`${id}-m`}>Material (kr per {unit}, exkl. moms)<input id={`${id}-m`} className="input sm" inputMode="decimal" value={r.material} placeholder="0" onChange={e => change(i, { material: e.target.value })} /></label>
+          <label className="row small price-gap-rot"><input type="checkbox" checked={r.rot} onChange={e => change(i, { rot: e.target.checked })} />ROT</label>
+          <p className="xs muted price-gap-sum" aria-live="polite">{price > 0 ? <>Pris per {unit}: <b>{kr(price)}</b> exkl. moms{rate > 0 ? ` (timpris ${kr(rate)})` : ''}</> : T.needsPrice}</p>
+        </>}
+      </fieldset>;
+    })}
+    <p className="xs muted job-bank-help">{JOB_BANK_TEXT.notNowHelp}<br />{JOB_BANK_TEXT.neverHelp}<br />{JOB_BANK_TEXT.saveAsHelp}</p>
+    {error && <p className="small price-gap-error" role="alert">{error}</p>}
+    {switchOn && <label className="price-gap-switch"><input type="checkbox" role="switch" className="price-gap-toggle" checked={aiWrites} disabled={locked} onChange={e => setAiWrites(e.target.checked)} aria-describedby={`jp-${threadId}-sw`} /><span><b>AI skriver svaret</b><span id={`jp-${threadId}-sw`} className="xs muted">Inget skickas förrän du godkänner.</span></span></label>}
+    <div className="price-gap-foot">
+      <Button variant="prototype" type="submit" className="btn btn-primary btn-sm" disabled={locked || !ready}>{locked ? (writeReply ? T.working : T.workingNoAi) : T.submit}</Button>
+      {locked && <span className="spin" role="status" aria-label="Arbetar" />}
+    </div>
+  </form>;
+}
+
+/** Rows with a switched-off price-list match start with that item's values, as in the price box. */
+function withOff(rows: JobPriceRow[], moments: Parameters<typeof inactiveMatch>[1]): JobPriceRow[] {
+  return rows.map(r => {
+    const o = inactiveMatch(r.item, moments);
+    return o && !r.hours && !r.material ? { ...r, hours: fieldValue(o.hours), material: fieldValue(o.material), rot: o.rot } : r;
+  });
+}

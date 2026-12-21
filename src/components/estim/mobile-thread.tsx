@@ -16,12 +16,9 @@ import { useThreadHistory } from './thread-history-hook';
 import { SentDocument } from './sent-document';
 import { realDelivery, telHref } from '@/lib/real-presentation';
 import { formatFullSwedishDateTime } from '@/lib/format-time';
-import { canUseAiDraft } from '@/lib/can-use-ai-draft';
-import { priceGapVisible } from '@/lib/price-gap';
+import { draftBoxes } from '@/lib/draft-boxes';
 import { PriceGapBox } from './price-gap-box';
 import { JobBankBox } from './job-bank-box';
-import { jobAskVisible } from '@/lib/job-bank';
-import { priceChoiceVisible } from '@/lib/price-choice';
 import { PriceChoiceBox } from './price-choice-box';
 import type { Draft } from '@/lib/estim-store';
 import { GENERIC_WARNING, warningLines } from '@/lib/warning-text';
@@ -53,10 +50,11 @@ export function MobileThread({ thread: t }: { thread: Thread }) {
   const convMsgs = useMemo(() => (conv ? conv.messages.map(e => e.message) : t.msgs), [conv, t.msgs]);
   // Price box (PRICE_GAP_BOX): empty with the flag off, so the phone view is unchanged.
   // Job bank (JOB_BANK): empty with the flag off; it comes before the price box.
-  const jobAsk = real && canUseAiDraft(convMsgs) ? jobAskVisible(workspace, rt.ch, draft) : [];
-  const gap = real && canUseAiDraft(convMsgs) && !jobAsk.length ? priceGapVisible(workspace.data?.priceGapChannels, rt.ch, draft) : [];
   // Price choice (QUOTE_KEEP_EDITS): empty with the flag off.
-  const choice = real && canUseAiDraft(convMsgs) && !gap.length ? priceChoiceVisible(workspace.data?.quoteKeepEditsChannels, rt.ch, draft) : [];
+  // IP-H: one selector (src/lib/draft-boxes.ts); with PERSON_DRAFT_KEEP a box can stand above a person's text (overPerson).
+  const boxes = real ? draftBoxes(workspace, rt, draft, convMsgs) : null;
+  const jobAsk = boxes?.jobAsk ?? [], gap = boxes?.gap ?? [], choice = boxes?.choice ?? [];
+  const overPerson = Boolean(boxes?.overPerson);
   const choiceWait = Boolean(conv && hasWaitingChoice(conv.cases));
   const tel = real ? telHref(t.phone) : null;
   const channel = (ch: string) => demo.channels[ch as keyof typeof demo.channels]?.[0] ?? '';
@@ -83,7 +81,8 @@ export function MobileThread({ thread: t }: { thread: Thread }) {
         {conv && <ReplyingTo view={conv} />}
         {real&&<PortalChoiceBox thread={rt} compact />}
         {newUi ? real&&<DraftTools thread={rt} priceWaits={jobAsk.length>0||gap.length>0} warnings={reviewLines} onSelectCase={openCase} /> : <>{real&&<PersonDraftBox thread={rt} compact />}{real&&<QuestionListBox thread={rt} compact />}{real&&<VisitPersonChoiceBox thread={rt} />}</>}
-        {jobAsk.length>0 ? <JobBankBox threadId={rt.id} names={jobAsk} busy={Boolean(draft.busy)} compact /> : gap.length>0 ? <PriceGapBox threadId={rt.id} names={gap} busy={Boolean(draft.busy)} compact channel={rt.ch} /> : choice.length>0 ? <PriceChoiceBox threadId={rt.id} names={choice} busy={Boolean(draft.busy)} compact /> : state.m.editing ? <textarea className="input mt8 mobile-draft-input" rows={9} aria-label="AI-förslag" value={draft.text} onChange={e => actions.editDraft(rt.id, e.target.value)} /> : !hideEmptyChoiceDraft && <div className="mt8" dangerouslySetInnerHTML={{ __html: paras(draft.text) }} />}
+        {overPerson && (jobAsk.length>0 ? <JobBankBox threadId={rt.id} names={jobAsk} busy={Boolean(draft.busy)} compact channel={rt.ch} /> : gap.length>0 ? <PriceGapBox threadId={rt.id} names={gap} busy={Boolean(draft.busy)} compact channel={rt.ch} /> : <PriceChoiceBox threadId={rt.id} names={choice} busy={Boolean(draft.busy)} compact />)}
+        {!overPerson && jobAsk.length>0 ? <JobBankBox threadId={rt.id} names={jobAsk} busy={Boolean(draft.busy)} compact channel={rt.ch} /> : !overPerson && gap.length>0 ? <PriceGapBox threadId={rt.id} names={gap} busy={Boolean(draft.busy)} compact channel={rt.ch} /> : !overPerson && choice.length>0 ? <PriceChoiceBox threadId={rt.id} names={choice} busy={Boolean(draft.busy)} compact /> : state.m.editing ? <textarea className="input mt8 mobile-draft-input" rows={9} aria-label="AI-förslag" value={draft.text} onChange={e => actions.editDraft(rt.id, e.target.value)} /> : !hideEmptyChoiceDraft && <div className="mt8" dangerouslySetInnerHTML={{ __html: paras(draft.text) }} />}
         {amount && rt.q && <div className="row between mt8 mobile-quote"><span className="xs muted">Offert #{rt.q.nr}</span><b>{kr(amount.betala)} <span className="xs muted">efter ROT</span></b></div>}
         {!!draft.att.length && <div className="xs muted mt8">📎 {draft.att.join(', ')}</div>}
         {!newUi && <>{reviewLines.length > 0 && <div className="flag"><Icon name="warn" /><span className="cmp-warn">{reviewLines.map(line => <span key={line} className="cmp-warn-line">{line}</span>)}</span></div>}</>}</div>

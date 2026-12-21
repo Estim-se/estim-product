@@ -28,7 +28,7 @@ export function PriceGapBox({ threadId, names, busy, compact = false, channel }:
   // PRICE_GAP_DECLINE (test mode, per channel): "Vi gör inte detta" per item and "Tacka nej till hela förfrågan".
   const part = threadChannel(channel);
   const declineOn = part !== null && featurePartVisible(workspace, 'PRICE_GAP_DECLINE', part);
-  const [declined, setDeclined] = useState<Record<string, boolean>>({});
+  const [declined, setDeclined] = useState<Record<string, boolean>>(() => workspace.realStore?.boxValues?.get<{ declined: Record<string, boolean> }>(`price-gap\u0001${threadId}\u0001${names.join('\u0000')}`)?.declined ?? {});
   // JOB_BANK: "Vi gör inte detta" is also saved in the company's job bank (a failed save never stops the box).
   const bankOn = jobBankOn(workspace, channel);
   const saveBank = useServerFn(saveJobBank);
@@ -40,7 +40,12 @@ export function PriceGapBox({ threadId, names, busy, compact = false, channel }:
   // LOOK_FIXES part price_box_switch (plan item 18): the switch "AI skriver svaret" (on at start) and the short button
   // names "Spara pris" / "Tacka nej till förfrågan". Off, only the price or the no is saved and the person writes.
   const switchOn = featurePartVisible(workspace, 'LOOK_FIXES', 'price_box_switch');
-  const [aiWrites, setAiWrites] = useState(true);
+  // IP-H (IR 9): typed values are kept in the store for the visit, per thread and names, so a remount shows them again.
+  const storeKey = `price-gap\u0001${threadId}\u0001${names.join('\u0000')}`;
+  const values = workspace.realStore?.boxValues;
+  type Saved = { rows: PriceGapRow[]; asNew: Record<string, boolean>; declined: Record<string, boolean>; aiWrites: boolean };
+  const restored = values?.get<Saved>(storeKey);
+  const [aiWrites, setAiWrites] = useState(restored?.aiWrites ?? true);
   const writeReply = !switchOn || aiWrites;
   // LOOK_FIXES part price_box_look: larger text and one calm group per item instead of boxes inside the box.
   const look = featurePartVisible(workspace, 'LOOK_FIXES', 'price_box_look');
@@ -49,15 +54,16 @@ export function PriceGapBox({ threadId, names, busy, compact = false, channel }:
   const moments = workspace.data?.moments;
   const off = useMemo(() => new Map(names.map(n => [n, inactiveMatch(n, moments)] as const).filter((e): e is readonly [string, PriceGapOff] => e[1] !== null)), [namesKey, moments]); // eslint-disable-line react-hooks/exhaustive-deps
   // Per item with a switched-off match: true adds a new item instead of switching the old one on.
-  const [asNew, setAsNew] = useState<Record<string, boolean>>({});
-  const start = () => priceGapRows(names, null).map(r => { const o = off.get(r.name); return o ? { ...r, hours: fieldValue(o.hours), material: fieldValue(o.material), rot: o.rot } : r; });
+  const [asNew, setAsNew] = useState<Record<string, boolean>>(restored?.asNew ?? {});
+  const start = () => values?.get<Saved>(storeKey)?.rows ?? priceGapRows(names, null).map(r => { const o = off.get(r.name); return o ? { ...r, hours: fieldValue(o.hours), material: fieldValue(o.material), rot: o.rot } : r; });
   const [rows, setRows] = useState<PriceGapRow[]>(start);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   // The saved interpretation, to tell a no to these items from a no to the whole job.
   const [interpretation, setInterpretation] = useState<unknown>(null);
   // New names (another conversation, or a rerun that left other items) start a fresh form.
-  useEffect(() => { setRows(start()); setAsNew({}); setDeclined({}); setError(''); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [threadId, namesKey]);
+  useEffect(() => { const kept = values?.get<Saved>(storeKey); setRows(start()); setAsNew(kept?.asNew ?? {}); setDeclined(kept?.declined ?? {}); setError(''); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [threadId, namesKey]);
+  useEffect(() => { values?.set(storeKey, { rows, asNew, declined, aiWrites } satisfies Saved); }, [values, storeKey, rows, asNew, declined, aiWrites]);
   // The unit of each item comes from the saved interpretation, read under the person's own access; "st" until then.
   useEffect(() => {
     let live = true;
@@ -134,6 +140,7 @@ export function PriceGapBox({ threadId, names, busy, compact = false, channel }:
         const res = await supabase.rpc('estim_import_prices', { payload: payload as never });
         if (res.error) throw new Error('save');
       }, decline, ...(switchOn ? [aiWrites] : []));
+      values?.delete(storeKey);
     } catch {
       setError(some ? 'Allt sparades inte. Tryck på Spara igen, inget läggs till dubbelt.' : 'Kunde inte spara priset. Kontrollera värdena och försök igen.');
     } finally { setSaving(false); }

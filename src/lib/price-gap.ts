@@ -48,14 +48,25 @@ export function amount(value: string): number {
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
+/**
+ * IP-H (IR 9): a typed sum of money as people write it: "13 000 kr", "13 000:-", "13.000" and "13.000,50" read as
+ * 13000 (and 13000.5); a dot followed by exactly three digits groups thousands. Spaces of any kind are ignored, and a
+ * trailing "kr", "SEK" or ":-". Anything else, or a negative number, is 0, as amount().
+ */
+export function moneyAmount(value: string): number {
+  let v = value.replace(/[\s\u00a0\u202f]/g, '').replace(/(?:kr|sek|:-)$/i, '');
+  if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(v)) v = v.replace(/\./g, '');
+  return amount(v);
+}
+
 /** Price per unit excl. VAT, as the quote will count it: hours x the company's hourly rate + material. */
 export function unitPricePreview(hours: string, material: string, hourlyRate: number): number {
-  return amount(hours) * (Number.isFinite(hourlyRate) && hourlyRate > 0 ? hourlyRate : 0) + amount(material);
+  return amount(hours) * (Number.isFinite(hourlyRate) && hourlyRate > 0 ? hourlyRate : 0) + moneyAmount(material);
 }
 
 /** Saving is offered only when every row has hours or material above 0. */
 export function priceGapReady(rows: readonly PriceGapRow[]): boolean {
-  return rows.length > 0 && rows.every(r => amount(r.hours) > 0 || amount(r.material) > 0);
+  return rows.length > 0 && rows.every(r => amount(r.hours) > 0 || moneyAmount(r.material) > 0);
 }
 
 /** The role most active price-list items carry (first in the list on a tie); none without active items. */
@@ -80,7 +91,7 @@ export function priceGapPayload(rows: readonly PriceGapRow[], threadId: string, 
   return {
     moments: rows.map(r => ({
       name: r.name.trim(), unit: r.unit.trim() || 'st',
-      hours_per_unit: amount(r.hours), material_per_unit_ex_vat: amount(r.material),
+      hours_per_unit: amount(r.hours), material_per_unit_ex_vat: moneyAmount(r.material),
       rot_eligible: r.rot, ...(role ? { role } : {}), source,
     })),
     hourly_rate: null,
@@ -121,7 +132,7 @@ export function fieldValue(n: number): string {
  */
 export function reactivateMoment(row: PriceGapRow, off: PriceGapOff, fallbackRole: string | null) {
   return {
-    id: off.id, name: off.name, unit: off.unit, hours_per_unit: amount(row.hours), material_per_unit_ex_vat: amount(row.material),
+    id: off.id, name: off.name, unit: off.unit, hours_per_unit: amount(row.hours), material_per_unit_ex_vat: moneyAmount(row.material),
     role: off.role || fallbackRole || 'elektriker', rot_eligible: row.rot, active: true,
   };
 }

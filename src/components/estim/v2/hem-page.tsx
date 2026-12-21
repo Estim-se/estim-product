@@ -35,12 +35,12 @@ import { resumeOnboarding } from '@/lib/onboarding.functions';
 import { customerOnboardingOpen } from '@/lib/onboarding-customer';
 import { OnboardingHemCard } from './onboarding-hem-card';
 import { useCustomerOnboarding } from './use-customer-onboarding';
-import { canUseAiDraft } from '@/lib/can-use-ai-draft';
-import { priceGapVisible, withoutPriceGap } from '@/lib/price-gap';
+import { withoutPriceGap } from '@/lib/price-gap';
+import { draftBoxes } from '@/lib/draft-boxes';
 import { PriceGapBox } from '../price-gap-box';
 import { JobBankBox } from '../job-bank-box';
-import { jobAskVisible, withoutJobAsk } from '@/lib/job-bank';
-import { priceChoiceVisible, withoutPriceChoice } from '@/lib/price-choice';
+import { withoutJobAsk } from '@/lib/job-bank';
+import { withoutPriceChoice } from '@/lib/price-choice';
 import { PriceChoiceBox } from '../price-choice-box';
 import { PortalChoiceBox } from '../portal-choice-box';
 import { caseTitle, casesCover, conversationTitle, hasWaitingChoice, withoutCaseChoiceWait } from '@/lib/case-conversations';
@@ -192,10 +192,11 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
   const gate = canSendDraft(rt, d, real, reviewedMaySend);
   // Price box (PRICE_GAP_BOX): empty with the flag off, so the review is unchanged.
   // Job bank (JOB_BANK): empty with the flag off; it comes before the price box.
-  const jobAsk = real && canUseAiDraft(convMsgs) ? jobAskVisible(workspace, rt.ch, d) : [];
-  const gap = real && canUseAiDraft(convMsgs) && !jobAsk.length ? priceGapVisible(workspace.data?.priceGapChannels, rt.ch, d) : [];
   // Price choice (QUOTE_KEEP_EDITS): empty with the flag off.
-  const choice = real && canUseAiDraft(convMsgs) && !gap.length ? priceChoiceVisible(workspace.data?.quoteKeepEditsChannels, rt.ch, d) : [];
+  // IP-H: one selector (src/lib/draft-boxes.ts); with PERSON_DRAFT_KEEP a box can stand above a person's text (overPerson).
+  const boxes = real ? draftBoxes(workspace, rt, d, convMsgs) : null;
+  const jobAsk = boxes?.jobAsk ?? [], gap = boxes?.gap ?? [], choice = boxes?.choice ?? [];
+  const overPerson = Boolean(boxes?.overPerson);
   const choiceWait = Boolean(conv && hasWaitingChoice(conv.cases));
   const rawWarn = jobAsk.length ? withoutJobAsk(d?.warn) : gap.length ? withoutPriceGap(d?.warn) : choice.length ? withoutPriceChoice(d?.warn) : d?.warn ?? [];
   // Shown to the person in plain Swedish (src/lib/warning-text.ts); the saved texts stay as they are. A draft held for
@@ -295,7 +296,9 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
       {real && <DraftTools thread={rt} priceWaits={jobAsk.length > 0 || gap.length > 0} warnings={warnLines} onSelectCase={onSelectReview} />}
       {showDraftLabel && <p className="v2-hem-review-label">Meddelande som skickas</p>}
       {aiBusy && gap.length === 0 && choice.length === 0 && <p className="v2-hem-review-busy" role="status"><span className="spin" aria-hidden="true" /><span>AI uppdaterar svarsutkastet…</span></p>}
-      {jobAsk.length > 0 ? <JobBankBox threadId={rt.id} names={jobAsk} busy={Boolean(d?.busy)} /> : gap.length > 0 ? <PriceGapBox threadId={rt.id} names={gap} busy={Boolean(d?.busy)} channel={rt.ch} /> : choice.length > 0 ? <PriceChoiceBox threadId={rt.id} names={choice} busy={Boolean(d?.busy)} /> : (d?.text?.trim() || (!aiBusy && !choiceWait)) && <p className={`v2-hem-review-text${aiBusy ? ' is-busy' : ''}`}>{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
+      {jobAsk.length > 0 ? <JobBankBox threadId={rt.id} names={jobAsk} busy={Boolean(d?.busy)} channel={rt.ch} /> : gap.length > 0 ? <PriceGapBox threadId={rt.id} names={gap} busy={Boolean(d?.busy)} channel={rt.ch} /> : choice.length > 0 ? <PriceChoiceBox threadId={rt.id} names={choice} busy={Boolean(d?.busy)} /> : (d?.text?.trim() || (!aiBusy && !choiceWait)) && <p className={`v2-hem-review-text${aiBusy ? ' is-busy' : ''}`}>{d?.text?.trim() || 'Inget utkast ännu.'}</p>}
+      {/* IP-H: the box stood above a person's text; the text itself is shown unchanged below it. */}
+      {overPerson && d?.text?.trim() && <p className="v2-hem-review-text">{d.text.trim()}</p>}
       {withQuote && rt.q && d && <AttachedQuoteCard label={d.att[quoteAttIndex]!} quote={rt.q} onOpen={() => actions.openDrawer(rt.id)} />}
       {(otherAtts.length > 0 || waDocs.length > 0) && <div className="v2-hem-review-atts">
         <p className="v2-hem-review-label">Bilagor</p>

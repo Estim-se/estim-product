@@ -6,6 +6,8 @@ import { saveJobBank } from '@/lib/job-bank.functions';
 import { Icon } from './icon';
 import { useCloseDeclinedChoice } from './close-declined-choice';
 import { useWorkspace } from './workspace-provider';
+import { JobPriceBox } from './job-price-box';
+import { threadChannel } from '../../../supabase/functions/_shared/feature-flag';
 
 const CHOICES: [JobChoice, string][] = [['ja', T.yes], ['inte_nu', T.notNow], ['aldrig', T.never]];
 
@@ -14,7 +16,15 @@ const CHOICES: [JobChoice, string][] = [['ja', T.yes], ['inte_nu', T.notNow], ['
  * before the customer gets any detail question. Every answer is saved in the company's job bank ("Inte just nu" as a no
  * for 30 days); "Inte just nu" and "Nej, aldrig" also decline the work in this conversation. The request is then run again. Nothing is sent.
  */
-export function JobBankBox({ threadId, names, busy, compact = false }: { threadId: string; names: string[]; busy: boolean; compact?: boolean }) {
+export function JobBankBox(props: { threadId: string; names: string[]; busy: boolean; compact?: boolean; channel?: string | undefined }) {
+  const workspace = useWorkspace();
+  // IP-H (IR 1): where the price box also covers the channel, the question and the price are one form.
+  const part = threadChannel(props.channel);
+  if (part && workspace.data?.priceGapChannels?.includes(part)) return <JobPriceBox {...props} />;
+  return <JobBankOnly {...props} />;
+}
+
+function JobBankOnly({ threadId, names, busy, compact = false }: { threadId: string; names: string[]; busy: boolean; compact?: boolean }) {
   const workspace = useWorkspace();
   const save = useServerFn(saveJobBank);
   const key = names.join('\u0000');
