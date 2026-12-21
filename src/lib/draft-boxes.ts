@@ -4,7 +4,7 @@
 // (C1.10). The box then stands above the person's text, which is never changed. Pure; no network.
 import { canUseAiDraft } from './can-use-ai-draft';
 import { jobAskVisible } from './job-bank';
-import { priceGapVisible } from './price-gap';
+import { activeNamed, priceGapVisible } from './price-gap';
 import { priceChoiceVisible } from './price-choice';
 import { holdFor, personDraftBox, personDraftKeepOn, type DraftHoldRow, type ShownMessage } from './person-draft';
 import type { featurePartVisible } from './feature-flag';
@@ -14,8 +14,17 @@ type WorkspaceLike = Parameters<typeof featurePartVisible>[0] & {
     priceGapChannels?: readonly string[] | null | undefined;
     quoteKeepEditsChannels?: readonly string[] | null | undefined;
     draftHolds?: readonly DraftHoldRow[] | null | undefined;
+    moments?: readonly { name?: string | null; active?: boolean | null }[] | null | undefined;
   } | null | undefined;
+  realStore?: { boxValues?: { get: <T>(key: string) => T | undefined } | undefined } | null | undefined;
 };
+
+/**
+ * The store's mark that a box above a person's text was answered for this hold (realStore.boxValues). The hold's
+ * warnings are not rewritten when no reply is written, so without the mark the same box would come back after the
+ * reload, and with PRICE_BEFORE_NEW_JOB keep Skicka locked until the customer wrote again.
+ */
+export const settledHoldKey = (threadId: string, heldAt: string) => `settled-hold\u0001${threadId}\u0001${heldAt}`;
 type DraftLike = { text: string; edited?: boolean | undefined; manual?: boolean | undefined; warn?: readonly string[] | undefined } | undefined | null;
 
 export interface DraftBoxes {
@@ -52,8 +61,14 @@ export function draftBoxes(
   const own = pick(workspace, thread.ch, draft);
   if (own.jobAsk.length || own.gap.length || own.choice.length) return { ...own, overPerson: false };
   // PERSON_DRAFT_KEEP: the person's text is in the draft and no suggestion came; the hold's warnings say why.
-  const info = personDraftBox(personDraftKeepOn(workspace, thread.ch), holdFor(workspace?.data?.draftHolds, thread.id), draft, thread.msgs);
-  if (info?.kind !== 'kept') return NONE;
+  const hold = holdFor(workspace?.data?.draftHolds, thread.id);
+  const info = personDraftBox(personDraftKeepOn(workspace, thread.ch), hold, draft, thread.msgs);
+  if (info?.kind !== 'kept' || !hold) return NONE;
+  // Answered in this visit: the box does not come back for this hold.
+  if (workspace?.realStore?.boxValues?.get<boolean>(settledHoldKey(thread.id, hold.held_at))) return NONE;
   const held = pick(workspace, thread.ch, { text: '', warn: info.warnings });
-  return held.jobAsk.length || held.gap.length || held.choice.length ? { ...held, overPerson: true } : NONE;
+  // A price the list now has (saved here or elsewhere) is not missing any more.
+  const gap = held.gap.filter(name => !activeNamed(name, workspace?.data?.moments));
+  const out = { ...held, gap, choice: gap.length ? [] : held.choice };
+  return out.jobAsk.length || out.gap.length || out.choice.length ? { ...out, overPerson: true } : NONE;
 }

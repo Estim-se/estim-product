@@ -24,7 +24,8 @@ import {
   type QuoteSaveBase,
   type QuoteSaveRefusal,
 } from "./portal-choice";
-import { HOLD_REFUSED, holdBeforeRewrite, holdPart, personDraftKeepOn } from "./person-draft";
+import { HOLD_REFUSED, holdBeforeRewrite, holdFor, holdPart, personDraftKeepOn } from "./person-draft";
+import { settledHoldKey } from "./draft-boxes";
 
 // AI steps are injected so the store stays testable without network access.
 export interface RealAi {
@@ -614,6 +615,15 @@ export function createRealStore() {
     }
     return "ok";
   }
+  // IP-H (C1.10): the box above a person's text was answered; it does not come back for this hold (draftBoxes).
+  const settleHold = (id: string) => {
+    const hold = holdFor(data?.draftHolds, id);
+    if (!hold) return;
+    boxValues.set(settledHoldKey(id, hold.held_at), true);
+    // A new snapshot, so the views read the mark (the draft itself may not change).
+    state = { ...state };
+    notify();
+  };
   // IP-H (C1.10): the draft is a person's text under PERSON_DRAFT_KEEP, so a box above it never lets the AI rewrite it.
   const personKeeps = (id: string) => {
     const t = state.threads.find((th) => th.id === id);
@@ -638,6 +648,7 @@ export function createRealStore() {
       }
       const out = await actions_runRequest(id, decline, write && !keepPerson);
       if (out !== "ok") throw new Error(out === "refused" ? "refused" : "ai_failed");
+      if (keepPerson) settleHold(id);
     } finally {
       endOp(id, op);
       patchDraft(id, (x) => (x.busy ? { ...x, busy: false } : x));
@@ -660,6 +671,7 @@ export function createRealStore() {
       await withTimeout(ai.interpret(id, choices));
       if (keep) await persist({ kind: "thread", id, status: "svar" });
       else await withTimeout(ai.write(id, d?.v ?? "std", d?.ch === "sms" || d?.ch === "wa" ? d.ch : "email"));
+      if (personKeeps(id)) settleHold(id);
     } catch {
       await aiFailed(id);
       throw new Error("price choice failed");

@@ -346,8 +346,9 @@ describe('Composer price box', () => {
     expect(ai.interpret).not.toHaveBeenCalled();
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara pris och skriv svar' })); });
     await vi.waitFor(() => expect(ai.write).toHaveBeenCalled());
-    // The switched-on item is the same update by id both times; the new item was sent alone and saved once.
-    expect(fx.mutate.mock.calls.map(c => (c[0] as { moment: { id: string } }).moment.id)).toEqual([offItem.id, offItem.id]);
+    // IP-H: the switched-on item is not updated again on the retry (this box remembers it); the new item was sent
+    // alone both times, because the first import failed.
+    expect(fx.mutate.mock.calls.map(c => (c[0] as { moment: { id: string } }).moment.id)).toEqual([offItem.id]);
     const sent = fx.rpc.mock.calls.map(c => (c[1] as { payload: { moments: { name: string }[] } }).payload.moments.map(m => m.name));
     expect(sent).toEqual([['Dragning av kabel'], ['Dragning av kabel']]);
   });

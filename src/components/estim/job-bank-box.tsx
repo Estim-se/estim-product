@@ -7,7 +7,7 @@ import { Icon } from './icon';
 import { useCloseDeclinedChoice } from './close-declined-choice';
 import { useWorkspace } from './workspace-provider';
 import { JobPriceBox } from './job-price-box';
-import { boxRunError } from '@/lib/price-gap';
+import { BOX_RUN_TEXT, boxRunError } from '@/lib/price-gap';
 import { threadChannel } from '../../../supabase/functions/_shared/feature-flag';
 
 const CHOICES: [JobChoice, string][] = [['ja', T.yes], ['inte_nu', T.notNow], ['aldrig', T.never]];
@@ -17,7 +17,7 @@ const CHOICES: [JobChoice, string][] = [['ja', T.yes], ['inte_nu', T.notNow], ['
  * before the customer gets any detail question. Every answer is saved in the company's job bank ("Inte just nu" as a no
  * for 30 days); "Inte just nu" and "Nej, aldrig" also decline the work in this conversation. The request is then run again. Nothing is sent.
  */
-export function JobBankBox(props: { threadId: string; names: string[]; busy: boolean; compact?: boolean; channel?: string | undefined }) {
+export function JobBankBox(props: { threadId: string; names: string[]; busy: boolean; compact?: boolean; channel?: string | undefined; /** IP-H: above a person's kept text. */ overPerson?: boolean }) {
   const workspace = useWorkspace();
   // IP-H (IR 1): where the price box also covers the channel, the question and the price are one form.
   const part = threadChannel(props.channel);
@@ -26,7 +26,7 @@ export function JobBankBox(props: { threadId: string; names: string[]; busy: boo
   return <JobBankOnly {...props} />;
 }
 
-function JobBankOnly({ threadId, names, busy, compact = false }: { threadId: string; names: string[]; busy: boolean; compact?: boolean }) {
+function JobBankOnly({ threadId, names, busy, compact = false, overPerson = false }: { threadId: string; names: string[]; busy: boolean; compact?: boolean; overPerson?: boolean }) {
   const workspace = useWorkspace();
   const save = useServerFn(saveJobBank);
   const key = names.join('\u0000');
@@ -53,7 +53,7 @@ function JobBankOnly({ threadId, names, busy, compact = false }: { threadId: str
         if (declined.length) await closeChoice(threadId, declined, false);
       }, declined.length ? { items: declined, all: false } : undefined);
     } catch (e) {
-      setError(boxRunError(e) ?? (e instanceof Error && e.message === 'missing' ? T.missing : T.failed));
+      setError(boxRunError(e, 'Svaret', !overPerson) ?? (e instanceof Error && e.message === 'missing' ? T.missing : T.failed));
     } finally { setSaving(false); }
   }
 
@@ -70,6 +70,7 @@ function JobBankOnly({ threadId, names, busy, compact = false }: { threadId: str
       </fieldset>;
     })}
     <p className="xs muted job-bank-help">{T.notNowHelp}<br />{T.neverHelp}<br />{T.saveAsHelp}</p>
+    {overPerson && <p className="xs muted price-gap-keeps" role="note">{BOX_RUN_TEXT.keepsText}</p>}
     {error && <p className="small price-gap-error" role="alert">{error}</p>}
     <div className="price-gap-foot">
       <Button variant="prototype" type="submit" className="btn btn-primary btn-sm" disabled={locked || !ready}>{locked ? T.working : T.submit}</Button>

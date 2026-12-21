@@ -6,7 +6,7 @@ import { kr } from '@/lib/quote';
 import { JOB_BANK_TEXT, type JobChoice } from '@/lib/job-bank';
 import { saveJobBank } from '@/lib/job-bank.functions';
 import { JOB_PRICE_TEXT as T, jobPriceReady, jobPriceRows, jobPriceSubmit, type JobPriceRow } from '@/lib/job-price';
-import { activeNamed, boxRunError, commonRole, fieldValue, inactiveMatch, priceGapPayload, reactivateMoment, unitPricePreview } from '@/lib/price-gap';
+import { BOX_RUN_TEXT, activeNamed, boxRunError, commonRole, differsFromListed, fieldValue, inactiveMatch, priceGapPayload, reactivateMoment, unitPricePreview } from '@/lib/price-gap';
 import { declinesWholeJob } from '@/lib/price-before-job';
 import { featurePartVisible } from '@/lib/feature-flag';
 import { threadChannel } from '../../../supabase/functions/_shared/feature-flag';
@@ -27,7 +27,7 @@ type Saved = { rows: JobPriceRow[]; aiWrites: boolean };
  * interpretation is read (it decides which items need a price and whether a no is a no to the whole request); when
  * the read fails, `fallback` (today's job bank box, price box afterwards) is shown instead.
  */
-export function JobPriceBox({ threadId, names, busy, compact = false, channel, fallback = null }: { threadId: string; names: string[]; busy: boolean; compact?: boolean; channel?: string | undefined; fallback?: ReactNode }) {
+export function JobPriceBox({ threadId, names, busy, compact = false, channel, fallback = null, overPerson = false }: { threadId: string; names: string[]; busy: boolean; compact?: boolean; channel?: string | undefined; fallback?: ReactNode; /** IP-H: above a person's kept text: no reply is written. */ overPerson?: boolean }) {
   const workspace = useWorkspace();
   const save = useServerFn(saveJobBank);
   const closeChoice = useCloseDeclinedChoice();
@@ -51,7 +51,7 @@ export function JobPriceBox({ threadId, names, busy, compact = false, channel, f
   const [aiWrites, setAiWrites] = useState(restored?.aiWrites ?? true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const writeReply = !switchOn || aiWrites;
+  const writeReply = !overPerson && (!switchOn || aiWrites);
   // A new thread or new names start from what was typed for them, or a fresh form.
   useEffect(() => {
     const kept = values?.get<Saved>(storeKey);
@@ -95,6 +95,7 @@ export function JobPriceBox({ threadId, names, busy, compact = false, channel, f
     if (whole && !window.confirm(`Tacka nej till förfrågan? ${!writeReply ? 'Nejet sparas och du skriver svaret själv. Inget skickas förrän du skickar det.' : declineOn ? 'AI:n skriver ett kort och vänligt nej utan pris. Inget skickas förrän du godkänner svaret.' : 'Nejet sparas och AI:n skriver ett nytt svar. Inget skickas förrän du godkänner svaret.'}`)) return;
     setSaving(true); setError('');
     let some = false;
+    const listed: string[] = [];
     try {
       await workspace.realStore.resolvePriceGap(threadId, async () => {
         // 1. The job bank answers.
@@ -110,7 +111,7 @@ export function JobPriceBox({ threadId, names, busy, compact = false, channel, f
         // second item with the same name would never link (matchCatalogByName refuses a shared name).
         const latest = workspace.data?.moments;
         for (const r of priced) {
-          if (switched.current.has(r.item) || activeNamed(r.item, latest)) continue;
+          if (switched.current.has(r.item) || activeNamed(r.item, latest)) { if (differsFromListed(r, latest)) listed.push(r.item); continue; }
           const o = r.asNew ? null : off.get(r.item);
           if (!o) { fresh.push(r); continue; }
           await workspace.mutate({ kind: 'moment', moment: reactivateMoment(r, o, role) });
@@ -126,8 +127,11 @@ export function JobPriceBox({ threadId, names, busy, compact = false, channel, f
       // 3. One rerun of the request.
       }, declined.length ? { items: declined, all: whole && declineOn } : undefined, ...(switchOn ? [aiWrites] : []));
       values?.delete(storeKey);
+      if (listed.length) workspace.realStore.actions?.toast?.(BOX_RUN_TEXT.alreadyListed(listed));
     } catch (e) {
-      setError(boxRunError(e) ?? (e instanceof Error && e.message === 'missing' ? JOB_BANK_TEXT.missing : some ? T.partly : T.failed));
+      setError(boxRunError(e, 'Svaren och priserna', writeReply) ?? (e instanceof Error && e.message === 'missing' ? JOB_BANK_TEXT.missing : some ? T.partly : T.failed));
+      // A save whose answer was lost may still have gone through: read the price list again before a retry.
+      await workspace.refresh?.().catch(() => undefined);
     } finally { setSaving(false); }
   }
 
@@ -166,7 +170,8 @@ export function JobPriceBox({ threadId, names, busy, compact = false, channel, f
     <p className="xs muted job-bank-help">{JOB_BANK_TEXT.notNowHelp}<br />{JOB_BANK_TEXT.neverHelp}<br />{JOB_BANK_TEXT.saveAsHelp}</p>
     {read === 'loading' && <p className="xs muted" role="status">{T.loading}</p>}
     {error && <p className="small price-gap-error" role="alert">{error}</p>}
-    {switchOn && <label className="price-gap-switch"><input type="checkbox" role="switch" className="price-gap-toggle" checked={aiWrites} disabled={locked} onChange={e => setAiWrites(e.target.checked)} aria-describedby={`jp-${threadId}-sw`} /><span><b>AI skriver svaret</b><span id={`jp-${threadId}-sw`} className="xs muted">Inget skickas förrän du godkänner.</span></span></label>}
+    {overPerson && <p className="xs muted price-gap-keeps" role="note">{BOX_RUN_TEXT.keepsText}</p>}
+    {switchOn && !overPerson && <label className="price-gap-switch"><input type="checkbox" role="switch" className="price-gap-toggle" checked={aiWrites} disabled={locked} onChange={e => setAiWrites(e.target.checked)} aria-describedby={`jp-${threadId}-sw`} /><span><b>AI skriver svaret</b><span id={`jp-${threadId}-sw`} className="xs muted">Inget skickas förrän du godkänner.</span></span></label>}
     <div className="price-gap-foot">
       <Button variant="prototype" type="submit" className="btn btn-primary btn-sm" disabled={locked || !ready}>{busy || saving ? (writeReply ? T.working : T.workingNoAi) : T.submit}</Button>
       {(busy || saving) && <span className="spin" role="status" aria-label="Arbetar" />}

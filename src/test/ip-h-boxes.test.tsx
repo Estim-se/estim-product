@@ -15,6 +15,7 @@ const fx = vi.hoisted(() => ({
   rpc: vi.fn(async (_name: string, _args: unknown) => ({ data: null, error: null as unknown })),
   save: vi.fn(async (_input: unknown) => ({ ok: true }) as { ok: boolean; reason?: string }),
   mutate: vi.fn(async (_input: unknown) => null as unknown),
+  refresh: vi.fn(async () => undefined as unknown),
   readError: false,
 }));
 vi.mock('@/components/estim/store-provider', () => ({
@@ -24,7 +25,7 @@ vi.mock('@/components/estim/store-provider', () => ({
     return { state: useSyncExternalStore(store.subscribe, store.getSnapshot), actions: store.actions };
   },
 }));
-vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: fx.data, realStore: fx.store, mutate: (input: unknown) => fx.mutate(input) }) }));
+vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: fx.data, realStore: fx.store, mutate: (input: unknown) => fx.mutate(input), refresh: () => fx.refresh() }) }));
 vi.mock('@/lib/new-ui', () => ({ useNewUi: () => false }));
 vi.mock('@/components/estim/thread-history-hook', () => ({ useThreadHistory: () => {} }));
 vi.mock('@tanstack/react-router', () => ({
@@ -47,7 +48,8 @@ import { MobileThread } from '@/components/estim/mobile-thread';
 import { HemPage } from '@/components/estim/v2/hem-page';
 import { JobBankBox } from '@/components/estim/job-bank-box';
 import { BOX_RUN_TEXT, amount, moneyAmount } from '@/lib/price-gap';
-import { JOB_PRICE_TEXT, jobPriceReady, jobPriceRows, jobPriceSubmit } from '@/lib/job-price';
+import { JOB_ASK_MAX, JOB_PRICE_TEXT, jobPriceReady, jobPriceRows, jobPriceSubmit } from '@/lib/job-price';
+import { splitByBank } from '../../supabase/functions/_shared/job-bank';
 import { draftBoxes } from '@/lib/draft-boxes';
 
 afterEach(() => { cleanup(); fx.data = null; fx.store = null; fx.interpretation = null; fx.readError = false; vi.clearAllMocks(); });
@@ -195,14 +197,37 @@ describe('IP-H (C1.10): the boxes read a person\'s hold', () => {
     expect(store.getSnapshot().drafts[TID]?.text).toBe(PERSON);
   });
 
-  it('submitting the box above the person\'s text keeps the text', async () => {
-    const { ai } = setup({ parts: { PERSON_DRAFT_KEEP: ['email'] }, priceGap: ['email'], draft: { text: PERSON, edited: true }, holds: gapHold });
-    render(<ComposerView />);
+  it('submitting the box above the person\'s text keeps the text, the box leaves and Skicka works', async () => {
+    const { ai } = setup({ parts: { PERSON_DRAFT_KEEP: ['email'], PRICE_BEFORE_NEW_JOB: ['email'] }, priceGap: ['email'], draft: { text: PERSON, edited: true }, holds: gapHold });
+    const { container } = render(<ComposerView />);
+    // Over a person's text the box says no reply is written; the reply's own controls wait for it first.
+    expect(screen.getByText('Din text ändras inte.')).toBeTruthy();
+    expect(container.querySelector('.cmp-f')?.hasAttribute('inert')).toBe(true);
     fireEvent.change(screen.getByLabelText(/Material/), { target: { value: '500' } });
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara pris och skriv svar' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara pris' })); });
     await waitFor(() => expect(ai.interpret).toHaveBeenCalled());
     expect(ai.write).not.toHaveBeenCalled();
+    // The hold's warnings are unchanged, yet the answered box does not come back and the text can be sent.
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Pris saknas' })).toBeNull());
     expect((screen.getByLabelText('AI-förslag till svar') as HTMLTextAreaElement).value).toBe(PERSON);
+    expect(container.querySelector('.cmp-f')?.hasAttribute('inert')).toBe(false);
+    expect((screen.getByRole('button', { name: 'Skicka' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('a price the list now has is not asked for above the person\'s text', () => {
+    const data = snapshot({ parts: { PERSON_DRAFT_KEEP: ['email'] }, priceGap: ['email'], draft: { text: PERSON, edited: true }, holds: gapHold });
+    (data as Record<string, unknown>)['moments'] = [{ name: 'Laddbox', active: true }];
+    const thread = { id: TID, ch: 'email', msgs: [{ from: 'kund', sentAt: '2026-12-14T08:00:00.000Z' }, { from: 'vv', sentAt: '2026-12-14T09:00:00.000Z' }, { from: 'kund', sentAt: CUSTOMER_AT }] };
+    expect(draftBoxes({ data } as never, thread, { text: PERSON, edited: true }).gap).toEqual([]);
+  });
+
+  it('the price choice above the person\'s text keeps it too', async () => {
+    const { store, ai } = setup({ parts: { PERSON_DRAFT_KEEP: ['email'] }, priceGap: ['email'], draft: { text: PERSON, edited: true }, holds: [{ ai_text: null, ai_warnings: ['Välj pris: Laddbox'] }] });
+    let out: string | undefined;
+    await act(async () => { out = await store.resolvePriceChoice(TID, [{ name: 'Laddbox', use: 'list' }]); });
+    expect(out).toBe('kept');
+    expect(ai.write).not.toHaveBeenCalled();
+    expect(store.getSnapshot().drafts[TID]?.text).toBe(PERSON);
   });
 });
 
@@ -291,7 +316,7 @@ describe('IP-H (review of #409): the boxes say what happened and never add twice
     render(<ComposerView />);
     fireEvent.change(screen.getByLabelText(/Material/), { target: { value: '13 000 kr' } });
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara pris och skriv svar' })); });
-    expect((await screen.findByRole('alert')).textContent).toBe(BOX_RUN_TEXT.aiFailed);
+    expect((await screen.findByRole('alert')).textContent).toBe(BOX_RUN_TEXT.aiFailed('Priserna'));
     expect((screen.getByLabelText(/Material/) as HTMLInputElement).value).toBe('13 000 kr');
   });
 
@@ -370,5 +395,76 @@ describe('IP-H (review of #409): the boxes say what happened and never add twice
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara och fortsätt' })); });
     await waitFor(() => expect(ai.interpret).toHaveBeenCalledWith(TID, undefined, { items: ['Grävning'], all: false }));
     expect(fx.save).toHaveBeenCalledWith({ data: { answers: [{ name: 'Laddbox', does: true }], source: 'svar' } });
+  });
+});
+
+describe('IP-H (second review of #409)', () => {
+  it('write-reply and the form agree on how many items are asked about', () => {
+    const many = Array.from({ length: 12 }, (_, i) => `Arbete ${i + 1}`);
+    expect(splitByBank(many, []).ask).toHaveLength(JOB_ASK_MAX);
+  });
+
+  it('Spara is disabled while the interpretation is read', () => {
+    fx.interpretation = { items: [{ moment_name: 'Laddbox', moment_id: null, quantity: 1, unit: 'st' }] };
+    setup({ priceGap: ['email'] });
+    render(<JobBankBox threadId={TID} names={['Laddbox']} busy={false} channel="email" />);
+    expect(screen.getByText('Läser förfrågan…')).toBeTruthy();
+    expect((screen.getByRole('button', { name: 'Spara och fortsätt' }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  for (const declineOn of [false, true]) {
+    it(`the whole-request confirm promises the short no only with PRICE_GAP_DECLINE (${declineOn ? 'on' : 'off'})`, async () => {
+      fx.interpretation = { items: [{ moment_name: 'Laddbox', moment_id: null, quantity: 1, unit: 'st' }] };
+      setup({ priceGap: ['email'], parts: declineOn ? { PRICE_GAP_DECLINE: ['email'] } : {} });
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+      render(<JobBankBox threadId={TID} names={['Laddbox']} busy={false} channel="email" />);
+      await waitFor(() => expect(screen.queryByText('Läser förfrågan…')).toBeNull());
+      fireEvent.click(screen.getByLabelText('Nej, aldrig'));
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara och fortsätt' })); });
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(String(confirm.mock.calls[0]![0]).includes('kort och vänligt nej')).toBe(declineOn);
+      confirm.mockRestore();
+    });
+  }
+
+  it('the price box: a lost answer or a retry never adds an item twice, and a changed price is said', async () => {
+    const { ai, store } = setup({ priceGap: ['email'], draft: { warnings: ['Pris saknas: Laddbox', 'Pris saknas: Grävning'] } });
+    const data = fx.data as Record<string, unknown>;
+    data['moments'] = [{ id: 'm9', name: 'Laddbox', unit: 'st', role: 'elektriker', active: false, hours_per_unit: 2, material_per_unit_ex_vat: 3000, rot_eligible: true, updated_at: '2026-12-01T00:00:00Z' }];
+    // The import commits, but its answer is lost; the refresh after the failure shows both items as active.
+    fx.rpc.mockResolvedValueOnce({ data: null, error: { message: 'lost' } });
+    fx.refresh.mockImplementation(async () => {
+      data['moments'] = [
+        { id: 'm9', name: 'Laddbox', unit: 'st', role: 'elektriker', active: true, hours_per_unit: 2, material_per_unit_ex_vat: 3000, rot_eligible: true },
+        { id: 'm10', name: 'Grävning', unit: 'st', role: 'elektriker', active: true, hours_per_unit: 1, material_per_unit_ex_vat: 0, rot_eligible: true },
+      ];
+      return undefined;
+    });
+    const toast = vi.spyOn(store.actions, 'toast');
+    const view = render(<ComposerView />);
+    const material = screen.getAllByLabelText(/Material/);
+    fireEvent.change(screen.getAllByLabelText(/timmar per/)[1]!, { target: { value: '1' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara pris och skriv svar' })); });
+    expect((await screen.findByRole('alert')).textContent).toMatch(/Allt sparades inte/);
+    expect(fx.refresh).toHaveBeenCalled();
+    expect(fx.mutate).toHaveBeenCalledTimes(1);
+    // The person changes the price of the item that was already saved, then retries.
+    fireEvent.change(screen.getAllByLabelText(/timmar per/)[1]!, { target: { value: '3' } });
+    view.rerender(<ComposerView />);
+    void material;
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara pris och skriv svar' })); });
+    await waitFor(() => expect(ai.interpret).toHaveBeenCalledTimes(1));
+    expect(fx.rpc).toHaveBeenCalledTimes(1);
+    expect(fx.mutate).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith(BOX_RUN_TEXT.alreadyListed(['Grävning']));
+  });
+
+  it('the job bank box names what it saved when the AI fails', async () => {
+    const { ai } = setup({ priceGap: [] });
+    ai.interpret.mockRejectedValue(new Error('down'));
+    render(<JobBankBox threadId={TID} names={['Laddbox']} busy={false} channel="email" />);
+    fireEvent.click(screen.getByLabelText('Ja, det gör vi'));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara och fortsätt' })); });
+    expect((await screen.findByRole('alert')).textContent).toBe(BOX_RUN_TEXT.aiFailed('Svaret'));
   });
 });
