@@ -351,10 +351,10 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
   }
   const beat = await db.from('inbox_notify_heartbeat').upsert({ id: true, last_run_at: new Date(now).toISOString() });
   if (beat.error) return { ...out, ready: false, reason: 'read_failed' };
-  if (down) {
-    await opsAlert(env, now, send, 'back', `Notisworkern var nere i ${Math.round((now - lastOk!) / 60_000)} minuter.`);
-    await catchUp({ db, env, now, send, userEmails, sqlCandidates }, lastOk!, out);
-  }
+  if (down) await opsAlert(env, now, send, 'back', `Notisworkern var nere i ${Math.round((now - lastOk!) / 60_000)} minuter.`);
+  // Every run, not only right after an outage: the catch-up finds what is still unrecorded, so a failed send or read
+  // is tried again on the next run instead of being lost behind a fresh heartbeat.
+  await catchUp({ db, env, now, send, userEmails, sqlCandidates }, out);
   return out;
 }
 
@@ -384,15 +384,16 @@ async function recipientsOf(ctx: RunCtx, memberRows: readonly { user_id: string;
 }
 
 /**
- * IP_NOTIFY_RULES (plan C1.6): after an outage, the customer messages that left the window without a notice. WhatsApp
- * (part whatsapp) and forms (part email: they arrive like mail and have no notice of their own) get one mail per company;
- * email itself is left out, because the email pipeline sent its own notice while the heartbeat was stale.
+ * IP_NOTIFY_RULES (plan C1.6): customer messages of the last day that left the window without being recorded (the
+ * worker was down, or a send or read failed). WhatsApp (part whatsapp) and forms (part email: they arrive like mail
+ * and have no notice of their own) get one mail per company and at most one an hour; email itself is left out, because
+ * the email pipeline sends its own notice while the heartbeat is stale. The messages are recorded only after a mail
+ * went out, so a failure is tried again on the next run.
  */
-async function catchUp(ctx: RunCtx, lastOk: number, result: InboxNotifyResult): Promise<void> {
+async function catchUp(ctx: RunCtx, result: InboxNotifyResult): Promise<void> {
   const { db, now } = ctx;
-  const from = new Date(Math.max(lastOk - 60_000, now - CATCH_UP_MAX_MS)).toISOString();
+  const from = new Date(now - CATCH_UP_MAX_MS).toISOString();
   const to = new Date(now - WINDOW_MS).toISOString();
-  if (from >= to) return;
   const missed = await db.from('messages').select('id,company_id,thread_id,channel')
     .eq('from', 'kund').in('channel', ['wa', 'form']).gte('created_at', from).lt('created_at', to)
     .order('created_at', { ascending: false }).limit(MAX_MESSAGES);
@@ -410,6 +411,9 @@ async function catchUp(ctx: RunCtx, lastOk: number, result: InboxNotifyResult): 
     const list = parts.get(companyId) ?? [];
     const mine = open.filter(m => m.company_id === companyId && (m.channel === 'form' ? list.includes('email') : channelOn(list, m.channel)));
     if (!mine.length) continue;
+    const recent = await db.from('audit_log').select('id', { count: 'exact', head: true })
+      .eq('company_id', companyId).eq('event', CATCH_UP_EVENT).gte('created_at', new Date(now - 3_600_000).toISOString());
+    if (recent.error || (recent.count ?? 0) > 0) continue; // at most one catch-up mail an hour; the rest waits for it
     // Company and members first, the mail next, the claim last: a failed read or send leaves the messages for the
     // next run's catch-up instead of recording them as handled.
     const [company, members] = await Promise.all([
@@ -423,7 +427,7 @@ async function catchUp(ctx: RunCtx, lastOk: number, result: InboxNotifyResult): 
     for (const r of recipients) {
       const mail = catchUpMail(mine.length, { companyName: firm?.name, role: r.role, inboxUrl: `${url}/inkorg` });
       const card = { ...mail.card, appUrl: url };
-      if (await sendWithRetry(ctx.send, { to: r.to, subject: mail.subject, html: cardMailHtml(card), text: cardMailText(card), idempotencyKey: `catchup:${companyId}:${Math.floor(lastOk / 60_000)}:${r.userId}` })) sent++;
+      if (await sendWithRetry(ctx.send, { to: r.to, subject: mail.subject, html: cardMailHtml(card), text: cardMailText(card), idempotencyKey: `catchup:${companyId}:${mine[0]!.id}:${r.userId}` })) sent++;
     }
     if (!sent) continue;
     result.mails += sent;
@@ -521,6 +525,7 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
     (casesOn(companyId, channel) ? caseConvs.convKeyOf.get(`${companyId}:${threadId}`) : undefined) ?? `t:${companyId}:${threadId}`;
   // IP_NOTIFY_RULES (plan C2.3): one lock per conversation, taken before the conversation is read and decided, so an
   // overlapping run neither decides on stale audit rows nor mails it twice. The SQL not applied yet: no lock, as today.
+  // A run slower than LOCK_SECONDS can lose its lock; the claims in inbox_notices still prevent a second mail.
   const lockToken = crypto.randomUUID();
   const lockKeys = [...new Set(ruleThreadIds.map(tid => groupKeyOf(newest.get(tid)!.company_id, newest.get(tid)!.channel, tid)))];
   const lockedOut = new Set<string>();
@@ -530,8 +535,10 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
       const got = new Set(((locked.data ?? []) as unknown[]).map(k => (typeof k === 'string' ? k : Object.values(k as object)[0] as string)));
       for (const k of lockKeys) if (!got.has(k)) lockedOut.add(k);
     } else if (!missingFunction(locked.error)) {
+      // A broken lock must not silence the rule mails behind a fresh heartbeat: the run fails, so the email
+      // pipeline keeps its own notice and operations are alerted.
       console.error('[inbox-notify]', { code: 'lock-failed' });
-      for (const k of lockKeys) lockedOut.add(k);
+      return { ...result, ready: false, reason: 'read_failed' };
     }
   }
   try {

@@ -99,8 +99,12 @@ export interface RuleFacts {
 export const SENDING_STUCK_MS = 15 * 60_000;
 /** IP_NOTIFY_RULES: while the AI job is queued or running the notice waits this long at most (then today's give-up). */
 export const JOB_WAIT_MAX_MS = 40 * 60_000;
-/** IP_NOTIFY_RULES: a queued automatic reply due within this long of the message is awaited, so the mail can say it went. */
-export const AUTO_WAIT_MS = 40 * 60_000;
+/**
+ * IP_NOTIFY_RULES: a queued automatic reply due within this long of the message is awaited, so the mail can say it went.
+ * AUTO_WAIT_MS + AUTO_LATE_MS + SENDING_STUCK_MS stays under WINDOW_MS, so a reply that ends up refused, late or stuck
+ * is still decided while its message is in the window.
+ */
+export const AUTO_WAIT_MS = 30 * 60_000;
 /** IP_NOTIFY_RULES: a queued automatic reply this late is treated as stuck: a person is needed. */
 export const AUTO_LATE_MS = 10 * 60_000;
 /** IP_NOTIFY_RULES: no second mail for a conversation within this long; later messages join the next mail. */
@@ -146,7 +150,8 @@ export function decideThreadRules(f: ThreadFacts & { rules: RuleFacts }, now: nu
     && now <= r.autoQueued.dueAt + AUTO_LATE_MS) return null;
   if (done && f.thanksOnly) return 'no_reply_needed';
   if (r.holdBox) return r.holdBox;
-  if (done && f.draftText.trim()) return r.draftEditedAfter ? 'quiet' : 'draft';
+  // A person's text survives a failed AI job (the pipeline empties only its own drafts): mail it as their draft.
+  if ((done || r.draftEdited) && f.draftText.trim()) return r.draftEditedAfter ? 'quiet' : 'draft';
   if (r.flood) return 'flood';
   if (r.storedOther) return 'quiet';
   if (done && f.caseChoice) return 'case_choice';
@@ -227,8 +232,9 @@ export function decideConversation<T>(
   if (covered) return { winner: covered.c, outcome: 'covered' };
   // IP_NOTIFY_RULES (decision 5): an open new-job choice is mailed as soon as routing opens it, without waiting for
   // another case's AI job.
+  // A sender to review in another case still comes first (its mail carries no customer content).
   const openChoice = outcomes.find(x => x.outcome === 'case_choice' && x.c.facts.rules?.caseChoiceOpen);
-  if (openChoice) return { winner: openChoice.c, outcome: 'case_choice' };
+  if (openChoice && !outcomes.some(x => x.outcome === 'unverified' || x.outcome === 'approve')) return { winner: openChoice.c, outcome: 'case_choice' };
   // IP_NOTIFY_RULES: a new case's "Ny förfrågan" is not hidden by another case of the conversation being answered.
   const answered = outcomes.find(x => x.outcome === 'answered');
   if (answered && !outcomes.some(x => x.outcome === 'new_request')) return { winner: answered.c, outcome: 'answered' };
@@ -376,20 +382,24 @@ const BARE_DOMAIN = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:se|com|nu|net|org|io|eu|i
  * Short customer fields (name, address, job) with every link removed: http(s) and www addresses and bare domains with
  * a path or a common top-level domain. The message itself keeps its links, under a warning.
  */
-// IP_NOTIFY_RULES: more top-level domains, country codes and the cheap ones phishing likes (plan C3).
-const BARE_DOMAIN_WIDE = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:se|com|nu|net|org|io|eu|info|biz|co|me|app|dev|xyz|online|site|link|shop|dk|no|fi|is|de|uk|fr|nl|be|at|ch|pl|es|it|pt|ee|lv|lt|ru|cn|us|ca|au|in|top|club|live|store|tech|ai|page|sh|icu|buzz|work|click|zip|mov|ly|gl|to|cc|tk|ml|ga|cf|gq|pw|ws|cloud|digital|email|world|today|life|space|website|fun|vip|win|bid|loan|review|stream|download|support|help|news|blog|events|services|agency|company|solutions|systems|network|sbs|cfd|bond|cyou|lat|tv|pro|mobi|asia|rest|bar|monster|quest|beauty|hair|skin|makeup|autos|boats|homes|motorcycles|yachts)\b(?:\/[^\s<>"]*)?/gi;
+/**
+ * IP_NOTIFY_RULES: any name.tld shape with a 2-24 letter top-level domain, with or without a path, so a new or rare
+ * domain (evil.gg/login, x.one) is caught too. The label before the domain needs two characters, so Swedish
+ * abbreviations such as "t.ex", "bl.a" or "o.s.v" are left alone.
+ */
+const BARE_DOMAIN_ANY = /\b[a-z0-9-]{2,}(?:\.[a-z0-9-]+)*\.[a-z]{2,24}\b(?!@)(?:\/[^\s<>"]*)?/gi;
 // IP_NOTIFY_RULES: a bare IPv4 host, with an optional port and path, is a link too.
 const IP_HOST = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{2,5})?(?:\/[^\s<>"]*)?/g;
 
 /**
  * Short customer fields (name, address, job) with every link removed: http(s) and www addresses and bare domains with
  * a path or a common top-level domain. The message itself keeps its links, under a warning. `wide` (IP_NOTIFY_RULES)
- * uses the longer list of top-level domains.
+ * catches any name.tld shape (BARE_DOMAIN_ANY) and bare IP hosts.
  */
 export function withoutLinks(text: string, wide = false): string {
   return text
     .replace(WEB_LINK, '[länk]')
-    .replace(wide ? BARE_DOMAIN_WIDE : BARE_DOMAIN, (m, offset: number, all: string) => (all[offset - 1] === '@' ? m : '[länk]'))
+    .replace(wide ? BARE_DOMAIN_ANY : BARE_DOMAIN, (m, offset: number, all: string) => (all[offset - 1] === '@' ? m : '[länk]'))
     .replace(wide ? IP_HOST : /(?!)/g, '[länk]');
 }
 
@@ -410,7 +420,7 @@ export function inertLinks(text: string): string {
   const defang = (m: string) => m.replace(/^(https?):\/\//i, '$1[:]//').replace(/\./g, '[.]');
   return text
     .replace(WEB_LINK, defang)
-    .replace(BARE_DOMAIN_WIDE, (m, offset: number, all: string) => (all[offset - 1] === '@' || all[offset - 1] === '[' ? m : defang(m)))
+    .replace(BARE_DOMAIN_ANY, (m, offset: number, all: string) => (all[offset - 1] === '@' || all[offset - 1] === '[' ? m : defang(m)))
     .replace(IP_HOST, defang);
 }
 
@@ -427,7 +437,8 @@ function messageText(text: string, max: number, wide = false): string {
 
 const cleanNarrow = (value: string | null | undefined, max = 120) => oneLine(withoutLinks(value ?? ''), max);
 const clean = cleanNarrow;
-const cleanWide = (value: string | null | undefined, max = 120) => oneLine(withoutLinks(value ?? '', true), max);
+// IP_NOTIFY_RULES: short fields keep their words but no link can be clicked (a job such as "el.central" stays readable).
+const cleanWide = (value: string | null | undefined, max = 120) => oneLine(inertLinks(value ?? ''), max);
 /** "14:30" in Swedish time. */
 const clock = (at: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', hour: '2-digit', minute: '2-digit' }).format(at);
 const stockholmDay = (t: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);

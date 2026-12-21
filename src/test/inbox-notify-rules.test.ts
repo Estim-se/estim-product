@@ -80,6 +80,12 @@ describe('decideThreadRules', () => {
     expect(decideThread(facts({}, { autoQueued: { dueAt: after(4), mode: 'off' } }), NOW)).toBe('draft');
   });
 
+  it('a person\'s draft survives a failed AI job and is mailed as their draft, not as "Inget utkast"', () => {
+    const failed = { state: 'failed', updatedAt: NOW - 3 * 60_000 };
+    expect(decideThread(facts({ job: failed }, { draftEdited: true }), NOW)).toBe('draft');
+    expect(decideThread(facts({ job: failed, draftText: '' }, { draftEdited: true }), NOW)).toBe('no_draft');
+  });
+
   it('a person\'s draft: nothing only when changed after the message and the AI; a kept older draft is mailed', () => {
     expect(decideThread(facts({}, { draftEdited: true, draftEditedAfter: true }), NOW)).toBe('quiet');
     expect(decideThread(facts({}, { draftEdited: true }), NOW)).toBe('draft');
@@ -112,6 +118,9 @@ describe('decideThreadRules', () => {
     const choice = c('ch', facts({ job: { state: 'running', updatedAt: NOW } }, { caseChoiceOpen: true }));
     expect(decideConversation([running, choice], NOW)).toMatchObject({ winner: { id: 'ch' }, outcome: 'case_choice' });
     expect(decideConversation([running, c('x', facts())], NOW)).toBeNull();
+    // A sender to review in a sibling case still wins over the open choice.
+    const review = c('rv', facts({ review: 'approve' }));
+    expect(decideConversation([choice, review], NOW)).toMatchObject({ winner: { id: 'rv' }, outcome: 'approve' });
   });
 
   it('names a later day in the time: today, tomorrow, or the date', () => {
@@ -154,6 +163,9 @@ describe('IP_NOTIFY_RULES mails', () => {
     expect(inertLinks('se https://evil.example/x, www.a.se och evil.top')).toBe('se https[:]//evil[.]example/x, www[.]a[.]se och evil[.]top');
     expect(inertLinks('mejla anna@firma.se')).toBe('mejla anna@firma.se');
     expect(inertLinks('se 192.168.1.10:8080/x och evil.sbs')).toBe('se 192[.]168[.]1[.]10:8080/x och evil[.]sbs');
+    // By shape, not by a list: any two-letter-or-longer domain; Swedish abbreviations and email addresses stay.
+    expect(inertLinks('logga in på evil.gg/login, paypal-x.one eller site.fyi')).toBe('logga in på evil[.]gg/login, paypal-x[.]one eller site[.]fyi');
+    expect(inertLinks('t.ex. bl.a. o.s.v. till anna.berg@firma.se')).toBe('t.ex. bl.a. o.s.v. till anna.berg@firma.se');
     const m = render(content());
     expect(m.html).not.toContain('href="https://evil.example');
     expect(m.text).toContain('https[:]//evil[.]example/x');
@@ -397,6 +409,16 @@ describe('runInboxNotify with IP_NOTIFY_RULES', () => {
     expect(sent[0]!.text).not.toContain('Inget skickas till kunden utan ditt godkännande');
   });
 
+  it('a failed read of the auto-reply mode gives the draft mail instead of waiting', async () => {
+    const { db, sent, deps } = setup();
+    db.thread('t1');
+    db.tables['channel_autoreply_jobs']!.push({ company_id: 'c1', thread_id: 't1', trigger_message_id: 'm-t1', due_at: new Date(NOW + 60_000).toISOString(), status: 'pending' });
+    delete (db.tables as Record<string, unknown>)['company_channel_autoreply'];
+    await runInboxNotify(deps);
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.text).toContain('estim svarar automatiskt kl 11:01 om ingen har svarat.');
+  });
+
   it('an "always" reply queued for tomorrow morning keeps the draft mail now, with its day and time', async () => {
     const { db, sent, deps } = setup();
     db.thread('t1');
@@ -537,6 +559,38 @@ describe('runInboxNotify with IP_NOTIFY_RULES', () => {
     expect(db.tables['inbox_notices']!.find(n => n['message_id'] === 'old-wa')!['kind']).toBe('covered');
     // Live for every channel: the candidates are asked from SQL first (missing here, so today's read follows).
     expect(db.rpcs[0]!.name).toBe('estim_inbox_notify_candidates');
+  });
+
+  it('live for email: a failed catch-up is tried again on the next run, behind a fresh heartbeat', async () => {
+    const { db, sent, deps } = setup({ ...EMAIL, OPS_ALERT_EMAIL: 'drift@estim.se' });
+    db.tables['inbox_notify_heartbeat'] = [{ id: true, last_run_at: ago(120) }];
+    db.tables['messages']!.push({ id: 'old-wa', company_id: 'c1', thread_id: 'tw', channel: 'wa', from: 'kund', text: 'hej', created_at: ago(90) });
+    // EMAIL is live for email only: WhatsApp messages need the whatsapp part, forms the email part.
+    db.tables['messages']!.push({ id: 'old-form', company_id: 'c1', thread_id: 'tf', channel: 'form', from: 'kund', text: 'hej', created_at: ago(95) });
+    deps.send.mockImplementation(async (m: SystemEmailInput) => { if (m.to !== 'drift@estim.se') throw new Error('resend_down'); sent.push(m); return 'id'; });
+    await runInboxNotify(deps);
+    expect(db.tables['inbox_notices']!.some(n => n['message_id'] === 'old-form')).toBe(false);
+    expect(db.tables['inbox_notify_heartbeat']).toEqual([{ id: true, last_run_at: new Date(NOW).toISOString() }]);
+    deps.send.mockImplementation(async (m: SystemEmailInput) => { sent.push(m); return 'id'; });
+    await runInboxNotify(deps);
+    expect(sent.filter(m => m.subject === '1 meddelande utan notis i estim').map(m => m.to)).toEqual(['u1@firma.se', 'u2@firma.se']);
+    expect(db.tables['inbox_notices']!.find(n => n['message_id'] === 'old-form')!['kind']).toBe('covered');
+    expect(db.tables['inbox_notices']!.some(n => n['message_id'] === 'old-wa')).toBe(false);
+    // At most one catch-up mail an hour.
+    db.tables['messages']!.push({ id: 'old-form-2', company_id: 'c1', thread_id: 'tf', channel: 'form', from: 'kund', text: 'igen', created_at: ago(70) });
+    await runInboxNotify(deps);
+    expect(sent.filter(m => m.subject.includes('utan notis'))).toHaveLength(2);
+  });
+
+  it('a broken lock function fails the run, so the heartbeat does not move and no rule mail is silenced', async () => {
+    const { db, sent, deps } = setup();
+    db.tables['inbox_notify_heartbeat'] = [{ id: true, last_run_at: ago(1) }];
+    db.thread('t1');
+    db.rpcResult = name => (name === 'estim_inbox_notify_lock' ? { data: null, error: { code: '42501' } } : { data: null, error: null });
+    expect(await runInboxNotify(deps)).toMatchObject({ ready: false, reason: 'read_failed' });
+    expect(sent).toHaveLength(0);
+    expect(db.tables['inbox_notify_heartbeat']).toEqual([{ id: true, last_run_at: ago(1) }]);
+    expect(db.tables['inbox_notices']).toHaveLength(0);
   });
 
   it('live for email: a failing run alerts operations once the heartbeat is stale and writes no heartbeat', async () => {
