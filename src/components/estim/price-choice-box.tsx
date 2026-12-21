@@ -15,7 +15,7 @@ import { useWorkspace } from './workspace-provider';
  * when a person priced X by hand in the quote and the price list now has X too. The person picks one price per item;
  * the choice is kept for the conversation, the quote is saved as a new version and the reply is written. Nothing is sent.
  */
-export function PriceChoiceBox({ threadId, names, busy, compact = false }: { threadId: string; names: string[]; busy: boolean; compact?: boolean }) {
+export function PriceChoiceBox({ threadId, names, busy, compact = false, overPerson = false }: { threadId: string; names: string[]; busy: boolean; compact?: boolean; /** IP-H: above a person's kept text: the quote is updated, no reply written. */ overPerson?: boolean }) {
   const workspace = useWorkspace();
   const namesKey = names.join('\u0000');
   const interpretation = useInterpretation(threadId, true, namesKey);
@@ -46,9 +46,10 @@ export function PriceChoiceBox({ threadId, names, busy, compact = false }: { thr
       </div>
     </fieldset>)}
     {!rows.length && <p className="small muted price-choice-wait" role="status">{interpretation.failed ? 'Priserna kunde inte läsas. Ladda om sidan och försök igen.' : 'Hämtar priserna…'}</p>}
+    {overPerson && <p className="xs muted price-gap-keeps" role="note">Din text ändras inte.</p>}
     {error && <p className="small price-gap-error" role="alert">{error}</p>}
     <div className="price-gap-foot">
-      <Button variant="prototype" type="submit" className="btn btn-primary btn-sm" disabled={locked || !priceChoiceReady(rows, picks)}>{locked ? 'Uppdaterar offerten och skriver svar…' : 'Godkänn val'}</Button>
+      <Button variant="prototype" type="submit" className="btn btn-primary btn-sm" disabled={locked || !priceChoiceReady(rows, picks)}>{locked ? (overPerson ? 'Uppdaterar offerten…' : 'Uppdaterar offerten och skriver svar…') : 'Godkänn val'}</Button>
       {locked && <span className="spin" role="status" aria-label="Arbetar" />}
     </div>
     <p className="xs muted price-choice-note">Priser exkl. moms.</p>
