@@ -554,9 +554,13 @@ RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path = public AS $$
   SELECT COALESCE(p_text, '') ~* '[0-9](?:[[:space:]\u00a0\u202f.][0-9]{3})*(?:,[0-9]+)?[[:space:]\u00a0\u202f]*(?:kr\M|kronor|:-|sek\M|tkr\M|€|euro)'
       OR COALESCE(p_text, '') ~* '(?:\m(?:kr|sek|tkr)|€)[.:]?[[:space:]\u00a0\u202f]*[0-9]'
       OR COALESCE(p_text, '') ~ '\m[0-9]{1,3}(?:[[:space:]\u00a0\u202f.][0-9]{3})+[[:space:]\u00a0\u202f]*(?:-|–|—|till)[[:space:]\u00a0\u202f]*[0-9]{1,3}(?:[[:space:]\u00a0\u202f.][0-9]{3})+\M'
-      -- Without a unit only right after a price word, and never a number that starts with 0 (times, phone numbers):
-      -- "pris 15000-20000", "mellan 10 000 och 15 000", "ca 4500". The signature has no price word.
-      OR COALESCE(p_text, '') ~* '\m(?:pris|priset|kostar|kostnad|kostnaden|ca|cirka|runt|mellan|ungefär)\M[^.!?\n0-9]{0,25}\m[1-9](?:[0-9]{0,2}(?:[[:space:]\u00a0\u202f.][0-9]{3})+|[0-9]{3,})\M'
+      -- Without a unit only within 25 characters after a price word in the same sentence (a line break is allowed),
+      -- and never a number that starts with 0 (times, phone numbers): "pris 15000-20000", "ca. 15 000", "c:a 15000",
+      -- "Totalpris: 18000", "Materialkostnaden blir 8000", "ROT-avdraget blir 4500", "Summa: 12 500",
+      -- "Totalt 15000", "mellan 10 000 och 15 000", "Det kostar för 2 rum 15000". The signature has no price word.
+      OR COALESCE(p_text, '') ~* '(?:[[:alpha:]]*(?:pris|kostnad|avdrag)[[:alpha:]]*|\m(?:kostar|ca|cirka|c:a|runt|mellan|ungefär|summa|summan|totalt|blir)\M)[.:]?[^.!?]{0,25}\m[1-9](?:[0-9]{0,2}(?:[[:space:]\u00a0\u202f.][0-9]{3})+|[0-9]{3,})\M'
+      -- "15 000 inkl moms", "12 000 exkl. moms".
+      OR COALESCE(p_text, '') ~* '\m[1-9][0-9]{0,2}(?:[[:space:]\u00a0\u202f.]?[0-9]{3})*[[:space:]\u00a0\u202f]*(?:inkl|exkl)\.?[[:space:]\u00a0\u202f]*moms'
 $$;
 REVOKE ALL ON FUNCTION public.estim_autoreply_has_amount(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.estim_autoreply_has_amount(text) TO service_role;
