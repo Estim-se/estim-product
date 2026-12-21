@@ -35,7 +35,7 @@ export function QuoteConversation({ thread: t, onClose }: { thread: Thread; onCl
     </div>
     <div ref={list} className="v2-quote-conv-b">
       {t.msgs.length === 0 ? <p className="v2-hem-muted">Inga meddelanden ännu.</p> :
-        <section className="v2-ib-conv" aria-label="Meddelanden"><div ref={olderSentinel} aria-hidden="true" />{(slowOpen || slowOlder) && <p className="v2-ib-more" role="status">{slowOpen ? 'Hämtar meddelanden…' : 'Hämtar tidigare meddelanden…'}</p>}<div className="conv" ref={conv}>{shown.map((m, i) => <Message key={m.id ?? i} message={m} thread={t} />)}</div></section>}
+        <section className="v2-ib-conv" aria-label="Meddelanden"><div ref={olderSentinel} aria-hidden="true" />{(slowOpen || slowOlder) && <p className="v2-ib-more" role="status">{slowOpen ? 'Hämtar meddelanden…' : 'Hämtar tidigare meddelanden…'}</p>}<div className="conv" ref={conv}>{shown.map((m, i) => <Message key={m.id ?? i} message={m} thread={t} readOnly />)}</div></section>}
     </div>
     {/* Shown only where the conversation covers the quote (narrow screens). */}
     <div className="v2-quote-conv-f"><button type="button" className="v2-quote-conv-back" onClick={onClose}><Icon name="offert" />Till offerten</button></div>

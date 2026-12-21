@@ -22,6 +22,7 @@ import { useWorkspace } from '../workspace-provider';
 import { Avatar, Btn, EmptyState, Pill } from './controls';
 import { anbudVisible } from '@/lib/anbud-flag';
 import { Section, StatStrip } from './layout';
+import { PROCEED_TEXT, hemProceed, proceedHemOn } from '@/lib/proceed-card';
 import { NewRequest } from '../new-request';
 import { quoteMetaFromData, quoteSummary } from '@/lib/quotes-overview';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
@@ -90,7 +91,13 @@ export function HemPage() {
     try { if (openOnboarding?.dismissed) { await resume(); await refetch(); } await navigate({ to: '/kom-igang' }); }
     finally { setResuming(false); }
   }
-  const empty = !pending.length && !unread.length && !quotes.length && !tenderRows.length;
+  // IP-H (PROCEED_CARD part 'hem'): customers who chose "Gå vidare" in the portal and have not had a new version.
+  const proceeds = real ? state.threads.flatMap(t => {
+    if (!proceedHemOn(workspace, t.ch)) return [];
+    const p = hemProceed(t);
+    return p ? [{ t, p }] : [];
+  }) : [];
+  const empty = !pending.length && !unread.length && !quotes.length && !tenderRows.length && !proceeds.length;
   // Key figures: read-only sums of what the lists below already show.
   const meta = useMemo(() => (real && workspace.data?.messages && workspace.data.audit ? quoteMetaFromData(workspace.data) : new Map()), [real, workspace.data]);
   const summary = quoteSummary(state.threads, meta);
@@ -115,6 +122,7 @@ export function HemPage() {
     </header>
     {!empty && <nav className="v2-hem-jump" aria-label="Hoppa till">
       {pending.length > 0 && <a href="#hem-approve-heading">Svarsutkast <b>{pending.length}</b></a>}
+      {proceeds.length > 0 && <a href="#hem-proceed-heading">{PROCEED_TEXT.hemTitle} <b>{proceeds.length}</b></a>}
       {unread.length > 0 && <a href="#hem-new-heading">Nya <b>{unread.length}</b></a>}
       {quotes.length > 0 && <a href="#hem-quotes-heading">Offertutkast <b>{quotes.length}</b></a>}
       {tenderRows.length > 0 && <a href="#hem-tenders-heading">Anbud <b>{tenderRows.length}</b></a>}
@@ -138,6 +146,15 @@ export function HemPage() {
           </section>}
         </div>
         <div className="v2-hem-side">
+          {proceeds.length > 0 && <Section id="hem-proceed" label={PROCEED_TEXT.hemTitle} count={proceeds.length}>
+            {proceeds.slice(0, 5).map(({ t, p }) => <button key={t.id} type="button" className="v2-tile v2-hem-row" aria-label={`${PROCEED_TEXT.hemOpen}: ${p.name}`} onClick={() => open(t.id)}>
+              <Avatar name={p.name || '?'} />
+              <span className="min-w-0"><b className="truncate">{p.nr ? PROCEED_TEXT.heading(p.name, p.nr) : p.name}</b>
+                {p.cardName && <span className="v2-hem-muted truncate">{PROCEED_TEXT.hemCard(p.cardName)}</span>}
+                {p.message && <span className="v2-hem-muted v2-hem-proceed-msg">{PROCEED_TEXT.message} {p.message}</span>}</span>
+              <span className="v2-hem-muted whitespace-nowrap tabular-nums">{p.at ? <time dateTime={p.at} title={formatFullSwedishDateTime(p.at)}>{formatSwedishTimestamp(p.at)}</time> : t.time}</span>
+            </button>)}
+          </Section>}
           {unread.length > 0 && <Section id="hem-new" label={unread.length === 1 ? 'Ny förfrågan' : 'Nya förfrågningar'} count={unread.length} action={<Link to="/inkorg" className="v2-hem-link">Visa alla</Link>}>
             {unread.slice(0, 5).map(t => <button key={t.id} type="button" className="v2-tile v2-hem-row" onClick={() => open(t.id)}>
               <Avatar name={t.name || '?'} />

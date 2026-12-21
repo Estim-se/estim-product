@@ -148,6 +148,9 @@ export const FEATURE_FLAGS = {
   // med prisuppskattning #N" is a card, and the latest one offers Platsbesök (times into a reply draft), Slutgiltig
   // offert (opens the quote as a final quote) and Följdfrågor (a question draft). Nothing is sent from the card.
   PROCEED_CARD: { label: '"Kunden vill gå vidare" som kort med nästa steg', group: 'Inkorgen', added: '2026-12-16', parts: ['email', 'whatsapp'] },
+  // IP-H, browser only (src/lib/proceed-card.ts, Hem): open "vill gå vidare" events listed on Hem as a card. Its own
+  // flag, so PROCEED_CARD=live never turns it on; it also needs PROCEED_CARD's part for the thread's channel.
+  IP_PROCEED_HEM: { label: 'Hem: kortet "Kunden vill gå vidare" (kräver "Kunden vill gå vidare" som kort)', group: 'Inkorgen', added: '2026-12-21' },
   // The mail pipeline (_shared/inbound-pipeline.ts; only where CASES covers email): a failed case read is tried once
   // more and a case estim_case_receive refuses is routed once more, then the mail takes the plain path instead of
   // asking the provider to retry. Read only when such a failure happens. WhatsApp does not use this pipeline.

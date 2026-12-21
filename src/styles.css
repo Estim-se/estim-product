@@ -1520,6 +1520,10 @@ a.admin-kpi:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .proceed-card{display:grid;gap:12px;width:100%;max-width:560px;padding:14px 16px;border-radius:16px;background:#e6f4ea;color:#14532d;border:1px solid #b7dfc3}.proceed-head{display:flex;align-items:center;gap:12px;min-width:0}
 .proceed-icon{display:grid;place-items:center;width:32px;height:32px;border-radius:50%;background:#2f7d4f;color:#fff;flex:none}.proceed-icon svg{width:18px;height:18px}
 .proceed-text{display:grid;gap:2px;min-width:0;font-size:15px;overflow-wrap:anywhere}
+/* IP-H (IR 16): the customer's portal message, read only by a person. */
+.proceed-message{margin:0;padding:8px 10px;border-radius:10px;background:#fff;color:#14532d;font-size:15px;white-space:pre-wrap;overflow-wrap:anywhere}
+.v2-hem-proceed-msg{display:block;white-space:normal}
+.proceed-why{display:block;margin:2px 0 6px}
 .proceed-next{display:grid;gap:8px;min-width:0;padding-top:12px;border-top:1px solid #b7dfc3}
 .proceed-label{font-weight:600}
 .proceed-buttons{display:flex;flex-wrap:wrap;gap:8px}
