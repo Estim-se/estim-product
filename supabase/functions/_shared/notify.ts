@@ -23,6 +23,7 @@ import { cardMailHtml, cardMailText } from "./email-card.ts";
 import { priceGapNames, priceGapOn } from "./price-gap.ts";
 import { channelOn, featureChannelsForCompany } from "./feature-flag.ts";
 import { hasCaseChoiceWait } from "./case-reply.ts";
+import { jobAskNames } from "./job-bank.ts";
 import { handPriceText, listPriceText, priceChoiceNames, priceChoiceSums, priceConflicts, priceSum, quoteKeepEditsOn,
   type PriceChoiceSums } from "./quote-merge.ts";
 import { parseFromAddress, resendEnabled, resendFromAddress, sendResendEmail } from "./resend.ts";
@@ -98,6 +99,87 @@ function draftCopy(kind: DraftNotifyKind, firm: string, appUrl: string, branded 
     html: `<div style="font-family:Arial,sans-serif;font-size:15px"><p>Ett nytt svarsutkast är klart i estim för ${safeFirm}.</p><p><a href="${safeUrl}">Öppna och godkänn</a></p><p style="color:#666">Inget har skickats till kunden.</p></div>`,
     text: `Ett nytt svarsutkast är klart i estim för ${firm}.\n\nÖppna och godkänn: ${appUrl}\n\nInget har skickats till kunden.`,
   };
+}
+
+// IP_NOTIFY_RULES (email part): the draft notice opens the conversation itself, and when estim answers by itself after a
+// deadline the note says when instead of "Inget har skickats till kunden." (the inbox worker's rules, plan C0).
+function ruleDraftCopy(firm: string, threadUrl: string, appUrl: string, branded: boolean, autoAt: string | null): { subject: string; html: string; text: string } {
+  const subject = "Nytt svarsutkast väntar på dig";
+  const what = "Ett nytt svarsutkast är klart i estim för";
+  const label = "Öppna och granska";
+  const note = autoAt ? `estim svarar automatiskt kl ${autoAt} om ingen har svarat.` : "Inget har skickats till kunden.";
+  const text = `${what} ${firm}.\n\n${label}: ${threadUrl}\n\n${note}`;
+  if (branded) {
+    return {
+      subject,
+      html: cardMailHtml({
+        preheader: "Ett nytt svarsutkast är klart att granska i estim.",
+        pill: { text: "Utkast klart", tone: "green" },
+        heading: subject,
+        intro: [`${what} **${firm.replaceAll("*", "")}**.`],
+        sections: [],
+        button: { label, url: threadUrl },
+        buttonNote: note,
+        fallbackLink: true,
+        footer: [`Du får det här mejlet eftersom du är användare i ${firm} i estim.`, "estim · estim.se"],
+        appUrl,
+      }),
+      text,
+    };
+  }
+  return {
+    subject,
+    html: `<div style="font-family:Arial,sans-serif;font-size:15px"><p>${what} ${escapeHtml(firm)}.</p><p><a href="${escapeHtml(threadUrl)}">${label}</a></p><p style="color:#666">${escapeHtml(note)}</p></div>`,
+    text,
+  };
+}
+
+// IP_NOTIFY_RULES (email part), JOB_BANK: the AI asks the company "Gör ni detta?" before it can write the reply; no
+// customer text and no work names, the button opens the conversation.
+function jobAskCopy(firm: string, threadUrl: string, appUrl: string, branded: boolean): { subject: string; html: string; text: string } {
+  const subject = "Gör ni detta? Svara i estim så att AI:n kan fortsätta";
+  const what = "estim har läst en förfrågan till";
+  const rest = "och behöver veta om ni utför arbetet innan svaret kan skrivas. Svara i estim så att AI:n kan fortsätta.";
+  const note = "Inget svar skickas till kunden förrän du har svarat.";
+  const text = `${what} ${firm} ${rest}\n\nSvara i estim: ${threadUrl}\n\n${note}`;
+  if (branded) {
+    return {
+      subject,
+      html: cardMailHtml({
+        preheader: "estim behöver veta om ni utför arbetet.",
+        pill: { text: "Gör ni detta?", tone: "amber" },
+        heading: "Gör ni detta?",
+        intro: [`${what} **${firm.replaceAll("*", "")}** ${rest}`],
+        sections: [],
+        button: { label: "Svara i estim", url: threadUrl },
+        buttonNote: note,
+        fallbackLink: true,
+        footer: [`Du får det här mejlet eftersom du är användare i ${firm} i estim.`, "estim · estim.se"],
+        appUrl,
+      }),
+      text,
+    };
+  }
+  return {
+    subject,
+    html: `<div style="font-family:Arial,sans-serif;font-size:15px"><p>${what} ${escapeHtml(firm)} ${rest}</p><p><a href="${escapeHtml(threadUrl)}">Svara i estim</a></p><p style="color:#666">${note}</p></div>`,
+    text,
+  };
+}
+
+/**
+ * IP_NOTIFY_RULES (email part): a pending automatic reply for the conversation and the company's email mode. 'always'
+ * means no notice (the reply goes out by itself), 'deadline' gives the time for the note. A failed read: none queued.
+ */
+async function queuedAutoReply(db: SupabaseClient, companyId: string, threadId: string): Promise<{ mode: string; at: string } | null> {
+  const job = await db.from("channel_autoreply_jobs").select("due_at").eq("company_id", companyId).eq("thread_id", threadId)
+    .eq("status", "pending").order("due_at", { ascending: true }).limit(1);
+  const due = !job.error && Array.isArray(job.data) ? (job.data[0] as { due_at?: unknown } | undefined)?.due_at : null;
+  if (typeof due !== "string" || !Number.isFinite(Date.parse(due))) return null;
+  const setting = await db.from("company_channel_autoreply").select("mode").eq("company_id", companyId).eq("channel", "email").maybeSingle();
+  const mode = String((setting.data as { mode?: unknown } | null)?.mode ?? "always");
+  const at = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", hour: "2-digit", minute: "2-digit" }).format(Date.parse(due));
+  return { mode, at };
 }
 
 // Price gap (PRICE_GAP_BOX covers email): the AI finished without a draft and the price box asks for a price. No
@@ -278,9 +360,13 @@ export async function notifyDraftReady(
   const choiceOn = opts?.kind === undefined && quoteKeepEditsOn(new Set(await featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS")), "email");
   // CASES covering email: the same for the empty draft saved while the choice box waits for a new job.
   const casesOn = opts?.kind === undefined && channelOn(await featureChannelsForCompany(flagEnv, db, companyId, "CASES"), "email");
+  // IP_NOTIFY_RULES covering email (plan C0, the inbox worker's rules): no notice for a person's own draft or while an
+  // automatic reply waits to go out by itself, the job-bank question gets its own notice, the button opens the
+  // conversation and a deadline reply says when estim answers. Off: no extra read and today's notice.
+  const rulesOn = opts?.kind === undefined && channelOn(await featureChannelsForCompany(flagEnv, db, companyId, "IP_NOTIFY_RULES"), "email");
   const draft = await db
     .from("drafts")
-    .select(gapOn || choiceOn || casesOn ? "text,warnings,edited" : "text")
+    .select(gapOn || choiceOn || casesOn || rulesOn ? "text,warnings,edited" : "text")
     .eq("thread_id", threadId)
     .eq("company_id", companyId)
     .maybeSingle();
@@ -288,12 +374,20 @@ export async function notifyDraftReady(
   let caseChoice = false;
   let priceGap = false;
   let priceChoice: string[] = [];
+  let jobAsk = false;
+  let autoAt: string | null = null;
+  if (rulesOn && draftRow?.edited) return;
   if (!draftRow?.text?.trim()) {
     if (!draftRow || draftRow.edited || !Array.isArray(draftRow.warnings)) return;
     if (casesOn && hasCaseChoiceWait(draftRow.warnings)) caseChoice = true;
+    else if (rulesOn && jobAskNames(draftRow.warnings).length) jobAsk = true;
     else if (gapOn && priceGapNames(draftRow.warnings).length) priceGap = true;
     else if (choiceOn && priceChoiceNames(draftRow.warnings).length) priceChoice = priceChoiceNames(draftRow.warnings);
     else return;
+  } else if (rulesOn) {
+    const queued = await queuedAutoReply(db, companyId, threadId);
+    if (queued && queued.mode !== "deadline") return; // the reply goes out by itself: no person is needed
+    autoAt = queued?.at ?? null;
   }
 
   const [company, members] = await Promise.all([
@@ -314,7 +408,7 @@ export async function notifyDraftReady(
   const after = {
     thread_id: threadId, key,
     ...(useResend ? { transport: "resend" } : {}),
-    ...(caseChoice ? { kind: "case_choice" } : priceGap ? { kind: "price_gap" } : priceChoice.length ? { kind: "price_choice" } : {}),
+    ...(caseChoice ? { kind: "case_choice" } : jobAsk ? { kind: "job_ask" } : priceGap ? { kind: "price_gap" } : priceChoice.length ? { kind: "price_choice" } : {}),
   };
   const claim = await db
     .from("audit_log")
@@ -338,7 +432,11 @@ export async function notifyDraftReady(
       ? priceGapCopy(firm, `${threadUrl}&pris=1`, appUrl, useResend)
       : priceChoice.length
         ? priceChoiceCopy(firm, threadUrl, appUrl, useResend, choiceRows)
-        : draftCopy(kind, firm, appUrl, useResend);
+        : jobAsk
+          ? jobAskCopy(firm, threadUrl, appUrl, useResend)
+          : rulesOn
+            ? ruleDraftCopy(firm, threadUrl, appUrl, useResend, autoAt)
+            : draftCopy(kind, firm, appUrl, useResend);
 
   for (const [idx, to] of emails.entries()) {
     try {

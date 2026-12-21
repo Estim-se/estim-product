@@ -527,7 +527,7 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
   const caseChoiceWait = new Map(draftRows.map(d => [d.thread_id, !(d.text ?? '').trim() && !d.edited && Array.isArray(d.warnings) && hasCaseChoiceWait(d.warnings)]));
   const jobOf = new Map(((jobs.data ?? []) as { incoming_message_id: string; state: string; updated_at: string }[])
     .map(j => [j.incoming_message_id, { state: j.state, updatedAt: ms(j.updated_at) }]));
-  const replyList = (replies.data ?? []) as { thread_id: string; created_at: string; from?: string; delivery_status?: string | null; text?: string | null }[];
+  const replyList = (replies.data ?? []) as unknown as { thread_id: string; created_at: string; from?: string; delivery_status?: string | null; text?: string | null }[];
   const auditList = (audits.data ?? []) as Audit[];
   // IP_NOTIFY_RULES: the empty, untouched draft that asks the company "Gör ni detta?" (JOB_BANK).
   const jobAsk = new Map(draftRows.map(d => [d.thread_id, !(d.text ?? '').trim() && !d.edited && Array.isArray(d.warnings) ? jobAskNames(d.warnings) : []]));
@@ -824,7 +824,7 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
       };
       if (questions) content.questions = questions;
       if (d.outcome === 'case_choice') content.parentQuoteNr = parentQuoteNr.get(d.thread.id) ?? null;
-      const hold = d.rules ? rule?.holds.get(d.thread.id) : undefined;
+      const hold = d.rules && rule ? rule.holds.get(d.thread.id) : undefined;
       const holdWarnings = hold && Array.isArray(hold.aiWarnings) ? hold.aiWarnings : [];
       if (d.outcome === 'price_gap' || (d.rules && d.outcome === 'case_choice')) {
         const items = missingPriceItems(d.thread.interpretation);
