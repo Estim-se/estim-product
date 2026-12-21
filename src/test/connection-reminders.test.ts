@@ -1,6 +1,6 @@
 // IP-C (flag IP_NOTIFY_RULES, part email; plan C1.8): mailbox-lost reminders after 1, 3, 6, 11, 21 and 41 days.
 import { describe, expect, it, vi } from 'vitest';
-import { DAY_MS, connectionRemindersEnabled, dueStep, reminderMail, stopReason } from '@/lib/connection-reminders';
+import { DAY_MS, connectionRemindersEnabled, dueStep, elapsedDays, reminderMail, stopReason } from '@/lib/connection-reminders';
 import { runConnectionReminders } from '@/lib/connection-reminders-worker.server';
 import { cardMailText } from '@/lib/email-card';
 import type { SystemEmailInput } from '@/lib/resend.server';
@@ -12,8 +12,9 @@ const ENV = { RESEND_NOTIFY_ENABLED: 'true', RESEND_API_KEY: 're_test', RESEND_F
 
 describe('dueStep', () => {
   const lost = NOW - 0.5 * DAY_MS;
-  it('follows 1, 3, 6, 11, 21 and 41 days, then stops', () => {
-    expect(dueStep(lost, [], lost + 0.9 * DAY_MS)).toBeNull();
+  it('follows 1, 3, 6, 11, 21 and 41 days (due 12 hours early, so a daily run is never a day late), then stops', () => {
+    expect(dueStep(lost, [], lost + 0.4 * DAY_MS)).toBeNull();
+    expect(dueStep(lost, [], lost + 0.5 * DAY_MS)).toBe(1);
     expect(dueStep(lost, [], lost + 1 * DAY_MS)).toBe(1);
     expect(dueStep(lost, [1], lost + 2 * DAY_MS)).toBeNull();
     expect(dueStep(lost, [1], lost + 3 * DAY_MS)).toBe(2);
@@ -24,6 +25,14 @@ describe('dueStep', () => {
     expect(dueStep(lost, [1], lost + 12 * DAY_MS)).toBe(4);
     expect(dueStep(lost, [4], lost + 12 * DAY_MS)).toBeNull();
     expect(dueStep(lost, [4], lost + 21 * DAY_MS)).toBe(5);
+  });
+});
+
+describe('elapsedDays', () => {
+  it('states the whole days that actually passed, at least one', () => {
+    expect(elapsedDays(NOW - 0.5 * DAY_MS, NOW)).toBe(1);
+    expect(elapsedDays(NOW - 2.6 * DAY_MS, NOW)).toBe(3);
+    expect(elapsedDays(NOW - 10.6 * DAY_MS, NOW)).toBe(11);
   });
 });
 
@@ -53,14 +62,14 @@ describe('connectionRemindersEnabled', () => {
 
 describe('reminderMail', () => {
   it('names the days, the mailbox and the company; the last one says so', () => {
-    const m = reminderMail({ step: 3, mailbox: 'info@firma.se', companyName: 'Hjo *Installation*', reconnectUrl: 'https://app.estim.se/kanaler' });
+    const m = reminderMail({ step: 3, days: 6, mailbox: 'info@firma.se', companyName: 'Hjo *Installation*', reconnectUrl: 'https://app.estim.se/kanaler' });
     const text = cardMailText({ ...m.card, appUrl: 'https://app.estim.se' });
     expect(m.subject).toBe('Påminnelse: E-postkopplingen i estim behöver förnyas');
     expect(text).toContain('avbruten i 6 dagar');
     expect(text).toContain('Brevlåda: info@firma.se');
     expect(text).toContain('Företag: Hjo Installation');
     expect(text).toContain('Koppla om e-posten: https://app.estim.se/kanaler');
-    const last = reminderMail({ step: 6, mailbox: '', companyName: null, reconnectUrl: 'https://app.estim.se/kanaler' });
+    const last = reminderMail({ step: 6, days: 41, mailbox: '', companyName: null, reconnectUrl: 'https://app.estim.se/kanaler' });
     expect(last.subject).toBe('Sista påminnelsen: E-postkopplingen i estim behöver förnyas');
     expect(cardMailText({ ...last.card, appUrl: 'x' })).toContain('Det här är den sista påminnelsen.');
   });
@@ -74,11 +83,30 @@ class FakeDb {
     company_members: [{ company_id: 'c1', user_id: 'u1', role: 'ägare' }, { company_id: 'c1', user_id: 'u2', role: 'användare' }],
   };
   auth = { admin: { getUserById: vi.fn() } };
+  /** Like the unique index in docs/inbox/connection-reminders.sql: one reminder row per company, series and step. */
+  uniqueClaims = true;
+  ids = 0;
   from = (table: string) => {
     const preds: ((r: Row) => boolean)[] = [];
     let head = false, count = false, single = false;
+    let op: 'select' | 'insert' | 'update' | 'delete' = 'select';
+    let row: Row = {}, patch: Row = {};
     const run = () => {
-      const found = this.tables[table]!.filter(r => preds.every(p => p(r)));
+      const rows = this.tables[table]!;
+      if (op === 'insert') {
+        const a = row['after'] as Row | undefined;
+        if (this.uniqueClaims && table === 'audit_log' && row['event'] === 'Koppla-om-påminnelse skickad'
+          && rows.some(r => r['event'] === row['event'] && r['company_id'] === row['company_id']
+            && (r['after'] as Row)?.['series'] === a?.['series'] && (r['after'] as Row)?.['step'] === a?.['step'])) {
+          return { data: null, error: { code: '23505' } };
+        }
+        const stored = { id: `a${++this.ids}`, ...row, created_at: new Date(NOW).toISOString() };
+        rows.push(stored);
+        return { data: { id: stored['id'] }, error: null };
+      }
+      if (op === 'update') { for (const r of rows.filter(r => preds.every(p => p(r)))) Object.assign(r, patch); return { data: null, error: null }; }
+      if (op === 'delete') { this.tables[table] = rows.filter(r => !preds.every(p => p(r))); return { data: null, error: null }; }
+      const found = rows.filter(r => preds.every(p => p(r)));
       if (single) return { data: found[0] ?? null, error: null };
       return { data: head ? null : found, error: null, count: count ? found.length : null };
     };
@@ -87,7 +115,9 @@ class FakeDb {
       eq: (c: string, v: unknown) => { preds.push(r => r[c] === v); return q; },
       gte: (c: string, v: string) => { preds.push(r => String(r[c]) >= v); return q; },
       order: () => q, limit: () => q,
-      insert: async (row: Row) => { this.tables[table]!.push({ ...row, created_at: new Date(NOW).toISOString() }); return { error: null }; },
+      insert: (r: Row) => { op = 'insert'; row = r; return q; },
+      update: (p: Row) => { op = 'update'; patch = p; return q; },
+      delete: () => { op = 'delete'; return q; },
       maybeSingle: async () => { single = true; return run(); },
       then: (res: (v: unknown) => unknown, rej?: (e: unknown) => unknown) => Promise.resolve(run()).then(res, rej),
     };
@@ -114,15 +144,16 @@ describe('runConnectionReminders', () => {
     expect(await runConnectionReminders(deps)).toMatchObject({ ready: true, reminders: 1, mails: 1 });
     expect(sent.map(m => m.to)).toEqual(['u1@firma.se']);
     expect(sent[0]!.text).toContain('avbruten i 3 dagar');
+    expect(sent[0]!.idempotencyKey).toMatch(/:2:u1$/);
     const audit = db.tables['audit_log']!.filter(a => a['event'] === 'Koppla-om-påminnelse skickad');
-    expect(audit).toEqual([expect.objectContaining({ after: { series: daysAgo(3.2), step: 2, transport: 'resend' } })]);
+    expect(audit).toEqual([expect.objectContaining({ after: { series: daysAgo(3.2), step: 2, transport: 'resend', mails: 1 } })]);
     expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 0, mails: 0 });
     expect(sent).toHaveLength(1);
   });
 
   it('nothing before the first day, and nothing after the sixth step', async () => {
     const early = setup();
-    early.db.lost(0.5);
+    early.db.lost(0.4);
     expect(await runConnectionReminders(early.deps)).toMatchObject({ reminders: 0 });
     const done = setup();
     done.db.lost(42);
@@ -134,9 +165,42 @@ describe('runConnectionReminders', () => {
     const { db, sent, deps } = setup();
     db.lost(30);
     db.tables['audit_log']!.push({ company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: daysAgo(9), after: { series: daysAgo(30), step: 5 } });
-    db.lost(1.5);
+    db.lost(1.2);
     await runConnectionReminders(deps);
     expect(sent[0]!.text).toContain('avbruten i 1 dag.');
+  });
+
+  it('a step another run already claimed is not sent again', async () => {
+    const { db, sent, deps } = setup();
+    db.lost(3.2);
+    db.tables['audit_log']!.push({ company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: daysAgo(1), after: { series: daysAgo(3.2), step: 2 } });
+    // Read as sent: nothing due.
+    expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 0 });
+    // A claim that appears between the read and the insert hits the unique index.
+    const race = setup();
+    race.db.lost(3.2);
+    const realFrom = race.db.from;
+    race.db.from = (table: string) => {
+      const q = realFrom(table) as Record<string, unknown>;
+      const insert = q['insert'] as (r: Row) => unknown;
+      q['insert'] = (r: Row) => { race.db.tables['audit_log']!.push({ company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: daysAgo(0), after: { series: daysAgo(3.2), step: 2 } }); return insert(r); };
+      return q as never;
+    };
+    expect(await runConnectionReminders(race.deps)).toMatchObject({ reminders: 0, mails: 0 });
+    expect(race.sent).toHaveLength(0);
+    expect(sent).toHaveLength(0);
+  });
+
+  it('a reminder that reached nobody gives its step back for the next run; a 409 counts as sent', async () => {
+    const { db, deps } = setup();
+    db.lost(3.2);
+    deps.send.mockRejectedValue(new Error('resend_down'));
+    expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 0, mails: 0 });
+    expect(deps.send).toHaveBeenCalledTimes(2);
+    expect(db.tables['audit_log']!.some(a => a['event'] === 'Koppla-om-påminnelse skickad')).toBe(false);
+    deps.send.mockReset();
+    deps.send.mockRejectedValue(new Error('resend_409'));
+    expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 1, mails: 1 });
   });
 
   it.each([

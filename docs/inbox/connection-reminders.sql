@@ -3,12 +3,18 @@
 -- mails the owners after 1, 3, 6, 11, 21 and 41 days while the connection stays lost, then stops; it also stops when
 -- the mailbox is reconnected or replaced, deliberately disconnected, the company is deactivated or deleted, or it has no
 -- owner. Each step is audited with its number ("Koppla-om-påminnelse skickad"), so none is sent twice.
--- New objects only: one Vault secret and one cron job. No table, no function, nothing existing changes.
+-- New objects only: one Vault secret, one cron job and one unique partial index on audit_log that covers only the
+-- reminder rows (so two overlapping runs cannot claim the same step). No table, no function, no existing row changes.
 -- Without IP_NOTIFY_RULES covering email the route answers {"enabled":false} and touches no data.
 -- Rollback: docs/inbox/connection-reminders-rollback.sql. Tests: docs/channels/tests/connection-reminders-sql.test.ts.
 -- The worker secret is generated inside Vault and never written into the repository. Copy it from step 1b into the
 -- app secret CONNECTION_REMINDERS_WORKER_SECRET (Lovable -> Secrets). The app's address is read from Vault:
 -- 'estim_app_url' (used by account-retention), otherwise 'samtal_base_url'. Safe to run again.
+-- 0. One claim per company, series and step. Only rows of this event are indexed, so no other audit row is affected.
+CREATE UNIQUE INDEX IF NOT EXISTS audit_log_reconnect_reminder_step
+  ON public.audit_log (company_id, (after->>'series'), (after->>'step'))
+  WHERE event = 'Koppla-om-påminnelse skickad';
+
 CREATE EXTENSION IF NOT EXISTS pg_cron;
 CREATE EXTENSION IF NOT EXISTS pg_net WITH SCHEMA extensions;
 

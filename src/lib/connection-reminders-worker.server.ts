@@ -3,10 +3,11 @@
 // mail (notifyConnectionLost, audit "Koppla-om-notis skickad"); the webhook sends a new first mail only for a connection
 // that was active, so a series restarts only after the connection worked in between. Each reminder is claimed in
 // audit_log with its series and step before it is sent, so no step goes out twice. It never changes connections,
-// companies or members.
+// companies or members. docs/inbox/connection-reminders.sql adds a unique index on (company, series, step) for these
+// audit rows, so two overlapping runs cannot both claim a step; a claim that reached nobody is removed again.
 import type { SupabaseClient } from '@supabase/supabase-js';
 import { cardMailHtml, cardMailText } from './email-card';
-import { DAY_MS, DISCONNECT_EVENT, LOST_EVENT, REMINDER_DAYS, REMINDER_EVENT, dueStep, reminderMail, stopReason, type StopReason } from './connection-reminders';
+import { DAY_MS, DISCONNECT_EVENT, LOST_EVENT, REMINDER_DAYS, REMINDER_EVENT, dueStep, elapsedDays, reminderMail, stopReason, type StopReason } from './connection-reminders';
 import { featureChannelsPerCompany } from './test-company.server';
 import { isResendEnabled, parseResendFromAddress, sendResendSystemEmail, type SystemEmailInput } from './resend.server';
 
@@ -25,7 +26,7 @@ export interface ConnectionRemindersDeps {
 export interface ConnectionRemindersResult {
   ready: boolean;
   reason?: 'resend_off' | 'read_failed';
-  /** Reminders claimed (one per company and step), mails sent, and series stopped by a send-time check. */
+  /** Reminders that reached at least one owner (one per company and step), mails sent, and series stopped at send time. */
   reminders: number;
   mails: number;
   stopped: Partial<Record<StopReason, number>>;
@@ -98,7 +99,7 @@ export async function runConnectionReminders(deps: ConnectionRemindersDeps): Pro
       db.from('email_connections').select('status,email').eq('company_id', companyId).maybeSingle(),
       db.from('audit_log').select('id', { count: 'exact', head: true }).eq('company_id', companyId).eq('event', DISCONNECT_EVENT).gte('created_at', startedIso),
       db.from('companies').select('name,active').eq('id', companyId).maybeSingle(),
-      db.from('company_members').select('user_id').eq('company_id', companyId).eq('role', 'ägare'),
+      db.from('company_members').select('user_id').eq('company_id', companyId).eq('role', 'ägare').order('user_id', { ascending: true }),
     ]);
     if (conn.error || disconnected.error || company.error || owners.error) { console.error('[connection-reminders]', { code: 'check-read-failed' }); continue; }
     const ownerRows = ((owners.data ?? []) as { user_id: string }[]).slice(0, MAX_RECIPIENTS);
@@ -110,24 +111,53 @@ export async function runConnectionReminders(deps: ConnectionRemindersDeps): Pro
     });
     if (why) { stop(why); continue; }
     const emails = await userEmails(ownerRows.map(o => o.user_id));
-    const recipients = [...new Set(emails.filter((e): e is string => !!e && e !== system))];
+    const seen = new Set<string>();
+    const recipients = ownerRows.flatMap((o, i) => {
+      const to = emails[i];
+      if (!to || to === system || seen.has(to)) return [];
+      seen.add(to);
+      return [{ to, userId: o.user_id }];
+    });
     if (!recipients.length) { stop('no_owner'); continue; }
 
-    // Claim the step before sending: an overlapping run cannot send it again.
-    const claim = await db.from('audit_log').insert({ company_id: companyId, event: REMINDER_EVENT, after: { series: startedIso, step, transport: 'resend' } });
-    if (claim.error) { console.error('[connection-reminders]', { code: 'claim-failed' }); continue; }
-    result.reminders++;
+    // Claim the step before sending. With the unique index a second claim of the same step fails (23505): another run
+    // has it. Without the index (SQL not applied yet) the daily schedule is the only guard.
+    const after = { series: startedIso, step, transport: 'resend' };
+    const claim = await db.from('audit_log').insert({ company_id: companyId, event: REMINDER_EVENT, after }).select('id').maybeSingle();
+    if (claim.error) {
+      if ((claim.error as { code?: string }).code !== '23505') console.error('[connection-reminders]', { code: 'claim-failed' });
+      continue;
+    }
+    const claimId = (claim.data as { id?: string } | null)?.id ?? null;
     const mailbox = String((conn.data as { email?: unknown } | null)?.email ?? '');
-    const mail = reminderMail({ step, mailbox, companyName: (company.data as { name?: string } | null)?.name, reconnectUrl: `${url}/kanaler` });
+    const mail = reminderMail({ step, days: elapsedDays(lostAt, now), mailbox, companyName: (company.data as { name?: string } | null)?.name, reconnectUrl: `${url}/kanaler` });
     const card = { ...mail.card, appUrl: url };
-    for (const [i, to] of recipients.entries()) {
-      try {
-        await send({ to, subject: mail.subject, html: cardMailHtml(card), text: cardMailText(card), idempotencyKey: `reconnect-reminder:${companyId}:${Math.floor(lostAt / 60_000)}:${step}:${i}` });
-        result.mails++;
-      } catch (e) {
-        console.error('[connection-reminders]', { code: 'send-failed', reason: e instanceof Error ? e.message.slice(0, 40) : 'unknown' });
+    let mails = 0;
+    for (const r of recipients) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          // The key names the user, never a position in the list, so a changed member order sends no duplicate.
+          await send({ to: r.to, subject: mail.subject, html: cardMailHtml(card), text: cardMailText(card), idempotencyKey: `reconnect-reminder:${companyId}:${Math.floor(lostAt / 60_000)}:${step}:${r.userId}` });
+          mails++;
+          break;
+        } catch (e) {
+          // 409: the same key was already accepted by Resend.
+          if (e instanceof Error && e.message === 'resend_409') { mails++; break; }
+          console.error('[connection-reminders]', { code: 'send-failed', attempt, reason: e instanceof Error ? e.message.slice(0, 40) : 'unknown' });
+        }
       }
     }
+    if (!claimId) { result.mails += mails; if (mails) result.reminders++; continue; }
+    if (!mails) {
+      // Nobody got it: give the step back so the next daily run tries again.
+      const undo = await db.from('audit_log').delete().eq('id', claimId);
+      if (undo.error) console.error('[connection-reminders]', { code: 'release-failed' });
+      continue;
+    }
+    result.reminders++;
+    result.mails += mails;
+    const counted = await db.from('audit_log').update({ after: { ...after, mails } }).eq('id', claimId);
+    if (counted.error) console.warn('[connection-reminders]', { code: 'count-failed' });
   }
   return result;
 }

@@ -7,6 +7,11 @@ import { partSecretStates, testCompaniesOn } from '../../supabase/functions/_sha
 /** Days after the first "connection lost" mail when each reminder is due; step N is REMINDER_DAYS[N - 1]. */
 export const REMINDER_DAYS = [1, 3, 6, 11, 21, 41] as const;
 export const DAY_MS = 24 * 60 * 60_000;
+/**
+ * A step counts as due this much before its exact time, so a daily run at a fixed hour sends it on the right day
+ * instead of up to a day late.
+ */
+export const DUE_SLACK_MS = 12 * 60 * 60_000;
 /** The first notice the mailbox webhook sends (notifyConnectionLost); it starts a series. */
 export const LOST_EVENT = 'Koppla-om-notis skickad';
 /** One audit entry per reminder, with its series and step, so a step is never sent twice. */
@@ -24,14 +29,14 @@ export function connectionRemindersEnabled(env: Record<string, string | undefine
 }
 
 /**
- * The step to send now, or null. Only the latest step that is due and later than every step already sent: a run that
- * was missed never sends two reminders at once, and an earlier step is never sent after a later one.
+ * The step to send now, or null. Only the latest step that is due (with DUE_SLACK_MS) and later than every step already
+ * sent: a run that was missed never sends two reminders at once, and an earlier step is never sent after a later one.
  */
 export function dueStep(lostAt: number, sentSteps: readonly number[], now: number): number | null {
   const last = sentSteps.reduce((max, s) => Math.max(max, s), 0);
   let step: number | null = null;
   REMINDER_DAYS.forEach((days, i) => {
-    if (i + 1 > last && lostAt + days * DAY_MS <= now) step = i + 1;
+    if (i + 1 > last && lostAt + days * DAY_MS - DUE_SLACK_MS <= now) step = i + 1;
   });
   return step;
 }
@@ -59,10 +64,15 @@ export function stopReason(input: {
 const plain = (value: string | null | undefined, max: number) =>
   Array.from(value ?? '', ch => (ch.charCodeAt(0) < 0x20 || ch.charCodeAt(0) === 0x7f ? ' ' : ch)).join('').replace(/\s+/g, ' ').trim().slice(0, max);
 
+/** The whole days the connection has been lost, as the mail states them (at least one). */
+export function elapsedDays(lostAt: number, now: number): number {
+  return Math.max(1, Math.round((now - lostAt) / DAY_MS));
+}
+
 /** The reminder mail for one owner. No customer data: the mailbox address and the company name only. */
-export function reminderMail(input: { step: number; mailbox: string; companyName: string | null | undefined; reconnectUrl: string }): { subject: string; card: Omit<CardMail, 'appUrl'> } {
+export function reminderMail(input: { step: number; days: number; mailbox: string; companyName: string | null | undefined; reconnectUrl: string }): { subject: string; card: Omit<CardMail, 'appUrl'> } {
   const firm = plain(input.companyName, 120).replace(/\*/g, '') || 'ditt företag';
-  const days = REMINDER_DAYS[Math.min(Math.max(input.step, 1), REMINDER_DAYS.length) - 1]!;
+  const days = Math.max(1, Math.round(input.days));
   const last = input.step >= REMINDER_DAYS.length;
   const mailbox = plain(input.mailbox, 200);
   const since = `${days} ${days === 1 ? 'dag' : 'dagar'}`;
