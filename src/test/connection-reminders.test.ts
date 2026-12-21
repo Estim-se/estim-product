@@ -158,7 +158,7 @@ describe('runConnectionReminders', () => {
     expect(await runConnectionReminders(early.deps)).toMatchObject({ reminders: 0 });
     const done = setup();
     done.db.lost(42);
-    done.db.tables['audit_log']!.push({ company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: daysAgo(1), after: { series: daysAgo(42), step: 6, sent: ['u1'] } });
+    done.db.tables['audit_log']!.push({ company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: daysAgo(1), after: { series: daysAgo(42), step: 6, sent: ['u1'], mails: 1 } });
     expect(await runConnectionReminders(done.deps)).toMatchObject({ reminders: 0 });
   });
 
@@ -174,7 +174,7 @@ describe('runConnectionReminders', () => {
   it('a step another run already claimed is not sent again', async () => {
     const { db, sent, deps } = setup();
     db.lost(3.2);
-    db.tables['audit_log']!.push({ company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: daysAgo(1), after: { series: daysAgo(3.2), step: 2, sent: ['u1'] } });
+    db.tables['audit_log']!.push({ company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: daysAgo(1), after: { series: daysAgo(3.2), step: 2, sent: ['u1'], mails: 1 } });
     // Read as sent: nothing due.
     expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 0 });
     // A claim that appears between the read and the insert hits the unique index.
