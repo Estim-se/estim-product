@@ -3,11 +3,17 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import type { Thread } from '@/data/inbox';
 import { useServerFn } from '@tanstack/react-start';
 import { Check, Pencil, X } from 'lucide-react';
-import { QUESTION_CONTROL_TEXT as T, allQuestionsClosed, plainClickCloses, questionControlOn, questionEditError, questionListFor, questionListShortSummary, questionListSummary, questionNotices, questionOpen, questionRows, quoteSent } from '@/lib/question-list-box';
+import { QUESTION_CONTROL_TEXT as T, allQuestionsClosed, askButton, plainClickCloses, priceButton, questionControlOn, questionEditError, questionListFor, questionListShortSummary, questionListSummary, questionNotices, questionOpen, questionRows, quoteSent, type QuestionButton } from '@/lib/question-list-box';
+import { canUseAiDraft } from '@/lib/can-use-ai-draft';
+import { hasWaitingChoice } from '@/lib/case-conversations';
+import { missingPriceItems } from '../../../supabase/functions/_shared/price-gap';
 import { editQuestion } from '@/lib/question-control.functions';
 import { threadChannel } from '../../../supabase/functions/_shared/feature-flag';
 import { Icon } from './icon';
 import { useWorkspace } from './workspace-provider';
+import { useEstim } from './store-provider';
+import { useCaseConversation } from './case-conversation';
+import { useThreadInterpretation } from './thread-interpretation';
 
 /**
  * Frågor till kunden (flag QUESTION_LIST, per thread channel): a collapsible box above the draft with the questions
@@ -32,6 +38,14 @@ export function QuestionListBox({ thread, compact = false, short = false, defaul
   const [writing, setWriting] = useState<string | null>(null);
   const [answer, setAnswer] = useState('');
   const [problem, setProblem] = useState('');
+  // IP-H (IR 2, IR 3): the next-reply buttons, decided by pure rules in src/lib/question-list-box.ts. The interpretation
+  // is read only with QUESTION_CONTROL and the price box on for the channel, to tell "Ange pris nu" from "Ge pris utan svaren".
+  const { state } = useEstim();
+  const draft = state.drafts[thread.id];
+  const conv = useCaseConversation(thread);
+  const gapPart = threadChannel(thread.ch);
+  const gapOn = Boolean(gapPart && workspace.data?.priceGapChannels?.includes(gapPart));
+  const interpretation = useThreadInterpretation(thread.id, Boolean(list && control && gapOn), `${thread.status}|${draft?.busy ? 1 : 0}|${(draft?.warn ?? []).join('\n')}`);
   if (!list) return null;
   if (control && quoteSent(thread.msgs)) return null;
   const closed = control && allQuestionsClosed(list);
@@ -47,6 +61,10 @@ export function QuestionListBox({ thread, compact = false, short = false, defaul
   };
   const reply = (mode: 'ask' | 'price') => { if (!defaultOpen) setOpen(false); void workspace.realStore.questionReply?.(thread.id, mode); };
   const notices = questionNotices(list);
+  const ctx = { busy: Boolean(draft?.busy) || thread.status === 'analys' || working, aiAllowed: canUseAiDraft(thread.msgs) };
+  const ask = askButton(list, thread.msgs, draft?.text, ctx);
+  const price = priceButton({ ...ctx, caseChoiceWaits: Boolean(conv && hasWaitingChoice(conv.cases)),
+    priceMissing: !gapOn ? false : interpretation === undefined ? null : missingPriceItems(interpretation).length > 0 });
   const closeOnPlainClick = (e: ReactMouseEvent<HTMLElement>) => {
     const closes = plainClickCloses(pressedAt.current, { x: e.clientX, y: e.clientY }, window.getSelection?.()?.toString());
     pressedAt.current = null;
@@ -87,9 +105,17 @@ export function QuestionListBox({ thread, compact = false, short = false, defaul
       </ol>
       {problem && <p className="small question-list-problem" role="alert">{problem}</p>}
       {control && !closed && <div className="question-list-next" onClick={e => e.stopPropagation()}>
-        <button type="button" className="btn btn-ghost btn-sm" disabled={working} onClick={() => reply('ask')}>{T.askAgain}</button>
-        <button type="button" className="btn btn-ghost btn-sm" disabled={working} onClick={() => reply('price')}>{T.priceAnyway}</button>
+        <NextReplyButton id={`${panelId}-ask`} button={ask} onClick={() => reply('ask')} />
+        {price && <NextReplyButton id={`${panelId}-price`} button={price} onClick={() => reply('price')} />}
       </div>}
     </div>}
   </section>;
+}
+
+/** A next-reply button; when it cannot be used, its reason stands beside it instead of a click that does nothing. */
+function NextReplyButton({ id, button, onClick }: { id: string; button: QuestionButton; onClick: () => void }) {
+  return <span className="question-list-next-btn">
+    <button type="button" className="btn btn-ghost btn-sm" disabled={!button.enabled} aria-describedby={button.reason ? id : undefined} onClick={onClick}>{button.label}</button>
+    {button.reason && <span id={id} className="xs muted question-list-why">{button.reason}</span>}
+  </span>;
 }

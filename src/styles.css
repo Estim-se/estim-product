@@ -1498,6 +1498,9 @@ a.admin-kpi:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .question-list-act:focus-visible{outline:2px solid currentColor;outline-offset:2px}
 .question-list-write{display:flex;flex-wrap:wrap;gap:6px;align-items:center;width:100%}.question-list-write .input{flex:1 1 180px;min-width:0}
 .question-list-next{display:flex;flex-wrap:wrap;gap:8px}
+/* IP-H: a next-reply button that cannot be used shows its reason beside it. */
+.question-list-next-btn{display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px}
+.question-list-why{max-width:28ch}
 @media (pointer:coarse){.question-list-act{width:40px;height:40px}}
 .question-list-problem{margin:0;color:#b42318}
 /* JOB_BANK (plan item 22): the box "Gör ni det här jobbet?" above the draft; it shares the price box's calmer look. */

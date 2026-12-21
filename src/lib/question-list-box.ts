@@ -5,8 +5,9 @@
 import { featurePartVisible } from './feature-flag';
 import { threadChannel } from '../../supabase/functions/_shared/feature-flag';
 import {
-  craftsmanNotices, readQuestionList, type QuestionList, type QuestionStatus,
+  craftsmanNotices, readQuestionList, type QuestionList, type QuestionStatus, type TrackedQuestion,
 } from '../../supabase/functions/_shared/question-list';
+import { requestSentences, sameQuestion } from '../../supabase/functions/_shared/whatsapp-reply-policy';
 
 export const QUESTION_LIST_FLAG = 'QUESTION_LIST' as const;
 
@@ -140,6 +141,10 @@ export const QUESTION_CONTROL_TEXT = {
   done: 'Markera som besvarad', remove: 'Ta bort frågan', answer: 'Skriv svaret själv',
   save: 'Spara svar', cancel: 'Avbryt',
   askAgain: 'Fråga kunden igen', priceAnyway: 'Skicka offerten ändå',
+  // IP-H (IR 2, IR 3): the next-reply buttons say what they do and why they cannot be used right now.
+  askFirst: 'Ställ frågorna i svaret', priceNow: 'Ange pris nu', priceWithout: 'Ge pris utan svaren',
+  whyBusy: 'AI arbetar, vänta.', whyNoReply: 'Kunden har inte svarat ännu.',
+  whyInDraft: 'Frågorna står redan i utkastet.', whyNothing: 'Inga frågor att ställa just nu.',
   busy: 'AI:n arbetar med konversationen. Försök igen om en stund.',
   missing: 'Det gick inte att spara. Funktionen är inte aktiverad i databasen ännu.',
   failed: 'Det gick inte att spara. Försök igen.',
@@ -147,4 +152,78 @@ export const QUESTION_CONTROL_TEXT = {
 
 export function questionEditError(reason: string): string {
   return reason === 'busy' ? QUESTION_CONTROL_TEXT.busy : reason === 'missing' ? QUESTION_CONTROL_TEXT.missing : QUESTION_CONTROL_TEXT.failed;
+}
+
+/** Messages as the conversation shows them, oldest first. */
+type ButtonMessage = { from: string; sentAt?: string | undefined };
+
+const at = (value: string | null | undefined) => (typeof value === 'string' ? Date.parse(value) : NaN);
+
+/** The customer wrote after the question was last asked (the server's rule in replyPlan, on the shown sent times). */
+function customerWroteSince(q: Pick<TrackedQuestion, 'asked_at'>, messages: readonly ButtonMessage[]): boolean {
+  const asked = at(q.asked_at);
+  return Number.isFinite(asked) && messages.some(m => m.from === 'kund' && at(m.sentAt) > asked);
+}
+
+/** The question already stands in the draft, so asking for it would only rewrite the same text. */
+function inDraft(question: string, draftText: string | null | undefined): boolean {
+  return Boolean(draftText?.trim()) && requestSentences(draftText!).some(s => sameQuestion(s, question) || sameQuestion(question, s));
+}
+
+/**
+ * QUESTION_CONTROL (IP-H, IR 2): what "Fråga kunden igen" can do for this reply. A reminder needs a question the server
+ * settled as unanswered (`obesvarad`), or one asked (`stalld`) that the customer wrote after without answering; a
+ * never-asked question (`oppen`) not already in the draft is asked for the first time ("Ställ frågorna i svaret").
+ * `vet_inte` and `uppskattat` are closed on the server and never count. Pure.
+ */
+export function askEligible(list: QuestionList, messages: readonly ButtonMessage[], draftText: string | null | undefined) {
+  const remind = list.items.filter(q => q.status === 'obesvarad' || (q.status === 'stalld' && customerWroteSince(q, messages)));
+  const first = list.items.filter(q => q.status === 'oppen' && !inDraft(q.text, draftText));
+  return { remind, first };
+}
+
+export interface QuestionButton { label: string; enabled: boolean; reason: string | null }
+
+/**
+ * The "Fråga kunden igen" button of the box. Every placement (the draft's button row, the older composer and phone
+ * view) renders the box, so they share it. Disabled with a reason instead of a click that silently does nothing: the
+ * AI is working, the company wrote last (the store refuses an AI reply then), or nothing is eligible.
+ */
+export function askButton(list: QuestionList, messages: readonly ButtonMessage[], draftText: string | null | undefined, ctx: { busy: boolean; aiAllowed: boolean }): QuestionButton {
+  const T = QUESTION_CONTROL_TEXT;
+  const { remind, first } = askEligible(list, messages, draftText);
+  const label = remind.length || !first.length ? T.askAgain : T.askFirst;
+  if (ctx.busy) return { label, enabled: false, reason: T.whyBusy };
+  if (!ctx.aiAllowed) return { label, enabled: false, reason: T.whyNoReply };
+  if (remind.length || first.length) return { label, enabled: true, reason: null };
+  const waiting = list.items.some(q => q.status === 'stalld');
+  const drafted = list.items.some(q => q.status === 'oppen');
+  return { label, enabled: false, reason: waiting ? T.whyNoReply : drafted ? T.whyInDraft : T.whyNothing };
+}
+
+/**
+ * QUESTION_CONTROL (IP-H, IR 3): the price button, labelled by readiness instead of hidden, because it is the only way
+ * from the question round to the price box: "Ange pris nu" while a job item has no price (the price box follows),
+ * "Ge pris utan svaren" otherwise. null (no button) while a new-job choice waits: the server holds the price back
+ * until the choice is made. `priceMissing` null means not known yet (the interpretation is being read): the button
+ * waits without a reason.
+ * TODO(IP-F): the reply must confirm that the Edge Functions applied the choice (`applied: true`); until then a click
+ * with QUESTION_CONTROL off in the Edge settings only rewrites the draft.
+ */
+export function priceButton(ctx: { busy: boolean; aiAllowed: boolean; caseChoiceWaits: boolean; priceMissing: boolean | null }): QuestionButton | null {
+  const T = QUESTION_CONTROL_TEXT;
+  if (ctx.caseChoiceWaits) return null;
+  const label = ctx.priceMissing ? T.priceNow : T.priceWithout;
+  if (ctx.busy) return { label, enabled: false, reason: T.whyBusy };
+  if (!ctx.aiAllowed) return { label, enabled: false, reason: T.whyNoReply };
+  if (ctx.priceMissing === null) return { label, enabled: false, reason: null };
+  return { label, enabled: true, reason: null };
+}
+
+/**
+ * The progress counter "2/3" in the draft's button row. With QUESTION_CONTROL a "Kunden vet inte" counts as answered,
+ * as it does on the server; without it the count is today's (everything that is not open).
+ */
+export function answeredCount(list: QuestionList, control: boolean): number {
+  return list.items.filter(q => (control ? ANSWERED.includes(q.status) : !questionOpen(q.status))).length;
 }

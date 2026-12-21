@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { CircleHelp, FilePlus, MapPin, FileText, TriangleAlert, X } from 'lucide-react';
 import type { Thread } from '@/data/inbox';
 import { holdFor, personDraftBox, personDraftKeepOn } from '@/lib/person-draft';
-import { questionListFor, questionRows, questionOpen, questionControlOn, quoteSent } from '@/lib/question-list-box';
+import { answeredCount, questionListFor, questionRows, questionOpen, questionControlOn, quoteSent } from '@/lib/question-list-box';
 import { visitChoiceOn, visitProposalInDraft } from '@/lib/visit-person-choice';
 import { sentVisitTimes } from '@/lib/ongoing';
 import { CASE_TEXT, caseTitle, withoutCaseChoiceWait } from '@/lib/case-conversations';
@@ -94,7 +94,8 @@ export function DraftTools({ thread, warnings: given = [], note = '', onSelectCa
   if (priceFirst) return null;
   const entries: DraftTool[] = [];
   if (conv && choices.length) entries.push({ id: 'case', label: 'Nytt jobb', heading: choices.length === 1 && choices[0] ? CASE_TEXT.choiceTitle(caseTitle(choices[0])) : 'Kunden nämner nya jobb', icon: <FilePlus />, ...(waiting.length ? { attentionKey: waiting.map(c => c.id).join(',') } : {}), content: <CaseChoiceBoxes view={conv} inTool onSelectCase={onSelectCase} /> });
-  if (questions) { const answered = questions.filter(q => !questionOpen(q.status)).length; entries.push({ id: 'questions', label: 'Frågor', heading: 'Frågor till kunden', icon: <CircleHelp />, progress: { answered, total: questions.length }, content: <QuestionListBox thread={thread} defaultOpen /> }); }
+  // IP-H (IR 2): with QUESTION_CONTROL the counter counts "Kunden vet inte" as answered, as the server does.
+  if (questions && list) { const answered = answeredCount(list, questionControlOn(workspace, thread)); entries.push({ id: 'questions', label: 'Frågor', heading: 'Frågor till kunden', icon: <CircleHelp />, progress: { answered, total: questions.length }, content: <QuestionListBox thread={thread} defaultOpen /> }); }
   if (visit && !visitSent && !asking) entries.push({ id: 'visit', label: 'Platsbesök', heading: proposed ? 'Platsbesök' : 'Platsbesök rekommenderas för:', icon: <MapPin />, ...(proposed ? { done: true } : { attentionKey: visit.scope }), content: <VisitPersonChoiceBox thread={thread} panelHeading /> });
   if (warnings.length) entries.push({ id: 'warnings', label: 'Kontrollera', heading: 'Kontrollera utkast', icon: <TriangleAlert />, count: checkOn ? checks.remaining : warnings.length, done: checkOn && checks.remaining === 0, content: <div className="draft-tool-warnings">{checkOn ? <WarningChecklist warnings={warnings} checked={checks.checked} toggle={checks.toggle} /> : <ul>{warnings.map(w => <li key={w}>{w}</li>)}</ul>}{note && <p className="muted">{note}</p>}</div> });
   if (person) entries.push({ id: 'person', label: 'Sparad text', icon: <FileText />, content: <PersonDraftBox thread={thread} /> });
