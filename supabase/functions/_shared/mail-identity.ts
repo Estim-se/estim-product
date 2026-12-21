@@ -324,6 +324,76 @@ export function decideThreadMatch(args: {
   return { kind: "new_thread", suggestedMergeThreadId: args.openThreadByFrom ?? null };
 }
 
+/* ---------- IP_THREAD_MATCH (test mode, part email): earlier cases of the sender ---------- */
+// A sender whose only email threads are won or closed counted as unknown before: "När kommer ni på måndag?" from a
+// customer with a won job was sorted as "ovrigt" and dropped, or became a new request that could get an automatic
+// reply. With the flag such a mail is still stored as its own thread (never joined by address), but carries a merge
+// suggestion and a warning for a person, and no auto-send proof. The lookup is always scoped to the receiving
+// company; a link by address alone needs exactly one customer with that address and a verified-or-unknown sender.
+
+export type SenderThread =
+  | { kind: "none" }
+  | { kind: "open"; threadId: string }
+  | { kind: "ambiguous" }
+  | { kind: "earlier"; threadId: string; status: string; job: string | null };
+
+export interface SenderThreadRow {
+  id: string;
+  status: string;
+  job?: string | null;
+  customer_id?: string | null;
+}
+
+/**
+ * The sender's thread from its email threads (newest first). An open thread wins as before, from any customer with
+ * the address. Only then an earlier (won or closed) case, and only when exactly one customer has the address and the
+ * sender may be trusted (not an unverified or no-reply sender).
+ */
+export function pickSenderThread(
+  customerIds: readonly string[],
+  threads: readonly SenderThreadRow[],
+  opts: { trusted: boolean },
+): SenderThread {
+  const open = threads.find((t) => isOpenStatus(t.status));
+  if (open) return { kind: "open", threadId: open.id };
+  if (!threads.length || !opts.trusted) return { kind: "none" };
+  if (new Set(customerIds).size !== 1) return { kind: "ambiguous" };
+  const t = threads[0]!;
+  return { kind: "earlier", threadId: t.id, status: t.status, job: t.job ?? null };
+}
+
+/**
+ * A reply whose In-Reply-To / References point at a mail the company sent (by a person or by the AI) in a won or
+ * closed thread. decideThreadMatch only joins open threads, so such a reply became a new thread without context.
+ */
+export function earlierThreadByHeader(
+  replyIds: readonly string[],
+  candidates: readonly CandidateMessage[],
+): { threadId: string; status: string } | null {
+  for (const refId of replyIds) {
+    const target = normalizeMessageId(refId);
+    if (!target) continue;
+    const ours = candidates.find(
+      (c) =>
+        !isOpenStatus(c.threadStatus) &&
+        c.from === "vv" &&
+        (normalizeMessageId(c.rfcMessageId) === target || normalizeMessageId(c.providerMessageId) === target),
+    );
+    if (ours) return { threadId: ours.threadId, status: ours.threadStatus };
+  }
+  return null;
+}
+
+/** The draft warning for a mail linked to an earlier case of the sender; the person decides whether to merge. */
+export function earlierCaseWarning(status: string, job: string | null): string {
+  const what = status === "vunnen" ? "ett vunnet jobb" : "ett avslutat ärende";
+  const name = job?.trim() ? ` (${job.trim().slice(0, 80)})` : "";
+  return `Kunden har ${what}${name} sedan tidigare. Kontrollera om meddelandet gäller det och slå i så fall ihop konversationerna.`;
+}
+
+export const AMBIGUOUS_SENDER_WARNING =
+  "Flera kunder har den här e-postadressen. Kontrollera vem meddelandet är från innan du svarar.";
+
 /**
  * Whether triage called the mail a reply ("svar") without evidence of a conversation with us. The only evidence is
  * the header join above (In-Reply-To / References to one of our threads' messages); a matching sender address, an

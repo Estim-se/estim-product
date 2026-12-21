@@ -46,11 +46,14 @@ Deno.serve(async (req) => {
 
   // Only the start of the mail is sent to the model, never attachments.
   const input = { from: body.from, subject: body.subject, text: String(body.text ?? "").slice(0, 4000) };
+  // IP_THREAD_MATCH: the intake found an earlier (won or closed) case of this sender in the company. Only a hint for
+  // the sorting; without it the call is exactly as before. Only the system caller (the intake) may set it.
+  const existingCustomer = system !== null && !(system instanceof Response) && body.existing_customer === true;
   try {
     const r = await callClaudeTool<Triage>({
       model: MODELS.fast,
       system: TRIAGE_SYSTEM,
-      messages: [{ role: "user", content: `Från: ${input.from}\nÄmne: ${input.subject}\n\n${input.text}` }],
+      messages: [{ role: "user", content: `${existingCustomer ? `${EXISTING_CUSTOMER_LINE}\n` : ""}Från: ${input.from}\nÄmne: ${input.subject}\n\n${input.text}` }],
       tool: TRIAGE_TOOL,
       maxTokens: 800,
     });
@@ -73,6 +76,9 @@ Deno.serve(async (req) => {
     return json({ error: "Kunde inte sortera mejlet" }, e instanceof AiError ? e.status : 500);
   }
 });
+
+const EXISTING_CUSTOMER_LINE = "Avsändaren är en befintlig kund som haft ett jobb hos företaget. Frågor om det jobbet, "
+  + "till exempel om tider, garanti, fel eller ändringar, är \"svar\", inte \"ovrigt\".";
 
 function extractAddress(from?: string): string | null {
   const m = from?.match(/[^\s<>"]+@[^\s<>"]+/);
