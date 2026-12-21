@@ -2,7 +2,7 @@
 // src/lib/case-conversations.ts, display decided in docs/channels/thread-cases-display.md). Used by the v2 inbox and the
 // older conversation view only while conversationOn(workspace, thread) holds; otherwise nothing here renders and those
 // views are today's.
-import { useContext, useMemo, useState } from 'react';
+import { useContext, useId, useMemo, useState } from 'react';
 import * as AlertDialog from '@radix-ui/react-alert-dialog';
 import { useServerFn } from '@tanstack/react-start';
 import type { Thread } from '@/data/inbox';
@@ -242,7 +242,8 @@ export function openCaseChoices(view: ConversationView): Thread[] {
 /**
  * IP-H (IR 6): the one rule for where an open new-job choice is presented. In the draft's button row ("Nytt jobb")
  * when the row is drawn: the new look, a real company and a shown reply box. Otherwise as a box of its own above the
- * reply. Every view asks this, so the choice is never shown twice and never hidden in both places.
+ * reply. Every view asks this, so the choice is never shown twice. One case the views cannot see: the new look's reply
+ * box folded by the person hides the row, so the composer then shows the box itself (composer.tsx).
  */
 export function caseChoiceInRow(o: { newUi: boolean; real: boolean; replyBox: boolean }): boolean {
   return o.newUi && o.real && o.replyBox;
@@ -263,6 +264,8 @@ export function caseConversationBusy(view: ConversationView, drafts: Readonly<Re
 
 function CaseChoiceBox({ thread: t, compact = false, inTool = false, titled = true, aiBusy = false, onSelectCase }: { thread: Thread; compact?: boolean; inTool?: boolean; titled?: boolean; aiBusy?: boolean; onSelectCase?: ((id: string) => void) | undefined }) {
   const act = useCaseActions(onSelectCase);
+  const whyId = useId();
+  const why = aiBusy ? { 'aria-describedby': whyId } : {};
   const [working, setBusy] = useState(false);
   const busy = working || aiBusy;
   const [error, setError] = useState('');
@@ -276,22 +279,22 @@ function CaseChoiceBox({ thread: t, compact = false, inTool = false, titled = tr
   if (inTool) return <section className="case-choice-tool" aria-label={CASE_TEXT.choiceRegion} aria-busy={busy}>
     {titled && <b>{CASE_TEXT.choiceTitle(caseTitle(t))}</b>}
     {state === 'fraga' && <p className="small muted">{CASE_TEXT.choiceAsked}</p>}
-    {aiBusy && <p className="small muted" role="status">{CASE_TEXT.choiceBusy}</p>}
+    {aiBusy && <p id={whyId} className="small muted" role="status">{CASE_TEXT.choiceBusy}</p>}
     {error && <p className="small" role="alert">{error}</p>}
     <div className="visit-actions">
-      <Button type="button" className="visit-submit" disabled={busy} onClick={() => pick('samma')}>{CASE_TEXT.same}</Button>
-      <Button type="button" variant="outline" disabled={busy} onClick={() => pick('eget')}>{CASE_TEXT.own}</Button>
-      {state === 'vantar' && <Button type="button" variant="outline" disabled={busy} onClick={() => pick('fraga')}>{CASE_TEXT.ask}</Button>}
+      <Button type="button" className="visit-submit" disabled={busy} {...why} onClick={() => pick('samma')}>{CASE_TEXT.same}</Button>
+      <Button type="button" variant="outline" disabled={busy} {...why} onClick={() => pick('eget')}>{CASE_TEXT.own}</Button>
+      {state === 'vantar' && <Button type="button" variant="outline" disabled={busy} {...why} onClick={() => pick('fraga')}>{CASE_TEXT.ask}</Button>}
     </div>
   </section>;
   return <section className={`price-gap case-choice${compact ? ' price-gap-compact' : ''}`} aria-label={CASE_TEXT.choiceRegion} aria-busy={busy}>
     <div className="price-gap-head"><Icon name="warn" /><span><b>{CASE_TEXT.choiceTitle(caseTitle(t))}</b><span className="xs muted">{state === 'fraga' ? CASE_TEXT.choiceAsked : CASE_TEXT.choiceNote}</span></span></div>
-    {aiBusy && <p className="small muted" role="status">{CASE_TEXT.choiceBusy}</p>}
+    {aiBusy && <p id={whyId} className="small muted" role="status">{CASE_TEXT.choiceBusy}</p>}
     {error && <p className="small price-gap-error" role="alert">{error}</p>}
     <div className="price-gap-foot">
-      <Button variant="prototype" className="btn btn-primary btn-sm" disabled={busy} onClick={() => pick('samma')}>{CASE_TEXT.same}</Button>
-      <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => pick('eget')}>{CASE_TEXT.own}</Button>
-      {state === 'vantar' && <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} onClick={() => pick('fraga')}>{CASE_TEXT.ask}</Button>}
+      <Button variant="prototype" className="btn btn-primary btn-sm" disabled={busy} {...why} onClick={() => pick('samma')}>{CASE_TEXT.same}</Button>
+      <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} {...why} onClick={() => pick('eget')}>{CASE_TEXT.own}</Button>
+      {state === 'vantar' && <Button variant="prototype" className="btn btn-ghost btn-sm" disabled={busy} {...why} onClick={() => pick('fraga')}>{CASE_TEXT.ask}</Button>}
     </div>
   </section>;
 }

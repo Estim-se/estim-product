@@ -15,6 +15,7 @@ const fx = vi.hoisted(() => ({
   data: null as Record<string, unknown> | null,
   calls: [] as { fn: string; data: unknown }[],
   answer: { ok: true, action: 'move', threadId: null } as unknown,
+  newUi: false,
 }));
 vi.mock('@/components/estim/store-provider', () => ({
   useEstim: () => {
@@ -24,7 +25,7 @@ vi.mock('@/components/estim/store-provider', () => ({
   },
 }));
 vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: fx.data, realStore: fx.store, mutate: async () => null }) }));
-vi.mock('@/lib/new-ui', async orig => ({ ...(await orig<typeof import('@/lib/new-ui')>()), useNewUi: () => false }));
+vi.mock('@/lib/new-ui', async orig => ({ ...(await orig<typeof import('@/lib/new-ui')>()), useNewUi: () => fx.newUi }));
 vi.mock('@tanstack/react-router', () => ({
   useNavigate: () => vi.fn(),
   useRouterState: ({ select }: { select: (s: unknown) => unknown }) => select({ location: { pathname: '/inkorg' } }),
@@ -64,7 +65,7 @@ function show(ui: React.ReactElement) {
   return render(<WorkspaceContext.Provider value={{ mode: 'real', data: fx.data, realStore: fx.store, mutate: async () => null } as never}>{ui}</WorkspaceContext.Provider>);
 }
 
-afterEach(() => { cleanup(); fx.data = null; fx.store = null; fx.calls = []; fx.answer = { ok: true, action: 'move', threadId: null }; });
+afterEach(() => { cleanup(); fx.data = null; fx.store = null; fx.calls = []; fx.answer = { ok: true, action: 'move', threadId: null }; fx.newUi = false; });
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -437,6 +438,81 @@ describe('IP-H: the new-job choice is shown once', () => {
     show(<InboxV2 />);
     openFirstCard();
     expect(screen.getByRole('region', { name: CASE_TEXT.choiceRegion })).toBeTruthy();
+    expect(screen.queryByText(/välj Lägg i samma offert/)).toBeNull();
+    expect(screen.getByText('Kontrollera adressen')).toBeTruthy();
+  });
+});
+
+// IP-H (IR 6), the new look: the choice in the draft row, the row's warnings, the fallback line, phone and Hem.
+import { GENERIC_WARNING } from '@/lib/warning-text';
+import { MobileThread } from '@/components/estim/mobile-thread';
+import { HemPage } from '@/components/estim/v2/hem-page';
+
+describe('IP-H: the new-job choice in the new look', () => {
+  const line = `${CASE_CHOICE_WAIT_PREFIX} välj Lägg i samma offert, Eget ärende eller Fråga kunden.`;
+  /** A store whose drafting case B holds the given warnings for review; the conversation's other case A may run the AI. */
+  function setupWith(warnings: string[], o: Opts & { busyA?: boolean; extraParts?: Record<string, string[]> } = {}) {
+    const store = createRealStore();
+    store.connect(vi.fn(async () => ({ id: null })), vi.fn(async () => {}));
+    store.connectAi({ interpret: vi.fn(async () => null), write: vi.fn(async () => null) } as never);
+    const data = snapshot(o);
+    data.drafts[0] = { ...data.drafts[0]!, warnings: warnings as never, needs_review: true };
+    if (o.busyA) data.threads[1] = { ...data.threads[1]!, status: 'analys', updated_at: new Date().toISOString() };
+    if (o.extraParts && data.features) data.features = { ...data.features, parts: { ...data.features.parts, ...o.extraParts } };
+    store.hydrate(data as never);
+    fx.store = store; fx.data = data;
+    return store;
+  }
+
+  it('the choice sits in the draft row, waits with its reason while the AI works, and the reason describes the buttons', () => {
+    fx.newUi = true;
+    setupWith([], { busyA: true });
+    show(<InboxV2 />);
+    openFirstCard();
+    const region = screen.getByRole('region', { name: CASE_TEXT.choiceRegion });
+    expect(region.closest('.draft-tool-panel')).toBeTruthy();
+    const same = within(region).getByRole('button', { name: CASE_TEXT.same }) as HTMLButtonElement;
+    expect(same.disabled).toBe(true);
+    const why = within(region).getByText(CASE_TEXT.choiceBusy);
+    expect(same.getAttribute('aria-describedby')).toBe(why.id);
+    // Shown once: no box of its own above the reply.
+    expect(screen.getAllByRole('region', { name: CASE_TEXT.choiceRegion })).toHaveLength(1);
+  });
+
+  it('the draft row lists the other lines to check, not the choice', () => {
+    fx.newUi = true;
+    setupWith([line, 'Kontrollera adressen']);
+    show(<InboxV2 />);
+    openFirstCard();
+    expect(screen.queryByText(/välj Lägg i samma offert/)).toBeNull();
+    expect(screen.getByText('Kontrollera adressen')).toBeTruthy();
+  });
+
+  for (const newUi of [true, false]) {
+    it(`a draft held only for the choice still says why (${newUi ? 'new' : 'older'} look)`, () => {
+      fx.newUi = newUi;
+      setupWith([line]);
+      show(<InboxV2 />);
+      openFirstCard();
+      expect(screen.queryByText(/välj Lägg i samma offert/)).toBeNull();
+      expect(screen.getByText(GENERIC_WARNING)).toBeTruthy();
+    });
+  }
+
+  it('the phone view leaves the choice out of its lines to check', () => {
+    fx.newUi = true;
+    const store = setupWith([line, 'Kontrollera adressen'], { extraParts: { SEND_WITH_WARNINGS: ['email'] } });
+    const t = store.getSnapshot().threads.find(x => x.id === B)!;
+    show(<MobileThread thread={t} />);
+    expect(screen.queryByText(/välj Lägg i samma offert/)).toBeNull();
+    expect(screen.getByText('Kontrollera adressen')).toBeTruthy();
+  });
+
+  it('Hem leaves the line out also after "Fråga kunden" (an open choice that does not wait)', () => {
+    fx.newUi = true;
+    setupWith([line, 'Kontrollera adressen'], { choice: 'fraga' });
+    show(<HemPage />);
+    fireEvent.click(screen.getAllByRole('button', { name: /^Granska / })[0]!);
     expect(screen.queryByText(/välj Lägg i samma offert/)).toBeNull();
     expect(screen.getByText('Kontrollera adressen')).toBeTruthy();
   });
