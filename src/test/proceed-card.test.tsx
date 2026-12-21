@@ -8,7 +8,10 @@ const fx = vi.hoisted(() => ({
   parts: {} as Record<string, string[]>, drafts: {} as Record<string, unknown>,
   actions: { startDraft: vi.fn(), editDraft: vi.fn(), openDrawer: vi.fn(), setPriceForm: vi.fn() },
   store: { retryAi: vi.fn(), questionReply: vi.fn() },
+  conv: null as unknown,
 }));
+// CASES: the conversation the card's case belongs to (null: CASES off, today's card).
+vi.mock('@/components/estim/case-conversation', async orig => ({ ...(await orig<typeof import('@/components/estim/case-conversation')>()), useCaseConversation: () => fx.conv }));
 vi.mock('@/components/estim/workspace-provider', () => ({
   useWorkspace: () => ({ mode: 'real', realStore: fx.store, data: { company: { name: 'Volt El' }, features: { on: [], parts: fx.parts, testCompany: true, testCompanies: true } } }),
 }));
@@ -16,7 +19,7 @@ vi.mock('@/components/estim/store-provider', () => ({ useEstim: () => ({ state: 
 vi.mock('@/components/estim/sent-quote-box', () => ({ SentQuoteBox: () => null }));
 import { Message } from '@/components/estim/message';
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); fx.parts = {}; fx.drafts = {}; });
+afterEach(() => { cleanup(); vi.clearAllMocks(); fx.parts = {}; fx.drafts = {}; fx.conv = null; });
 
 const event = { from: 'sys', text: 'Anna Svensson vill gå vidare med prisuppskattning #1004', time: '10:00' };
 const base = () => { const t = initialThreads()[0]; if (!t) throw new Error('fixture'); return { ...t, ch: 'email', name: 'Anna Svensson' }; };
@@ -108,7 +111,7 @@ describe('the card', () => {
   });
 });
 
-// IP-H (IR 16 and the Hem card, PROCEED_CARD part 'hem').
+// IP-H (IR 16 and the Hem card, flag IP_PROCEED_HEM).
 import { hemProceed, parseProceed, proceedHemOn } from '@/lib/proceed-card';
 
 describe('IP-H: the proceed event read in parts', () => {
@@ -135,10 +138,11 @@ describe('IP-H: the proceed event read in parts', () => {
 });
 
 describe('IP-H: the Hem card "Kunden vill gå vidare"', () => {
-  const ws = (parts: string[]) => ({ data: { features: { on: [], parts: { PROCEED_CARD: parts }, testCompany: true, testCompanies: true } } });
+  // 'hem' stands for the flag IP_PROCEED_HEM; the other words are PROCEED_CARD's parts.
+  const ws = (parts: string[]) => ({ data: { features: { on: parts.includes('hem') ? ['IP_PROCEED_HEM'] : [], parts: { PROCEED_CARD: parts.filter(p => p !== 'hem') }, testCompany: true, testCompanies: true } } });
   const ev = { from: 'sys', text: 'Anna vill gå vidare med prisuppskattning #1004 — Gärna tisdag', sentAt: '2026-12-14T10:00:00Z' };
 
-  it('needs the part "hem" and the part of the thread\'s channel', () => {
+  it('needs IP_PROCEED_HEM and PROCEED_CARD\'s part for the thread\'s channel; PROCEED_CARD alone (even live) does not show it', () => {
     expect(proceedHemOn(ws(['email', 'hem']), 'email')).toBe(true);
     expect(proceedHemOn(ws(['email']), 'email')).toBe(false);
     expect(proceedHemOn(ws(['hem']), 'email')).toBe(false);
@@ -156,5 +160,43 @@ describe('IP-H: the Hem card "Kunden vill gå vidare"', () => {
     expect(hemProceed({ name: 'Anna', status: 'skickad', msgs: [ev], case: { completedAt: '2026-12-15T10:00:00Z' } })).toBeNull();
     expect(hemProceed({ name: 'Anna', status: 'vunnen', msgs: [ev] })).toBeNull();
     expect(hemProceed({ name: 'Anna', status: 'skickad', msgs: [{ from: 'kund', text: 'Hej' }] })).toBeNull();
+  });
+});
+
+describe('IP-H (review of #411)', () => {
+  const ev = { from: 'sys', text: 'Anna vill gå vidare med prisuppskattning #1004', sentAt: '2026-12-14T10:00:00Z' };
+
+  it('stays after a booked visit and other statuses; only a sent quote, completion or a win remove it', () => {
+    expect(hemProceed({ name: 'Anna', status: 'bokat', msgs: [ev] })).not.toBeNull();
+    expect(hemProceed({ name: 'Anna', status: 'oppnad', msgs: [ev, { from: 'sys', text: 'Offert #1004 öppnad' }] })).not.toBeNull();
+  });
+
+  it('LAZY_INBOX: only loaded messages count, so a later system row that replaced the event hides the card', () => {
+    // The lazy workspace keeps the latest visible system row; the proceed event is then not among the loaded rows.
+    expect(hemProceed({ name: 'Anna', status: 'skickad', msgs: [{ from: 'vv', text: 'Offert', quote: true }, { from: 'sys', text: 'Offert #1004 öppnad' }] })).toBeNull();
+    expect(hemProceed({ name: 'Anna', status: 'skickad', msgs: [{ from: 'vv', text: 'Offert', quote: true }, ev] })).not.toBeNull();
+  });
+
+  it('CASES, two cases: a step waits with "Svarsrutan gäller …" when the reply box belongs to the other case', () => {
+    fx.parts = { PROCEED_CARD: ['email'] };
+    const t = { ...base(), id: 'case-a', q: null, msgs: [{ from: 'kund', text: 'Hej', time: '09:00' }, { from: 'vv', text: 'Offert', time: '09:30' }, event] };
+    const other = { ...base(), id: 'case-b', job: 'Solceller' };
+    fx.conv = { id: 'case-a', cases: [t, other], messages: [], drafting: other };
+    render(<Message message={event as never} thread={t as never} />);
+    const ask = screen.getByRole('button', { name: 'Följdfrågor' }) as HTMLButtonElement;
+    expect(ask.disabled).toBe(true);
+    const why = screen.getByText(/^Svarsrutan gäller /);
+    expect(ask.getAttribute('aria-describedby')).toBe(why.id);
+    fireEvent.click(ask);
+    expect(fx.actions.startDraft).not.toHaveBeenCalled();
+  });
+
+  it('CASES, the proceeded case drafts: Följdfrågor opens its reply as without cases', () => {
+    fx.parts = { PROCEED_CARD: ['email'] };
+    const t = { ...base(), id: 'case-a', q: null, msgs: [{ from: 'kund', text: 'Hej', time: '09:00' }, { from: 'vv', text: 'Offert', time: '09:30' }, event] };
+    fx.conv = { id: 'case-a', cases: [t, { ...base(), id: 'case-b' }], messages: [], drafting: t };
+    render(<Message message={event as never} thread={t as never} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Följdfrågor' }));
+    expect(fx.actions.startDraft).toHaveBeenCalledWith('case-a', 'email', '');
   });
 });

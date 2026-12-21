@@ -1,7 +1,7 @@
 // PROCEED_CARD (plan item 15, parts email and whatsapp, off by default): the event "X vill gå vidare med
 // prisuppskattning #N" is shown as a card with the next steps. The row itself is written by the database and is not
 // changed; only how it is shown. Pure rules, shared by the card and its tests.
-import { featurePartVisible } from './feature-flag';
+import { featurePartVisible, featureVisible } from './feature-flag';
 import { threadChannel } from '../../supabase/functions/_shared/feature-flag';
 
 type WorkspaceLike = Parameters<typeof featurePartVisible>[0];
@@ -61,17 +61,23 @@ export function parseProceed(text: string): { name: string; nr: string; message:
 
 type HemMsg = Msg & { quote?: boolean | undefined; sentAt?: string | undefined };
 
-/** IP-H: the Hem card "Kunden vill gå vidare" (PROCEED_CARD part 'hem', with the part of the thread's channel). */
+/**
+ * IP-H: the Hem card "Kunden vill gå vidare": its own flag IP_PROCEED_HEM (off by default, never turned on by
+ * PROCEED_CARD=live), with PROCEED_CARD's part for the thread's channel.
+ */
 export function proceedHemOn(workspace: WorkspaceLike, channel: unknown): boolean {
-  return proceedCardOn(workspace, channel) && featurePartVisible(workspace, 'PROCEED_CARD', 'hem');
+  return proceedCardOn(workspace, channel) && featureVisible(workspace, 'IP_PROCEED_HEM');
 }
 
 export interface HemProceed { name: string; nr: string; message: string | null; cardName: string | null; at: string | null }
 
 /**
  * The Hem card for a case, or null. The latest proceed event counts until a quote is sent after it (a new version
- * reached the customer), the case is completed, or the quote was accepted (the case is won). The portal name is
- * shown; the customer card's name too when it differs.
+ * reached the customer), the case is completed, or the quote was accepted (the case is won); any other status (a
+ * booked visit, a plain reply) keeps it. The portal name is shown; the customer card's name too when it differs.
+ * Only the loaded messages are read: with LAZY_INBOX the workspace keeps per thread only the latest visible row among
+ * the system rows, so a later system row (another event) can hide the proceed and the card leaves early. Hem never
+ * reads history for this.
  */
 export function hemProceed(thread: { name?: string | undefined; status?: string | undefined; msgs: readonly HemMsg[]; case?: { completedAt?: string | null | undefined } | null | undefined }): HemProceed | null {
   if (thread.status === 'vunnen' || thread.case?.completedAt) return null;
@@ -102,4 +108,5 @@ export const PROCEED_TEXT = {
   hemTitle: 'Kunden vill gå vidare',
   hemCard: (name: string) => `Kund: ${name}`,
   hemOpen: 'Öppna konversationen',
+  replyElsewhere: (name: string) => `Svarsrutan gäller ${name}. Öppna det ärendet för att skriva svaret.`,
 } as const;

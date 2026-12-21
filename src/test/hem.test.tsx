@@ -440,11 +440,12 @@ describe('Inkorgens antal: allt som väntar på dig', () => {
   });
 });
 
-// IP-H: the Hem card "Kunden vill gå vidare" (PROCEED_CARD part 'hem', with the channel's part).
+// IP-H: the Hem card "Kunden vill gå vidare" (flag IP_PROCEED_HEM, with PROCEED_CARD's part for the channel).
 describe('IP-H: Kunden vill gå vidare on Hem', () => {
   const ev = { from: 'sys' as const, text: 'Anna vill gå vidare med prisuppskattning #1004 — Gärna tisdag', time: '10:00', sentAt: '2026-12-14T10:00:00Z' };
   const sent = thread({ status: 'skickad', msgs: [{ from: 'kund', text: 'Hej', time: '09:00' }, { from: 'vv', text: 'Offert', time: '09:30', quote: true }, ev] as never });
-  const features = (parts: string[]) => ({ on: [], parts: { PROCEED_CARD: parts }, testCompany: true, testCompanies: true });
+  // 'hem' stands for the flag IP_PROCEED_HEM; the other words are PROCEED_CARD's parts.
+  const features = (parts: string[]) => ({ on: parts.includes('hem') ? ['IP_PROCEED_HEM'] : [], parts: { PROCEED_CARD: parts.filter(p => p !== 'hem') }, testCompany: true, testCompanies: true });
   afterEach(() => { fx.ws.features = undefined; fx.mode = 'real'; });
 
   it('lists the customer with the portal name, the card name and the message, and opens the conversation', () => {
@@ -459,7 +460,7 @@ describe('IP-H: Kunden vill gå vidare on Hem', () => {
     expect(fx.select).toHaveBeenCalledWith('t1');
   });
 
-  it('is not there without the part "hem" (today\'s Hem)', () => {
+  it('is not there without IP_PROCEED_HEM, also with PROCEED_CARD on (today\'s Hem)', () => {
     fx.ws.features = features(['email']);
     fx.state = { threads: [sent], drafts: {} };
     render(<HemPage />);
