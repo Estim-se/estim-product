@@ -25,6 +25,7 @@ export function Message({
   onSplit,
   caseMenu,
   caseTags,
+  readOnly = false,
 }: {
   message: InboxMessage;
   thread: Thread;
@@ -33,6 +34,8 @@ export function Message({
   caseMenu?: ReactNode;
   /** CASES: "Gäller: Elcentral #1002, Laddbox", the cases a customer message concerns. */
   caseTags?: string | null | undefined;
+  /** IP-H: shown where no reply box is mounted (the Offerter panel): the proceed card shows no next steps there. */
+  readOnly?: boolean;
 }) {
   const workspace = useWorkspace(),
     real = workspace.mode === "real";
@@ -45,7 +48,7 @@ export function Message({
     m.time
   );
   // PROCEED_CARD (plan item 15, per thread channel): the customer's "vill gå vidare" is a card with the next steps.
-  if (real && isProceedEvent(m) && proceedCardOn(workspace, t.ch)) return <ProceedCard message={m} thread={t} time={timestamp} />;
+  if (real && isProceedEvent(m) && proceedCardOn(workspace, t.ch)) return <ProceedCard message={m} thread={t} time={timestamp} steps={!readOnly} />;
   if (m.from === "sys")
     return (
       <div className="sys">

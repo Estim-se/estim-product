@@ -200,3 +200,22 @@ describe('IP-H (review of #411)', () => {
     expect(fx.actions.startDraft).toHaveBeenCalledWith('case-a', 'email', '');
   });
 });
+
+describe('IP-H (second review of #411)', () => {
+  it('readOnly: the card shows no next steps', () => {
+    fx.parts = { PROCEED_CARD: ['email'] };
+    render(<Message message={event as never} thread={{ ...base(), msgs: [event] } as never} readOnly />);
+    expect(screen.queryByText('Förslag på nästa steg:')).toBeNull();
+  });
+
+  it('a person\'s own text is never rewritten from Följdfrågor: it only focuses the reply', () => {
+    fx.parts = { PROCEED_CARD: ['email'] };
+    fx.drafts = { [base().id]: { text: 'Hej Anna, jag ringer dig i morgon.', edited: true } };
+    const asked = { ...base(), q: null, msgs: [event, { from: 'kund', text: 'En fråga till', time: '10:30' }] };
+    render(<Message message={event as never} thread={asked as never} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Följdfrågor' }));
+    expect(fx.store.retryAi).not.toHaveBeenCalled();
+    expect(fx.store.questionReply).not.toHaveBeenCalled();
+    expect(fx.actions.startDraft).not.toHaveBeenCalled();
+  });
+});

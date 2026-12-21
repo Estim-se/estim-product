@@ -18,17 +18,20 @@ import { caseName } from '@/lib/case-conversations';
  * Platsbesök box), open the quote as a final quote, or ask follow-up questions. Every step ends in a draft or the
  * quote drawer; nothing is sent from here.
  */
-export function ProceedCard({ message: m, thread: t, time }: { message: Message; thread: Thread; time: ReactNode }) {
+export function ProceedCard({ message: m, thread: t, time, steps = true }: { message: Message; thread: Thread; time: ReactNode; /** IP-H: false where no reply box is mounted (the read-only Offerter panel): no next steps, so nothing writes a draft no one sees. */ steps?: boolean }) {
   const workspace = useWorkspace();
   const { state, actions } = useEstim();
   const [visit, setVisit] = useState(false);
   const [slots, setSlots] = useState<string[]>(['']);
-  const open = nextStepsOpen(t.msgs, m);
+  const open = steps && nextStepsOpen(t.msgs, m);
   const draft = state.drafts[t.id];
   const busy = Boolean(draft?.busy);
   const valid = visitSlotsValid(slots);
   // The AI writes only when the customer wrote last, and rewrites only an existing draft once there is a quote.
-  const aiAsk = canUseAiDraft(t.msgs) && (!t.q || Boolean(draft));
+  // A person's own text is never rewritten from here (without PERSON_DRAFT_KEEP "Försök igen" would replace it): the
+  // reply box is focused instead.
+  const personText = Boolean(draft && (draft.edited || draft.manual) && draft.text.trim());
+  const aiAsk = canUseAiDraft(t.msgs) && (!t.q || Boolean(draft)) && !personText;
   // IP-H (IR 16): the proceed event counts as the customer writing last, so Följdfrågor is offered on the open card
   // even when the customer wrote nothing after it; without an AI path it opens an empty reply for the person.
   // TODO(IP-F9): write-reply's proceed_step lets this button start an AI draft that reads the portal message.
