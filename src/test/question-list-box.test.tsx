@@ -3,7 +3,7 @@
 // with each question's status, the customer's quoted answer and the craftsman notices. Read-only: no draft write, no
 // AI job, nothing sent. loadWorkspace reads the lists only while the flag is on for a channel here.
 import { readFileSync } from 'node:fs';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { useSyncExternalStore } from 'react';
 import { createRealStore } from '@/lib/real-store';
@@ -13,6 +13,8 @@ import type { QuestionList } from '../../supabase/functions/_shared/question-lis
 const fx = vi.hoisted(() => ({
   store: null as ReturnType<typeof import('@/lib/real-store').createRealStore> | null,
   data: null as Record<string, unknown> | null,
+  interpretation: null as unknown,
+  readError: false,
 }));
 vi.mock('@/components/estim/store-provider', () => ({
   useEstim: () => {
@@ -26,7 +28,7 @@ vi.mock('@/lib/new-ui', () => ({ useNewUi: () => false }));
 vi.mock('@/components/estim/thread-history-hook', () => ({ useThreadHistory: () => {} }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => vi.fn(), useRouterState: ({ select }: { select: (s: unknown) => unknown }) => select({ location: { pathname: '/inkorg' } }) }));
 vi.mock('@/integrations/supabase/client', () => ({
-  supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { interpretation: null }, error: null }) }) }) }) },
+  supabase: { from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => (fx.readError ? { data: null, error: { message: 'boom' } } : { data: { interpretation: fx.interpretation }, error: null }) }) }) }) },
 }));
 import { Composer } from '@/components/estim/composer';
 import { MobileThread } from '@/components/estim/mobile-thread';
@@ -37,7 +39,7 @@ import {
 import { QUESTION_LIST_COLUMNS, readQuestionLists } from '@/lib/question-list.server';
 import { mergeThreadHistory } from '@/lib/thread-history';
 
-afterEach(() => { cleanup(); fx.data = null; fx.store = null; });
+afterEach(() => { cleanup(); fx.data = null; fx.store = null; fx.interpretation = null; fx.readError = false; clearThreadInterpretationCache(); });
 
 const TID = '33333333-3333-4333-8333-333333333333';
 const DRAFT_TEXT = 'Hej Anna, tack för bilderna. Hur stor är hallen?';
@@ -472,8 +474,13 @@ const control = vi.hoisted(() => ({ edit: vi.fn(async (_: unknown) => ({ ok: tru
 vi.mock('@/lib/question-control.functions', () => ({ editQuestion: (input: unknown) => control.edit(input) }));
 
 describe('QUESTION_CONTROL in the box', () => {
-  const thread = { id: TID, ch: 'email', msgs: [{ from: 'kund', text: 'Hej', time: '08:00' }] } as never;
+  // The customer wrote after the questions were asked, so the server would remind (IP-H: the plan reads sent times).
+  const thread = { id: TID, ch: 'email', msgs: [{ from: 'kund', text: 'Hej', time: '09:00', sentAt: '2026-12-14T09:00:00Z' }] } as never;
   const ws = (parts: Record<string, string[]>) => ({ features: { on: [], parts, testCompany: true, testCompanies: true }, questionLists: { [TID]: LIST } });
+  // The box reads the draft from the store (IP-H): a store with no draft and no threads.
+  const SNAP = { drafts: {}, threads: [] };
+  const fakeStore = (extra: Record<string, unknown> = {}) => ({ subscribe: () => () => {}, getSnapshot: () => SNAP, actions: {}, ...extra }) as unknown as typeof fx.store;
+  beforeEach(() => { fx.store = fakeStore(); });
 
   it('is read-only while the flag is off for the channel', () => {
     fx.data = ws({ QUESTION_LIST: ['email'], QUESTION_CONTROL: ['whatsapp'] });
@@ -487,10 +494,11 @@ describe('QUESTION_CONTROL in the box', () => {
     fx.data = ws({ QUESTION_LIST: ['email'], QUESTION_CONTROL: ['email'] });
     render(<QuestionListBox thread={thread} />);
     fireEvent.click(screen.getByRole('button', { expanded: false }));
-    expect(screen.getAllByRole('button', { name: /Markera som besvarad/ })).toHaveLength(4);
+    // IP-H: "Kunden vet inte" is the customer's answer under QUESTION_CONTROL, as on the server: no row actions.
+    expect(screen.getAllByRole('button', { name: /Markera som besvarad/ })).toHaveLength(3);
     expect(screen.queryByRole('button', { name: 'Markera som besvarad: Hur många rum gäller det?' })).toBeNull();
     expect(screen.getByRole('button', { name: 'Fråga kunden igen' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Skicka offerten ändå' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Ge pris utan svaren' })).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Ta bort frågan: Vill ni ha dimmer?' }));
     await vi.waitFor(() => expect(control.edit).toHaveBeenCalledWith({ data: { threadId: TID, channel: 'email', questionId: 'q5', action: 'remove' } }));
     await vi.waitFor(() => expect((screen.getByRole('button', { name: 'Skriv svaret själv: Hur stor är hallen?' }) as HTMLButtonElement).disabled).toBe(false));
@@ -505,12 +513,12 @@ describe('QUESTION_CONTROL in the box', () => {
     const reply = vi.fn();
     fx.data = { ...ws({ QUESTION_LIST: ['email'], QUESTION_CONTROL: ['email'] }), realStore: undefined };
     // The existing workspace mock reads realStore from fx.store.
-    fx.store = { questionReply: reply } as unknown as typeof fx.store;
+    fx.store = fakeStore({ questionReply: reply });
     render(<QuestionListBox thread={thread} defaultOpen />);
     fireEvent.click(screen.getByRole('button', { name: 'Fråga kunden igen' }));
     expect(reply).toHaveBeenCalledWith(TID, 'ask');
     expect(screen.getByText('Hur många rum gäller det?')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Skicka offerten ändå' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ge pris utan svaren' }));
     expect(reply).toHaveBeenCalledWith(TID, 'price');
     expect(screen.getByRole('button', { name: 'Fråga kunden igen' })).toBeTruthy();
   });
@@ -519,5 +527,142 @@ describe('QUESTION_CONTROL in the box', () => {
     fx.data = ws({ QUESTION_LIST: ['email'], QUESTION_CONTROL: ['email'] });
     const { container } = render(<QuestionListBox thread={{ id: TID, ch: 'email', msgs: [{ from: 'vv', text: 'Offert', time: '09:00', quote: true }] } as never} />);
     expect(container.firstChild).toBeNull();
+  });
+});
+
+// IP-H (IR 2, IR 3): the next-reply buttons say what they do, and why when they cannot be used.
+import { QUESTION_CONTROL_TEXT, answeredCount, askButton, askEligible, priceButton, questionOpenFor, questionRoundOpen } from '@/lib/question-list-box';
+import { clearThreadInterpretationCache } from '@/components/estim/thread-interpretation';
+import { DraftTools } from '@/components/estim/draft-tools';
+
+describe('IP-H: next-reply buttons (pure rules)', () => {
+  const asked = '2026-12-14T08:30:00Z';
+  const before = { from: 'kund', text: 'Hej', sentAt: '2026-12-14T08:00:00Z' };
+  const after = { from: 'kund', text: 'Jag återkommer', sentAt: '2026-12-14T09:00:00Z' };
+  const ok = { busy: false, aiAllowed: true };
+  const one = (status: QuestionList['items'][number]['status'], extra: Partial<QuestionList['items'][number]> = {}): QuestionList => ({ items: [q('q1', 'Hur stor är hallen?', status, extra)] });
+
+  it('reminds a question settled as unanswered, or one asked that the customer wrote after', () => {
+    expect(askEligible(one('obesvarad', { asked: 2 }), [before, after], '').remind.map(x => x.id)).toEqual(['q1']);
+    expect(askEligible(one('stalld', { asked_at: asked }), [before], '').remind).toEqual([]);
+    expect(askEligible(one('stalld', { asked_at: asked }), [before, after], '').remind.map(x => x.id)).toEqual(['q1']);
+    expect(askButton(one('stalld', { asked_at: asked }), [before, after], '', ok)).toEqual({ label: 'Fråga kunden igen', enabled: true, reason: null });
+  });
+
+  it('says why when the customer has not written since the question was asked', () => {
+    expect(askButton(one('stalld', { asked_at: asked }), [before], '', ok)).toEqual({ label: 'Fråga kunden igen', enabled: false, reason: QUESTION_CONTROL_TEXT.whyNoReply });
+  });
+
+  it('asks a never-asked question for the first time, unless it already stands in the draft', () => {
+    expect(askButton(one('oppen'), [before], 'Hej! Tack för bilderna.', ok)).toEqual({ label: 'Ställ frågorna i svaret', enabled: true, reason: null });
+    expect(askButton(one('oppen'), [before], 'Hej! Hur stor är hallen?', ok)).toEqual({ label: 'Fråga kunden igen', enabled: false, reason: QUESTION_CONTROL_TEXT.whyInDraft });
+  });
+
+  it('follows the server plan: with more than three open questions only the planned three count', () => {
+    const four: QuestionList = { items: [
+      q('q1', 'Hur stor är hallen?', 'oppen'), q('q2', 'Vilket år byggdes huset?', 'oppen'),
+      q('q3', 'Finns det jordfelsbrytare?', 'oppen'), q('q4', 'Vill ni ha dimmer i köket?', 'oppen'),
+    ] };
+    // The draft already asks the three the server would plan: the fourth waits for the next reply.
+    const asksThree = 'Hej! Hur stor är hallen? Vilket år byggdes huset? Finns det jordfelsbrytare?';
+    expect(askButton(four, [before], asksThree, ok)).toEqual({ label: 'Fråga kunden igen', enabled: false, reason: QUESTION_CONTROL_TEXT.whyInDraft });
+    expect(askButton(four, [before], 'Hej! Hur stor är hallen? Vilket år byggdes huset?', ok)).toEqual({ label: 'Ställ frågorna i svaret', enabled: true, reason: null });
+  });
+
+  it('never counts "Kunden vet inte" or an estimate as something to ask', () => {
+    for (const status of ['vet_inte', 'uppskattat', 'besvarad'] as const) {
+      expect(askButton(one(status, { evidence: 'ungefär 8' }), [before, after], '', ok)).toEqual({ label: 'Fråga kunden igen', enabled: false, reason: QUESTION_CONTROL_TEXT.whyNothing });
+    }
+  });
+
+  it('is disabled with a reason while the AI works or the company wrote last', () => {
+    expect(askButton(one('obesvarad'), [before], '', { busy: true, aiAllowed: true }).reason).toBe('AI arbetar, vänta.');
+    expect(askButton(one('obesvarad'), [before], '', { busy: false, aiAllowed: false }).reason).toBe('Kunden har inte svarat ännu.');
+  });
+
+  it('labels the price button by readiness and waits only during the first read', () => {
+    const p = { ...ok, caseChoice: null, priceFirst: false };
+    expect(priceButton({ ...p, priceMissing: true })).toEqual({ label: 'Ange pris nu', enabled: true, reason: null });
+    expect(priceButton({ ...p, priceMissing: false })).toEqual({ label: 'Ge pris utan svaren', enabled: true, reason: null });
+    expect(priceButton({ ...p, priceMissing: null })).toEqual({ label: 'Ge pris utan svaren', enabled: false, reason: null });
+    expect(priceButton({ ...p, busy: true, priceMissing: false }).reason).toBe('AI arbetar, vänta.');
+  });
+
+  it('waits with its reason while the drafting case\'s new-job choice holds the price, as the server does', () => {
+    const p = { ...ok, priceFirst: false, priceMissing: false };
+    expect(priceButton({ ...p, caseChoice: 'fraga' })).toEqual({ label: 'Ge pris utan svaren', enabled: false, reason: QUESTION_CONTROL_TEXT.whyChoiceAsked });
+    expect(priceButton({ ...p, caseChoice: 'vantar' })).toEqual({ label: 'Ge pris utan svaren', enabled: false, reason: QUESTION_CONTROL_TEXT.whyChoiceWaits });
+    // PRICE_BEFORE_NEW_JOB: a missing price comes before the choice (priceBeforeChoice).
+    expect(priceButton({ ...p, caseChoice: 'vantar', priceFirst: true, priceMissing: true })).toEqual({ label: 'Ange pris nu', enabled: true, reason: null });
+    expect(priceButton({ ...p, caseChoice: 'vantar', priceFirst: true, priceMissing: false }).enabled).toBe(false);
+    expect(priceButton({ ...p, caseChoice: 'fraga', priceFirst: true, priceMissing: true }).enabled).toBe(false);
+  });
+
+  it('one rule for open under QUESTION_CONTROL: "Kunden vet inte" is answered; without it, today\'s rule', () => {
+    expect(questionOpenFor('vet_inte', true)).toBe(false);
+    expect(questionOpenFor('obesvarad', true)).toBe(true);
+    expect(questionOpenFor('vet_inte', false)).toBe(true);
+    expect(answeredCount(LIST, false)).toBe(1);
+    expect(answeredCount(LIST, true)).toBe(2);
+    const done: QuestionList = { items: LIST.items.slice(0, 2) };
+    expect(allQuestionsClosed(done, true)).toBe(true);
+    expect(allQuestionsClosed(done)).toBe(false);
+    expect(questionRoundOpen({ items: [q('q4', 'Finns det jordfelsbrytare?', 'obesvarad')] }, true)).toBe(false);
+    expect(questionRoundOpen({ items: [q('q2', 'Vilket år?', 'vet_inte')] }, false)).toBe(true);
+  });
+});
+
+describe('IP-H: next-reply buttons in the box', () => {
+  const SNAP = { drafts: {}, threads: [] };
+  const thread = { id: TID, ch: 'email', msgs: [{ from: 'kund', text: 'Hej', time: '08:00' }] } as never;
+  const parts = { QUESTION_LIST: ['email'], QUESTION_CONTROL: ['email'] };
+  beforeEach(() => { fx.store = { subscribe: () => () => {}, getSnapshot: () => SNAP, actions: {} } as unknown as typeof fx.store; });
+
+  it('says "Ange pris nu" when the price box covers the channel and a job item has no price', async () => {
+    fx.interpretation = { items: [{ moment_name: 'Laddbox', moment_id: null, quantity: 1, unit: 'st' }] };
+    fx.data = { features: { on: [], parts, testCompany: true, testCompanies: true }, questionLists: { [TID]: LIST }, priceGapChannels: ['email'] };
+    render(<QuestionListBox thread={thread} defaultOpen />);
+    expect((await screen.findByRole('button', { name: 'Ange pris nu' }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it('says "Ge pris utan svaren" when every item has a price', async () => {
+    fx.interpretation = { items: [{ moment_name: 'Laddbox', moment_id: 'm1', quantity: 1, unit: 'st' }] };
+    fx.data = { features: { on: [], parts, testCompany: true, testCompanies: true }, questionLists: { [TID]: LIST }, priceGapChannels: ['email'] };
+    render(<QuestionListBox thread={thread} defaultOpen />);
+    const button = screen.getByRole('button', { name: 'Ge pris utan svaren' }) as HTMLButtonElement;
+    // Disabled without a reason only while the first read runs.
+    expect(button.disabled).toBe(true);
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+  });
+
+  it('a failed read leaves the price button usable', async () => {
+    fx.readError = true;
+    fx.data = { features: { on: [], parts, testCompany: true, testCompanies: true }, questionLists: { [TID]: LIST }, priceGapChannels: ['email'] };
+    render(<QuestionListBox thread={thread} defaultOpen />);
+    const button = screen.getByRole('button', { name: 'Ge pris utan svaren' }) as HTMLButtonElement;
+    await vi.waitFor(() => expect(button.disabled).toBe(false));
+  });
+
+  it('disables both buttons with the reason when the company wrote last', () => {
+    fx.data = { features: { on: [], parts, testCompany: true, testCompanies: true }, questionLists: { [TID]: LIST } };
+    render(<QuestionListBox thread={{ id: TID, ch: 'email', msgs: [{ from: 'kund', text: 'Hej', sentAt: '2026-12-14T09:00:00Z' }, { from: 'vv', text: 'Hur stor är hallen?', sentAt: '2026-12-14T09:30:00Z' }] } as never} defaultOpen />);
+    expect((screen.getByRole('button', { name: 'Fråga kunden igen' }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Ge pris utan svaren' }) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.getAllByText('Kunden har inte svarat ännu.')).toHaveLength(2);
+  });
+
+  it('the counter and the box agree: "Kunden vet inte" is answered and has no row actions', () => {
+    fx.data = { features: { on: [], parts, testCompany: true, testCompanies: true }, questionLists: { [TID]: LIST } };
+    render(<DraftTools thread={thread} />);
+    expect(screen.getByLabelText('2 av 5 besvarade')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: /Frågor/ }));
+    expect(screen.getByRole('button', { name: 'Markera som besvarad: Finns det jordfelsbrytare?' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Markera som besvarad: Vilket år byggdes huset?' })).toBeNull();
+  });
+
+  it('says "Alla frågor besvarade" when only answers and "Kunden vet inte" remain', () => {
+    fx.data = { features: { on: [], parts, testCompany: true, testCompanies: true }, questionLists: { [TID]: { items: LIST.items.slice(0, 2) } } };
+    render(<QuestionListBox thread={thread} />);
+    expect(screen.getByText('Alla frågor besvarade')).toBeTruthy();
   });
 });
