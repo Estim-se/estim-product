@@ -1,0 +1,5 @@
+-- Rollback of docs/inbox/connection-reminders.sql (IP-C): no more mailbox-lost reminders. The first "connection lost"
+-- mail from the webhook is not affected. Audit entries already written stay as history. Safe to run again.
+SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'connection-reminders-worker';
+DELETE FROM vault.secrets WHERE name = 'connection_reminders_worker_secret';
+-- Then remove CONNECTION_REMINDERS_WORKER_SECRET from the app secrets (Lovable -> Secrets).

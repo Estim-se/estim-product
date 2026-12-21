@@ -1,0 +1,42 @@
+-- IP-C (flag IP_NOTIFY_RULES, part email, off by default; proposed, not applied): a daily schedule for mailbox-lost
+-- reminders (plan C1.8). The route /api/public/connection-reminders-worker (src/lib/connection-reminders-worker.server.ts)
+-- mails the owners after 1, 3, 6, 11, 21 and 41 days while the connection stays lost, then stops; it also stops when
+-- the mailbox is reconnected or replaced, deliberately disconnected, the company is deactivated or deleted, or it has no
+-- owner. Each step is audited with its number ("Koppla-om-påminnelse skickad"), so none is sent twice.
+-- New objects only: one Vault secret and one cron job. No table, no function, nothing existing changes.
+-- Without IP_NOTIFY_RULES covering email the route answers {"enabled":false} and touches no data.
+-- Rollback: docs/inbox/connection-reminders-rollback.sql. Tests: docs/channels/tests/connection-reminders-sql.test.ts.
+-- The worker secret is generated inside Vault and never written into the repository. Copy it from step 1b into the
+-- app secret CONNECTION_REMINDERS_WORKER_SECRET (Lovable -> Secrets). The app's address is read from Vault:
+-- 'estim_app_url' (used by account-retention), otherwise 'samtal_base_url'. Safe to run again.
+CREATE EXTENSION IF NOT EXISTS pg_cron;
+CREATE EXTENSION IF NOT EXISTS pg_net WITH SCHEMA extensions;
+
+-- 1a. Create the worker secret once (64 hex characters). Re-running keeps the existing value.
+SELECT vault.create_secret(encode(extensions.gen_random_bytes(32), 'hex'), 'connection_reminders_worker_secret',
+                           'x-estim-connection-reminders-secret for /api/public/connection-reminders-worker')
+WHERE NOT EXISTS (SELECT 1 FROM vault.secrets WHERE name = 'connection_reminders_worker_secret');
+
+-- 1b. Show it, to paste into CONNECTION_REMINDERS_WORKER_SECRET. Also check that a base URL is found.
+SELECT
+  (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'connection_reminders_worker_secret') AS worker_secret,
+  coalesce((SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'estim_app_url'),
+           (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'samtal_base_url')) AS base_url;
+
+-- 2. Schedule: once a day at 07:00 UTC (08:00 or 09:00 in Sweden). Re-running replaces the job instead of adding one.
+SELECT cron.unschedule(jobid) FROM cron.job WHERE jobname = 'connection-reminders-worker';
+SELECT cron.schedule('connection-reminders-worker', '0 7 * * *', $cron$
+  SELECT net.http_post(
+    url := coalesce((SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'estim_app_url'),
+                    (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'samtal_base_url'))
+           || '/api/public/connection-reminders-worker',
+    headers := jsonb_build_object('Content-Type', 'application/json',
+               'x-estim-connection-reminders-secret', (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'connection_reminders_worker_secret')),
+    body := '{}'::jsonb,
+    timeout_milliseconds := 50000)
+$cron$);
+
+-- Check afterwards (the day after):
+--   SELECT status, return_message, start_time FROM cron.job_run_details
+--     WHERE jobid = (SELECT jobid FROM cron.job WHERE jobname = 'connection-reminders-worker') ORDER BY start_time DESC LIMIT 5;
+--   SELECT company_id, after, created_at FROM public.audit_log WHERE event = 'Koppla-om-påminnelse skickad' ORDER BY created_at DESC LIMIT 20;
