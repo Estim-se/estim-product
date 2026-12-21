@@ -36,6 +36,8 @@ import {
   safeCompanyPath,
 } from "../_shared/manual-attachments.ts";
 import { parseChannelAutoReplyFlag } from "../_shared/channel-autoreply-flag.ts";
+import { featureChannelsForCompany } from "../_shared/feature-flag.ts";
+import { emailFlagMayBeOn, hourlyCapSenders, LOOP_GUARD_FLAG } from "../_shared/mail-intake.ts";
 import { renderQuoteCardEmailHtml } from "../_shared/quote-email-card.ts";
 import {
   isQuoteDeliveryEnabled,
@@ -376,13 +378,20 @@ Deno.serve(async (req) => {
       : json({ ok: true, skipped: true });
   }
 
+  // IP_EMAIL_LOOP_GUARD (email part): an AI send counts AI replies toward the hourly cap (a person's send keeps today's
+  // cap on people's replies only) and carries Auto-Submitted / X-Estim-Auto. Off (or unset while TEST_COMPANY is off):
+  // no read, and the cap query and the send are exactly as before.
+  const loopGuard = emailFlagMayBeOn(flagEnv, LOOP_GUARD_FLAG) &&
+    (await featureChannelsForCompany(flagEnv, db, companyId, LOOP_GUARD_FLAG)).includes("email");
+
   // Hourly cap per company (EMAIL_HOURLY_CAP, default 30).
   const since = new Date(Date.now() - 3_600_000).toISOString();
-  const recent = await db
+  const recentQuery = db
     .from("messages")
     .select("id", { count: "exact", head: true })
-    .eq("company_id", companyId)
-    .eq("from", "vv")
+    .eq("company_id", companyId);
+  const capSenders = hourlyCapSenders(loopGuard, isAutoReply);
+  const recent = await (capSenders.length > 1 ? recentQuery.in("from", capSenders) : recentQuery.eq("from", "vv"))
     .eq("channel", "email")
     .in("delivery_status", ["sending", "sent"])
     .gte("created_at", since);
@@ -504,6 +513,7 @@ Deno.serve(async (req) => {
       replyToMessageId: knownChange ? null : (parent.data?.provider_message_id ?? null),
       ...((knownChange ? knownChange.attachments : attachments) ? { attachments: (knownChange ? knownChange.attachments : attachments)! } : {}),
       ...(isAutoReply ? { requireProviderId: true } : {}),
+      ...(isAutoReply && loopGuard ? { autoReplyHeaders: true } : {}),
       ...(mailboxChange && !knownChange
         ? {
             newMailOnInvalidReply: true,

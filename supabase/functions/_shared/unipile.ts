@@ -344,6 +344,8 @@ export async function sendEmail(
      * null or a failure keeps fallbackHtml and the reply's own attachments.
      */
     prepareFallback?: (() => Promise<{ html: string; attachments?: LibraryEmailAttachment[] | undefined } | null>) | undefined;
+    /** IP_EMAIL_LOOP_GUARD: headers on an AI reply. Absent: the request is exactly as before. */
+    customHeaders?: readonly { name: string; value: string }[] | undefined;
   },
   request: typeof unipileFetch = unipileFetch,
 ): Promise<string> {
@@ -351,6 +353,7 @@ export async function sendEmail(
   const baseBody = {
     to: [{ email: args.to.email, ...(args.to.name ? { display_name: args.to.name.replace(/[\r\n]/g, " ").slice(0, 100) } : {}) }],
     subject: args.subject.replace(/[\r\n]/g, " ").slice(0, 300),
+    ...(args.customHeaders?.length ? { custom_headers: args.customHeaders.map((h) => ({ name: h.name, value: h.value })) } : {}),
   };
   const post = (html: string, replyToId?: string | null, attachments: LibraryEmailAttachment[] | undefined = args.attachments) =>
     request(path, {
@@ -363,6 +366,7 @@ export async function sendEmail(
             html,
             replyToMessageId: replyToId ?? null,
             attachments,
+            ...(args.customHeaders?.length ? { customHeaders: args.customHeaders } : {}),
           }).body
         : JSON.stringify(replyToId ? { ...baseBody, html, reply_to_provider_id: replyToId } : { ...baseBody, html }),
     });
