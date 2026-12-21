@@ -3,9 +3,9 @@ import type { MouseEvent as ReactMouseEvent } from 'react';
 import type { Thread } from '@/data/inbox';
 import { useServerFn } from '@tanstack/react-start';
 import { Check, Pencil, X } from 'lucide-react';
-import { QUESTION_CONTROL_TEXT as T, allQuestionsClosed, askButton, plainClickCloses, priceButton, questionControlOn, questionEditError, questionListFor, questionListShortSummary, questionListSummary, questionNotices, questionOpen, questionRows, quoteSent, type QuestionButton } from '@/lib/question-list-box';
+import { QUESTION_CONTROL_TEXT as T, allQuestionsClosed, askButton, plainClickCloses, priceButton, questionControlOn, questionEditError, questionListFor, questionListShortSummary, questionListSummary, questionNotices, questionOpenFor, questionRows, quoteSent, type QuestionButton } from '@/lib/question-list-box';
 import { canUseAiDraft } from '@/lib/can-use-ai-draft';
-import { hasWaitingChoice } from '@/lib/case-conversations';
+import { priceBeforeJobOn } from '@/lib/price-before-job';
 import { missingPriceItems } from '../../../supabase/functions/_shared/price-gap';
 import { editQuestion } from '@/lib/question-control.functions';
 import { threadChannel } from '../../../supabase/functions/_shared/feature-flag';
@@ -13,7 +13,7 @@ import { Icon } from './icon';
 import { useWorkspace } from './workspace-provider';
 import { useEstim } from './store-provider';
 import { useCaseConversation } from './case-conversation';
-import { useThreadInterpretation } from './thread-interpretation';
+import { INTERPRETATION_FAILED, useThreadInterpretation } from './thread-interpretation';
 
 /**
  * Frågor till kunden (flag QUESTION_LIST, per thread channel): a collapsible box above the draft with the questions
@@ -48,7 +48,8 @@ export function QuestionListBox({ thread, compact = false, short = false, defaul
   const interpretation = useThreadInterpretation(thread.id, Boolean(list && control && gapOn), `${thread.status}|${draft?.busy ? 1 : 0}|${(draft?.warn ?? []).join('\n')}`);
   if (!list) return null;
   if (control && quoteSent(thread.msgs)) return null;
-  const closed = control && allQuestionsClosed(list);
+  // IP-H: one rule for "open" under QUESTION_CONTROL ("Kunden vet inte" is the customer's answer, as on the server).
+  const closed = control && allQuestionsClosed(list, true);
   const part = threadChannel(thread.ch);
   const act = async (questionId: string, action: 'done' | 'remove' | 'answer', text?: string) => {
     if (!part || working) return;
@@ -63,8 +64,11 @@ export function QuestionListBox({ thread, compact = false, short = false, defaul
   const notices = questionNotices(list);
   const ctx = { busy: Boolean(draft?.busy) || thread.status === 'analys' || working, aiAllowed: canUseAiDraft(thread.msgs) };
   const ask = askButton(list, thread.msgs, draft?.text, ctx);
-  const price = priceButton({ ...ctx, caseChoiceWaits: Boolean(conv && hasWaitingChoice(conv.cases)),
-    priceMissing: !gapOn ? false : interpretation === undefined ? null : missingPriceItems(interpretation).length > 0 });
+  // CASES: the drafting case's own new-job choice (this box belongs to the drafting case). A failed read of the
+  // interpretation is "unknown but usable": both labels make the same call.
+  const ownChoice = conv ? thread.case?.conversation?.choice?.state : null;
+  const price = priceButton({ ...ctx, caseChoice: ownChoice === 'vantar' || ownChoice === 'fraga' ? ownChoice : null, priceFirst: priceBeforeJobOn(workspace, thread.ch),
+    priceMissing: !gapOn || interpretation === INTERPRETATION_FAILED ? false : interpretation === undefined ? null : missingPriceItems(interpretation).length > 0 });
   const closeOnPlainClick = (e: ReactMouseEvent<HTMLElement>) => {
     const closes = plainClickCloses(pressedAt.current, { x: e.clientX, y: e.clientY }, window.getSelection?.()?.toString());
     pressedAt.current = null;
@@ -87,7 +91,7 @@ export function QuestionListBox({ thread, compact = false, short = false, defaul
         {questionRows(list).map(q => <li key={q.id} className={`question-list-item is-${q.status}`}>
           <div className="question-list-line"><span className="small">{q.text}</span><span className="question-list-status xs">{q.statusText}</span></div>
           {q.answer && <blockquote className="xs muted question-list-answer">{q.byPerson ? 'Ert svar' : 'Kunden'}: "{q.answer}"</blockquote>}
-          {control && questionOpen(q.status) && <div className="question-list-actions" onClick={e => e.stopPropagation()}>
+          {control && questionOpenFor(q.status, true) && <div className="question-list-actions" onClick={e => e.stopPropagation()}>
             {writing === q.id
               ? <form className="question-list-write" onSubmit={e => { e.preventDefault(); if (answer.trim()) void act(q.id, 'answer', answer.trim()); }}>
                   <input className="input sm" aria-label={`Svar på: ${q.text}`} value={answer} maxLength={300} autoFocus disabled={working} onChange={e => setAnswer(e.target.value)} />
@@ -106,7 +110,7 @@ export function QuestionListBox({ thread, compact = false, short = false, defaul
       {problem && <p className="small question-list-problem" role="alert">{problem}</p>}
       {control && !closed && <div className="question-list-next" onClick={e => e.stopPropagation()}>
         <NextReplyButton id={`${panelId}-ask`} button={ask} onClick={() => reply('ask')} />
-        {price && <NextReplyButton id={`${panelId}-price`} button={price} onClick={() => reply('price')} />}
+        <NextReplyButton id={`${panelId}-price`} button={price} onClick={() => reply('price')} />
       </div>}
     </div>}
   </section>;

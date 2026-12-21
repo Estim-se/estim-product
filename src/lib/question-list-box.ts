@@ -5,7 +5,7 @@
 import { featurePartVisible } from './feature-flag';
 import { threadChannel } from '../../supabase/functions/_shared/feature-flag';
 import {
-  craftsmanNotices, readQuestionList, type QuestionList, type QuestionStatus, type TrackedQuestion,
+  askAgainList, craftsmanNotices, readQuestionList, replyPlan, type QuestionList, type QuestionStatus,
 } from '../../supabase/functions/_shared/question-list';
 import { requestSentences, sameQuestion } from '../../supabase/functions/_shared/whatsapp-reply-policy';
 
@@ -127,8 +127,8 @@ export function questionOpen(status: QuestionStatus): boolean {
 }
 
 /** With QUESTION_CONTROL: every question is closed, so the folded box says "Alla frågor besvarade". */
-export function allQuestionsClosed(list: QuestionList): boolean {
-  return list.items.every(q => !questionOpen(q.status));
+export function allQuestionsClosed(list: QuestionList, control = false): boolean {
+  return list.items.every(q => !questionOpenFor(q.status, control));
 }
 
 /** With QUESTION_CONTROL the box is gone once the quote reached the customer (a sent message carrying the quote). */
@@ -145,6 +145,8 @@ export const QUESTION_CONTROL_TEXT = {
   askFirst: 'Ställ frågorna i svaret', priceNow: 'Ange pris nu', priceWithout: 'Ge pris utan svaren',
   whyBusy: 'AI arbetar, vänta.', whyNoReply: 'Kunden har inte svarat ännu.',
   whyInDraft: 'Frågorna står redan i utkastet.', whyNothing: 'Inga frågor att ställa just nu.',
+  whyChoiceAsked: 'Svaret frågar kunden om samma eller egen offert. Priset kommer efter kundens svar.',
+  whyChoiceWaits: 'Välj först hur det nya jobbet ska hanteras.',
   busy: 'AI:n arbetar med konversationen. Försök igen om en stund.',
   missing: 'Det gick inte att spara. Funktionen är inte aktiverad i databasen ännu.',
   failed: 'Det gick inte att spara. Försök igen.',
@@ -154,16 +156,8 @@ export function questionEditError(reason: string): string {
   return reason === 'busy' ? QUESTION_CONTROL_TEXT.busy : reason === 'missing' ? QUESTION_CONTROL_TEXT.missing : QUESTION_CONTROL_TEXT.failed;
 }
 
-/** Messages as the conversation shows them, oldest first. */
-type ButtonMessage = { from: string; sentAt?: string | undefined };
-
-const at = (value: string | null | undefined) => (typeof value === 'string' ? Date.parse(value) : NaN);
-
-/** The customer wrote after the question was last asked (the server's rule in replyPlan, on the shown sent times). */
-function customerWroteSince(q: Pick<TrackedQuestion, 'asked_at'>, messages: readonly ButtonMessage[]): boolean {
-  const asked = at(q.asked_at);
-  return Number.isFinite(asked) && messages.some(m => m.from === 'kund' && at(m.sentAt) > asked);
-}
+/** Messages as the conversation shows them, oldest first: `sentAt` is the stored sent time the server plans from. */
+type ButtonMessage = { from: string; text?: string | undefined; sentAt?: string | undefined };
 
 /** The question already stands in the draft, so asking for it would only rewrite the same text. */
 function inDraft(question: string, draftText: string | null | undefined): boolean {
@@ -171,15 +165,14 @@ function inDraft(question: string, draftText: string | null | undefined): boolea
 }
 
 /**
- * QUESTION_CONTROL (IP-H, IR 2): what "Fråga kunden igen" can do for this reply. A reminder needs a question the server
- * settled as unanswered (`obesvarad`), or one asked (`stalld`) that the customer wrote after without answering; a
- * never-asked question (`oppen`) not already in the draft is asked for the first time ("Ställ frågorna i svaret").
- * `vet_inte` and `uppskattat` are closed on the server and never count. Pure.
+ * QUESTION_CONTROL (IP-H, IR 2): what "Fråga kunden igen" would ask, from the server's own plan for that reply
+ * (replyPlan of askAgainList, as write-reply plans it, at most QUESTIONS_PER_REPLY questions). `remind`: reminders
+ * (an `obesvarad` question, or an asked one the customer wrote after); `first`: never-asked questions the plan takes
+ * that are not already in the draft. `vet_inte` and `uppskattat` are closed and never planned. Pure.
  */
 export function askEligible(list: QuestionList, messages: readonly ButtonMessage[], draftText: string | null | undefined) {
-  const remind = list.items.filter(q => q.status === 'obesvarad' || (q.status === 'stalld' && customerWroteSince(q, messages)));
-  const first = list.items.filter(q => q.status === 'oppen' && !inDraft(q.text, draftText));
-  return { remind, first };
+  const plan = replyPlan(askAgainList(list), messages.map(m => ({ from: m.from, text: m.text ?? '', time: m.sentAt ?? null })));
+  return { remind: plan.remind, first: plan.ask.filter(q => !inDraft(q.text, draftText)) };
 }
 
 export interface QuestionButton { label: string; enabled: boolean; reason: string | null }
@@ -187,7 +180,7 @@ export interface QuestionButton { label: string; enabled: boolean; reason: strin
 /**
  * The "Fråga kunden igen" button of the box. Every placement (the draft's button row, the older composer and phone
  * view) renders the box, so they share it. Disabled with a reason instead of a click that silently does nothing: the
- * AI is working, the company wrote last (the store refuses an AI reply then), or nothing is eligible.
+ * AI is working, the company wrote last (the store refuses an AI reply then), or nothing the plan would ask is new.
  */
 export function askButton(list: QuestionList, messages: readonly ButtonMessage[], draftText: string | null | undefined, ctx: { busy: boolean; aiAllowed: boolean }): QuestionButton {
   const T = QUESTION_CONTROL_TEXT;
@@ -204,16 +197,22 @@ export function askButton(list: QuestionList, messages: readonly ButtonMessage[]
 /**
  * QUESTION_CONTROL (IP-H, IR 3): the price button, labelled by readiness instead of hidden, because it is the only way
  * from the question round to the price box: "Ange pris nu" while a job item has no price (the price box follows),
- * "Ge pris utan svaren" otherwise. null (no button) while a new-job choice waits: the server holds the price back
- * until the choice is made. `priceMissing` null means not known yet (the interpretation is being read): the button
- * waits without a reason.
- * TODO(IP-F): the reply must confirm that the Edge Functions applied the choice (`applied: true`); until then a click
- * with QUESTION_CONTROL off in the Edge settings only rewrites the draft.
+ * "Ge pris utan svaren" otherwise. `priceMissing` null means the first read of the interpretation still runs (the
+ * button waits); a failed read is passed as false (unknown, but the click works: both labels make the same call).
+ *
+ * `caseChoice` is the drafting case's own new-job choice (CASES). The server then holds the price back, so the button
+ * is disabled with the reason: 'fraga' (the reply asks the customer) and 'vantar' (the craftsman chooses first),
+ * except that with PRICE_BEFORE_NEW_JOB (`priceFirst`) a missing price comes before the choice (priceBeforeChoice on
+ * the server), so "Ange pris nu" stays.
+ *
+ * TODO(IP-F): the reply must confirm that the Edge Functions applied the choice (`applied: true`). Until then the
+ * choice is not enforced while QUESTION_CONTROL is off in the Edge settings: a click only rewrites the draft.
  */
-export function priceButton(ctx: { busy: boolean; aiAllowed: boolean; caseChoiceWaits: boolean; priceMissing: boolean | null }): QuestionButton | null {
+export function priceButton(ctx: { busy: boolean; aiAllowed: boolean; caseChoice: 'vantar' | 'fraga' | null; priceFirst: boolean; priceMissing: boolean | null }): QuestionButton {
   const T = QUESTION_CONTROL_TEXT;
-  if (ctx.caseChoiceWaits) return null;
   const label = ctx.priceMissing ? T.priceNow : T.priceWithout;
+  if (ctx.caseChoice === 'fraga') return { label, enabled: false, reason: T.whyChoiceAsked };
+  if (ctx.caseChoice === 'vantar' && !(ctx.priceFirst && ctx.priceMissing)) return { label, enabled: false, reason: T.whyChoiceWaits };
   if (ctx.busy) return { label, enabled: false, reason: T.whyBusy };
   if (!ctx.aiAllowed) return { label, enabled: false, reason: T.whyNoReply };
   if (ctx.priceMissing === null) return { label, enabled: false, reason: null };
@@ -221,9 +220,23 @@ export function priceButton(ctx: { busy: boolean; aiAllowed: boolean; caseChoice
 }
 
 /**
- * The progress counter "2/3" in the draft's button row. With QUESTION_CONTROL a "Kunden vet inte" counts as answered,
- * as it does on the server; without it the count is today's (everything that is not open).
+ * QUESTION_CONTROL (IP-H, IR 2): one rule for "open" in the box, the counter, "Alla frågor besvarade" and the visit's
+ * wait. With the flag, the statuses the server counts as the customer's answer (besvarad, uppskattat, vet_inte) are
+ * closed; `obesvarad` stays open here, because the person can still answer it or remind. Without it: today's rule.
  */
+export function questionOpenFor(status: QuestionStatus, control: boolean): boolean {
+  return control ? !ANSWERED.includes(status) : questionOpen(status);
+}
+
+/** The progress counter "2/3" in the draft's button row. */
 export function answeredCount(list: QuestionList, control: boolean): number {
-  return list.items.filter(q => (control ? ANSWERED.includes(q.status) : !questionOpen(q.status))).length;
+  return list.items.filter(q => !questionOpenFor(q.status, control)).length;
+}
+
+/**
+ * The question round still runs (the visit waits): with QUESTION_CONTROL only while a question is to be asked or
+ * awaited (oppen, stalld), as the server's questionsDone; without it, today's rule.
+ */
+export function questionRoundOpen(list: QuestionList, control: boolean): boolean {
+  return list.items.some(q => (control ? q.status === 'oppen' || q.status === 'stalld' : questionOpen(q.status)));
 }

@@ -5,24 +5,38 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 
+/** The read failed: the value is unknown, and a caller must stay usable rather than wait for it. */
+export const INTERPRETATION_FAILED: unique symbol = Symbol('interpretation-failed');
+export type ThreadInterpretation = unknown | typeof INTERPRETATION_FAILED;
+
 const cache = new Map<string, unknown>();
 
+/** Tests only: forget every kept value, so one test's read never shows in the next. */
+export function clearThreadInterpretationCache() {
+  cache.clear();
+}
+
 /**
- * `undefined` while the first read runs (or failed), otherwise the stored interpretation (null when none). `refresh`
- * changes when something may have rewritten it (a rerun finished, new warnings): the value is then read again.
+ * `undefined` only while the first read for the thread runs; INTERPRETATION_FAILED when the read failed (and nothing
+ * was kept from before); otherwise the stored interpretation (null when none). `refresh` changes when something may
+ * have rewritten it (a rerun finished, new warnings): the value is then read again, keeping the last one meanwhile.
  * `enabled` false reads nothing and returns undefined.
  */
-export function useThreadInterpretation(threadId: string, enabled: boolean, refresh: string): unknown {
-  const [value, setValue] = useState<{ id: string; v: unknown } | null>(() => (cache.has(threadId) ? { id: threadId, v: cache.get(threadId) } : null));
+export function useThreadInterpretation(threadId: string, enabled: boolean, refresh: string): ThreadInterpretation {
+  const [value, setValue] = useState<{ id: string; v: ThreadInterpretation } | null>(() => (cache.has(threadId) ? { id: threadId, v: cache.get(threadId) } : null));
   useEffect(() => {
     if (!enabled) return;
     let live = true;
+    const failed = () => {
+      if (live && !cache.has(threadId)) setValue({ id: threadId, v: INTERPRETATION_FAILED });
+    };
     void supabase.from('threads').select('interpretation').eq('id', threadId).maybeSingle().then(res => {
-      if (!live || res.error) return;
+      if (!live) return;
+      if (res.error) { failed(); return; }
       const v = res.data ? (res.data as { interpretation?: unknown }).interpretation ?? null : null;
       cache.set(threadId, v);
       setValue({ id: threadId, v });
-    }, () => { /* a failed read keeps the last value */ });
+    }, failed);
     return () => { live = false; };
   }, [threadId, enabled, refresh]);
   if (!enabled) return undefined;

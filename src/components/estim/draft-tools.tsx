@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { CircleHelp, FilePlus, MapPin, FileText, TriangleAlert, X } from 'lucide-react';
 import type { Thread } from '@/data/inbox';
 import { holdFor, personDraftBox, personDraftKeepOn } from '@/lib/person-draft';
-import { answeredCount, questionListFor, questionRows, questionOpen, questionControlOn, quoteSent } from '@/lib/question-list-box';
+import { answeredCount, questionListFor, questionRoundOpen, questionRows, questionControlOn, quoteSent } from '@/lib/question-list-box';
 import { visitChoiceOn, visitProposalInDraft } from '@/lib/visit-person-choice';
 import { sentVisitTimes } from '@/lib/ongoing';
 import { CASE_TEXT, caseTitle, withoutCaseChoiceWait } from '@/lib/case-conversations';
@@ -78,7 +78,8 @@ export function DraftTools({ thread, warnings: given = [], note = '', onSelectCa
   // Already sent to the customer and not in this draft: the proposal shows in the sent message, so the button leaves.
   const visitSent = Boolean(visit && !proposed && sentVisitTimes(thread.msgs));
   // The visit belongs to the round after the questions: while questions to the customer are open and no quote went out, it waits.
-  const asking = Boolean(list && !proposed && !quoteSent(thread.msgs) && questionRows(list).some(q => questionOpen(q.status)));
+  // IP-H: with QUESTION_CONTROL the round is over once nothing is left to ask or await, as on the server.
+  const asking = Boolean(list && !proposed && !quoteSent(thread.msgs) && questionRoundOpen(list, questionControlOn(workspace, thread)));
   // CASES: the craftsman's choice for a new job sits in the row instead of in a box of its own.
   const conv = useCaseConversation(thread);
   // PRICE_BEFORE_NEW_JOB, one thing at a time: while a price (or "Gör ni detta?") is asked for, the new-job choice waits. A job the
