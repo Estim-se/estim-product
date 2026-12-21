@@ -1,7 +1,7 @@
 // IP-C (flag IP_NOTIFY_RULES, part email; plan C1.8): mailbox-lost reminders after 1, 3, 6, 11, 21 and 41 days.
 import { describe, expect, it, vi } from 'vitest';
 import { DAY_MS, connectionRemindersEnabled, dueStep, elapsedDays, reminderMail, stopReason } from '@/lib/connection-reminders';
-import { runConnectionReminders } from '@/lib/connection-reminders-worker.server';
+import { definitelyNotSent, runConnectionReminders } from '@/lib/connection-reminders-worker.server';
 import { cardMailText } from '@/lib/email-card';
 import type { SystemEmailInput } from '@/lib/resend.server';
 
@@ -95,8 +95,8 @@ class FakeDb {
       const rows = this.tables[table]!;
       if (op === 'insert') {
         const a = row['after'] as Row | undefined;
-        if (this.uniqueClaims && table === 'audit_log' && row['event'] === 'Koppla-om-påminnelse skickad'
-          && rows.some(r => r['event'] === row['event'] && r['company_id'] === row['company_id']
+        if (this.uniqueClaims && table === 'audit_log' && row['event'] === 'Koppla-om-påminnelse skickad' && (row['user_id'] ?? null) === null
+          && rows.some(r => r['event'] === row['event'] && r['company_id'] === row['company_id'] && (r['user_id'] ?? null) === null
             && (r['after'] as Row)?.['series'] === a?.['series'] && (r['after'] as Row)?.['step'] === a?.['step'])) {
           return { data: null, error: { code: '23505' } };
         }
@@ -113,6 +113,7 @@ class FakeDb {
     const q: Record<string, unknown> = {
       select: (_c?: string, o?: { count?: string; head?: boolean }) => { count = !!o?.count; head = !!o?.head; return q; },
       eq: (c: string, v: unknown) => { preds.push(r => r[c] === v); return q; },
+      is: (c: string, v: unknown) => { preds.push(r => (r[c] ?? null) === v); return q; },
       gte: (c: string, v: string) => { preds.push(r => String(r[c]) >= v); return q; },
       order: () => q, limit: () => q,
       insert: (r: Row) => { op = 'insert'; row = r; return q; },
@@ -195,7 +196,7 @@ describe('runConnectionReminders', () => {
     const { db, sent, deps } = setup();
     db.tables['company_members']!.push({ company_id: 'c1', user_id: 'u3', role: 'ägare' });
     db.lost(3.2);
-    deps.send.mockImplementation(async (m: SystemEmailInput) => { if (m.to === 'u3@firma.se') throw new Error('resend_down'); sent.push(m); return 'id'; });
+    deps.send.mockImplementation(async (m: SystemEmailInput) => { if (m.to === 'u3@firma.se') throw new Error('resend_422'); sent.push(m); return 'id'; });
     expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 1, mails: 1 });
     deps.send.mockImplementation(async (m: SystemEmailInput) => { sent.push(m); return 'id'; });
     expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 0, mails: 1 });
@@ -217,10 +218,39 @@ describe('runConnectionReminders', () => {
     expect(stale.db.tables['audit_log']!.find(a => a['id'] === 'x')!['after']).toMatchObject({ step: 2, mails: 1, sent: ['u1'] });
   });
 
-  it('a reminder that reached nobody gives its step back for the next run; a 409 counts as sent', async () => {
+  it('a member\'s own audit rows neither block nor fake a reminder or a series', async () => {
+    const { db, sent, deps } = setup();
+    db.lost(3.2);
+    for (const step of [2, 3, 4, 5, 6]) {
+      db.tables['audit_log']!.push({ company_id: 'c1', user_id: 'u2', event: 'Koppla-om-påminnelse skickad', created_at: daysAgo(0.1), after: { series: daysAgo(3.2), step, sent: ['u1'], mails: 1 } });
+    }
+    expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 1, mails: 1 });
+    expect(sent[0]!.text).toContain('avbruten i 3 dagar');
+    const forged = setup();
+    forged.db.tables['audit_log']!.push({ company_id: 'c1', user_id: 'u2', event: 'Koppla-om-notis skickad', created_at: daysAgo(3.2) });
+    expect(await runConnectionReminders(forged.deps)).toMatchObject({ reminders: 0, mails: 0 });
+  });
+
+  it('a send Resend may have accepted (timeout, 5xx) keeps the claim and is never sent again', async () => {
+    expect([new Error('resend_422'), new Error('resend_429'), new Error('resend_invalid_to')].map(definitelyNotSent)).toEqual([true, true, true]);
+    expect([new Error('resend_500'), new Error('resend_409'), new Error('resend_no_id'), new Error('The operation was aborted due to timeout')].map(definitelyNotSent)).toEqual([false, false, false, false]);
     const { db, deps } = setup();
     db.lost(3.2);
-    deps.send.mockRejectedValue(new Error('resend_down'));
+    deps.send.mockRejectedValue(new Error('resend_502'));
+    expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 0, mails: 0 });
+    expect(deps.send).toHaveBeenCalledTimes(1);
+    const row = db.tables['audit_log']!.find(a => a['event'] === 'Koppla-om-påminnelse skickad')!;
+    expect(row['after']).toMatchObject({ step: 2, mails: 0, sent: [], uncertain: ['u1'] });
+    deps.send.mockReset();
+    deps.send.mockResolvedValue('id');
+    expect(await runConnectionReminders(deps)).toMatchObject({ mails: 0 });
+    expect(deps.send).not.toHaveBeenCalled();
+  });
+
+  it('a reminder that reached nobody for sure gives its step back for the next run; a 409 counts as sent', async () => {
+    const { db, deps } = setup();
+    db.lost(3.2);
+    deps.send.mockRejectedValue(new Error('resend_422'));
     expect(await runConnectionReminders(deps)).toMatchObject({ reminders: 0, mails: 0 });
     expect(deps.send).toHaveBeenCalledTimes(2);
     expect(db.tables['audit_log']!.some(a => a['event'] === 'Koppla-om-påminnelse skickad')).toBe(false);

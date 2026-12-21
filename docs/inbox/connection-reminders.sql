@@ -4,16 +4,29 @@
 -- the mailbox is reconnected or replaced, deliberately disconnected, the company is deactivated or deleted, or it has no
 -- owner. Each step is audited with its number ("Koppla-om-påminnelse skickad"), so none is sent twice.
 -- New objects only: one Vault secret, one cron job and one unique partial index on audit_log that covers only the
--- reminder rows (so two overlapping runs cannot claim the same step). No table, no function, no existing row changes.
+-- server's own reminder rows (so two overlapping runs cannot claim the same step). No table, no function, no existing
+-- row changes.
+--
+-- RUN STEP 0 ON ITS OWN FIRST, outside a transaction: CREATE INDEX CONCURRENTLY cannot run inside a transaction block,
+-- and building it concurrently keeps audited writes going (a plain build would block every audit_log insert while it
+-- scans the table). Then check 0b, then run steps 1-2.
 -- Without IP_NOTIFY_RULES covering email the route answers {"enabled":false} and touches no data.
 -- Rollback: docs/inbox/connection-reminders-rollback.sql. Tests: docs/channels/tests/connection-reminders-sql.test.ts.
 -- The worker secret is generated inside Vault and never written into the repository. Copy it from step 1b into the
 -- app secret CONNECTION_REMINDERS_WORKER_SECRET (Lovable -> Secrets). The app's address is read from Vault:
 -- 'estim_app_url' (used by account-retention), otherwise 'samtal_base_url'. Safe to run again.
--- 0. One claim per company, series and step. Only rows of this event are indexed, so no other audit row is affected.
-CREATE UNIQUE INDEX IF NOT EXISTS audit_log_reconnect_reminder_step
+-- 0a. One claim per company, series and step, among the rows the server writes (user_id IS NULL). Members may insert
+--     audit rows for their own company (user_id = their id), so their rows are left out: they can neither block a
+--     claim nor be read as a sent reminder. No other audit row is affected.
+CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS audit_log_reconnect_reminder_step
   ON public.audit_log (company_id, (after->>'series'), (after->>'step'))
-  WHERE event = 'Koppla-om-påminnelse skickad';
+  WHERE event = 'Koppla-om-påminnelse skickad' AND user_id IS NULL;
+
+-- 0b. Must return true. false means a failed build left an invalid index that IF NOT EXISTS would silently keep: run
+--     DROP INDEX CONCURRENTLY public.audit_log_reconnect_reminder_step; on its own, then 0a again.
+SELECT indisvalid FROM pg_index WHERE indexrelid = 'public.audit_log_reconnect_reminder_step'::regclass;
+
+-- Steps 1-2 (may run together).
 
 CREATE EXTENSION IF NOT EXISTS pg_cron;
 CREATE EXTENSION IF NOT EXISTS pg_net WITH SCHEMA extensions;

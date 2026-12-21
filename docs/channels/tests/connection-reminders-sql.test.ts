@@ -13,10 +13,20 @@ const sql = file("docs/inbox/connection-reminders.sql");
 const undo = file("docs/inbox/connection-reminders-rollback.sql");
 // The extensions exist in production; here they are stubbed below.
 const runnable = (text: string) => text.split("\n").filter((l) => !/^CREATE EXTENSION/.test(l)).join("\n");
+// The concurrent index statements run on their own, outside a transaction, as the file's header says.
+const INDEX = /CREATE UNIQUE INDEX CONCURRENTLY[\s\S]*?;/;
+const DROP = /DROP INDEX CONCURRENTLY[^;]*;/;
+const indexStatement = sql.match(INDEX)![0];
+const dropStatement = undo.match(DROP)![0];
+const rest = (text: string, statement: RegExp) => runnable(text.replace(statement, ""));
+async function applyFile() {
+  await db.query(indexStatement);
+  await db.exec(rest(sql, INDEX));
+}
 
 const STUBS = `
 CREATE SCHEMA extensions; CREATE SCHEMA vault; CREATE SCHEMA cron;
-CREATE TABLE public.audit_log(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid NOT NULL, event text NOT NULL, after jsonb, created_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE public.audit_log(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid NOT NULL, user_id uuid, event text NOT NULL, after jsonb, created_at timestamptz NOT NULL DEFAULT now());
 CREATE FUNCTION extensions.gen_random_bytes(n integer) RETURNS bytea LANGUAGE sql AS $$
   SELECT decode(substr(md5(random()::text) || md5(random()::text) || md5(random()::text) || md5(random()::text), 1, n * 2), 'hex') $$;
 CREATE TABLE vault.secrets(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), name text UNIQUE, secret text, description text);
@@ -48,11 +58,19 @@ describe("connection reminders SQL", () => {
     expect(sql).not.toMatch(/[0-9a-f]{64}/);
   });
 
+  it("builds the index concurrently, which cannot run inside a transaction: step 0 runs on its own, then is checked", async () => {
+    expect(indexStatement).toContain("WHERE event = 'Koppla-om-påminnelse skickad' AND user_id IS NULL");
+    expect(sql).toMatch(/SELECT indisvalid FROM pg_index WHERE indexrelid = 'public\.audit_log_reconnect_reminder_step'::regclass;/);
+    expect(dropStatement).toBe("DROP INDEX CONCURRENTLY IF EXISTS public.audit_log_reconnect_reminder_step;");
+    await expect(db.exec(`SELECT 1; ${indexStatement}`)).rejects.toThrow(/cannot run inside a transaction block/);
+  });
+
   it("schedules one daily job posting to the reminders route with the Vault secret, also when run again", async () => {
-    await db.exec(runnable(sql));
+    await applyFile();
     const first = (await secrets()).find((s) => s.name === "connection_reminders_worker_secret")!;
     expect(first.secret).toMatch(/^[0-9a-f]{64}$/);
-    await db.exec(runnable(sql));
+    expect((await db.query<{ v: boolean }>("SELECT indisvalid v FROM pg_index WHERE indexrelid = 'public.audit_log_reconnect_reminder_step'::regclass")).rows[0]!.v).toBe(true);
+    await applyFile();
     const mine = (await jobs()).filter((j) => j.jobname === "connection-reminders-worker");
     expect(mine).toHaveLength(1);
     expect(mine[0]!.schedule).toBe("0 7 * * *");
@@ -66,10 +84,15 @@ describe("connection reminders SQL", () => {
 
   it("lets a step be claimed once per company and series, and leaves every other audit row alone", async () => {
     const c = "11111111-1111-4111-8111-111111111111";
-    const claim = async (series: string, step: number, company = c, event = "Koppla-om-påminnelse skickad") => {
-      try { await db.query(`INSERT INTO public.audit_log(company_id, event, after) VALUES ('${company}', '${event}', '{"series":"${series}","step":${step}}')`); return "ok"; }
+    const claim = async (series: string, step: number, company = c, event = "Koppla-om-påminnelse skickad", user: string | null = null) => {
+      try { await db.query(`INSERT INTO public.audit_log(company_id, user_id, event, after) VALUES ('${company}', ${user ? `'${user}'` : "NULL"}, '${event}', '{"series":"${series}","step":${step}}')`); return "ok"; }
       catch (e) { return (e as Error).message; }
     };
+    // A member's row (user_id set) can neither take a step nor block the server's claim.
+    const member = "33333333-3333-4333-8333-333333333333";
+    expect(await claim("s9", 1, c, "Koppla-om-påminnelse skickad", member)).toBe("ok");
+    expect(await claim("s9", 1, c, "Koppla-om-påminnelse skickad", member)).toBe("ok");
+    expect(await claim("s9", 1)).toBe("ok");
     expect(await claim("s1", 1)).toBe("ok");
     expect(await claim("s1", 1)).toMatch(/duplicate key/);
     expect(await claim("s1", 2)).toBe("ok");
@@ -87,8 +110,10 @@ describe("connection reminders SQL", () => {
   });
 
   it("the rollback removes the job and the secret, and nothing else", async () => {
-    await db.exec(undo);
-    await db.exec(undo);
+    for (let i = 0; i < 2; i++) {
+      await db.query(dropStatement);
+      await db.exec(rest(undo, DROP));
+    }
     expect((await jobs()).map((j) => j.jobname)).toEqual(["inbox-notify-worker"]);
     expect((await secrets()).map((s) => s.name)).toEqual(["inbox_notify_worker_secret"]);
     const index = await db.query<{ i: string | null }>("SELECT to_regclass('public.audit_log_reconnect_reminder_step')::text i");
