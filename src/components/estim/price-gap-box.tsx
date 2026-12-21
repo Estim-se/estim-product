@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
 import { kr } from '@/lib/quote';
-import { commonRole, fieldValue, inactiveMatch, priceGapPayload, priceGapReady, priceGapRows, reactivateMoment, unitPricePreview, type PriceGapOff, type PriceGapRow } from '@/lib/price-gap';
+import { activeNamed, boxRunError, commonRole, fieldValue, inactiveMatch, priceGapPayload, priceGapReady, priceGapRows, reactivateMoment, unitPricePreview, type PriceGapOff, type PriceGapRow } from '@/lib/price-gap';
 import { Icon } from './icon';
 import { onPriceGapFocus, takePriceGapFocus } from './price-gap-focus';
 import { useWorkspace } from './workspace-provider';
@@ -130,6 +130,9 @@ export function PriceGapBox({ threadId, names, busy, compact = false, channel }:
         const fresh: PriceGapRow[] = [];
         // Switched-on items first: each is one update by id, so repeating it after a failure changes nothing more.
         for (const r of toSave) {
+          // IP-H: already active under the name (switched on by an earlier, partly failed save): a second item with
+          // the same name would never link.
+          if (activeNamed(r.name, workspace.data?.moments)) continue;
           const o = reuse(r.name);
           if (!o) { fresh.push(r); continue; }
           await workspace.mutate({ kind: 'moment', moment: reactivateMoment(r, o, role) });
@@ -141,8 +144,8 @@ export function PriceGapBox({ threadId, names, busy, compact = false, channel }:
         if (res.error) throw new Error('save');
       }, decline, ...(switchOn ? [aiWrites] : []));
       values?.delete(storeKey);
-    } catch {
-      setError(some ? 'Allt sparades inte. Tryck på Spara igen, inget läggs till dubbelt.' : 'Kunde inte spara priset. Kontrollera värdena och försök igen.');
+    } catch (e) {
+      setError(boxRunError(e) ?? (some ? 'Allt sparades inte. Tryck på Spara igen, inget läggs till dubbelt.' : 'Kunde inte spara priset. Kontrollera värdena och försök igen.'));
     } finally { setSaving(false); }
   }
 

@@ -7,6 +7,7 @@ import { Icon } from './icon';
 import { useCloseDeclinedChoice } from './close-declined-choice';
 import { useWorkspace } from './workspace-provider';
 import { JobPriceBox } from './job-price-box';
+import { boxRunError } from '@/lib/price-gap';
 import { threadChannel } from '../../../supabase/functions/_shared/feature-flag';
 
 const CHOICES: [JobChoice, string][] = [['ja', T.yes], ['inte_nu', T.notNow], ['aldrig', T.never]];
@@ -20,7 +21,8 @@ export function JobBankBox(props: { threadId: string; names: string[]; busy: boo
   const workspace = useWorkspace();
   // IP-H (IR 1): where the price box also covers the channel, the question and the price are one form.
   const part = threadChannel(props.channel);
-  if (part && workspace.data?.priceGapChannels?.includes(part)) return <JobPriceBox {...props} />;
+  // When the interpretation cannot be read, today's two steps: this box, and the price box after it.
+  if (part && workspace.data?.priceGapChannels?.includes(part)) return <JobPriceBox {...props} fallback={<JobBankOnly {...props} />} />;
   return <JobBankOnly {...props} />;
 }
 
@@ -51,7 +53,7 @@ function JobBankOnly({ threadId, names, busy, compact = false }: { threadId: str
         if (declined.length) await closeChoice(threadId, declined, false);
       }, declined.length ? { items: declined, all: false } : undefined);
     } catch (e) {
-      setError(e instanceof Error && e.message === 'missing' ? T.missing : T.failed);
+      setError(boxRunError(e) ?? (e instanceof Error && e.message === 'missing' ? T.missing : T.failed));
     } finally { setSaving(false); }
   }
 

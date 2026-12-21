@@ -21,16 +21,22 @@ export interface JobPriceRow extends PriceGapRow {
 
 const key = (name: string) => name.trim().toLowerCase().replace(/\s+/g, ' ');
 
+/** write-reply asks about at most this many items (MAX_ASK in supabase/functions/_shared/job-bank.ts). */
+export const JOB_ASK_MAX = 8;
+
 /**
  * The form's rows: one per asked item (in order), then one per item of the interpretation that has no price and was
- * not asked about (the bank's yes). Units come from the interpretation; "st" until it is read.
+ * not asked about (the bank's yes). Units come from the interpretation; "st" until it is read. When write-reply asked
+ * about JOB_ASK_MAX items, the others may simply not have fitted, so they are asked about here too (never called work
+ * the company does).
  */
 export function jobPriceRows(asked: readonly string[], interpretation: unknown): JobPriceRow[] {
   const askedKeys = new Set(asked.map(key));
   const extra = [...new Set(missingPriceItems(interpretation).map(i => i.name).filter(n => n && !askedKeys.has(key(n))))];
+  const overflow = asked.length >= JOB_ASK_MAX;
   const units = priceGapRows([...asked, ...extra], interpretation);
   return units.map((r, i) => {
-    const priceOnly = i >= asked.length;
+    const priceOnly = i >= asked.length && !overflow;
     return { ...r, item: r.name, bankName: r.name, choice: priceOnly ? 'ja' : null, priceOnly, asNew: false };
   });
 }
@@ -45,11 +51,16 @@ export function jobPriceReady(rows: readonly JobPriceRow[]): boolean {
   return priced.every(r => priceGapReady([r]));
 }
 
-/** What one submit saves: the bank answers (asked items only), the items declined here and the rows to price. */
+/**
+ * What one submit saves: the bank answers (asked items only), the items declined here and the rows to price. A
+ * price-only row declined ("Vi gör inte detta", PRICE_GAP_DECLINE) is declined in this conversation only; the bank
+ * keeps its yes.
+ */
 export function jobPriceSubmit(rows: readonly JobPriceRow[]): { bank: JobBankAnswer[]; declined: string[]; priced: JobPriceRow[] } {
   const asked = rows.filter(r => !r.priceOnly);
   const { bank, declined } = jobAnswers(asked.map(r => ({ item: r.item, name: r.bankName, choice: r.choice ?? 'inte_nu' })));
-  return { bank, declined, priced: pricedRows(rows) };
+  const priceOnlyNo = rows.filter(r => r.priceOnly && r.choice !== 'ja').map(r => r.item);
+  return { bank, declined: [...declined, ...priceOnlyNo], priced: pricedRows(rows) };
 }
 
 export const JOB_PRICE_TEXT = {
@@ -61,4 +72,6 @@ export const JOB_PRICE_TEXT = {
   failed: 'Kunde inte spara. Kontrollera värdena och försök igen.',
   partly: 'Allt sparades inte. Tryck på Spara igen, inget läggs till dubbelt.',
   declineAll: 'Ni har svarat nej till hela förfrågan.',
+  notHere: 'Vi gör inte detta',
+  loading: 'Läser förfrågan…',
 } as const;

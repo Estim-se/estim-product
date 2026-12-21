@@ -568,11 +568,12 @@ export function createRealStore() {
   // New request flow: analys -> interpret -> code-built quote -> reply draft -> svar. Never sends.
   // `write` false (the price box with "AI skriver svaret" off): the request is interpreted, so the quote and a declined
   // item are saved, but no reply is written; the box gives way to an empty draft the person writes in.
-  async function actions_runRequest(id: string, decline?: { items: string[]; all: boolean }, write = true) {
-    if (!ai) return;
+  // IP-H: resolves with what happened, so a box can say it ("ok", the AI failed, the hold was refused, no AI client).
+  async function actions_runRequest(id: string, decline?: { items: string[]; all: boolean }, write = true): Promise<"ok" | "failed" | "refused" | "unavailable"> {
+    if (!ai) return "unavailable";
     // PERSON_DRAFT_KEEP: a person's text is held first; when that is refused nothing is run. Without a text to hold
-    // nothing is awaited, so the thread turns "analys" at once as today.
-    if (holdNeeded(id) && !(await holdPersonText(id))) return;
+    // nothing is awaited, so the thread turns "analys" at once as today. Nothing to hold when no reply is written.
+    if (write && holdNeeded(id) && !(await holdPersonText(id))) return "refused";
     // IP-H (IR 9): inside a box operation the thread keeps its status; the box shows the work instead.
     if (!ops.has(id)) update((s) => {
       const t = s.threads.find((t) => t.id === id);
@@ -590,31 +591,42 @@ export function createRealStore() {
       }
     } catch {
       await aiFailed(id);
-      return;
+      return "failed";
     }
     if (!write) {
-      markOwnDraft(id);
-      // A person's own text (the box stood above it, PERSON_DRAFT_KEEP) is never emptied.
-      const keep = holdNeeded(id) !== null;
-      patchDraft(id, (d) => ({ ...d, text: keep ? d.text : "", edited: true, manual: true, own: true, warn: [], busy: false }));
-      scheduleDraftSave(id);
+      // IP-H: a person's own text (the box stood above it, PERSON_DRAFT_KEEP) is left exactly as it is, flags too.
+      if (personKeeps(id)) patchDraft(id, (d) => ({ ...d, busy: false }));
+      else {
+        markOwnDraft(id);
+        patchDraft(id, (d) => ({ ...d, text: "", edited: true, manual: true, own: true, warn: [], busy: false }));
+        scheduleDraftSave(id);
+      }
       update((s) => {
         const t = s.threads.find((t) => t.id === id);
         if (t) t.status = "svar";
       });
-      return;
+      return "ok";
     }
     try {
       await reload?.();
     } catch {
       /* a failed refresh keeps the local state; the next reload catches up */
     }
+    return "ok";
   }
+  // IP-H (C1.10): the draft is a person's text under PERSON_DRAFT_KEEP, so a box above it never lets the AI rewrite it.
+  const personKeeps = (id: string) => {
+    const t = state.threads.find((th) => th.id === id);
+    return holdPart(t?.ch) !== null && holdBeforeRewrite(personDraftKeepOn({ data }, t?.ch), state.drafts[id]);
+  };
   // Price box (PRICE_GAP_BOX): save the prices, read them back, then rerun interpretation and reply. A failed save
   // rejects so the box keeps its values and shows the error; nothing is rerun and nothing is ever sent.
   // PRICE_GAP_DECLINE: `decline` carries the items a person declined (or the whole request) to the rerun.
+  // IP-H: rejects with "busy" (nothing saved), "ai_failed" (saved, but no reply came) or "refused"; a box says which.
+  // Over a person's text (PERSON_DRAFT_KEEP) the request is interpreted but no reply is written: the text stays.
   const resolvePriceGap = async (id: string, save: () => Promise<void>, decline?: { items: string[]; all: boolean }, write = true) => {
-    if (state.drafts[id]?.busy) return;
+    if (state.drafts[id]?.busy) throw new Error("busy");
+    const keepPerson = personKeeps(id);
     patchDraft(id, (x) => ({ ...x, busy: true }));
     const op = beginOp(id);
     try {
@@ -624,7 +636,8 @@ export function createRealStore() {
       } catch {
         /* the rerun reads the price list on the server; the next reload catches up */
       }
-      await actions_runRequest(id, decline, write);
+      const out = await actions_runRequest(id, decline, write && !keepPerson);
+      if (out !== "ok") throw new Error(out === "refused" ? "refused" : "ai_failed");
     } finally {
       endOp(id, op);
       patchDraft(id, (x) => (x.busy ? { ...x, busy: false } : x));
@@ -638,7 +651,8 @@ export function createRealStore() {
     const d = state.drafts[id];
     const t = state.threads.find((t) => t.id === id);
     if (!ai || !t || !choices.length || d?.busy) throw new Error("busy");
-    const keep = keepPersonDraft && (!canUseAiDraft(t.msgs) || Boolean(d && (d.edited || d.manual) && d.text.trim()));
+    // IP-H (C1.10): the box stood above a person's kept text: that text stays too.
+    const keep = (keepPersonDraft && (!canUseAiDraft(t.msgs) || Boolean(d && (d.edited || d.manual) && d.text.trim()))) || personKeeps(id);
     patchDraft(id, (x) => ({ ...x, busy: true }));
     // IP-H (IR 9): the price choice box stays in place while the AI works (no flip to "analys").
     const op = beginOp(id);

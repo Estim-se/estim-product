@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useServerFn } from '@tanstack/react-start';
 import { Button } from '@/components/ui/button';
 import { supabase } from '@/integrations/supabase/client';
@@ -6,7 +6,7 @@ import { kr } from '@/lib/quote';
 import { JOB_BANK_TEXT, type JobChoice } from '@/lib/job-bank';
 import { saveJobBank } from '@/lib/job-bank.functions';
 import { JOB_PRICE_TEXT as T, jobPriceReady, jobPriceRows, jobPriceSubmit, type JobPriceRow } from '@/lib/job-price';
-import { commonRole, fieldValue, inactiveMatch, priceGapPayload, reactivateMoment, unitPricePreview } from '@/lib/price-gap';
+import { activeNamed, boxRunError, commonRole, fieldValue, inactiveMatch, priceGapPayload, reactivateMoment, unitPricePreview } from '@/lib/price-gap';
 import { declinesWholeJob } from '@/lib/price-before-job';
 import { featurePartVisible } from '@/lib/feature-flag';
 import { threadChannel } from '../../../supabase/functions/_shared/feature-flag';
@@ -23,9 +23,11 @@ type Saved = { rows: JobPriceRow[]; aiWrites: boolean };
  * item Ja / Inte just nu / Nej; Ja opens the item's price fields inline, with "Slå på" where a switched-off price-list
  * item carries the name. Items the job bank already does but that have no price are priced here too. One submit saves
  * the bank answers, then the prices, then reruns the request once (realStore.resolvePriceGap). Nothing is sent.
- * Typed values are kept in the store for the visit (IR 9), so a remount shows them again.
+ * Typed values are kept in the store for the visit (IR 9), so a remount shows them again. Saving waits until the
+ * interpretation is read (it decides which items need a price and whether a no is a no to the whole request); when
+ * the read fails, `fallback` (today's job bank box, price box afterwards) is shown instead.
  */
-export function JobPriceBox({ threadId, names, busy, compact = false, channel }: { threadId: string; names: string[]; busy: boolean; compact?: boolean; channel?: string | undefined }) {
+export function JobPriceBox({ threadId, names, busy, compact = false, channel, fallback = null }: { threadId: string; names: string[]; busy: boolean; compact?: boolean; channel?: string | undefined; fallback?: ReactNode }) {
   const workspace = useWorkspace();
   const save = useServerFn(saveJobBank);
   const closeChoice = useCloseDeclinedChoice();
@@ -40,6 +42,10 @@ export function JobPriceBox({ threadId, names, busy, compact = false, channel }:
   const storeKey = `job-price\u0001${threadId}\u0001${namesKey}`;
   const values = workspace.realStore?.boxValues;
   const [interpretation, setInterpretation] = useState<unknown>(undefined);
+  // 'loading' until the first read settles; 'failed' shows the fallback.
+  const [read, setRead] = useState<'loading' | 'ok' | 'failed'>('loading');
+  // Items switched on by this form: never added again as new ones on a retry.
+  const switched = useRef(new Set<string>());
   const restored = values?.get<Saved>(storeKey);
   const [rows, setRows] = useState<JobPriceRow[]>(() => restored?.rows ?? withOff(jobPriceRows(names, null), moments));
   const [aiWrites, setAiWrites] = useState(restored?.aiWrites ?? true);
@@ -58,31 +64,35 @@ export function JobPriceBox({ threadId, names, busy, compact = false, channel }:
   // The interpretation, read under the person's own access: units, and the items the bank already does without a price.
   useEffect(() => {
     let live = true;
+    setRead('loading');
     void supabase.from('threads').select('interpretation').eq('id', threadId).maybeSingle().then(res => {
-      if (!live || res.error || !res.data) return;
+      if (!live) return;
+      if (res.error || !res.data) { setRead('failed'); return; }
       const interp = res.data.interpretation;
       setInterpretation(interp);
+      setRead('ok');
       const fresh = withOff(jobPriceRows(names, interp), moments);
       setRows(current => {
         const byItem = new Map(current.map(r => [r.item, r]));
         // Typed values stay; the unit and the extra rows come from the interpretation.
         return fresh.map(r => { const c = byItem.get(r.item); return c ? { ...c, unit: c.unit === 'st' ? r.unit : c.unit } : r; });
       });
-    });
+    }, () => { if (live) setRead('failed'); });
     return () => { live = false; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [threadId, namesKey]);
   const off = useMemo(() => new Map(rows.map(r => [r.item, inactiveMatch(r.item, moments)] as const)), [rows, moments]);
   const role = useMemo(() => commonRole(moments), [moments]);
-  const locked = busy || saving;
-  const ready = jobPriceReady(rows);
+  const locked = busy || saving || read !== 'ok';
+  const ready = read === 'ok' && jobPriceReady(rows);
   const change = (i: number, patch: Partial<JobPriceRow>) => setRows(all => all.map((r, n) => (n === i ? { ...r, ...patch } : r)));
 
   async function submit() {
     if (locked || !ready) return;
     const { bank, declined, priced } = jobPriceSubmit(rows);
     const whole = declined.length > 0 && !priced.length && declinesWholeJob(interpretation, declined, false);
-    if (whole && !window.confirm(`Tacka nej till förfrågan? ${writeReply ? 'AI:n skriver ett kort och vänligt nej utan pris. Inget skickas förrän du godkänner svaret.' : 'Nejet sparas och du skriver svaret själv. Inget skickas förrän du skickar det.'}`)) return;
+    // The short, friendly no is what the AI writes only where the server takes a no to the whole request.
+    if (whole && !window.confirm(`Tacka nej till förfrågan? ${!writeReply ? 'Nejet sparas och du skriver svaret själv. Inget skickas förrän du skickar det.' : declineOn ? 'AI:n skriver ett kort och vänligt nej utan pris. Inget skickas förrän du godkänner svaret.' : 'Nejet sparas och AI:n skriver ett nytt svar. Inget skickas förrän du godkänner svaret.'}`)) return;
     setSaving(true); setError('');
     let some = false;
     try {
@@ -96,25 +106,32 @@ export function JobPriceBox({ threadId, names, busy, compact = false, channel }:
         if (declined.length) await closeChoice(threadId, declined, whole);
         // 2. The prices: switched-off items first (one update each, so a retry changes nothing more), then new ones.
         const fresh: JobPriceRow[] = [];
+        // An item switched on earlier (a retry after a partial save) or already active under the name is priced: a
+        // second item with the same name would never link (matchCatalogByName refuses a shared name).
+        const latest = workspace.data?.moments;
         for (const r of priced) {
+          if (switched.current.has(r.item) || activeNamed(r.item, latest)) continue;
           const o = r.asNew ? null : off.get(r.item);
           if (!o) { fresh.push(r); continue; }
           await workspace.mutate({ kind: 'moment', moment: reactivateMoment(r, o, role) });
+          switched.current.add(r.item);
           some = true;
         }
         if (fresh.length) {
           const payload = priceGapPayload(fresh.map(r => ({ ...r, name: r.item })), threadId, new Date().toISOString().slice(0, 10), role);
           const res = await supabase.rpc('estim_import_prices', { payload: payload as never });
           if (res.error) throw new Error('save');
+          for (const r of fresh) switched.current.add(r.item);
         }
       // 3. One rerun of the request.
       }, declined.length ? { items: declined, all: whole && declineOn } : undefined, ...(switchOn ? [aiWrites] : []));
       values?.delete(storeKey);
     } catch (e) {
-      setError(e instanceof Error && e.message === 'missing' ? JOB_BANK_TEXT.missing : some ? T.partly : T.failed);
+      setError(boxRunError(e) ?? (e instanceof Error && e.message === 'missing' ? JOB_BANK_TEXT.missing : some ? T.partly : T.failed));
     } finally { setSaving(false); }
   }
 
+  if (read === 'failed') return <>{fallback}</>;
   return <form className={`price-gap price-gap-look job-bank job-price${compact ? ' price-gap-compact' : ''}`} aria-label={T.heading} aria-busy={locked} onSubmit={e => { e.preventDefault(); void submit(); }}>
     <div className="price-gap-head"><Icon name="warn" /><span><b>{T.heading}</b><span className="xs muted">{T.intro}</span></span></div>
     {rows.map((r, i) => {
@@ -125,7 +142,8 @@ export function JobPriceBox({ threadId, names, busy, compact = false, channel }:
       return <fieldset key={r.item} className="job-bank-row price-gap-row" disabled={locked}>
         <legend>{r.item}</legend>
         {r.priceOnly
-          ? <p className="xs muted">{T.priceOnly}</p>
+          ? <><p className="xs muted">{T.priceOnly}</p>
+              {declineOn && <label className="row small price-gap-decline"><input type="checkbox" checked={r.choice !== 'ja'} onChange={e => change(i, { choice: e.target.checked ? 'inte_nu' : 'ja' })} />{T.notHere}</label>}</>
           : <div className="job-bank-choice" role="radiogroup" aria-label={r.item}>
               {CHOICES.map(([value, label]) => <label key={value} className="row small"><input type="radio" name={id} checked={r.choice === value} onChange={() => change(i, { choice: value })} />{label}</label>)}
             </div>}
@@ -146,11 +164,12 @@ export function JobPriceBox({ threadId, names, busy, compact = false, channel }:
       </fieldset>;
     })}
     <p className="xs muted job-bank-help">{JOB_BANK_TEXT.notNowHelp}<br />{JOB_BANK_TEXT.neverHelp}<br />{JOB_BANK_TEXT.saveAsHelp}</p>
+    {read === 'loading' && <p className="xs muted" role="status">{T.loading}</p>}
     {error && <p className="small price-gap-error" role="alert">{error}</p>}
     {switchOn && <label className="price-gap-switch"><input type="checkbox" role="switch" className="price-gap-toggle" checked={aiWrites} disabled={locked} onChange={e => setAiWrites(e.target.checked)} aria-describedby={`jp-${threadId}-sw`} /><span><b>AI skriver svaret</b><span id={`jp-${threadId}-sw`} className="xs muted">Inget skickas förrän du godkänner.</span></span></label>}
     <div className="price-gap-foot">
-      <Button variant="prototype" type="submit" className="btn btn-primary btn-sm" disabled={locked || !ready}>{locked ? (writeReply ? T.working : T.workingNoAi) : T.submit}</Button>
-      {locked && <span className="spin" role="status" aria-label="Arbetar" />}
+      <Button variant="prototype" type="submit" className="btn btn-primary btn-sm" disabled={locked || !ready}>{busy || saving ? (writeReply ? T.working : T.workingNoAi) : T.submit}</Button>
+      {(busy || saving) && <span className="spin" role="status" aria-label="Arbetar" />}
     </div>
   </form>;
 }

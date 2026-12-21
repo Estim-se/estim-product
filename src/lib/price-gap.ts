@@ -49,14 +49,34 @@ export function amount(value: string): number {
 }
 
 /**
- * IP-H (IR 9): a typed sum of money as people write it: "13 000 kr", "13 000:-", "13.000" and "13.000,50" read as
- * 13000 (and 13000.5); a dot followed by exactly three digits groups thousands. Spaces of any kind are ignored, and a
- * trailing "kr", "SEK" or ":-". Anything else, or a negative number, is 0, as amount().
+ * IP-H (IR 9): a typed sum of money as people write it. Spaces of any kind are ignored, a leading "kr"/"SEK" and a
+ * trailing "kr", "kr.", "SEK", ":-", ",-" or ".-". A dot or a comma before exactly three digits groups thousands
+ * when the first group is not 0 ("13.000", "13,000", "1.234.567" and "13.000,50" read as 13000, 13000, 1234567 and
+ * 13000.5; "0,500" stays 0.5). Anything else, or a negative number, is 0, as amount().
  */
 export function moneyAmount(value: string): number {
-  let v = value.replace(/[\s\u00a0\u202f]/g, '').replace(/(?:kr|sek|:-)$/i, '');
-  if (/^\d{1,3}(?:\.\d{3})+(?:,\d+)?$/.test(v)) v = v.replace(/\./g, '');
+  let v = value.replace(/[\s\u00a0\u202f]/g, '').replace(/^(?:kr|sek)/i, '').replace(/(?:kr\.?|sek|:-|,-|\.-)$/i, '');
+  if (/^[1-9]\d{0,2}(?:\.\d{3})+(?:,\d+)?$/.test(v)) v = v.replace(/\./g, '');
+  else if (/^[1-9]\d{0,2}(?:,\d{3})+$/.test(v)) v = v.replace(/,/g, '');
   return amount(v);
+}
+
+/** IP-H: the price list already has an active item with this name (trimmed, lower case): a new one would never link. */
+export function activeNamed(name: string, moments: readonly { name?: string | null; active?: boolean | null }[] | undefined | null): boolean {
+  return (moments ?? []).some(m => m.active && typeof m.name === 'string' && key(m.name) === key(name));
+}
+
+/** IP-H: what a price box says when its save went through but the rerun did not, or nothing could start. */
+export const BOX_RUN_TEXT = {
+  busy: 'AI:n arbetar med konversationen. Försök igen om en stund.',
+  aiFailed: 'Priserna sparades men AI:n kunde inte skriva svaret. Skriv svaret själv eller försök igen.',
+  refused: 'Priserna sparades. Din text är oförändrad.',
+} as const;
+
+/** The box's message for a rejected resolvePriceGap, or null when the save itself failed (the box says that). */
+export function boxRunError(e: unknown): string | null {
+  const m = e instanceof Error ? e.message : '';
+  return m === 'busy' ? BOX_RUN_TEXT.busy : m === 'ai_failed' ? BOX_RUN_TEXT.aiFailed : m === 'refused' ? BOX_RUN_TEXT.refused : null;
 }
 
 /** Price per unit excl. VAT, as the quote will count it: hours x the company's hourly rate + material. */

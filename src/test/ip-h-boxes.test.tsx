@@ -14,6 +14,8 @@ const fx = vi.hoisted(() => ({
   interpretation: null as unknown,
   rpc: vi.fn(async (_name: string, _args: unknown) => ({ data: null, error: null as unknown })),
   save: vi.fn(async (_input: unknown) => ({ ok: true }) as { ok: boolean; reason?: string }),
+  mutate: vi.fn(async (_input: unknown) => null as unknown),
+  readError: false,
 }));
 vi.mock('@/components/estim/store-provider', () => ({
   useEstim: () => {
@@ -22,7 +24,7 @@ vi.mock('@/components/estim/store-provider', () => ({
     return { state: useSyncExternalStore(store.subscribe, store.getSnapshot), actions: store.actions };
   },
 }));
-vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: fx.data, realStore: fx.store, mutate: async () => null }) }));
+vi.mock('@/components/estim/workspace-provider', () => ({ useWorkspace: () => ({ mode: 'real', data: fx.data, realStore: fx.store, mutate: (input: unknown) => fx.mutate(input) }) }));
 vi.mock('@/lib/new-ui', () => ({ useNewUi: () => false }));
 vi.mock('@/components/estim/thread-history-hook', () => ({ useThreadHistory: () => {} }));
 vi.mock('@tanstack/react-router', () => ({
@@ -34,7 +36,7 @@ vi.mock(import('@tanstack/react-start'), async (importOriginal) => ({ ...(await 
 vi.mock('@tanstack/react-query', async () => ({ useQuery: () => ({ data: [] }), QueryClientContext: (await import('react')).createContext(undefined) }));
 vi.mock('@/integrations/supabase/client', () => ({
   supabase: {
-    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: { interpretation: fx.interpretation }, error: null }) }) }) }),
+    from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => (fx.readError ? { data: null, error: { message: 'boom' } } : { data: { interpretation: fx.interpretation }, error: null }) }) }) }),
     rpc: (name: string, args: unknown) => fx.rpc(name, args),
   },
 }));
@@ -44,11 +46,11 @@ import { Composer } from '@/components/estim/composer';
 import { MobileThread } from '@/components/estim/mobile-thread';
 import { HemPage } from '@/components/estim/v2/hem-page';
 import { JobBankBox } from '@/components/estim/job-bank-box';
-import { amount, moneyAmount } from '@/lib/price-gap';
-import { jobPriceReady, jobPriceRows, jobPriceSubmit } from '@/lib/job-price';
+import { BOX_RUN_TEXT, amount, moneyAmount } from '@/lib/price-gap';
+import { JOB_PRICE_TEXT, jobPriceReady, jobPriceRows, jobPriceSubmit } from '@/lib/job-price';
 import { draftBoxes } from '@/lib/draft-boxes';
 
-afterEach(() => { cleanup(); fx.data = null; fx.store = null; fx.interpretation = null; vi.clearAllMocks(); });
+afterEach(() => { cleanup(); fx.data = null; fx.store = null; fx.interpretation = null; fx.readError = false; vi.clearAllMocks(); });
 
 const TID = '33333333-3333-4333-8333-333333333333';
 const CUSTOMER_AT = '2026-12-14T10:00:00.000Z';
@@ -91,6 +93,16 @@ function ComposerView() { const t = useThread(); return t ? <Composer thread={t}
 function MobileView() { const t = useThread(); return t ? <MobileThread thread={t} /> : null; }
 
 describe('IP-H (IR 9): amounts as people type them', () => {
+  it('reads the other ways people end and start a sum', () => {
+    expect(moneyAmount('13 000,-')).toBe(13000);
+    expect(moneyAmount('13 000 kr.')).toBe(13000);
+    expect(moneyAmount('13.000.-')).toBe(13000);
+    expect(moneyAmount('SEK 13000')).toBe(13000);
+    expect(moneyAmount('kr 13 000')).toBe(13000);
+    expect(moneyAmount('12,500')).toBe(12500);
+    expect(moneyAmount('0.500')).toBe(0.5);
+    expect(moneyAmount('0,500')).toBe(0.5);
+  });
   it('reads "13 000 kr", "13.000" and "13.000,50" as thirteen thousand', () => {
     expect(moneyAmount('13 000 kr')).toBe(13000);
     expect(moneyAmount('13\u00a0000:-')).toBe(13000);
@@ -166,10 +178,31 @@ describe('IP-H (C1.10): the boxes read a person\'s hold', () => {
     expect(screen.getAllByText(PERSON).length).toBeGreaterThan(0);
   });
 
-  it('saving without the AI never empties the person\'s text', async () => {
+  it('saving without the AI never empties the person\'s text, and keeps its flags', async () => {
     const { store } = setup({ parts: { PERSON_DRAFT_KEEP: ['email'] }, priceGap: ['email'], draft: { text: PERSON, edited: true }, holds: gapHold });
     await act(async () => { await store.resolvePriceGap(TID, async () => {}, undefined, false); });
+    const d = store.getSnapshot().drafts[TID];
+    expect(d?.text).toBe(PERSON);
+    expect(d?.manual).toBeFalsy();
+    expect(d?.own).toBeFalsy();
+  });
+
+  it('with "AI skriver svaret" on the request is interpreted but no reply replaces the person\'s text', async () => {
+    const { store, ai } = setup({ parts: { PERSON_DRAFT_KEEP: ['email'] }, priceGap: ['email'], draft: { text: PERSON, edited: true }, holds: gapHold });
+    await act(async () => { await store.resolvePriceGap(TID, async () => {}); });
+    expect(ai.interpret).toHaveBeenCalledTimes(1);
+    expect(ai.write).not.toHaveBeenCalled();
     expect(store.getSnapshot().drafts[TID]?.text).toBe(PERSON);
+  });
+
+  it('submitting the box above the person\'s text keeps the text', async () => {
+    const { ai } = setup({ parts: { PERSON_DRAFT_KEEP: ['email'] }, priceGap: ['email'], draft: { text: PERSON, edited: true }, holds: gapHold });
+    render(<ComposerView />);
+    fireEvent.change(screen.getByLabelText(/Material/), { target: { value: '500' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara pris och skriv svar' })); });
+    await waitFor(() => expect(ai.interpret).toHaveBeenCalled());
+    expect(ai.write).not.toHaveBeenCalled();
+    expect((screen.getByLabelText('AI-förslag till svar') as HTMLTextAreaElement).value).toBe(PERSON);
   });
 });
 
@@ -240,10 +273,102 @@ describe('IP-H (IR 1): "Gör ni detta?" with the price in one form', () => {
     fx.interpretation = { items: [{ moment_name: 'Laddbox', moment_id: null, quantity: 1, unit: 'st' }, { moment_name: 'Elcentral', moment_id: 'm1', quantity: 1, unit: 'st' }] };
     const { ai } = setup({ priceGap: ['email'] });
     render(<JobBankBox threadId={TID} names={['Laddbox']} busy={false} channel="email" />);
+    await waitFor(() => expect(screen.queryByText('Läser förfrågan…')).toBeNull());
     fireEvent.click(screen.getByLabelText('Inte just nu'));
     expect(screen.queryAllByLabelText(/Material/)).toHaveLength(0);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara och fortsätt' })); });
     await waitFor(() => expect(ai.interpret).toHaveBeenCalledWith(TID, undefined, { items: ['Laddbox'], all: false }));
     expect(fx.rpc).not.toHaveBeenCalled();
+  });
+});
+
+describe('IP-H (review of #409): the boxes say what happened and never add twice', () => {
+  const gapDraft = { warnings: ['Pris saknas: Laddbox'] };
+
+  it('a failed AI run after a saved price says so and keeps the typed values', async () => {
+    const { ai } = setup({ priceGap: ['email'], draft: gapDraft });
+    ai.interpret.mockRejectedValue(new Error('down'));
+    render(<ComposerView />);
+    fireEvent.change(screen.getByLabelText(/Material/), { target: { value: '13 000 kr' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara pris och skriv svar' })); });
+    expect((await screen.findByRole('alert')).textContent).toBe(BOX_RUN_TEXT.aiFailed);
+    expect((screen.getByLabelText(/Material/) as HTMLInputElement).value).toBe('13 000 kr');
+  });
+
+  it('a busy draft is said, not silent', async () => {
+    const { store } = setup({ priceGap: ['email'], draft: gapDraft });
+    const first = store.resolvePriceGap(TID, () => new Promise<void>(() => {}));
+    await expect(store.resolvePriceGap(TID, async () => {})).rejects.toThrow('busy');
+    void first;
+  });
+
+  it('the combined form waits for the interpretation and falls back to today\'s box when it cannot be read', async () => {
+    fx.readError = true;
+    setup({ priceGap: ['email'] });
+    render(<JobBankBox threadId={TID} names={['Laddbox']} busy={false} channel="email" />);
+    expect(await screen.findByRole('form', { name: 'Gör ni det här jobbet?' })).toBeTruthy();
+  });
+
+  it('Spara waits until the interpretation is read', async () => {
+    fx.interpretation = { items: [{ moment_name: 'Laddbox', moment_id: null, quantity: 1, unit: 'st' }] };
+    setup({ priceGap: ['email'] });
+    render(<JobBankBox threadId={TID} names={['Laddbox']} busy={false} channel="email" />);
+    expect(screen.getByText('Läser förfrågan…')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByText('Läser förfrågan…')).toBeNull());
+  });
+
+  it('typed values in the combined form survive a remount', async () => {
+    fx.interpretation = { items: [{ moment_name: 'Laddbox', moment_id: null, quantity: 1, unit: 'st' }] };
+    setup({ priceGap: ['email'] });
+    const first = render(<JobBankBox threadId={TID} names={['Laddbox']} busy={false} channel="email" />);
+    await waitFor(() => expect(screen.queryByText('Läser förfrågan…')).toBeNull());
+    fireEvent.click(screen.getByLabelText('Ja, det gör vi'));
+    fireEvent.change(screen.getByLabelText(/Material/), { target: { value: '4 500' } });
+    first.unmount();
+    render(<JobBankBox threadId={TID} names={['Laddbox']} busy={false} channel="email" />);
+    await waitFor(() => expect(screen.queryByText('Läser förfrågan…')).toBeNull());
+    expect((screen.getByLabelText(/Material/) as HTMLInputElement).value).toBe('4 500');
+  });
+
+  it('a failed price save after the bank answer: no rerun, "partly", and a retry never adds a switched-on item again', async () => {
+    fx.interpretation = { items: [{ moment_name: 'Laddbox', moment_id: null, quantity: 1, unit: 'st' }, { moment_name: 'Grävning', moment_id: null, quantity: 5, unit: 'm' }] };
+    const { ai, data } = setup({ priceGap: ['email'] });
+    (data as Record<string, unknown>)['moments'] = [{ id: 'm9', name: 'Laddbox', unit: 'st', role: 'elektriker', active: false, hours_per_unit: 2, material_per_unit_ex_vat: 3000, rot_eligible: true, updated_at: '2026-12-01T00:00:00Z' }];
+    fx.rpc.mockResolvedValueOnce({ data: null, error: { message: 'boom' } });
+    const view = render(<JobBankBox threadId={TID} names={['Laddbox']} busy={false} channel="email" />);
+    await waitFor(() => expect(screen.queryByText('Läser förfrågan…')).toBeNull());
+    fireEvent.click(screen.getByLabelText('Ja, det gör vi'));
+    fireEvent.change(screen.getByLabelText(/timmar per m/), { target: { value: '1' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara och fortsätt' })); });
+    expect((await screen.findByRole('alert')).textContent).toBe(JOB_PRICE_TEXT.partly);
+    expect(fx.mutate).toHaveBeenCalledTimes(1);
+    expect(ai.interpret).not.toHaveBeenCalled();
+    // A poll now shows the switched-on item as active; the retry must not add a second "Laddbox".
+    (data as Record<string, unknown>)['moments'] = [{ id: 'm9', name: 'Laddbox', unit: 'st', role: 'elektriker', active: true, hours_per_unit: 2, material_per_unit_ex_vat: 3000, rot_eligible: true }];
+    view.rerender(<JobBankBox threadId={TID} names={['Laddbox']} busy={false} channel="email" />);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara och fortsätt' })); });
+    await waitFor(() => expect(ai.interpret).toHaveBeenCalledTimes(1));
+    const last = fx.rpc.mock.calls.at(-1)![1] as { payload: { moments: { name: string }[] } };
+    expect(last.payload.moments.map(m => m.name)).toEqual(['Grävning']);
+    expect(fx.mutate).toHaveBeenCalledTimes(1);
+  });
+
+  it('items beyond the eight asked are asked about, not called work the company does', () => {
+    const asked = Array.from({ length: 8 }, (_, i) => `Arbete ${i + 1}`);
+    const interp = { items: [...asked, 'Arbete 9'].map(n => ({ moment_name: n, moment_id: null, quantity: 1, unit: 'st' })) };
+    expect(jobPriceRows(asked, interp).at(-1)).toMatchObject({ item: 'Arbete 9', priceOnly: false, choice: null });
+  });
+
+  it('a price-only row can be declined where PRICE_GAP_DECLINE covers the channel', async () => {
+    fx.interpretation = { items: [{ moment_name: 'Laddbox', moment_id: null, quantity: 1, unit: 'st' }, { moment_name: 'Grävning', moment_id: null, quantity: 5, unit: 'm' }] };
+    const { ai } = setup({ priceGap: ['email'], parts: { PRICE_GAP_DECLINE: ['email'] } });
+    render(<JobBankBox threadId={TID} names={['Laddbox']} busy={false} channel="email" />);
+    await waitFor(() => expect(screen.queryByText('Läser förfrågan…')).toBeNull());
+    fireEvent.click(screen.getByLabelText('Ja, det gör vi'));
+    fireEvent.change(screen.getAllByLabelText(/Material/)[0]!, { target: { value: '500' } });
+    fireEvent.click(screen.getByLabelText('Vi gör inte detta'));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara och fortsätt' })); });
+    await waitFor(() => expect(ai.interpret).toHaveBeenCalledWith(TID, undefined, { items: ['Grävning'], all: false }));
+    expect(fx.save).toHaveBeenCalledWith({ data: { answers: [{ name: 'Laddbox', does: true }], source: 'svar' } });
   });
 });
