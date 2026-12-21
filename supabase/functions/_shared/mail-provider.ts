@@ -10,6 +10,7 @@ import {
 } from "./nylas.ts";
 import { deleteAccount, isUnipileAccount, normalizeMessageId, sendEmail } from "./unipile.ts";
 import type { LibraryEmailAttachment } from "./library-email-request.ts";
+import { AUTO_REPLY_HEADERS, refusedRequest } from "./mail-intake.ts";
 
 export type ProviderName = "nylas" | "unipile";
 
@@ -56,7 +57,29 @@ export async function sendReplyWithRfcId(args: {
   newMailOnInvalidReply?: boolean | undefined;
   onSentAsNew?: (() => void) | undefined;
   prepareFallback?: (() => Promise<{ html: string; attachments?: LibraryEmailAttachment[] | undefined } | null>) | undefined;
+  /**
+   * IP_EMAIL_LOOP_GUARD: mark an AI reply with Auto-Submitted / X-Estim-Auto. A provider that refuses the request
+   * (400/422: nothing was sent) gets it once more without them, so the marker can never cost the reply.
+   */
+  autoReplyHeaders?: boolean | undefined;
 }): Promise<{ id: string; rfcMessageId: string | null }> {
+  if (args.autoReplyHeaders) {
+    const { autoReplyHeaders: _, ...plain } = args;
+    try {
+      return await sendWithHeaders(plain, AUTO_REPLY_HEADERS);
+    } catch (e) {
+      if (!refusedRequest(e)) throw e;
+      console.warn("[mail] provider refused auto-reply headers, sending without them");
+      return await sendWithHeaders(plain, undefined);
+    }
+  }
+  return await sendWithHeaders(args, undefined);
+}
+
+async function sendWithHeaders(
+  args: Omit<Parameters<typeof sendReplyWithRfcId>[0], "autoReplyHeaders">,
+  customHeaders: readonly { name: string; value: string }[] | undefined,
+): Promise<{ id: string; rfcMessageId: string | null }> {
   if (providerOf(args.grantId) === "unipile") {
     const id = await sendEmail({
       accountId: args.grantId,
@@ -70,10 +93,11 @@ export async function sendReplyWithRfcId(args: {
       newMailOnInvalidReply: args.newMailOnInvalidReply,
       onSentAsNew: args.onSentAsNew,
       prepareFallback: args.prepareFallback,
+      ...(customHeaders ? { customHeaders } : {}),
     });
     return { id, rfcMessageId: normalizeMessageId(id) };
   }
-  return await nylasSendReplyWithMeta(args, true);
+  return await nylasSendReplyWithMeta(customHeaders ? { ...args, customHeaders } : args, true);
 }
 
 /**

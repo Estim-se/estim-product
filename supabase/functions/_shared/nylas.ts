@@ -447,9 +447,12 @@ export async function sendReplyWithMeta(
     html: string;
     replyToMessageId?: string | null | undefined;
     attachments?: LibraryEmailAttachment[] | undefined;
+    /** IP_EMAIL_LOOP_GUARD: headers on an AI reply. Absent: the request is exactly as before. */
+    customHeaders?: readonly { name: string; value: string }[] | undefined;
   },
   resolveRfcId = true,
 ): Promise<{ id: string; rfcMessageId: string | null }> {
+  const custom = args.customHeaders?.length ? args.customHeaders.map((h) => ({ name: h.name, value: h.value })) : null;
   const body = args.attachments?.length
     ? buildLibraryEmailRequest("nylas", {
         to: args.to,
@@ -457,6 +460,7 @@ export async function sendReplyWithMeta(
         html: args.html,
         replyToMessageId: args.replyToMessageId ?? null,
         attachments: args.attachments,
+        ...(custom ? { customHeaders: custom } : {}),
       }).body
     : JSON.stringify({
         to: [
@@ -468,6 +472,7 @@ export async function sendReplyWithMeta(
         subject: args.subject.replace(/[\r\n]/g, " ").slice(0, 300),
         body: args.html,
         ...(args.replyToMessageId ? { reply_to_message_id: args.replyToMessageId } : {}),
+        ...(custom ? { custom_headers: custom } : {}),
       });
   const res = await nylasFetch(`/v3/grants/${encodeURIComponent(args.grantId)}/messages/send`, {
     method: "POST",

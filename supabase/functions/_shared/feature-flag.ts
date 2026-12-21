@@ -152,6 +152,14 @@ export const FEATURE_FLAGS = {
   // more and a case estim_case_receive refuses is routed once more, then the mail takes the plain path instead of
   // asking the provider to retry. Read only when such a failure happens. WhatsApp does not use this pipeline.
   CASE_RECEIVE_RETRY: { label: 'Mejl tappas inte när ärendesorteringen misslyckas (ett omförsök, sedan vanlig väg)', group: 'Inkorgen', added: '2026-12-16' },
+  // IP-B1 (rules in _shared/mail-intake.ts; read by nylas-webhook, email-send and mail-provider.ts): AI mails carry
+  // Auto-Submitted/X-Estim-Auto, EMAIL_HOURLY_CAP counts AI replies, incoming auto-replies, bounces and estim AI mail
+  // are skipped, and a mail fetched without headers records no automatic-send proof. Email only.
+  IP_EMAIL_LOOP_GUARD: { label: 'Slingskydd: autosvar märks och andras autosvar tas inte in', group: 'Automatiska svar', added: '2026-12-21', parts: ['email'] },
+  // IP-B2 (rules in _shared/mail-intake.ts; read by nylas-webhook and inbound-pipeline.ts): no mail is lost silently.
+  // Empty mails, no-reply leads, list mail that is a request and mislabelled or inline attachments are kept, every
+  // skipped mail is audited, and mail sorting has its own AI cap. Email only.
+  IP_EMAIL_INTAKE: { label: 'Intag: inga mejl försvinner i tysthet', group: 'Inkorgen', added: '2026-12-21', parts: ['email'] },
   // Admin Support Mode (src/lib/support/): a platform admin opens a company's customer view read-only. Checked per
   // target company with featureForCompany by the support gateway; every access is recorded in support_access_events
   // (docs/access/support-access-events.sql), and without that table the view does not open.

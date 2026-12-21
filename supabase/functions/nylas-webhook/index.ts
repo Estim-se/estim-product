@@ -38,7 +38,20 @@ import {
 } from "../_shared/nylas.ts";
 import * as unipile from "../_shared/unipile.ts";
 import { bindUnipileAccount } from "../_shared/connection-binding.ts";
-import { ingestMail, type Outcome } from "../_shared/inbound-pipeline.ts";
+import { auditSkip, ingestMail, type Outcome } from "../_shared/inbound-pipeline.ts";
+import { featureChannelsForCompany } from "../_shared/feature-flag.ts";
+import {
+  attachmentWanted,
+  auditedSkip,
+  emailFlagMayBeOn,
+  emptyMailText,
+  envelopeRecipients,
+  INTAKE_FLAG,
+  loopSkipReason,
+  LOOP_GUARD_FLAG,
+  replyToAddress,
+  triagedBulk,
+} from "../_shared/mail-intake.ts";
 import { notifyConnectionLost, notifyOpsAlert } from "../_shared/notify.ts";
 import { resendEnabled } from "../_shared/resend.ts";
 import { senderCheckEnabled, senderVerdict } from "../_shared/sender-auth.ts";
@@ -50,6 +63,7 @@ declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void } | unde
 const MAX_BODY_CHARS = 8000;
 const MAX_WEBHOOK_BYTES = 1_000_000;
 const UNIPILE_RETRY_DELAYS_MS = [0, 5_000, 20_000];
+const NYLAS_BACKGROUND_DELAYS_MS = [0, 5_000, 20_000]; // IP_EMAIL_INTAKE: our own retries once Nylas has its answer
 
 const text = (body: string, status = 200) =>
   new Response(body, { status, headers: { "content-type": "text/plain" } });
@@ -244,11 +258,43 @@ async function markBounced(
   return res.error ? { retry: true } : {};
 }
 
+/** Whether an email-part flag is on for this company; no read while the secret rules it out for everyone. */
+async function emailFlagOn(db: SupabaseClient, companyId: string, flag: string): Promise<boolean> {
+  const read = (name: string) => Deno.env.get(name);
+  if (!emailFlagMayBeOn(read, flag)) return false;
+  return (await featureChannelsForCompany(read, db, companyId, flag)).includes("email");
+}
+
+/**
+ * IP_EMAIL_INTAKE: Nylas gets its answer at once and the mail is handled afterwards with our own retries (as for
+ * Unipile), so a slow sorting call never makes Nylas retry or mark the webhook as failing.
+ */
+async function nylasInBackground(run: () => Promise<Outcome>): Promise<void> {
+  for (const delay of NYLAS_BACKGROUND_DELAYS_MS) {
+    if (delay) await new Promise((r) => setTimeout(r, delay));
+    try {
+      const outcome = await run();
+      if (outcome.retry) continue;
+      if (outcome.after) await outcome.after().catch((e) => console.error("[nylas] ai pipeline failed:", errCode(e)));
+      return;
+    } catch (e) {
+      console.error("[nylas] handler error:", errCode(e));
+    }
+  }
+  console.error("[nylas] gave up on message");
+  await notifyOpsAlert({
+    key: "nylas_giveup:message.created",
+    title: "Nylas-webhook misslyckades (message.created)",
+    detail: "Alla återförsök för ett inkommet mejl misslyckades. Kontrollera Supabase Logs.",
+  }).catch(() => undefined);
+}
+
 async function processInbound(
   db: SupabaseClient,
   connectionId: string,
   messageId: string,
   source: MailSource,
+  inBackground = false,
 ): Promise<Outcome> {
   // Unknown or inactive connection: ignore without spending an API call.
   const conn = await db
@@ -270,23 +316,49 @@ async function processInbound(
     .maybeSingle();
   if (dup.data) return {};
 
+  // IP_EMAIL_LOOP_GUARD / IP_EMAIL_INTAKE (email part). Off, or unset while TEST_COMPANY is off: nothing is read and
+  // the path below is exactly today's.
+  const loopGuard = await emailFlagOn(db, companyId, LOOP_GUARD_FLAG);
+  const intake = await emailFlagOn(db, companyId, INTAKE_FLAG);
+  if (intake && source.tag === "nylas" && !inBackground) {
+    return { after: () => nylasInBackground(() => processInbound(db, connectionId, messageId, source, true)) };
+  }
+
   let msg: unipile.MailMessage;
   try {
     msg = await source.fetch();
   } catch {
     return { retry: true };
   }
-  const reason = shouldSkip(msg, conn.data.email, conn.data.watch_address);
+  let reason = shouldSkip(msg, conn.data.email, conn.data.watch_address);
+  // IP_EMAIL_INTAKE: BCC and forwarded mail name the watch address only in Delivered-To / X-Original-To.
+  const watch = typeof conn.data.watch_address === "string" ? conn.data.watch_address.trim().toLowerCase() : "";
+  if (intake && reason === "not_addressed_to_watch_address" && watch && envelopeRecipients(msg.headers).includes(watch)) {
+    reason = null;
+  }
+  // IP_EMAIL_LOOP_GUARD: auto-replies, bounces and estim's own AI mail (also when they carry list headers).
+  if (loopGuard && (reason === null || triagedBulk(reason))) reason = loopSkipReason(msg) ?? reason;
+  // IP_EMAIL_INTAKE: list and bulk mail is sorted and kept when it is a request (lead platforms send that way).
+  let bulk: "mailing_list" | "bulk" | null = null;
+  if (intake && triagedBulk(reason)) {
+    bulk = reason;
+    reason = null;
+  }
   if (reason) {
     console.info(`[${source.tag}] skipped message:`, reason);
+    if (intake && auditedSkip(reason)) await auditSkip(db, companyId, reason, source.tag);
     return {};
   }
 
   const sender = msg.from[0]!;
-  const cleaned = mailText(msg.body ?? msg.snippet ?? "", MAX_BODY_CHARS);
-  if (!cleaned) return {};
+  // IP_EMAIL_INTAKE: inline photos (iPhone) are kept; signature logos under the size limit are not.
+  const offered = intake ? msg.attachments.filter(attachmentWanted) : msg.attachments.filter((a) => !a.is_inline);
+  const mailBody = mailText(msg.body ?? msg.snippet ?? "", MAX_BODY_CHARS);
+  if (!mailBody && !intake) return {};
+  // IP_EMAIL_INTAKE: a mail with only attachments (or only a subject) is stored with its subject or a placeholder.
+  const cleaned = mailBody || emptyMailText(msg.subject, offered.length);
   // EMAIL_QUOTE_TRIM unset: `stored` is `cleaned` and nothing more is read.
-  const stored = await receivedMailText(db, {
+  const stored = !mailBody ? cleaned : await receivedMailText(db, {
     companyId,
     body: msg.body ?? "",
     legacy: cleaned,
@@ -310,8 +382,7 @@ async function processInbound(
       text: stored,
       ...(stored !== cleaned ? { triageText: cleaned } : {}),
       ts: msg.date,
-      attachments: msg.attachments
-        .filter((a) => !a.is_inline)
+      attachments: offered
         .map((a) => ({
           name: a.filename,
           type: a.content_type,
@@ -328,6 +399,8 @@ async function processInbound(
       ...(level >= 2 ? { threadHeaders: parseThreadHeaders(msg.headers) } : {}),
       // Read only by the CASES adapter below level 2 (In-Reply-To / References); today's path ignores it there.
       headers: msg.headers,
+      ...(loopGuard && msg.headers.length === 0 ? { noAutoProof: true } : {}),
+      ...(intake ? { intake: { bulk, replyTo: replyToAddress(msg.headers, sender.email) } } : {}),
     },
     source.tag,
   );
