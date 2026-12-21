@@ -222,8 +222,9 @@ async function findOpenEmailThreadByEmail(
 }
 
 /**
- * IP_THREAD_MATCH: this sender's email threads in this company, newest first, in any status (pickSenderThread in
- * mail-identity.ts decides). Replaces hasOpenThread / findOpenEmailThreadByEmail while the flag is on. "error" = failed.
+ * IP_THREAD_MATCH: this sender's email threads in this company (pickSenderThread in mail-identity.ts decides). The
+ * open thread is read first, exactly as hasOpenThread / findOpenEmailThreadByEmail filter it, so a long history of
+ * won or closed threads can never hide it; only without one is the newest won or closed thread read. "error" = failed.
  */
 async function senderThreadsByEmail(
   db: SupabaseClient,
@@ -241,16 +242,31 @@ async function senderThreadsByEmail(
   if (customers.error) return "error";
   const ids = (customers.data ?? []).map((c: { id: string }) => c.id);
   if (!ids.length) return { kind: "none" };
-  const threads = await db
-    .from("threads")
-    .select("id,status,job,customer_id")
-    .eq("company_id", companyId)
-    .eq("channel", "email")
-    .in("customer_id", ids)
-    .order("last_message_at", { ascending: false })
-    .limit(50);
-  if (threads.error) return "error";
-  return pickSenderThread(ids, (threads.data ?? []) as SenderThreadRow[], { trusted });
+  const threads = () =>
+    db.from("threads").select("id,status,job,suggested_merge_thread_id").eq("company_id", companyId).eq("channel", "email")
+      .in("customer_id", ids);
+  const open = await threads()
+    .not("status", "in", "(vunnen,stangd)")
+    .order("last_message_at", { ascending: false, nullsFirst: false })
+    .limit(1);
+  if (open.error) return "error";
+  const openRow = ((open.data ?? []) as SenderThreadRow[])[0] ?? null;
+  let linked: SenderThreadRow | null = null;
+  let latestEarlier: SenderThreadRow | null = null;
+  if (openRow?.suggested_merge_thread_id) {
+    const l = await db.from("threads").select("id,status,job").eq("company_id", companyId).eq("channel", "email")
+      .eq("id", openRow.suggested_merge_thread_id).maybeSingle();
+    if (l.error) return "error";
+    linked = (l.data as SenderThreadRow | null) ?? null;
+  } else if (!openRow) {
+    const earlier = await threads()
+      .in("status", ["vunnen", "stangd"])
+      .order("last_message_at", { ascending: false, nullsFirst: false })
+      .limit(1);
+    if (earlier.error) return "error";
+    latestEarlier = ((earlier.data ?? []) as SenderThreadRow[])[0] ?? null;
+  }
+  return pickSenderThread(ids, { open: openRow, linked, latestEarlier }, { trusted });
 }
 
 /**
@@ -681,6 +697,14 @@ export async function ingestMail(
   // thread; the address alone comes after it. Off (earlier is null): exactly today's hint.
   const mergeSuggestion = (open: string | null): string | null =>
     earlier?.by === "header" ? earlier.threadId : open ?? earlier?.threadId ?? null;
+  // The earlier case the address points at: a sender with only won or closed threads, or an open thread that was
+  // itself started as a link to one (a follow-up without a header join is still only the address).
+  const addressEarlier = (st: SenderThread): typeof earlier =>
+    st.kind === "earlier"
+      ? { threadId: st.threadId, status: st.status, job: st.job, by: "address" }
+      : st.kind === "open" && st.earlier
+      ? { ...st.earlier, by: "address" }
+      : null;
   const senderThread = async (): Promise<SenderThread | "error"> =>
     await senderThreadsByEmail(db, companyId, mail.fromEmail, trustedSender);
 
@@ -694,7 +718,7 @@ export async function ingestMail(
       const st = noReply ? { kind: "none" as const } : await senderThread();
       if (st === "error") return { retry: true };
       openByFrom = st.kind === "open" ? st.threadId : null;
-      if (st.kind === "earlier") earlier = { threadId: st.threadId, status: st.status, job: st.job, by: "address" };
+      earlier = addressEarlier(st);
       ambiguousSender = st.kind === "ambiguous";
     } else {
       const foundOpen = noReply
@@ -718,12 +742,17 @@ export async function ingestMail(
         earlier = { ...byHeader, job, by: "header" };
       }
     }
+    // A header join is the conversation itself: what the address suggested about other threads no longer applies.
+    if (threadMatch.kind === "join") {
+      earlier = null;
+      ambiguousSender = false;
+    }
     known = threadMatch.kind === "join" || openByFrom !== null;
   } else if (threadMatchOn) {
     const st = await senderThread();
     if (st === "error") return { retry: true };
     known = st.kind === "open";
-    if (st.kind === "earlier") earlier = { threadId: st.threadId, status: st.status, job: st.job, by: "address" };
+    earlier = addressEarlier(st);
     ambiguousSender = st.kind === "ambiguous";
   } else {
     const k = await hasOpenThread(db, companyId, mail.fromEmail);
@@ -771,6 +800,13 @@ export async function ingestMail(
       } else {
         isFormMail = triage.is_form_mail === true;
         extracted = triage.customer ?? {};
+        // IP_THREAD_MATCH: a form mail's From is the form service, not the customer, so what its address matched says
+        // nothing about who wrote. A header link stays.
+        const submitter = triage.customer?.email?.trim().toLowerCase();
+        if (isFormMail || (submitter && submitter !== mail.fromEmail.trim().toLowerCase())) {
+          if (earlier?.by === "address") earlier = null;
+          ambiguousSender = false;
+        }
         const found = triage.customer?.email?.trim().toLowerCase();
         if ((isFormMail || noReply) && found && EMAIL_RE.test(found)) {
           customer = {
@@ -1197,7 +1233,9 @@ export async function ingestMail(
       } // never announce an unverified mail
       for (const warning of caseWarnings) await warnDraft(db, companyId, threadId, warning); // CASES: check the route
       // IP_THREAD_MATCH: a person checks a link to an earlier case and a shared address (CASES routes on its own).
-      if (earlier && !caseRouting) await warnDraft(db, companyId, threadId, earlierCaseWarning(earlier.status, earlier.job));
+      if (earlier && !caseRouting && !triageOtherThreadId) {
+        await warnDraft(db, companyId, threadId, earlierCaseWarning(earlier.status, earlier.job));
+      }
       if (ambiguousSender) await warnDraft(db, companyId, threadId, AMBIGUOUS_SENDER_WARNING);
       if (state === "done") await notifyDraftReady(db, companyId, threadId, jobId); // notify (once) when the draft is ready
     },

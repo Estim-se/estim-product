@@ -333,7 +333,9 @@ export function decideThreadMatch(args: {
 
 export type SenderThread =
   | { kind: "none" }
-  | { kind: "open"; threadId: string }
+  // earlier: the open thread itself was started as a link to an earlier case (its merge suggestion points there), so a
+  // follow-up mail without a header join is still an address-only link and stays manual.
+  | { kind: "open"; threadId: string; earlier?: { threadId: string; status: string; job: string | null } }
   | { kind: "ambiguous" }
   | { kind: "earlier"; threadId: string; status: string; job: string | null };
 
@@ -341,24 +343,30 @@ export interface SenderThreadRow {
   id: string;
   status: string;
   job?: string | null;
-  customer_id?: string | null;
+  suggested_merge_thread_id?: string | null;
 }
 
 /**
- * The sender's thread from its email threads (newest first). An open thread wins as before, from any customer with
- * the address. Only then an earlier (won or closed) case, and only when exactly one customer has the address and the
- * sender may be trusted (not an unverified or no-reply sender).
+ * The sender's thread. `open` is the newest open email thread of any customer with the address (as before);
+ * `linked` is the thread its merge suggestion points to, if it is won or closed; `latestEarlier` is the newest won or
+ * closed email thread. An earlier case counts only when exactly one customer has the address and the sender may be
+ * trusted (not an unverified or no-reply sender).
  */
 export function pickSenderThread(
   customerIds: readonly string[],
-  threads: readonly SenderThreadRow[],
+  found: { open: SenderThreadRow | null; linked: SenderThreadRow | null; latestEarlier: SenderThreadRow | null },
   opts: { trusted: boolean },
 ): SenderThread {
-  const open = threads.find((t) => isOpenStatus(t.status));
-  if (open) return { kind: "open", threadId: open.id };
-  if (!threads.length || !opts.trusted) return { kind: "none" };
-  if (new Set(customerIds).size !== 1) return { kind: "ambiguous" };
-  const t = threads[0]!;
+  const single = new Set(customerIds).size === 1;
+  if (found.open) {
+    const l = found.linked;
+    return l && !isOpenStatus(l.status) && single && opts.trusted
+      ? { kind: "open", threadId: found.open.id, earlier: { threadId: l.id, status: l.status, job: l.job ?? null } }
+      : { kind: "open", threadId: found.open.id };
+  }
+  const t = found.latestEarlier;
+  if (!t || !opts.trusted) return { kind: "none" };
+  if (!single) return { kind: "ambiguous" };
   return { kind: "earlier", threadId: t.id, status: t.status, job: t.job ?? null };
 }
 
@@ -388,7 +396,8 @@ export function earlierThreadByHeader(
 export function earlierCaseWarning(status: string, job: string | null): string {
   const what = status === "vunnen" ? "ett vunnet jobb" : "ett avslutat ärende";
   const name = job?.trim() ? ` (${job.trim().slice(0, 80)})` : "";
-  return `Kunden har ${what}${name} sedan tidigare. Kontrollera om meddelandet gäller det och slå i så fall ihop konversationerna.`;
+  // Says what the address matched, never that the sender is that customer: the From address alone proves nothing.
+  return `Avsändaradressen hör till en kund med ${what}${name}. Kontrollera att det är samma person och om meddelandet gäller det jobbet.`;
 }
 
 export const AMBIGUOUS_SENDER_WARNING =

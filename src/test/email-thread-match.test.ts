@@ -31,9 +31,10 @@ interface Mail {
 }
 type SenderThread =
   | { kind: 'none' }
-  | { kind: 'open'; threadId: string }
+  | { kind: 'open'; threadId: string; earlier?: { threadId: string; status: string; job: string | null } }
   | { kind: 'ambiguous' }
   | { kind: 'earlier'; threadId: string; status: string; job: string | null };
+type TRow = { id: string; status: string; job?: string | null; suggested_merge_thread_id?: string | null };
 interface Candidate {
   threadId: string; from: 'vv' | 'kund'; rfcMessageId: string | null; providerMessageId: string | null;
   threadStatus: string; customerEmail: string | null;
@@ -58,7 +59,7 @@ const { ingestMail, pipelineTiming } = await import(/* @vite-ignore */ pipelineM
   pipelineTiming: { pollMs: number };
 };
 const { pickSenderThread, earlierThreadByHeader, earlierCaseWarning, AMBIGUOUS_SENDER_WARNING } = await import(/* @vite-ignore */ identityModule) as {
-  pickSenderThread: (ids: string[], threads: { id: string; status: string; job?: string | null }[], opts: { trusted: boolean }) => SenderThread;
+  pickSenderThread: (ids: string[], found: { open: TRow | null; linked: TRow | null; latestEarlier: TRow | null }, opts: { trusted: boolean }) => SenderThread;
   earlierThreadByHeader: (replyIds: string[], candidates: Candidate[]) => { threadId: string; status: string } | null;
   earlierCaseWarning: (status: string, job: string | null) => string;
   AMBIGUOUS_SENDER_WARNING: string;
@@ -185,18 +186,28 @@ const customerWith = (status: string, job = 'Badrum Storgatan') => ({
 });
 
 describe('pure rules', () => {
+  const none = { open: null, linked: null, latestEarlier: null };
   it('pickSenderThread: an open thread wins, from any customer with the address and any sender', () => {
-    expect(pickSenderThread(['a', 'b'], [{ id: 'w', status: 'vunnen' }, { id: 'o', status: 'svar' }], { trusted: false }))
+    expect(pickSenderThread(['a', 'b'], { ...none, open: { id: 'o', status: 'svar' } }, { trusted: false }))
       .toEqual({ kind: 'open', threadId: 'o' });
   });
+  it('pickSenderThread: an open thread started as a link to a won case carries that case', () => {
+    const found = { open: { id: 'o', status: 'svar' }, linked: { id: 'w', status: 'vunnen', job: 'Tak' }, latestEarlier: null };
+    expect(pickSenderThread(['a'], found, { trusted: true }))
+      .toEqual({ kind: 'open', threadId: 'o', earlier: { threadId: 'w', status: 'vunnen', job: 'Tak' } });
+    expect(pickSenderThread(['a'], { ...found, linked: { id: 'o2', status: 'svar' } }, { trusted: true }))
+      .toEqual({ kind: 'open', threadId: 'o' });
+    expect(pickSenderThread(['a', 'b'], found, { trusted: true })).toEqual({ kind: 'open', threadId: 'o' });
+  });
   it('pickSenderThread: the newest earlier case for exactly one trusted customer', () => {
-    expect(pickSenderThread(['a'], [{ id: 'w2', status: 'stangd', job: null }, { id: 'w1', status: 'vunnen', job: 'Tak' }], { trusted: true }))
+    expect(pickSenderThread(['a'], { ...none, latestEarlier: { id: 'w2', status: 'stangd', job: null } }, { trusted: true }))
       .toEqual({ kind: 'earlier', threadId: 'w2', status: 'stangd', job: null });
   });
   it('pickSenderThread: several customers with the address is ambiguous, an untrusted sender or no thread is none', () => {
-    expect(pickSenderThread(['a', 'b'], [{ id: 'w', status: 'vunnen' }], { trusted: true })).toEqual({ kind: 'ambiguous' });
-    expect(pickSenderThread(['a'], [{ id: 'w', status: 'vunnen' }], { trusted: false })).toEqual({ kind: 'none' });
-    expect(pickSenderThread(['a'], [], { trusted: true })).toEqual({ kind: 'none' });
+    const won = { ...none, latestEarlier: { id: 'w', status: 'vunnen' } };
+    expect(pickSenderThread(['a', 'b'], won, { trusted: true })).toEqual({ kind: 'ambiguous' });
+    expect(pickSenderThread(['a'], won, { trusted: false })).toEqual({ kind: 'none' });
+    expect(pickSenderThread(['a'], none, { trusted: true })).toEqual({ kind: 'none' });
   });
   it('earlierThreadByHeader: only the company\'s own mail in a won or closed thread', () => {
     const c = (from: 'vv' | 'kund', status: string): Candidate => ({
@@ -207,8 +218,10 @@ describe('pure rules', () => {
     expect(earlierThreadByHeader(['<x@y>'], [c('vv', 'vunnen')])).toEqual({ threadId: 't-vv-vunnen', status: 'vunnen' });
   });
   it('earlierCaseWarning names the case kind and the job', () => {
-    expect(earlierCaseWarning('vunnen', 'Badrum')).toContain('ett vunnet jobb (Badrum)');
-    expect(earlierCaseWarning('stangd', null)).toContain('ett avslutat ärende sedan');
+    expect(earlierCaseWarning('vunnen', 'Badrum')).toContain('en kund med ett vunnet jobb (Badrum)');
+    expect(earlierCaseWarning('stangd', null)).toContain('ett avslutat ärende.');
+    // It never claims the sender is that customer.
+    expect(earlierCaseWarning('vunnen', null)).toContain('Kontrollera att det är samma person');
   });
 });
 
@@ -223,6 +236,13 @@ describe('flag off: a reply to the AI\'s mail is not matched (today)', () => {
       payload: expect.objectContaining({ mode: 'new_thread', suggested_merge_thread_id: 't0' }),
     }));
     expect(triageBodies[0]).not.toHaveProperty('existing_customer');
+    // Today's queries, unchanged: only 'vv' for the provider id, and the open-thread lookup.
+    expect(db.normalized()).toEqual(expect.arrayContaining([
+      'messages.select(thread_id,from,rfc_message_id,provider_message_id).eq(company_id,c1).eq(channel,email).in(rfc_message_id,["ai-out-1@foretag.se"]).limit(50)',
+      'messages.select(thread_id,from,rfc_message_id,provider_message_id).eq(company_id,c1).eq(channel,email).eq(from,vv).in(provider_message_id,["ai-out-1@foretag.se"]).limit(50)',
+      'threads.select(id).eq(company_id,c1).eq(channel,email).in(customer_id,["cu1"]).not(status,in,(vunnen,stangd)).limit(1)',
+    ]));
+    expect(db.normalized().some(c => c.includes('in(from,'))).toBe(false);
   });
 });
 
@@ -253,8 +273,9 @@ describe('IP_THREAD_MATCH: replies to the AI\'s mail', () => {
   });
 
   it('an unverified sender replying to the AI\'s mail is quarantined like a reply to a person\'s mail', async () => {
+    // The sender's address belongs to no customer, so the suggestion can only come from the AI's Message-ID.
     db = pipelineDb({ ...customerWith('svar'), messages: [AI_REPLY_ROW] });
-    await run(mail({ senderCheck: 'fail', threadHeaders: replyTo('ai-out-1@foretag.se') }));
+    await run(mail({ fromEmail: 'annan@example.com', senderCheck: 'fail', threadHeaders: replyTo('ai-out-1@foretag.se') }));
     expect(rpcArgs('estim_receive_email')[0]).toEqual(expect.objectContaining({
       payload: expect.objectContaining({ mode: 'quarantine', suggested_merge_thread_id: 't0' }),
     }));
@@ -262,15 +283,17 @@ describe('IP_THREAD_MATCH: replies to the AI\'s mail', () => {
   });
 
   it('the AI\'s mail of another company is never matched', async () => {
+    // The other company has the AI mail and its thread; our company has the customer but no thread to suggest.
     db = pipelineDb({
-      ...customerWith('svar'),
-      messages: [{ ...AI_REPLY_ROW, company_id: 'c2', thread_id: 'other' }],
+      customers: [{ id: 'cu1', company_id: 'c1', email: 'kund@example.com' }],
+      threads: [{ id: 'tx', company_id: 'c2', channel: 'email', customer_id: 'cx', status: 'svar' }],
+      messages: [{ ...AI_REPLY_ROW, company_id: 'c2', thread_id: 'tx' }],
     });
     triageResponse = TRIAGE_REPLY;
     await run(mail({ threadHeaders: replyTo('ai-out-1@foretag.se') }));
-    expect(rpcArgs('estim_receive_email')[0]).toEqual(expect.objectContaining({
-      payload: expect.objectContaining({ mode: 'new_thread', suggested_merge_thread_id: 't0' }),
-    }));
+    expect(rpcArgs('estim_receive_email')[0]).toEqual(expect.objectContaining({ payload: expect.objectContaining({ mode: 'new_thread' }) }));
+    expect(rpcArgs('estim_receive_email')[0]!['payload']).not.toHaveProperty('suggested_merge_thread_id');
+    expect(db.rows('threads').find(t => t['id'] === 'tx')!['status']).toBe('svar');
   });
 });
 
@@ -382,10 +405,90 @@ describe('IP_THREAD_MATCH: a customer with a won or closed case', () => {
     expect(draftOf(String(newThread()!['id']))!['warnings']).toEqual([]);
   });
 
+  it('a reply to the AI\'s mail in a won case is suggested for that case', async () => {
+    env['EMAIL_INBOUND_LEVEL'] = '2';
+    triageResponse = TRIAGE_REPLY;
+    db = pipelineDb({ ...customerWith('vunnen'), messages: [AI_REPLY_ROW] });
+    await run(mail({ threadHeaders: replyTo('ai-out-1@foretag.se') }));
+    expect(rpcArgs('estim_receive_email')[0]).toEqual(expect.objectContaining({
+      payload: expect.objectContaining({ mode: 'new_thread', suggested_merge_thread_id: 't0' }),
+    }));
+    expect(proofs()).toEqual([]);
+  });
+
+  it('a header join drops what the address suggested: proof kept, no warning (a won row of the same address)', async () => {
+    env['EMAIL_INBOUND_LEVEL'] = '2';
+    db = pipelineDb({
+      customers: [
+        { id: 'anna', company_id: 'c1', email: 'anna@example.com' },
+        { id: 'per', company_id: 'c1', email: 'per@example.com' },
+      ],
+      threads: [
+        { id: 't1', company_id: 'c1', channel: 'email', customer_id: 'anna', status: 'vunnen', job: 'Tak', last_message_at: '2026-11-01T10:00:00Z' },
+        { id: 't2', company_id: 'c1', channel: 'email', customer_id: 'per', status: 'svar', job: 'Altan', last_message_at: '2026-12-01T10:00:00Z' },
+      ],
+      messages: [{ ...AI_REPLY_ROW, thread_id: 't2', from: 'vv' }],
+    });
+    await run(mail({ fromEmail: 'anna@example.com', threadHeaders: replyTo('ai-out-1@foretag.se') }));
+    expect(rpcArgs('estim_receive_email')).toEqual([
+      expect.objectContaining({ payload: expect.objectContaining({ mode: 'join_thread', target_thread_id: 't2' }) }),
+    ]);
+    expect(proofs()).toHaveLength(1);
+    expect(draftOf('t2')!['warnings']).toEqual([]);
+  });
+
+  it('a follow-up in the thread a won customer started stays manual (the open thread points at the won case)', async () => {
+    env['EMAIL_INBOUND_LEVEL'] = '2';
+    triageResponse = TRIAGE_NEW;
+    db = pipelineDb({
+      customers: [{ id: 'cu1', company_id: 'c1', email: 'kund@example.com' }],
+      threads: [
+        { id: 't0', company_id: 'c1', channel: 'email', customer_id: 'cu1', status: 'vunnen', job: 'Badrum', last_message_at: '2026-11-01T10:00:00Z' },
+        { id: 'tn', company_id: 'c1', channel: 'email', customer_id: 'cu1', status: 'svar', job: 'Måndag', suggested_merge_thread_id: 't0', last_message_at: '2026-12-20T10:00:00Z' },
+      ],
+    });
+    await run(mail({ subject: 'Portkod', text: 'Portkoden är 1234, kan ni även titta på altanen?' }));
+    expect(rpcArgs('estim_receive_email')[0]).toEqual(expect.objectContaining({
+      payload: expect.objectContaining({ mode: 'new_thread', suggested_merge_thread_id: 'tn' }),
+    }));
+    expect(proofs()).toEqual([]);
+    expect(draftOf(String(newThread()!['id']))!['warnings']).toEqual([earlierCaseWarning('vunnen', 'Badrum')]);
+  });
+
+  it('an open thread older than many won ones is still found (today\'s path, no hint)', async () => {
+    env['EMAIL_INBOUND_LEVEL'] = '2';
+    triageResponse = TRIAGE_NEW;
+    const won = Array.from({ length: 60 }, (_, i) => ({
+      id: `w${i}`, company_id: 'c1', channel: 'email', customer_id: 'cu1', status: 'vunnen', job: 'X',
+      last_message_at: `2026-12-${String(10 + (i % 15)).padStart(2, '0')}T10:00:00Z`,
+    }));
+    db = pipelineDb({
+      customers: [{ id: 'cu1', company_id: 'c1', email: 'kund@example.com' }],
+      threads: [{ id: 'old-open', company_id: 'c1', channel: 'email', customer_id: 'cu1', status: 'svar', job: 'Y', last_message_at: '2026-01-01T10:00:00Z' }, ...won],
+    });
+    await run(mail({ subject: 'Fråga', text: 'Hur går det?' }));
+    expect(triageBodies[0]).not.toHaveProperty('existing_customer');
+    expect(rpcArgs('estim_receive_email')[0]).toEqual(expect.objectContaining({
+      payload: expect.objectContaining({ suggested_merge_thread_id: 'old-open' }),
+    }));
+  });
+
+  it('level 0: a form mail is not linked by the form service\'s address', async () => {
+    env['EMAIL_INBOUND_LEVEL'] = '0';
+    triageResponse = { category: 'forfragan', is_form_mail: true, customer: { name: 'Eva', email: 'eva@example.com', phone: null } };
+    db = pipelineDb({
+      customers: [{ id: 'cu1', company_id: 'c1', email: 'formular@hemsida.example' }],
+      threads: [{ id: 't0', company_id: 'c1', channel: 'email', customer_id: 'cu1', status: 'vunnen', job: 'Tak', last_message_at: '2026-12-01T10:00:00Z' }],
+    });
+    await run(mail({ fromEmail: 'formular@hemsida.example', subject: 'Nytt formulär', text: 'Namn: Eva\nE-post: eva@example.com\nVi vill byta tak.' }));
+    expect(rpcCalls('estim_receive')).toHaveLength(1);
+    expect(draftOf(String(newThread()!['id']))!['warnings']).toEqual([]);
+  });
+
   it('a failed lookup retries instead of guessing', async () => {
     env['EMAIL_INBOUND_LEVEL'] = '2';
     db = pipelineDb(customerWith('vunnen'));
-    db.fail('threads.select(id,status,job,customer_id)');
+    db.fail('threads.select(id,status,job,suggested_merge_thread_id)');
     const out = await ingestMail(asClient(db), mail(), 'nylas');
     expect(out).toEqual({ retry: true });
     expect(fetched('triage-email')).toBe(false);
