@@ -14,13 +14,19 @@ import { parseChannelAutoReplyFlag } from "./channel-autoreply-flag.ts";
 import { mailboxChangeReplyEnabled } from "./mailbox-change-reply.ts";
 import { recordReceivedMailbox } from "./mailbox-change-lookup.ts";
 import {
+  AMBIGUOUS_SENDER_WARNING,
   type CandidateMessage,
   decideQuarantine,
   decideThreadMatch,
+  earlierCaseWarning,
+  earlierThreadByHeader,
   extractReplyCandidates,
   inboundLevel,
   type MailHeader,
   parseThreadHeaders,
+  pickSenderThread,
+  type SenderThread,
+  type SenderThreadRow,
   type ThreadHeaders,
   TRIAGE_OTHER_KEPT_WARNING,
   unverifiedReplyClaim,
@@ -216,6 +222,54 @@ async function findOpenEmailThreadByEmail(
 }
 
 /**
+ * IP_THREAD_MATCH: this sender's email threads in this company (pickSenderThread in mail-identity.ts decides). The
+ * open thread is read first, exactly as hasOpenThread / findOpenEmailThreadByEmail filter it, so a long history of
+ * won or closed threads can never hide it; only without one is the newest won or closed thread read. "error" = failed.
+ */
+async function senderThreadsByEmail(
+  db: SupabaseClient,
+  companyId: string,
+  email: string,
+  trusted: boolean,
+): Promise<SenderThread | "error"> {
+  const pattern = email.replace(/[\\%_]/g, (c) => "\\" + c); // exact match, case-insensitive (as in hasOpenThread)
+  const customers = await db
+    .from("customers")
+    .select("id")
+    .eq("company_id", companyId)
+    .ilike("email", pattern)
+    .limit(5);
+  if (customers.error) return "error";
+  const ids = (customers.data ?? []).map((c: { id: string }) => c.id);
+  if (!ids.length) return { kind: "none" };
+  const threads = () =>
+    db.from("threads").select("id,status,job,suggested_merge_thread_id").eq("company_id", companyId).eq("channel", "email")
+      .in("customer_id", ids);
+  const open = await threads()
+    .not("status", "in", "(vunnen,stangd)")
+    .order("last_message_at", { ascending: false, nullsFirst: false })
+    .limit(1);
+  if (open.error) return "error";
+  const openRow = ((open.data ?? []) as SenderThreadRow[])[0] ?? null;
+  let linked: SenderThreadRow | null = null;
+  let latestEarlier: SenderThreadRow | null = null;
+  if (openRow?.suggested_merge_thread_id) {
+    const l = await db.from("threads").select("id,status,job").eq("company_id", companyId).eq("channel", "email")
+      .eq("id", openRow.suggested_merge_thread_id).maybeSingle();
+    if (l.error) return "error";
+    linked = (l.data as SenderThreadRow | null) ?? null;
+  } else if (!openRow) {
+    const earlier = await threads()
+      .in("status", ["vunnen", "stangd"])
+      .order("last_message_at", { ascending: false, nullsFirst: false })
+      .limit(1);
+    if (earlier.error) return "error";
+    latestEarlier = ((earlier.data ?? []) as SenderThreadRow[])[0] ?? null;
+  }
+  return pickSenderThread(ids, { open: openRow, linked, latestEarlier }, { trusted });
+}
+
+/**
  * Looks up candidate messages in this company matching any reply Message-ID (EMAIL_INBOUND_LEVEL >= 2).
  * Checks both rfc_message_id (incoming and outgoing) and provider_message_id on our outgoing replies (Unipile stores
  * the normalized RFC Message-ID there). Returns null on any lookup error so the caller retries instead of guessing.
@@ -224,8 +278,14 @@ async function lookupThreadCandidates(
   db: SupabaseClient,
   companyId: string,
   replyIds: string[],
+  ourAi = false, // IP_THREAD_MATCH: a mail the AI sent ('ai') counts as the company's own, like 'vv'
 ): Promise<CandidateMessage[] | null> {
   if (!replyIds.length) return [];
+  const sentByUs = db
+    .from("messages")
+    .select("thread_id,from,rfc_message_id,provider_message_id")
+    .eq("company_id", companyId)
+    .eq("channel", "email");
   const [byRfc, bySentProvider] = await Promise.all([
     db
       .from("messages")
@@ -234,12 +294,7 @@ async function lookupThreadCandidates(
       .eq("channel", "email")
       .in("rfc_message_id", replyIds)
       .limit(50),
-    db
-      .from("messages")
-      .select("thread_id,from,rfc_message_id,provider_message_id")
-      .eq("company_id", companyId)
-      .eq("channel", "email")
-      .eq("from", "vv")
+    (ourAi ? sentByUs.in("from", ["vv", "ai"]) : sentByUs.eq("from", "vv"))
       .in("provider_message_id", replyIds)
       .limit(50),
   ]);
@@ -290,15 +345,17 @@ async function lookupThreadCandidates(
   const seen = new Set<string>();
   const out: CandidateMessage[] = [];
   for (const m of raw) {
-    if (m.from !== "vv" && m.from !== "kund") continue;
-    const key = `${m.thread_id}|${m.from}|${m.rfc_message_id ?? ""}|${m.provider_message_id ?? ""}`;
+    // The AI's mail is the company's own mail: the customer replied to us, so the trust rules for 'vv' apply.
+    const from = ourAi && m.from === "ai" ? "vv" : m.from;
+    if (from !== "vv" && from !== "kund") continue;
+    const key = `${m.thread_id}|${from}|${m.rfc_message_id ?? ""}|${m.provider_message_id ?? ""}`;
     if (seen.has(key)) continue;
     seen.add(key);
     const t = threadMap.get(m.thread_id);
     if (!t) continue;
     out.push({
       threadId: m.thread_id,
-      from: m.from,
+      from,
       rfcMessageId: m.rfc_message_id ?? null,
       providerMessageId: m.provider_message_id ?? null,
       threadStatus: t.status,
@@ -517,13 +574,14 @@ async function routeEmailCase(
     fromEmail: string;
     replyIds: string[];
     candidates: CandidateMessage[] | null; // already read for EMAIL_INBOUND_LEVEL >= 2
+    ourAi: boolean; // IP_THREAD_MATCH: the AI's mail counts as the company's own
     subject: string;
     text: string;
     mayClassify: () => Promise<boolean>;
   },
 ): Promise<CaseRouting | "retry" | null> {
   const candidates = args.candidates ??
-    (args.replyIds.length ? await lookupThreadCandidates(db, args.companyId, args.replyIds) : []);
+    (args.replyIds.length ? await lookupThreadCandidates(db, args.companyId, args.replyIds, args.ourAi) : []);
   if (candidates === null) return "retry";
   const signal = emailCaseSignal(args.replyIds, candidates, args.fromEmail);
   const rows = await loadEmailRows(db, args.companyId, args.customerEmail, signal.caseId ?? null);
@@ -626,17 +684,49 @@ export async function ingestMail(
   let threadMatch: ReturnType<typeof decideThreadMatch> | null = null;
   let known: boolean;
 
+  // IP_THREAD_MATCH (test mode, part email): replies to the AI's mail find their thread, and a sender whose only
+  // threads are won or closed is linked to them for a person to check (mail-identity.ts pickSenderThread). Off: no
+  // read (unless test companies are on) and today's lookups and call list.
+  const threadMatchOn = (await featureChannelsForCompany((n) => Deno.env.get(n), db, companyId, "IP_THREAD_MATCH"))
+    .includes("email");
+  const trustedSender = !noReply && !unverified;
+  // An earlier (won or closed) case this mail is linked to, by its headers or by the address; a person decides.
+  let earlier: { threadId: string; status: string; job: string | null; by: "header" | "address" } | null = null;
+  let ambiguousSender = false;
+  // IP_THREAD_MATCH: the merge hint for a new thread. A reply to our mail in an earlier case beats the sender's open
+  // thread; the address alone comes after it. Off (earlier is null): exactly today's hint.
+  const mergeSuggestion = (open: string | null): string | null =>
+    earlier?.by === "header" ? earlier.threadId : open ?? earlier?.threadId ?? null;
+  // The earlier case the address points at: a sender with only won or closed threads, or an open thread that was
+  // itself started as a link to one (a follow-up without a header join is still only the address).
+  const addressEarlier = (st: SenderThread): typeof earlier =>
+    st.kind === "earlier"
+      ? { threadId: st.threadId, status: st.status, job: st.job, by: "address" }
+      : st.kind === "open" && st.earlier
+      ? { ...st.earlier, by: "address" }
+      : null;
+  const senderThread = async (): Promise<SenderThread | "error"> =>
+    await senderThreadsByEmail(db, companyId, mail.fromEmail, trustedSender);
+
   let levelCandidates: CandidateMessage[] | null = null;
   let openByFrom: string | null = null;
   if (level >= 2) {
-    const candidates = replyIds.length ? await lookupThreadCandidates(db, companyId, replyIds) : [];
+    const candidates = replyIds.length ? await lookupThreadCandidates(db, companyId, replyIds, threadMatchOn) : [];
     if (candidates === null) return { retry: true };
     levelCandidates = candidates;
-    const foundOpen = noReply
-      ? null
-      : await findOpenEmailThreadByEmail(db, companyId, mail.fromEmail);
-    if (foundOpen === "error") return { retry: true };
-    openByFrom = foundOpen;
+    if (threadMatchOn) {
+      const st = noReply ? { kind: "none" as const } : await senderThread();
+      if (st === "error") return { retry: true };
+      openByFrom = st.kind === "open" ? st.threadId : null;
+      earlier = addressEarlier(st);
+      ambiguousSender = st.kind === "ambiguous";
+    } else {
+      const foundOpen = noReply
+        ? null
+        : await findOpenEmailThreadByEmail(db, companyId, mail.fromEmail);
+      if (foundOpen === "error") return { retry: true };
+      openByFrom = foundOpen;
+    }
     threadMatch = decideThreadMatch({
       replyIds,
       candidates,
@@ -644,7 +734,26 @@ export async function ingestMail(
       senderCheck: mail.senderCheck,
       openThreadByFrom: openByFrom,
     });
+    // A reply to our mail in a won or closed case is stronger evidence than the address; only for a trusted sender.
+    if (threadMatchOn && trustedSender && threadMatch.kind === "new_thread") {
+      const byHeader = earlierThreadByHeader(replyIds, candidates);
+      if (byHeader) {
+        const job = byHeader.threadId === earlier?.threadId ? (earlier?.job ?? null) : null;
+        earlier = { ...byHeader, job, by: "header" };
+      }
+    }
+    // A header join is the conversation itself: what the address suggested about other threads no longer applies.
+    if (threadMatch.kind === "join") {
+      earlier = null;
+      ambiguousSender = false;
+    }
     known = threadMatch.kind === "join" || openByFrom !== null;
+  } else if (threadMatchOn) {
+    const st = await senderThread();
+    if (st === "error") return { retry: true };
+    known = st.kind === "open";
+    earlier = addressEarlier(st);
+    ambiguousSender = st.kind === "ambiguous";
   } else {
     const k = await hasOpenThread(db, companyId, mail.fromEmail);
     if (k === null) return { retry: true };
@@ -669,7 +778,13 @@ export async function ingestMail(
       const triage = await callAiFunction<Triage>(
         "triage-email",
         companyId,
-        { from: mail.fromEmail, subject: mail.subject, text: mail.triageText ?? mail.text },
+        {
+          from: mail.fromEmail,
+          subject: mail.subject,
+          text: mail.triageText ?? mail.text,
+          // IP_THREAD_MATCH: a customer with an earlier case asking about it is a reply, not "ovrigt".
+          ...(earlier ? { existing_customer: true } : {}),
+        },
         60_000,
       );
       triageCategory = triage.category;
@@ -685,6 +800,13 @@ export async function ingestMail(
       } else {
         isFormMail = triage.is_form_mail === true;
         extracted = triage.customer ?? {};
+        // IP_THREAD_MATCH: a form mail's From is the form service, not the customer, so what its address matched says
+        // nothing about who wrote. A header link stays.
+        const submitter = triage.customer?.email?.trim().toLowerCase();
+        if (isFormMail || (submitter && submitter !== mail.fromEmail.trim().toLowerCase())) {
+          if (earlier?.by === "address") earlier = null;
+          ambiguousSender = false;
+        }
         const found = triage.customer?.email?.trim().toLowerCase();
         if ((isFormMail || noReply) && found && EMAIL_RE.test(found)) {
           customer = {
@@ -779,6 +901,7 @@ export async function ingestMail(
         fromEmail: mail.fromEmail,
         replyIds: th ? replyIds : extractReplyCandidates(caseHeaders),
         candidates: th ? levelCandidates : null,
+        ourAi: threadMatchOn,
         subject: cleanSubject,
         text: cleanText,
         mayClassify: async () => flood === "normal" && (await aiAllowed(db, companyId, known)),
@@ -897,8 +1020,8 @@ export async function ingestMail(
               provider_message_id: mail.messageKey,
               ...(sentAt ? { sent_at: sentAt } : {}),
               job,
-              ...(threadMatch.suggestedMergeThreadId
-                ? { suggested_merge_thread_id: threadMatch.suggestedMergeThreadId }
+              ...(mergeSuggestion(threadMatch.suggestedMergeThreadId)
+                ? { suggested_merge_thread_id: mergeSuggestion(threadMatch.suggestedMergeThreadId) }
                 : {}),
               ...(rfcMessageId ? { rfc_message_id: rfcMessageId } : {}),
               ...(inReplyTo ? { in_reply_to: inReplyTo } : {}),
@@ -1024,7 +1147,9 @@ export async function ingestMail(
     parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes("email") &&
     !caseRouting?.plan.route.manualOnly &&
     !unverifiedReplyClaim(triageCategory, threadMatch) &&
-    !triageOtherThreadId
+    !triageOtherThreadId &&
+    !earlier && // IP_THREAD_MATCH: a link to an earlier case is for a person to check, never sent automatically
+    !ambiguousSender
   ) {
     const storedMsg = await db
       .from("messages")
@@ -1107,6 +1232,11 @@ export async function ingestMail(
         return;
       } // never announce an unverified mail
       for (const warning of caseWarnings) await warnDraft(db, companyId, threadId, warning); // CASES: check the route
+      // IP_THREAD_MATCH: a person checks a link to an earlier case and a shared address (CASES routes on its own).
+      if (earlier && !caseRouting && !triageOtherThreadId) {
+        await warnDraft(db, companyId, threadId, earlierCaseWarning(earlier.status, earlier.job));
+      }
+      if (ambiguousSender) await warnDraft(db, companyId, threadId, AMBIGUOUS_SENDER_WARNING);
       if (state === "done") await notifyDraftReady(db, companyId, threadId, jobId); // notify (once) when the draft is ready
     },
   };

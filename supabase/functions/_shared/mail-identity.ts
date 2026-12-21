@@ -324,6 +324,85 @@ export function decideThreadMatch(args: {
   return { kind: "new_thread", suggestedMergeThreadId: args.openThreadByFrom ?? null };
 }
 
+/* ---------- IP_THREAD_MATCH (test mode, part email): earlier cases of the sender ---------- */
+// A sender whose only email threads are won or closed counted as unknown before: "När kommer ni på måndag?" from a
+// customer with a won job was sorted as "ovrigt" and dropped, or became a new request that could get an automatic
+// reply. With the flag such a mail is still stored as its own thread (never joined by address), but carries a merge
+// suggestion and a warning for a person, and no auto-send proof. The lookup is always scoped to the receiving
+// company; a link by address alone needs exactly one customer with that address and a verified-or-unknown sender.
+
+export type SenderThread =
+  | { kind: "none" }
+  // earlier: the open thread itself was started as a link to an earlier case (its merge suggestion points there), so a
+  // follow-up mail without a header join is still an address-only link and stays manual.
+  | { kind: "open"; threadId: string; earlier?: { threadId: string; status: string; job: string | null } }
+  | { kind: "ambiguous" }
+  | { kind: "earlier"; threadId: string; status: string; job: string | null };
+
+export interface SenderThreadRow {
+  id: string;
+  status: string;
+  job?: string | null;
+  suggested_merge_thread_id?: string | null;
+}
+
+/**
+ * The sender's thread. `open` is the newest open email thread of any customer with the address (as before);
+ * `linked` is the thread its merge suggestion points to, if it is won or closed; `latestEarlier` is the newest won or
+ * closed email thread. An earlier case counts only when exactly one customer has the address and the sender may be
+ * trusted (not an unverified or no-reply sender).
+ */
+export function pickSenderThread(
+  customerIds: readonly string[],
+  found: { open: SenderThreadRow | null; linked: SenderThreadRow | null; latestEarlier: SenderThreadRow | null },
+  opts: { trusted: boolean },
+): SenderThread {
+  const single = new Set(customerIds).size === 1;
+  if (found.open) {
+    const l = found.linked;
+    return l && !isOpenStatus(l.status) && single && opts.trusted
+      ? { kind: "open", threadId: found.open.id, earlier: { threadId: l.id, status: l.status, job: l.job ?? null } }
+      : { kind: "open", threadId: found.open.id };
+  }
+  const t = found.latestEarlier;
+  if (!t || !opts.trusted) return { kind: "none" };
+  if (!single) return { kind: "ambiguous" };
+  return { kind: "earlier", threadId: t.id, status: t.status, job: t.job ?? null };
+}
+
+/**
+ * A reply whose In-Reply-To / References point at a mail the company sent (by a person or by the AI) in a won or
+ * closed thread. decideThreadMatch only joins open threads, so such a reply became a new thread without context.
+ */
+export function earlierThreadByHeader(
+  replyIds: readonly string[],
+  candidates: readonly CandidateMessage[],
+): { threadId: string; status: string } | null {
+  for (const refId of replyIds) {
+    const target = normalizeMessageId(refId);
+    if (!target) continue;
+    const ours = candidates.find(
+      (c) =>
+        !isOpenStatus(c.threadStatus) &&
+        c.from === "vv" &&
+        (normalizeMessageId(c.rfcMessageId) === target || normalizeMessageId(c.providerMessageId) === target),
+    );
+    if (ours) return { threadId: ours.threadId, status: ours.threadStatus };
+  }
+  return null;
+}
+
+/** The draft warning for a mail linked to an earlier case of the sender; the person decides whether to merge. */
+export function earlierCaseWarning(status: string, job: string | null): string {
+  const what = status === "vunnen" ? "ett vunnet jobb" : "ett avslutat ärende";
+  const name = job?.trim() ? ` (${job.trim().slice(0, 80)})` : "";
+  // Says what the address matched, never that the sender is that customer: the From address alone proves nothing.
+  return `Avsändaradressen hör till en kund med ${what}${name}. Kontrollera att det är samma person och om meddelandet gäller det jobbet.`;
+}
+
+export const AMBIGUOUS_SENDER_WARNING =
+  "Flera kunder har den här e-postadressen. Kontrollera vem meddelandet är från innan du svarar.";
+
 /**
  * Whether triage called the mail a reply ("svar") without evidence of a conversation with us. The only evidence is
  * the header join above (In-Reply-To / References to one of our threads' messages); a matching sender address, an

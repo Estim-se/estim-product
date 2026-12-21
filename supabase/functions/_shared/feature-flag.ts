@@ -52,6 +52,10 @@ export const FEATURE_FLAGS = {
   // interpret-request (email threads): the name the customer signs with replaces the mail header's sender name while
   // the customer is untouched (_shared/signature-name.ts).
   CUSTOMER_NAME_SIGNATURE: { label: 'Kundnamn från signaturen i mejlet', group: 'Inkorgen', added: '2026-12-14', parts: ['email'] },
+  // The mail intake (_shared/inbound-pipeline.ts, rules in _shared/mail-identity.ts): a customer's reply to an AI reply
+  // finds its thread by the mail headers like a reply to a person's mail, and a mail from a customer whose only threads
+  // are won or closed gets a merge suggestion, a warning and no auto-send proof instead of counting as a stranger.
+  IP_THREAD_MATCH: { label: 'Rätt tråd: svar på AI:ns mejl och mejl från tidigare kunder', group: 'Inkorgen', added: '2026-12-21', parts: ['email'] },
   // write-reply: while price-deciding questions are open the reply only asks them (no amount, no quote), so it can go
   // out automatically during the day; the price comes when the questions are answered (_shared/questions-first.ts).
   QUESTIONS_FIRST: { label: 'Fråga först: AI:n frågar det som avgör priset innan den ger pris', group: 'Priser i AI-utkast', added: '2026-12-14', parts: ['email', 'whatsapp'] },
