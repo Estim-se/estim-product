@@ -267,7 +267,8 @@ CREATE TABLE IF NOT EXISTS public.message_store_only (
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS message_store_only_company_idx ON public.message_store_only(company_id);
-REVOKE ALL ON public.message_store_only FROM PUBLIC, anon, authenticated;
+-- Revoked from service_role too, so a second run grants in the same order and leaves the ACL unchanged.
+REVOKE ALL ON public.message_store_only FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.message_store_only TO authenticated;
 GRANT ALL ON public.message_store_only TO service_role;
 ALTER TABLE public.message_store_only ENABLE ROW LEVEL SECURITY;
