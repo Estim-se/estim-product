@@ -23,7 +23,7 @@ import { DraftAttachmentsPanel, DraftAttachmentsProvider } from './draft-attachm
 import { useDraftAttachMenu } from './draft-attachments-context';
 import { priceGapVisible, withoutPriceGap } from '@/lib/price-gap';
 import { PriceGapBox } from './price-gap-box';
-import { ReplyingTo, replyingInBoxOn, useCaseConversation } from './case-conversation';
+import { ReplyingTo, choiceWarnings, replyingInBoxOn, useCaseConversation } from './case-conversation';
 import { priceBeforeJobOn } from '@/lib/price-before-job';
 import { JobBankBox } from './job-bank-box';
 import { jobAskVisible, withoutJobAsk } from '@/lib/job-bank';
@@ -104,7 +104,8 @@ export function Composer({ thread: t, embedded = false, footer }: { thread: Thre
   // PRICE_BEFORE_NEW_JOB: while the price box or "Gör ni detta?" waits, the reply's own controls (attach, AI-förslag,
   // channel, Skicka) wait too, so nothing starts a new draft before the price is answered.
   const priceLocks = (jobAsk.length > 0 || gap.length > 0) && priceBeforeJobOn(workspace, t.ch);
-  const reviewWarn = jobAsk.length ? withoutJobAsk(d.warn) : gap.length ? withoutPriceGap(d.warn) : choice.length ? withoutPriceChoice(d.warn) : d.warn ?? [];
+  // IP-H (IR 6): with CASES, the new-job choice's own line leaves the warnings whenever the conversation presents the choice.
+  const reviewWarn = choiceWarnings(caseView, jobAsk.length ? withoutJobAsk(d.warn) : gap.length ? withoutPriceGap(d.warn) : choice.length ? withoutPriceChoice(d.warn) : d.warn ?? []);
   // Shown to the person in plain Swedish, one per line (src/lib/warning-text.ts); the saved texts stay as they are.
   const reviewLines = warningLines(reviewWarn);
   const showWaWarning = d.ch === 'wa' && !t.waWin && Boolean(t.phone && t.phone !== '—');

@@ -379,3 +379,65 @@ describe('won', () => {
     await waitFor(() => expect(fx.calls).toEqual([{ fn: 'completeCase', data: { threadId: A, channel: 'email' } }]));
   });
 });
+
+// IP-H (IR 6): one rule for where the choice shows, the choice waits while the AI works, and the draft's own line
+// about the choice leaves while a box presents it.
+import { caseChoiceInRow, caseConversationBusy, choiceWarnings } from '@/components/estim/case-conversation';
+import { CASE_CHOICE_WAIT_PREFIX } from '@/lib/case-conversations';
+
+describe('IP-H: the new-job choice is shown once', () => {
+  it('sits in the draft row only with the new look, a real company and a shown reply box', () => {
+    expect(caseChoiceInRow({ newUi: true, real: true, replyBox: true })).toBe(true);
+    for (const o of [{ newUi: false, real: true, replyBox: true }, { newUi: true, real: false, replyBox: true }, { newUi: true, real: true, replyBox: false }]) {
+      expect(caseChoiceInRow(o)).toBe(false);
+    }
+  });
+
+  it('strips the choice line only while the conversation presents an open choice', () => {
+    const line = `${CASE_CHOICE_WAIT_PREFIX} välj Lägg i samma offert, Eget ärende eller Fråga kunden.`;
+    const open = { cases: [{ id: B, case: { conversation: { choice: { state: 'vantar' } } } }] } as never;
+    const own = { cases: [{ id: B, case: { conversation: { choice: { state: 'eget' } } } }] } as never;
+    expect(choiceWarnings(open, [line, 'Kontrollera adressen'])).toEqual(['Kontrollera adressen']);
+    expect(choiceWarnings(own, [line])).toEqual([line]);
+    expect(choiceWarnings(null, [line])).toEqual([line]);
+  });
+
+  it('is busy while any case of the conversation runs the AI', () => {
+    const view = { cases: [{ id: A, status: 'skickad' }, { id: B, status: 'svar' }] } as never;
+    expect(caseConversationBusy(view, {})).toBe(false);
+    expect(caseConversationBusy(view, { [B]: { busy: true } })).toBe(true);
+    expect(caseConversationBusy({ cases: [{ id: A, status: 'analys' }] } as never, {})).toBe(true);
+  });
+
+  it('the choice box waits with its reason while the AI works on another case', () => {
+    const store = createRealStore();
+    store.connect(vi.fn(async () => ({ id: null })), vi.fn(async () => {}));
+    const data = snapshot({ statusA: 'analys' });
+    // A fresh "analys" (an older one reads as stale and becomes "svar").
+    data.threads[1] = { ...data.threads[1]!, updated_at: new Date().toISOString() };
+    store.hydrate(data as never);
+    fx.store = store; fx.data = data;
+    show(<InboxV2 />);
+    openFirstCard();
+    const box = within(screen.getByRole('region', { name: CASE_TEXT.choiceRegion }));
+    expect(box.getByText(CASE_TEXT.choiceBusy)).toBeTruthy();
+    expect((box.getByRole('button', { name: CASE_TEXT.same }) as HTMLButtonElement).disabled).toBe(true);
+    expect((box.getByRole('button', { name: CASE_TEXT.own }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it('the draft does not repeat the choice as a line to check while the box shows it', () => {
+    const line = `${CASE_CHOICE_WAIT_PREFIX} välj Lägg i samma offert, Eget ärende eller Fråga kunden.`;
+    const store = createRealStore();
+    store.connect(vi.fn(async () => ({ id: null })), vi.fn(async () => {}));
+    store.connectAi({ interpret: vi.fn(async () => null), write: vi.fn(async () => null) } as never);
+    const data = snapshot();
+    data.drafts[0] = { ...data.drafts[0]!, warnings: [line, 'Kontrollera adressen'] as never, needs_review: true };
+    store.hydrate(data as never);
+    fx.store = store; fx.data = data;
+    show(<InboxV2 />);
+    openFirstCard();
+    expect(screen.getByRole('region', { name: CASE_TEXT.choiceRegion })).toBeTruthy();
+    expect(screen.queryByText(/välj Lägg i samma offert/)).toBeNull();
+    expect(screen.getByText('Kontrollera adressen')).toBeTruthy();
+  });
+});

@@ -28,12 +28,12 @@ import { GENERIC_WARNING, warningLines } from '@/lib/warning-text';
 import { sendWithWarningsOn } from '@/lib/send-with-warnings';
 import { PortalChoiceBox } from './portal-choice-box';
 import { conversationTitle, hasWaitingChoice, WON_OPEN_TEXT, wonStaysOpen } from '@/lib/case-conversations';
-import { CaseChoiceBoxes, CaseHistories, CaseLabels, CaseMessageMenu, ReplyingTo, caseTags, useCaseConversation } from './case-conversation';
+import { CaseChoiceBoxes, caseChoiceInRow, choiceWarnings, CaseHistories, CaseLabels, CaseMessageMenu, ReplyingTo, caseTags, useCaseConversation } from './case-conversation';
 
 /** The lines above the phone's "Godkänn och skicka" for a draft that waits for review and may be sent as it is. */
-function phoneReviewLines(draft: Draft | undefined, real: boolean, reviewedMaySend: boolean): string[] {
+function phoneReviewLines(draft: Draft | undefined, real: boolean, reviewedMaySend: boolean, warn: readonly string[] | undefined = draft?.warn): string[] {
   if (!real || !draft || !reviewedMaySend || !draft.review || draft.edited) return [];
-  const lines = warningLines(draft.warn);
+  const lines = warningLines(warn);
   return lines.length ? lines : [GENERIC_WARNING];
 }
 
@@ -68,7 +68,7 @@ export function MobileThread({ thread: t }: { thread: Thread }) {
   // so the person sees the lines to check. With the part off the
   // phone view shows nothing here, as before.
   const reviewLines = gap.length === 0 && choice.length === 0 && !hideEmptyChoiceDraft
-    ? phoneReviewLines(draft, real, sendWithWarningsOn(workspace, rt.ch)) : [];
+    ? phoneReviewLines(draft, real, sendWithWarningsOn(workspace, rt.ch), choiceWarnings(conv, draft?.warn)) : [];
   return <div className="mapp"><div className="mtop"><Button variant="prototype" className="link small" onClick={() => actions.mobileGo('list')}><Icon name="back" /> Inkorg</Button><div className="row between mt8"><div className="grow"><h3 className="mobile-thread-name">{t.name}</h3><div className="xs muted mobile-channel"><Icon name={channelIcon(t.ch)} /> {channel(t.ch)} · {conv ? conversationTitle(conv.cases, rt) : t.job}</div></div>{real?(tel&&<Button asChild variant="prototype" className="xbtn"><a href={tel} aria-label={`Ring ${t.name}`} title={`Ring ${t.name}`}><Icon name="phone" /></a></Button>):<Button variant="prototype" className="xbtn" aria-label={`Ring ${t.name}`} title={`Ring ${t.name}`} onClick={() => actions.toast(`Ringer ${t.phone} (simulerat)`)}><Icon name="phone" /></Button>}</div></div>
     <div className="mobile-thread-body">
       {conv && <><CaseHistories view={conv} openId={t.id} /><CaseLabels view={conv} threads={state.threads} compact activeId={t.id} onSelectCase={openCase} onOpenQuote={openQuote} /></>}
@@ -78,7 +78,7 @@ export function MobileThread({ thread: t }: { thread: Thread }) {
         return <div key={m.id ?? i} className={`mbub ${m.from === 'kund' ? 'in' : m.from === 'ai' ? 'ai' : 'out'}`}><div className="m"><span>{m.from === 'kund' ? e.thread.name.split(' ')[0] : m.from === 'ai' ? 'AI' : real ? company : 'Du'} · {m.sentAt ? <time dateTime={m.sentAt} title={formatFullSwedishDateTime(m.sentAt)}>{m.time}</time> : m.time}{real && m.auto && <> · skickat automatiskt</>}</span><CaseMessageMenu view={conv} entry={e} onSelectCase={openCase} /></div><div className="mobile-message-text">{m.text}</div>{tags && <div className="xs muted case-tags">{tags}</div>}{!!m.att?.length && <div className="xs mobile-message-att">📎 {m.att.join(', ')}</div>}{m.documents?.map(doc => <SentDocument key={doc.id} document={doc} />)}</div>;
       }) : t.msgs.filter(m => m.from !== 'sys').slice(-3).map((m, i) => <div key={i} className={`mbub ${m.from === 'kund' ? 'in' : m.from === 'ai' ? 'ai' : 'out'}`}><div className="m">{m.from === 'kund' ? t.name.split(' ')[0] : m.from === 'ai' ? 'AI' : real?company:'Du'} · {m.sentAt ? <time dateTime={m.sentAt} title={formatFullSwedishDateTime(m.sentAt)}>{m.time}</time> : m.time}{real&&m.auto&&<> · skickat automatiskt</>}</div><div className="mobile-message-text">{m.text}</div>{!!m.att?.length && <div className="xs mobile-message-att">📎 {m.att.join(', ')}</div>}{m.documents?.map(doc => <SentDocument key={doc.id} document={doc} />)}</div>)}
       {real && deliveryError && <div className="flag" role="alert">{deliveryError}</div>}
-      {conv && !(newUi && real && draft) && <CaseChoiceBoxes view={conv} compact onSelectCase={openCase} />}
+      {conv && !caseChoiceInRow({ newUi, real, replyBox: Boolean(draft) }) && <CaseChoiceBoxes view={conv} compact onSelectCase={openCase} />}
       {draft ? <><div className="mdraft"><div className="row between"><span className="ai-tag"><Icon name="spark" />{real?'Utkast':'AI-förslag'}</span><span className="xs muted">via {channel(draft.ch)}</span></div>
         {conv && <ReplyingTo view={conv} />}
         {real&&<PortalChoiceBox thread={rt} compact />}

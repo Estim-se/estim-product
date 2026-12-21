@@ -45,7 +45,7 @@ import { PriceChoiceBox } from '../price-choice-box';
 import { PortalChoiceBox } from '../portal-choice-box';
 import { caseTitle, casesCover, conversationTitle, hasWaitingChoice, withoutCaseChoiceWait } from '@/lib/case-conversations';
 import { caseLabel } from '@/lib/thread-cases';
-import { CaseHistories, CaseLabels, ReplyingTo, replyingInBoxOn, useCaseConversation } from '../case-conversation';
+import { CaseHistories, CaseLabels, ReplyingTo, choiceWarnings, replyingInBoxOn, useCaseConversation } from '../case-conversation';
 
 // Anbud cards are downloaded only when ANBUD_ENABLED is on and there are tenders to show.
 const HemTenderItem = lazy(() => import('./hem-tenders').then(m => ({ default: m.HemTenderItem })));
@@ -200,7 +200,8 @@ function PendingItem({ thread: t, real, expanded, onToggle, onOpen, onSelectRevi
   const rawWarn = jobAsk.length ? withoutJobAsk(d?.warn) : gap.length ? withoutPriceGap(d?.warn) : choice.length ? withoutPriceChoice(d?.warn) : d?.warn ?? [];
   // Shown to the person in plain Swedish (src/lib/warning-text.ts); the saved texts stay as they are. A draft held for
   // review always says why, also when only the question list's notices were left.
-  const shownWarn = warningLines(choiceWait ? withoutCaseChoiceWait(rawWarn) : rawWarn);
+  // IP-H (IR 6): the choice's own line leaves whenever the conversation presents an open choice.
+  const shownWarn = warningLines(choiceWait ? withoutCaseChoiceWait(rawWarn) : choiceWarnings(conv, rawWarn));
   const warn = shownWarn.length || !(real && d?.review && !d.edited) ? shownWarn : [GENERIC_WARNING];
   const warnLines = warn;
   const quoteAttIndex = d?.att.findIndex(a => a.startsWith('Offert')) ?? -1;

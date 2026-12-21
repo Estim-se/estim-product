@@ -11,6 +11,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { calc, kr } from '@/lib/quote';
 import {
   CASE_TEXT,
+  withoutCaseChoiceWait,
   caseActionMessage,
   caseName,
   casePart,
@@ -227,7 +228,10 @@ export function CaseChoiceBoxes({ view, compact = false, inTool = false, onSelec
   if (!open.length) return null;
   // PRICE_BEFORE_NEW_JOB: the price box (or "Gör ni detta?") of the conversation's draft is answered first.
   if (!inTool && priceWaitsFirst(workspace, view.drafting, state.drafts[view.drafting.id])) return null;
-  return <>{open.map(c => <CaseChoiceBox key={c.id} thread={c} compact={compact} inTool={inTool} titled={!inTool || open.length > 1} onSelectCase={onSelectCase} />)}</>;
+  // IP-H (IR 6): while the AI works on any case of the conversation the choice waits, with its reason, instead of
+  // racing the running reply (a merge is refused while a job runs, and a person's own AI run has no job row).
+  const aiBusy = caseConversationBusy(view, state.drafts);
+  return <>{open.map(c => <CaseChoiceBox key={c.id} thread={c} compact={compact} inTool={inTool} titled={!inTool || open.length > 1} aiBusy={aiBusy} onSelectCase={onSelectCase} />)}</>;
 }
 
 /** The cases whose new-job choice is still open ('vantar' or 'fraga'). */
@@ -235,9 +239,32 @@ export function openCaseChoices(view: ConversationView): Thread[] {
   return view.cases.filter(c => c.case?.conversation?.choice && c.case.conversation.choice.state !== 'eget');
 }
 
-function CaseChoiceBox({ thread: t, compact = false, inTool = false, titled = true, onSelectCase }: { thread: Thread; compact?: boolean; inTool?: boolean; titled?: boolean; onSelectCase?: ((id: string) => void) | undefined }) {
+/**
+ * IP-H (IR 6): the one rule for where an open new-job choice is presented. In the draft's button row ("Nytt jobb")
+ * when the row is drawn: the new look, a real company and a shown reply box. Otherwise as a box of its own above the
+ * reply. Every view asks this, so the choice is never shown twice and never hidden in both places.
+ */
+export function caseChoiceInRow(o: { newUi: boolean; real: boolean; replyBox: boolean }): boolean {
+  return o.newUi && o.real && o.replyBox;
+}
+
+/**
+ * IP-H (IR 6): the draft's "Kunden nämner ett nytt jobb: …" line repeats the choice, so it leaves the warnings whenever
+ * the conversation presents an open choice (in the row or as a box, now or right after the price).
+ */
+export function choiceWarnings(view: ConversationView | null | undefined, warnings: readonly string[] | undefined | null): string[] {
+  return view && openCaseChoices(view).length ? withoutCaseChoiceWait(warnings) : [...(warnings ?? [])];
+}
+
+/** True while the AI works on any case of the conversation (its status is "analys" or its draft is being written). */
+export function caseConversationBusy(view: ConversationView, drafts: Readonly<Record<string, { busy?: boolean | undefined } | undefined>>): boolean {
+  return view.cases.some(c => c.status === 'analys' || Boolean(drafts[c.id]?.busy));
+}
+
+function CaseChoiceBox({ thread: t, compact = false, inTool = false, titled = true, aiBusy = false, onSelectCase }: { thread: Thread; compact?: boolean; inTool?: boolean; titled?: boolean; aiBusy?: boolean; onSelectCase?: ((id: string) => void) | undefined }) {
   const act = useCaseActions(onSelectCase);
-  const [busy, setBusy] = useState(false);
+  const [working, setBusy] = useState(false);
+  const busy = working || aiBusy;
   const [error, setError] = useState('');
   const state = t.case?.conversation?.choice?.state;
   const pick = (choice: CaseChoice) => {
@@ -249,6 +276,7 @@ function CaseChoiceBox({ thread: t, compact = false, inTool = false, titled = tr
   if (inTool) return <section className="case-choice-tool" aria-label={CASE_TEXT.choiceRegion} aria-busy={busy}>
     {titled && <b>{CASE_TEXT.choiceTitle(caseTitle(t))}</b>}
     {state === 'fraga' && <p className="small muted">{CASE_TEXT.choiceAsked}</p>}
+    {aiBusy && <p className="small muted" role="status">{CASE_TEXT.choiceBusy}</p>}
     {error && <p className="small" role="alert">{error}</p>}
     <div className="visit-actions">
       <Button type="button" className="visit-submit" disabled={busy} onClick={() => pick('samma')}>{CASE_TEXT.same}</Button>
@@ -258,6 +286,7 @@ function CaseChoiceBox({ thread: t, compact = false, inTool = false, titled = tr
   </section>;
   return <section className={`price-gap case-choice${compact ? ' price-gap-compact' : ''}`} aria-label={CASE_TEXT.choiceRegion} aria-busy={busy}>
     <div className="price-gap-head"><Icon name="warn" /><span><b>{CASE_TEXT.choiceTitle(caseTitle(t))}</b><span className="xs muted">{state === 'fraga' ? CASE_TEXT.choiceAsked : CASE_TEXT.choiceNote}</span></span></div>
+    {aiBusy && <p className="small muted" role="status">{CASE_TEXT.choiceBusy}</p>}
     {error && <p className="small price-gap-error" role="alert">{error}</p>}
     <div className="price-gap-foot">
       <Button variant="prototype" className="btn btn-primary btn-sm" disabled={busy} onClick={() => pick('samma')}>{CASE_TEXT.same}</Button>
