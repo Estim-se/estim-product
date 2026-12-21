@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readHold } from "../../../supabase/functions/_shared/person-draft";
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
 
@@ -38,6 +39,12 @@ const END = "END $function$;";
 const APPLIED = { email: between(emailMergeMigration, EMAIL_HEAD, END), case: between(caseConversations, CASE_HEAD, END) };
 const PROPOSED = { email: between(sql, EMAIL_HEAD, END), case: between(sql, CASE_HEAD, END) };
 const PROC = { email: "estim_merge_email_thread(uuid,uuid)", case: "estim_case_merge(uuid,uuid,uuid,uuid)" };
+
+/** The freshness rule of a person's hold on thread `tid` (write-reply's holdApplies, the app's holdIsFresh). */
+const FRESH = (tid: string) =>
+  `        AND h.held_at >= (SELECT max(m.created_at) FROM public.messages m WHERE m.company_id = cid AND m.thread_id = ${tid} AND m."from" = 'kund')\n`
+  + `        AND h.held_at > coalesce((SELECT max(m.created_at) FROM public.messages m\n`
+  + `                                  WHERE m.company_id = cid AND m.thread_id = ${tid} AND m."from" IN ('vv', 'ai')), '-infinity');\n`;
 
 /** The whole change to each replaced function, as exact replacements of the applied text. */
 const EDITS: Record<"email" | "case", [string, string][]> = {
@@ -69,7 +76,8 @@ const EDITS: Record<"email" | "case", [string, string][]> = {
   case: [
     [
       "AS $function$\nBEGIN\n",
-      "AS $function$\nDECLARE email_case boolean := false; held text; held_warnings jsonb; warned jsonb := '{}'::jsonb;\nBEGIN\n",
+      "AS $function$\nDECLARE email_case boolean := false; held text; held_warnings jsonb; ai_kept text; ai_kept_warnings jsonb;\n"
+        + "  last_kund timestamptz; last_ours timestamptz; warned jsonb := '{}'::jsonb;\nBEGIN\n",
     ],
     [
       "THEN RAISE EXCEPTION 'Case completed'; END IF;\n",
@@ -81,18 +89,30 @@ const EDITS: Record<"email" | "case", [string, string][]> = {
     [
       "THEN RAISE EXCEPTION 'Has quotes'; END IF;\n",
       "THEN RAISE EXCEPTION 'Has quotes'; END IF;\n"
-        + "  -- E-mail only: a person's text in src (an edited draft, else a held person text) is kept as the target's hold.\n"
+        + "  -- E-mail only: a person's text in src (an edited draft, else a fresh held person text) becomes the target's draft.\n"
+        + "  -- A hold is fresh as write-reply's holdApplies and the app's holdIsFresh read it: held at or after the thread's\n"
+        + "  -- newest customer message and after its newest company message. Person saves write drafts without locking the\n"
+        + "  -- thread, so the rows read here are locked first.\n"
         + "  IF email_case THEN\n"
+        + "    PERFORM 1 FROM public.drafts WHERE company_id = cid AND thread_id IN (src, target) ORDER BY thread_id FOR UPDATE;\n"
+        + "    PERFORM 1 FROM public.draft_person_holds WHERE company_id = cid AND thread_id IN (src, target) ORDER BY thread_id FOR UPDATE;\n"
         + "    SELECT d.text, d.warnings INTO held, held_warnings FROM public.drafts d\n"
         + "    WHERE d.company_id = cid AND d.thread_id = src AND d.edited AND btrim(d.text) <> '';\n"
         + "    IF held IS NULL THEN\n"
         + "      SELECT h.person_text, h.warnings INTO held, held_warnings FROM public.draft_person_holds h\n"
-        + "      WHERE h.company_id = cid AND h.thread_id = src AND h.by_person;\n"
+        + "      WHERE h.company_id = cid AND h.thread_id = src AND h.by_person\n"
+        + FRESH("src")
         + "    END IF;\n"
         + "    IF held IS NOT NULL AND (\n"
-        + "         EXISTS (SELECT 1 FROM public.draft_person_holds h WHERE h.company_id = cid AND h.thread_id = target AND h.by_person)\n"
-        + "      OR EXISTS (SELECT 1 FROM public.drafts d WHERE d.company_id = cid AND d.thread_id = target AND d.edited AND btrim(d.text) <> '')) THEN\n"
+        + "         EXISTS (SELECT 1 FROM public.drafts d WHERE d.company_id = cid AND d.thread_id = target AND d.edited AND btrim(d.text) <> '')\n"
+        + "      OR EXISTS (SELECT 1 FROM public.draft_person_holds h WHERE h.company_id = cid AND h.thread_id = target AND h.by_person\n"
+        + FRESH("target").replace(/;\n$/, ")) THEN\n")
         + "      RAISE EXCEPTION 'Person draft conflict';\n"
+        + "    END IF;\n"
+        + "    -- The target's own AI text (not a person's: checked above) stays offered as the suggestion beside the person's text.\n"
+        + "    IF held IS NOT NULL THEN\n"
+        + "      SELECT d.text, d.warnings INTO ai_kept, ai_kept_warnings FROM public.drafts d\n"
+        + "      WHERE d.company_id = cid AND d.thread_id = target AND btrim(d.text) <> '';\n"
         + "    END IF;\n"
         + "  END IF;\n",
     ],
@@ -103,13 +123,25 @@ const EDITS: Record<"email" | "case", [string, string][]> = {
         + "    INSERT INTO public.drafts(company_id, thread_id, channel, text, needs_review) VALUES (cid, target, 'email', '', true)\n"
         + "    ON CONFLICT (thread_id) DO NOTHING;\n"
         + "    IF held IS NOT NULL THEN\n"
-        + "      INSERT INTO public.draft_person_holds(thread_id, company_id, person_text, by_person, held_at, warnings)\n"
-        + "        VALUES (target, cid, left(held, 20000), true, now(),\n"
-        + "                CASE WHEN jsonb_typeof(held_warnings) = 'array' THEN held_warnings ELSE '[]'::jsonb END)\n"
+        + "      held_warnings := CASE WHEN jsonb_typeof(held_warnings) = 'array' THEN held_warnings ELSE '[]'::jsonb END;\n"
+        + "      -- The person's text is the target's draft (edited, so no automatic send takes it and the next customer message\n"
+        + "      -- keeps it through keep_person_draft as a person's hold).\n"
+        + "      UPDATE public.drafts SET text = held, edited = true, needs_review = true, warnings = held_warnings\n"
+        + "      WHERE company_id = cid AND thread_id = target;\n"
+        + "      -- The same text is held, so the app can offer it back if an AI run replaces the draft, with the target's AI text\n"
+        + "      -- as the suggestion. Held at the newest customer message when it came after the company's last message (then\n"
+        + "      -- write-reply's holdApplies takes it for that message's job), else now.\n"
+        + "      SELECT max(m.created_at) FILTER (WHERE m.\"from\" = 'kund'), max(m.created_at) FILTER (WHERE m.\"from\" IN ('vv', 'ai'))\n"
+        + "      INTO last_kund, last_ours FROM public.messages m WHERE m.company_id = cid AND m.thread_id = target;\n"
+        + "      INSERT INTO public.draft_person_holds(thread_id, company_id, person_text, by_person, held_at, warnings, ai_text, ai_warnings, ai_at)\n"
+        + "        VALUES (target, cid, left(held, 20000), true,\n"
+        + "                CASE WHEN last_kund > coalesce(last_ours, '-infinity') THEN last_kund ELSE now() END, held_warnings,\n"
+        + "                left(ai_kept, 20000), CASE WHEN jsonb_typeof(ai_kept_warnings) = 'array' THEN ai_kept_warnings ELSE '[]'::jsonb END,\n"
+        + "                CASE WHEN ai_kept IS NULL THEN NULL ELSE now() END)\n"
         + "      ON CONFLICT (thread_id) DO UPDATE\n"
-        + "        SET person_text = EXCLUDED.person_text, by_person = true, held_at = EXCLUDED.held_at,\n"
-        + "            warnings = EXCLUDED.warnings, ai_text = NULL, ai_warnings = '[]'::jsonb, ai_at = NULL;\n"
-        + "      warned := jsonb_build_object('warnings', jsonb_build_array('person_draft_held'));\n"
+        + "        SET person_text = EXCLUDED.person_text, by_person = true, held_at = EXCLUDED.held_at, warnings = EXCLUDED.warnings,\n"
+        + "            ai_text = EXCLUDED.ai_text, ai_warnings = EXCLUDED.ai_warnings, ai_at = EXCLUDED.ai_at;\n"
+        + "      warned := jsonb_build_object('warnings', jsonb_build_array('person_draft_moved'));\n"
         + "    END IF;\n"
         + "  END IF;\n",
     ],
@@ -211,14 +243,16 @@ const thread = (tid: string, cust: string, o: { channel?: string; status?: strin
   db.query(`INSERT INTO public.threads(id, company_id, customer_id, channel, status, pending_sender) VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
     [tid, o.company ?? A, cust, o.channel ?? "email", o.status ?? "svar", o.pending ? JSON.stringify(o.pending) : null]);
 const message = (mid: string, tid: string, sentAt: string, o: { channel?: string; company?: string; from?: string } = {}) =>
-  db.query(`INSERT INTO public.messages(id, company_id, thread_id, "from", channel, text, sent_at) VALUES ($1, $2, $3, $4, $5, 'Hej', $6)`,
+  db.query(`INSERT INTO public.messages(id, company_id, thread_id, "from", channel, text, sent_at, created_at) VALUES ($1, $2, $3, $4, $5, 'Hej', $6, $6)`,
     [mid, o.company ?? A, tid, o.from ?? "kund", o.channel ?? "email", sentAt]);
 const draftRow = (tid: string, text: string, edited: boolean, warnings: unknown[] = [], channel = "email") =>
   db.query(`INSERT INTO public.drafts(company_id, thread_id, channel, text, edited, warnings, needs_review) VALUES ($1, $2, $3, $4, $5, $6::jsonb, false)`,
     [A, tid, channel, text, edited, JSON.stringify(warnings)]);
-const holdRow = (tid: string, text: string, byPerson: boolean, warnings: unknown[] = []) =>
-  db.query(`INSERT INTO public.draft_person_holds(thread_id, company_id, person_text, by_person, warnings, ai_text) VALUES ($1, $2, $3, $4, $5::jsonb, 'AI-förslag')`,
-    [tid, A, text, byPerson, JSON.stringify(warnings)]);
+/** A hold; held now (fresh after the seeded messages) unless heldAt says otherwise. */
+const holdRow = (tid: string, text: string, byPerson: boolean, warnings: unknown[] = [], heldAt: string | null = null) =>
+  db.query(`INSERT INTO public.draft_person_holds(thread_id, company_id, person_text, by_person, warnings, ai_text, held_at)
+    VALUES ($1, $2, $3, $4, $5::jsonb, 'AI-förslag', coalesce($6::timestamptz, now()))`,
+    [tid, A, text, byPerson, JSON.stringify(warnings), heldAt]);
 const conversation = (anchor: string, ...tids: string[]) =>
   db.exec(tids.map(t => `INSERT INTO public.case_conversations(thread_id, company_id, conversation_id) VALUES ('${t}','${A}','${anchor}');`).join("\n"));
 const choice = (tid: string, parent: string, state = "vantar") =>
@@ -285,7 +319,12 @@ describe("the proposal text", () => {
     // Only the two merges are replaced; nothing else existing is redefined or altered.
     const replaced = [...sql.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\(/g)].map(m => m[1]).sort();
     expect(replaced).toEqual(["estim_case_choose_target", "estim_case_merge", "estim_merge_email_thread", "estim_receive_email_store_only"]);
-    expect(sql).not.toMatch(/ALTER TABLE|CREATE TABLE|DROP /);
+    // The only new table is message_store_only; no existing table is altered or dropped.
+    expect(sql.match(/^(CREATE TABLE|ALTER TABLE|DROP)[^\n]*/gm)).toEqual([
+      "CREATE TABLE IF NOT EXISTS public.message_store_only (",
+      "ALTER TABLE public.message_store_only ENABLE ROW LEVEL SECURITY;",
+      "DROP POLICY IF EXISTS message_store_only_company_read ON public.message_store_only;",
+    ]);
     // The new e-mail rules never name WhatsApp; the case merge's new rules are gated on an e-mail target.
     expect(sql).not.toMatch(/'wa'|'whatsapp'/);
   });
@@ -302,9 +341,21 @@ describe("applying, idempotency, preflight and rollback", () => {
     const now = new Map(after.map(e => [key(e), e.detail]));
     expect([...was.keys()].filter(k => !now.has(k))).toEqual([]);
     expect([...now.keys()].filter(k => !was.has(k)).sort()).toEqual([
+      "column message_store_only.company_id",
+      "column message_store_only.created_at",
+      "column message_store_only.message_id",
+      "constraint message_store_only.message_store_only_company_id_fkey",
+      "constraint message_store_only.message_store_only_message_id_fkey",
+      "constraint message_store_only.message_store_only_pkey",
       "function estim_case_choose_target(uuid,uuid,integer)",
       "function estim_receive_email_store_only(uuid,jsonb,uuid)",
+      "policy message_store_only.message_store_only_company_read",
+      "relation message_store_only",
+      "relation message_store_only_company_idx",
+      "relation message_store_only_pkey",
     ]);
+    // Members may only read the marks; anon has no grant; the server writes them.
+    expect(now.get("relation message_store_only")).toMatch(/^r \{postgres=\w+\/postgres,authenticated=r\/postgres,service_role=\w+\/postgres\}$/);
     expect([...now.keys()].filter(k => was.has(k) && was.get(k) !== now.get(k)).sort()).toEqual(
       [`function ${PROC.case}`, `function ${PROC.email}`],
     );
@@ -458,6 +509,23 @@ describe("estim_case_merge through estim_case_choose (e-mail)", () => {
     await choice(YOUNG, PARENT);
   };
   const samma = () => r(MA, `SELECT public.estim_case_choose('${YOUNG}','samma') AS r`);
+  const ISO = (col: string) => `to_char(${col} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"+00:00"')`;
+  const heldAt = (tid: string) => one<string>(`SELECT ${ISO("held_at")} AS v FROM public.draft_person_holds WHERE thread_id = '${tid}'`);
+  /** What write-reply's readHold (supabase/functions/_shared/person-draft.ts) returns for the thread now. */
+  const writeReplyHold = async (tid: string) => {
+    const row = (await db.query(`SELECT person_text, by_person, ${ISO("held_at")} AS held_at, ai_text, warnings
+      FROM public.draft_person_holds WHERE thread_id = '${tid}'`)).rows[0] ?? null;
+    const messages = (await db.query<{ from: string; text: string; created_at: string }>(`SELECT "from", text, ${ISO("created_at")} AS created_at
+      FROM public.messages WHERE thread_id = '${tid}' ORDER BY created_at`)).rows;
+    const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: row, error: null }) };
+    return readHold({ from: () => query }, A, tid, messages);
+  };
+  /** A customer message as estim_receive_email stores it: the message and the draft reset in one transaction. */
+  const receive = (tid: string) => db.exec(`BEGIN;
+    INSERT INTO public.messages(company_id, thread_id, "from", channel, text) VALUES ('${A}','${tid}','kund','email','Hallå?');
+    INSERT INTO public.drafts(company_id,thread_id,channel,text,needs_review) VALUES('${A}','${tid}','email','',true)
+    ON CONFLICT(thread_id) DO UPDATE SET text='',needs_review=true,edited=false;
+    COMMIT;`);
 
   it("refuses a won target and changes nothing", async () => {
     await seed({ parentStatus: "vunnen" });
@@ -467,32 +535,83 @@ describe("estim_case_merge through estim_case_choose (e-mail)", () => {
     expect(await snapshot()).toEqual(before);
   });
 
-  it("moves a person's edited draft to the target's hold with its warnings, warns, and creates the target's draft row", async () => {
+  it("puts a person's edited draft into the target's draft, holds it with the target's AI text as the suggestion, and warns", async () => {
     await seed();
     await draftRow(YOUNG, "Hej Anna! Vi tar altanbelysningen också.", true, ["Kontrollera antal"]);
-    expect(await samma()).toEqual({ id: PARENT, merged_from: YOUNG, choice: "samma", warnings: ["person_draft_held"] });
-    expect(await holdOf(PARENT)).toEqual({
-      person_text: "Hej Anna! Vi tar altanbelysningen också.", by_person: true, warnings: ["Kontrollera antal"], ai_text: null,
+    await draftRow(PARENT, "AI:s utkast för laddboxen", false, ["AI-varning"]);
+    expect(await samma()).toEqual({ id: PARENT, merged_from: YOUNG, choice: "samma", warnings: ["person_draft_moved"] });
+    expect(await draftOf(PARENT)).toEqual({
+      text: "Hej Anna! Vi tar altanbelysningen också.", edited: true, warnings: ["Kontrollera antal"], needs_review: true, channel: "email",
     });
-    expect(await draftOf(PARENT)).toEqual({ text: "", edited: false, warnings: [], needs_review: true, channel: "email" });
+    expect(await holdOf(PARENT)).toEqual({
+      person_text: "Hej Anna! Vi tar altanbelysningen också.", by_person: true, warnings: ["Kontrollera antal"], ai_text: "AI:s utkast för laddboxen",
+    });
+    expect(await one<unknown>(`SELECT ai_warnings AS v FROM public.draft_person_holds WHERE thread_id = '${PARENT}'`)).toEqual(["AI-varning"]);
+    // Held at the newest customer message (now in the target), so write-reply's job for it takes the person's text.
+    expect(await heldAt(PARENT)).toBe("2026-12-10T10:00:00.000000+00:00");
+    expect(await writeReplyHold(PARENT)).toMatchObject({ person_text: "Hej Anna! Vi tar altanbelysningen också.", by_person: true });
     expect(await exists(YOUNG)).toBe(false);
   });
 
-  it("moves a held person text of the merged case when its draft is the AI's, and replaces an AI-only hold on the target", async () => {
+  it("creates the target's draft row with the person's text when the target had none", async () => {
+    await seed();
+    await draftRow(YOUNG, "Min text", true);
+    await samma();
+    expect(await draftOf(PARENT)).toEqual({ text: "Min text", edited: true, warnings: [], needs_review: true, channel: "email" });
+    expect(await holdOf(PARENT)).toEqual({ person_text: "Min text", by_person: true, warnings: [], ai_text: null });
+  });
+
+  it("keeps the person's text through the customer's next message (the applied trigger holds it as a person's text)", async () => {
+    await seed();
+    await draftRow(YOUNG, "Min text", true, ["Kontrollera"]);
+    await draftRow(PARENT, "AI-text i målet", false);
+    await samma();
+    await receive(PARENT);
+    expect(await draftOf(PARENT)).toMatchObject({ text: "", edited: false });
+    expect(await holdOf(PARENT)).toEqual({ person_text: "Min text", by_person: true, warnings: ["Kontrollera"], ai_text: null });
+    expect(await writeReplyHold(PARENT)).toMatchObject({ person_text: "Min text", by_person: true, warnings: ["Kontrollera"] });
+  });
+
+  it("holds the text now when the company wrote last in the target, so the app still offers it", async () => {
+    await seed();
+    await message(id(13), PARENT, "2026-12-11T10:00:00Z", { from: "vv" });
+    await draftRow(YOUNG, "Min text", true);
+    await samma();
+    expect(await one<boolean>(`SELECT held_at > '2026-12-11T10:00:00Z' AS v FROM public.draft_person_holds WHERE thread_id = '${PARENT}'`)).toBe(true);
+    expect(await draftOf(PARENT)).toMatchObject({ text: "Min text", edited: true });
+  });
+
+  it("moves a fresh held person text of the merged case when its draft is the AI's", async () => {
     await seed();
     await draftRow(YOUNG, "AI-utkast", false);
     await holdRow(YOUNG, "Personens text", true, ["Varning"]);
-    await holdRow(PARENT, "Ett AI-utkast som hölls", false);
     await draftRow(PARENT, "AI-text i målet", false);
-    expect(await samma()).toEqual({ id: PARENT, merged_from: YOUNG, choice: "samma", warnings: ["person_draft_held"] });
-    expect(await holdOf(PARENT)).toEqual({ person_text: "Personens text", by_person: true, warnings: ["Varning"], ai_text: null });
-    expect(await draftOf(PARENT)).toMatchObject({ text: "AI-text i målet", edited: false });
+    expect(await samma()).toEqual({ id: PARENT, merged_from: YOUNG, choice: "samma", warnings: ["person_draft_moved"] });
+    expect(await draftOf(PARENT)).toMatchObject({ text: "Personens text", edited: true, warnings: ["Varning"] });
+    expect(await holdOf(PARENT)).toEqual({ person_text: "Personens text", by_person: true, warnings: ["Varning"], ai_text: "AI-text i målet" });
   });
 
-  it("refuses when the target already holds a person's text or its own draft is a person's text", async () => {
+  it("ignores a stale held text of the merged case: older than its newest customer message, or answered since", async () => {
+    await seed();
+    await draftRow(YOUNG, "AI-utkast", false);
+    await holdRow(YOUNG, "Gammal text", true, [], "2026-12-10T09:00:00Z");
+    expect(await samma()).toEqual({ id: PARENT, merged_from: YOUNG, choice: "samma" });
+    expect(await count("draft_person_holds")).toBe(0);
+    expect(await draftOf(PARENT)).toMatchObject({ text: "", edited: false });
+
+    await db.close();
+    db = await database();
+    await seed();
+    await message(id(14), YOUNG, "2026-12-10T11:00:00Z", { from: "vv" });
+    await holdRow(YOUNG, "Besvarad text", true, [], "2026-12-10T10:30:00Z");
+    expect(await samma()).toEqual({ id: PARENT, merged_from: YOUNG, choice: "samma" });
+    expect(await count("draft_person_holds")).toBe(0);
+  });
+
+  it("refuses when both cases have a person's text: a fresh target hold or the target's edited draft", async () => {
     await seed();
     await draftRow(YOUNG, "Min text i det nya ärendet", true);
-    await holdRow(PARENT, "Min äldre text i målet", true);
+    await holdRow(PARENT, "Min färska text i målet", true);
     let before = await snapshot();
     expect(await samma()).toMatch(/Person draft conflict/);
     expect(await snapshot()).toEqual(before);
@@ -502,6 +621,14 @@ describe("estim_case_merge through estim_case_choose (e-mail)", () => {
     before = await snapshot();
     expect(await samma()).toMatch(/Person draft conflict/);
     expect(await snapshot()).toEqual(before);
+  });
+
+  it("replaces a stale person hold on the target instead of refusing (nobody can see it)", async () => {
+    await seed();
+    await draftRow(YOUNG, "Min text", true);
+    await holdRow(PARENT, "Veckogammal text", true, [], "2026-12-01T00:00:00Z");
+    expect(await samma()).toEqual({ id: PARENT, merged_from: YOUNG, choice: "samma", warnings: ["person_draft_moved"] });
+    expect(await holdOf(PARENT)).toMatchObject({ person_text: "Min text", by_person: true });
   });
 
   it("deletes an AI-only draft as today, with no hold and no warning", async () => {
@@ -598,6 +725,11 @@ describe("estim_receive_email_store_only", () => {
     expect(await draftOf(T)).toEqual(before);
     expect(await count("ai_jobs")).toBe(0);
     expect(await count("draft_person_holds")).toBe(0);
+    // Marked, so readers of "the latest customer message" can skip it; members read their own company's marks only.
+    expect(await count("message_store_only", `message_id = '${mid}' AND company_id = '${A}'`)).toBe(1);
+    expect(await as(MA, `SELECT message_id FROM public.message_store_only`)).toEqual([{ message_id: mid }]);
+    expect(await as(MB, `SELECT message_id FROM public.message_store_only`)).toEqual([]);
+    expect(await as(MA, `DELETE FROM public.message_store_only`)).toMatch(/permission denied/);
     expect((await db.query(`SELECT thread_id, "from", channel, text, provider_message_id, rfc_message_id, in_reply_to, email_subject, sent_at
       FROM public.messages WHERE id = '${mid}'`)).rows[0]).toEqual({
       thread_id: T, from: "kund", channel: "email", text: "Nyhetsbrev från leverantören", provider_message_id: "p-1",
@@ -621,7 +753,10 @@ describe("estim_receive_email_store_only", () => {
     await store();
     expect(await one<string>(`SELECT status AS v FROM public.threads WHERE id = '${T}'`)).toBe("vunnen");
     expect(await store()).toEqual({ duplicate: true });
+    // A provider retry after the thread was merged away is still a duplicate, not a refusal.
+    expect(await store({}, id(99))).toEqual({ duplicate: true });
     expect(await count("messages")).toBe(2);
+    expect(await count("message_store_only")).toBe(1);
   });
 
   it("refuses a WhatsApp thread, another company's thread, a completed case, empty text, an inactive company and callers other than the server", async () => {

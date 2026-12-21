@@ -14,25 +14,40 @@
 --    - refuses 'Different customer' unless both threads have the same customer row, or both have a known address and
 --      the addresses are equal (case and surrounding spaces ignored). A thread's address is its customer's email, or,
 --      for a sender waiting for approval (customer without email), threads.pending_sender->>'email'. Before this,
---      customer B's mail could be merged into customer A's thread and the next reply went to A (DG A4).
+--      customer B's mail could be merged into customer A's thread and the next reply went to A (DG A4). It also
+--      refuses a customer who wrote from a second address (the inbox may suggest that merge): the app should map
+--      'Different customer' to "Olika kunder: slå ihop kunderna först"; header proof is not accepted here.
 --    - after the merge the kept thread has a drafts row (an empty one is created when it had none; an existing draft
 --      is never changed), so the next AI reply has a row to land in (IR 1.1 / item 19).
 -- 2. estim_case_merge(cid, actor, src, target), same signature and grants; for an e-mail kept thread (target):
 --    - refuses 'Case won' when the target is 'vunnen' (IR 1.5 / item 7);
 --    - a person's text in the merged-away case is not deleted: src's draft when a person edited it (edited, not
---      blank), else src's held person text (draft_person_holds.by_person), moves with its warnings to the target's
---      draft_person_holds row (by_person true, held now, no AI suggestion), and the result carries
---      warnings: ["person_draft_held"]. A target hold that is only an AI draft (by_person false) is replaced. The
---      merge is refused 'Person draft conflict' when the target already holds a person's text, or its own draft is
---      a person's text, because putting either back would then replace the other person text;
+--      blank), else src's fresh held person text, becomes the target's draft (edited, needs_review, its warnings),
+--      and the result carries warnings: ["person_draft_moved"]. Being edited, no automatic send takes it, and at the
+--      next customer message the applied keep_person_draft trigger holds it as a person's text. The same text is
+--      also written to the target's draft_person_holds row (by_person, the target's previous AI draft as the
+--      suggestion ai_text), held at the target's newest customer message when that came after the company's last
+--      message, so write-reply's holdApplies (PERSON_DRAFT_KEEP) puts it back after the AI run the app starts, and
+--      the app's holdIsFresh offers it back; otherwise held now. With PERSON_DRAFT_KEEP off an AI run started by the
+--      app may still replace the draft, as for any person's draft today (D2: startCaseAi checks first);
+--    - a hold is fresh as holdApplies/holdIsFresh read it: held at or after the thread's newest customer message and
+--      after its newest company (vv/ai) message. Holds are never removed on send, so stale ones are ignored on both
+--      sides. The merge is refused 'Person draft conflict' only when both cases have a person's text (an edited draft
+--      or a fresh by_person hold); a stale or AI-only target hold is replaced;
+--    - person saves write drafts without locking the thread, so both cases' drafts and holds rows are locked before
+--      they are read;
 --    - the target gets a drafts row when it has none, as in 1.
 -- 3. estim_receive_email_store_only(cid, payload, target_thread), server only, new: stores a customer e-mail in an
 --    existing e-mail thread (for B3: an 'ovrigt' mail that a header links to one of our threads) without touching the
 --    thread's draft and without an AI job. Same company lock, text limits and duplicate check (provider_message_id) as
---    estim_receive_email. The thread is marked unread and last_message_at moves; status, draft text, edited,
+--    estim_receive_email (the duplicate check before the thread lookup, so a retry after a merge is still a
+--    duplicate). The thread is marked unread and last_message_at moves; status, draft text, edited,
 --    warnings and needs_review stay as they are (a missing drafts row is created empty, as the other receives do).
 --    A completed case refuses 'Case completed'. It writes the audit event 'Mejl sparat utan AI' with thread_id and
---    message_id, so the notice worker can tell such a message from one that waits for the AI.
+--    message_id, and records the message in the new table message_store_only (message_id, company_id; members read
+--    their company's rows). NO CALLER MAY USE THIS FUNCTION until every reader of "the latest customer message"
+--    skips those ids: the auto-send gate (A1), the notice worker (C), CASES one reply, THANKS_NO_REPLY, the question
+--    list and the ai_jobs message binding trigger.
 -- 4. estim_case_choose_target(tid, target, expected_version), signed-in members, new: the 'samma' choice with a
 --    chosen target instead of the stored parent. Locks the choice row and both threads; refuses unless the target is
 --    another case of the same conversation, neither case is completed or won, and the target's newest quote version
@@ -41,15 +56,20 @@
 --    not an overload of estim_case_choose(tid, choice), so the existing two-argument PostgREST calls stay
 --    unambiguous.
 --
+-- Not changed (known, same as today): an e-mail case merge still deletes src's 'utkast' quote even with hand edits;
+-- the drafts row and the person-text rules are e-mail only (WhatsApp, form and sms merges are unchanged on purpose);
+-- the lock order between a receive (companies FOR UPDATE) and a merge (threads FOR UPDATE, FK key-share locks) is the
+-- same class of deadlock risk as today's merge.
+--
 -- Preflight: stops unless the tables above exist (draft_person_holds with its warnings column) and each replaced
 -- function has the applied body or the body this file installs (md5 of the body without CR, as
 -- docs/channels/autoreply-price-guard.sql explains; the test proves the first ones are the applied bodies):
 --   estim_merge_email_thread  (migration 20261126154532)   8b2b0d7d5b445642efc55eaca6183de6
 --   estim_merge_email_thread  (this file)                  fb6108d2fb9935f12cc1dab391c53a40
 --   estim_case_merge          (case-conversations.sql)     db32aa9222cfd4e61f83b8a58141dff0
---   estim_case_merge          (this file)                  e4bcf304d5e993b64d6a3b2a923dd430
+--   estim_case_merge          (this file)                  3f56defccd3f372c861984a969ab8b24
 -- The replaced bodies are the applied text with only the edits listed in docs/channels/tests/merge-guards-sql.test.ts.
--- Nothing calls the two new functions until the app (D2/G) and the intake (B3) use them, with a fallback to today's
+-- New objects: the two functions and the table message_store_only. Nothing calls the two new functions until the app (D2/G) and the intake (B3) use them, with a fallback to today's
 -- calls while they are missing (PGRST202 / 42883). Undo: docs/channels/merge-guards-rollback.sql. One transaction;
 -- safe to run again.
 
@@ -79,7 +99,7 @@ BEGIN
   IF merge_email_sum NOT IN ('8b2b0d7d5b445642efc55eaca6183de6', 'fb6108d2fb9935f12cc1dab391c53a40') THEN
     RAISE EXCEPTION 'estim_merge_email_thread differs from the expected version (%); stop and compare before applying', merge_email_sum;
   END IF;
-  IF case_merge_sum NOT IN ('db32aa9222cfd4e61f83b8a58141dff0', 'e4bcf304d5e993b64d6a3b2a923dd430') THEN
+  IF case_merge_sum NOT IN ('db32aa9222cfd4e61f83b8a58141dff0', '3f56defccd3f372c861984a969ab8b24') THEN
     RAISE EXCEPTION 'estim_case_merge differs from the expected version (%); stop and compare before applying', case_merge_sum;
   END IF;
 END $pre$;
@@ -143,7 +163,8 @@ GRANT EXECUTE ON FUNCTION public.estim_merge_email_thread(uuid,uuid) TO authenti
 -- quote draft go, and src is deleted.
 CREATE OR REPLACE FUNCTION public.estim_case_merge(cid uuid, actor uuid, src uuid, target uuid)
 RETURNS jsonb LANGUAGE plpgsql SET search_path TO 'public' AS $function$
-DECLARE email_case boolean := false; held text; held_warnings jsonb; warned jsonb := '{}'::jsonb;
+DECLARE email_case boolean := false; held text; held_warnings jsonb; ai_kept text; ai_kept_warnings jsonb;
+  last_kund timestamptz; last_ours timestamptz; warned jsonb := '{}'::jsonb;
 BEGIN
   IF cid IS NULL OR actor IS NULL OR src IS NULL OR target IS NULL OR src = target THEN RAISE EXCEPTION 'Not allowed'; END IF;
   PERFORM 1 FROM public.threads WHERE id IN (src, target) AND company_id = cid ORDER BY id FOR UPDATE;
@@ -161,18 +182,34 @@ BEGIN
   IF EXISTS (SELECT 1 FROM public.quotes WHERE company_id = cid AND thread_id = src AND status <> 'utkast')
      OR EXISTS (SELECT 1 FROM public.sent_quotes WHERE thread_id = src)
      OR EXISTS (SELECT 1 FROM public.samtal_calls WHERE thread_id = src) THEN RAISE EXCEPTION 'Has quotes'; END IF;
-  -- E-mail only: a person's text in src (an edited draft, else a held person text) is kept as the target's hold.
+  -- E-mail only: a person's text in src (an edited draft, else a fresh held person text) becomes the target's draft.
+  -- A hold is fresh as write-reply's holdApplies and the app's holdIsFresh read it: held at or after the thread's
+  -- newest customer message and after its newest company message. Person saves write drafts without locking the
+  -- thread, so the rows read here are locked first.
   IF email_case THEN
+    PERFORM 1 FROM public.drafts WHERE company_id = cid AND thread_id IN (src, target) ORDER BY thread_id FOR UPDATE;
+    PERFORM 1 FROM public.draft_person_holds WHERE company_id = cid AND thread_id IN (src, target) ORDER BY thread_id FOR UPDATE;
     SELECT d.text, d.warnings INTO held, held_warnings FROM public.drafts d
     WHERE d.company_id = cid AND d.thread_id = src AND d.edited AND btrim(d.text) <> '';
     IF held IS NULL THEN
       SELECT h.person_text, h.warnings INTO held, held_warnings FROM public.draft_person_holds h
-      WHERE h.company_id = cid AND h.thread_id = src AND h.by_person;
+      WHERE h.company_id = cid AND h.thread_id = src AND h.by_person
+        AND h.held_at >= (SELECT max(m.created_at) FROM public.messages m WHERE m.company_id = cid AND m.thread_id = src AND m."from" = 'kund')
+        AND h.held_at > coalesce((SELECT max(m.created_at) FROM public.messages m
+                                  WHERE m.company_id = cid AND m.thread_id = src AND m."from" IN ('vv', 'ai')), '-infinity');
     END IF;
     IF held IS NOT NULL AND (
-         EXISTS (SELECT 1 FROM public.draft_person_holds h WHERE h.company_id = cid AND h.thread_id = target AND h.by_person)
-      OR EXISTS (SELECT 1 FROM public.drafts d WHERE d.company_id = cid AND d.thread_id = target AND d.edited AND btrim(d.text) <> '')) THEN
+         EXISTS (SELECT 1 FROM public.drafts d WHERE d.company_id = cid AND d.thread_id = target AND d.edited AND btrim(d.text) <> '')
+      OR EXISTS (SELECT 1 FROM public.draft_person_holds h WHERE h.company_id = cid AND h.thread_id = target AND h.by_person
+        AND h.held_at >= (SELECT max(m.created_at) FROM public.messages m WHERE m.company_id = cid AND m.thread_id = target AND m."from" = 'kund')
+        AND h.held_at > coalesce((SELECT max(m.created_at) FROM public.messages m
+                                  WHERE m.company_id = cid AND m.thread_id = target AND m."from" IN ('vv', 'ai')), '-infinity'))) THEN
       RAISE EXCEPTION 'Person draft conflict';
+    END IF;
+    -- The target's own AI text (not a person's: checked above) stays offered as the suggestion beside the person's text.
+    IF held IS NOT NULL THEN
+      SELECT d.text, d.warnings INTO ai_kept, ai_kept_warnings FROM public.drafts d
+      WHERE d.company_id = cid AND d.thread_id = target AND btrim(d.text) <> '';
     END IF;
   END IF;
   UPDATE public.messages SET thread_id = target WHERE company_id = cid AND thread_id = src;
@@ -188,13 +225,25 @@ BEGIN
     INSERT INTO public.drafts(company_id, thread_id, channel, text, needs_review) VALUES (cid, target, 'email', '', true)
     ON CONFLICT (thread_id) DO NOTHING;
     IF held IS NOT NULL THEN
-      INSERT INTO public.draft_person_holds(thread_id, company_id, person_text, by_person, held_at, warnings)
-        VALUES (target, cid, left(held, 20000), true, now(),
-                CASE WHEN jsonb_typeof(held_warnings) = 'array' THEN held_warnings ELSE '[]'::jsonb END)
+      held_warnings := CASE WHEN jsonb_typeof(held_warnings) = 'array' THEN held_warnings ELSE '[]'::jsonb END;
+      -- The person's text is the target's draft (edited, so no automatic send takes it and the next customer message
+      -- keeps it through keep_person_draft as a person's hold).
+      UPDATE public.drafts SET text = held, edited = true, needs_review = true, warnings = held_warnings
+      WHERE company_id = cid AND thread_id = target;
+      -- The same text is held, so the app can offer it back if an AI run replaces the draft, with the target's AI text
+      -- as the suggestion. Held at the newest customer message when it came after the company's last message (then
+      -- write-reply's holdApplies takes it for that message's job), else now.
+      SELECT max(m.created_at) FILTER (WHERE m."from" = 'kund'), max(m.created_at) FILTER (WHERE m."from" IN ('vv', 'ai'))
+      INTO last_kund, last_ours FROM public.messages m WHERE m.company_id = cid AND m.thread_id = target;
+      INSERT INTO public.draft_person_holds(thread_id, company_id, person_text, by_person, held_at, warnings, ai_text, ai_warnings, ai_at)
+        VALUES (target, cid, left(held, 20000), true,
+                CASE WHEN last_kund > coalesce(last_ours, '-infinity') THEN last_kund ELSE now() END, held_warnings,
+                left(ai_kept, 20000), CASE WHEN jsonb_typeof(ai_kept_warnings) = 'array' THEN ai_kept_warnings ELSE '[]'::jsonb END,
+                CASE WHEN ai_kept IS NULL THEN NULL ELSE now() END)
       ON CONFLICT (thread_id) DO UPDATE
-        SET person_text = EXCLUDED.person_text, by_person = true, held_at = EXCLUDED.held_at,
-            warnings = EXCLUDED.warnings, ai_text = NULL, ai_warnings = '[]'::jsonb, ai_at = NULL;
-      warned := jsonb_build_object('warnings', jsonb_build_array('person_draft_held'));
+        SET person_text = EXCLUDED.person_text, by_person = true, held_at = EXCLUDED.held_at, warnings = EXCLUDED.warnings,
+            ai_text = EXCLUDED.ai_text, ai_warnings = EXCLUDED.ai_warnings, ai_at = EXCLUDED.ai_at;
+      warned := jsonb_build_object('warnings', jsonb_build_array('person_draft_moved'));
     END IF;
   END IF;
   DELETE FROM public.quotes WHERE company_id = cid AND thread_id = src AND status = 'utkast';
@@ -209,7 +258,24 @@ BEGIN
 END $function$;
 REVOKE ALL ON FUNCTION public.estim_case_merge(uuid, uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
 
--- 3. Server only: an e-mail stored in an existing e-mail thread without touching its draft and without an AI job.
+-- 3. Messages stored without AI. Every reader of "the latest customer message" (the auto-send gate, CASES one reply,
+-- THANKS_NO_REPLY, the question list, the ai_jobs message binding, the notice worker) must skip these ids before any
+-- caller uses estim_receive_email_store_only. Written only by that function; members of the company may read.
+CREATE TABLE IF NOT EXISTS public.message_store_only (
+  message_id uuid PRIMARY KEY REFERENCES public.messages(id) ON DELETE CASCADE,
+  company_id uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS message_store_only_company_idx ON public.message_store_only(company_id);
+REVOKE ALL ON public.message_store_only FROM PUBLIC, anon, authenticated;
+GRANT SELECT ON public.message_store_only TO authenticated;
+GRANT ALL ON public.message_store_only TO service_role;
+ALTER TABLE public.message_store_only ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS message_store_only_company_read ON public.message_store_only;
+CREATE POLICY message_store_only_company_read ON public.message_store_only FOR SELECT TO authenticated
+  USING (company_id = public.my_company());
+
+-- Server only: an e-mail stored in an existing e-mail thread without touching its draft and without an AI job.
 CREATE OR REPLACE FUNCTION public.estim_receive_email_store_only(cid uuid, payload jsonb, target_thread uuid)
 RETURNS jsonb LANGUAGE plpgsql SET search_path TO 'public' AS $function$
 DECLARE t public.threads; mid uuid; stamp timestamptz := coalesce((payload->>'sent_at')::timestamptz, now());
@@ -219,16 +285,18 @@ BEGIN
   PERFORM 1 FROM public.companies WHERE id = cid AND active FOR UPDATE;
   IF NOT FOUND THEN RAISE EXCEPTION 'Inactive company'; END IF;
   IF length(trim(coalesce(payload->>'text', ''))) = 0 OR length(payload->>'text') > 30000 THEN RAISE EXCEPTION 'Invalid message'; END IF;
-  SELECT * INTO t FROM public.threads WHERE id = target_thread AND company_id = cid AND channel = 'email' FOR UPDATE;
-  IF NOT FOUND THEN RAISE EXCEPTION 'Not allowed'; END IF;
+  -- Before the thread lookup, as estim_receive_email: a retry after the thread was merged away is still a duplicate.
   IF pid IS NOT NULL AND EXISTS (SELECT 1 FROM public.messages WHERE company_id = cid AND channel = 'email' AND provider_message_id = pid) THEN
     RETURN jsonb_build_object('duplicate', true);
   END IF;
+  SELECT * INTO t FROM public.threads WHERE id = target_thread AND company_id = cid AND channel = 'email' FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'Not allowed'; END IF;
   IF EXISTS (SELECT 1 FROM public.thread_cases WHERE thread_id = t.id AND completed_at IS NOT NULL) THEN RAISE EXCEPTION 'Case completed'; END IF;
   INSERT INTO public.messages(company_id, thread_id, "from", channel, text, provider_message_id, rfc_message_id, in_reply_to, sent_at, email_subject)
   VALUES (cid, t.id, 'kund', 'email', payload->>'text', pid, nullif(payload->>'rfc_message_id', ''), nullif(payload->>'in_reply_to', ''), stamp,
     nullif(payload->>'email_subject', ''))
   RETURNING id INTO mid;
+  INSERT INTO public.message_store_only(message_id, company_id) VALUES (mid, cid);
   -- Status and draft stay; only an absent draft row is created (empty), as the other receives do.
   UPDATE public.threads SET read = false, last_message_at = greatest(last_message_at, stamp) WHERE id = t.id;
   INSERT INTO public.drafts(company_id, thread_id, channel, text, needs_review) VALUES (cid, t.id, 'email', '', true)

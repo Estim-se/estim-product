@@ -1,10 +1,11 @@
--- Rollback of docs/channels/merge-guards.sql. Drops estim_case_choose_target and estim_receive_email_store_only and
--- puts back the applied bodies of estim_merge_email_thread (migration 20261126154532) and estim_case_merge
+-- Rollback of docs/channels/merge-guards.sql. Drops estim_case_choose_target, estim_receive_email_store_only and the
+-- table message_store_only (the marks on messages stored without AI are lost; the messages stay), and puts back the
+-- applied bodies of estim_merge_email_thread (migration 20261126154532) and estim_case_merge
 -- (docs/channels/case-conversations.sql), with their signatures and grants. Callers fall back to today's calls when the
 -- new functions are missing (PGRST202 / 42883). Rows written while the file was applied stay: draft rows it created
--- (empty or since written), person texts it held in draft_person_holds, messages stored without AI and their audit
--- events. Each body is restored only when it is this file's body or already the applied one (md5 without CR, as in
--- merge-guards.sql); any other body stops the rollback. One transaction; safe to run again.
+-- (empty or since written), person texts it moved into drafts or held in draft_person_holds, messages stored without
+-- AI and their audit events. Each body is restored only when it is this file's body or already the applied one (md5
+-- without CR, as in merge-guards.sql); any other body stops the rollback. One transaction; safe to run again.
 BEGIN;
 
 DO $pre$
@@ -18,13 +19,14 @@ BEGIN
   IF merge_email_sum IS NULL OR merge_email_sum NOT IN ('8b2b0d7d5b445642efc55eaca6183de6', 'fb6108d2fb9935f12cc1dab391c53a40') THEN
     RAISE EXCEPTION 'estim_merge_email_thread is not the merge-guards or applied version (%); stop and compare', merge_email_sum;
   END IF;
-  IF case_merge_sum IS NULL OR case_merge_sum NOT IN ('db32aa9222cfd4e61f83b8a58141dff0', 'e4bcf304d5e993b64d6a3b2a923dd430') THEN
+  IF case_merge_sum IS NULL OR case_merge_sum NOT IN ('db32aa9222cfd4e61f83b8a58141dff0', '3f56defccd3f372c861984a969ab8b24') THEN
     RAISE EXCEPTION 'estim_case_merge is not the merge-guards or applied version (%); stop and compare', case_merge_sum;
   END IF;
 END $pre$;
 
 DROP FUNCTION IF EXISTS public.estim_case_choose_target(uuid, uuid, integer);
 DROP FUNCTION IF EXISTS public.estim_receive_email_store_only(uuid, jsonb, uuid);
+DROP TABLE IF EXISTS public.message_store_only;
 
 CREATE OR REPLACE FUNCTION public.estim_merge_email_thread(source_tid uuid, target_tid uuid)
  RETURNS jsonb
