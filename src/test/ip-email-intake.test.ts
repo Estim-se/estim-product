@@ -217,6 +217,10 @@ describe('IP-B1 loop protection', () => {
     await sendReplyWithRfcId({ ...args, autoReplyHeaders: true });
     expect(headersOf(requests.at(-1)!)).toEqual(AUTO_REPLY_HEADERS);
     expect(AUTO_REPLY_HEADER_TIERS[1]!.every(h => h.name.startsWith('X-'))).toBe(true);
+    // Delivery reports (NDR/DR) are not suppressed: a bounced AI reply must still come back.
+    for (const tier of AUTO_REPLY_HEADER_TIERS) {
+      expect(tier.find(h => h.name === 'X-Auto-Response-Suppress')?.value).toBe('OOF, AutoReply');
+    }
 
     requests.length = 0;
     sendStatus.push(400);
@@ -238,6 +242,22 @@ describe('IP-B1 loop protection', () => {
     sends = requests.filter(r => r.url.endsWith('/emails/send'));
     expect(sends.map(headersOf)).toEqual([AUTO_REPLY_HEADERS, AUTO_REPLY_HEADER_TIERS[1]]);
     expect(unipileSent.id).toBe('u1@unipile.test');
+
+    // Unipile's threaded send answered 404 (the mail is gone from this mailbox): the new-mail retry keeps the headers.
+    requests.length = 0;
+    sendStatus.push(404);
+    await sendReplyWithRfcId({ ...args, grantId: 'acc_1', replyToMessageId: 'gone', autoReplyHeaders: true });
+    sends = requests.filter(r => r.url.endsWith('/emails/send'));
+    expect(sends.map(headersOf)).toEqual([AUTO_REPLY_HEADERS, AUTO_REPLY_HEADERS]);
+    expect(sends.map(r => (JSON.parse(r.body) as Row)['reply_to_provider_id'])).toEqual(['gone', undefined]);
+
+    // ... and when the new mail is then refused for its headers, the next tier starts again from the threaded send.
+    requests.length = 0;
+    sendStatus.push(404, 400);
+    await sendReplyWithRfcId({ ...args, grantId: 'acc_1', replyToMessageId: 'gone', autoReplyHeaders: true });
+    sends = requests.filter(r => r.url.endsWith('/emails/send'));
+    expect(sends.map(headersOf)).toEqual([AUTO_REPLY_HEADERS, AUTO_REPLY_HEADERS, AUTO_REPLY_HEADER_TIERS[1]]);
+    expect(sends.map(r => (JSON.parse(r.body) as Row)['reply_to_provider_id'])).toEqual(['gone', undefined, 'gone']);
 
     requests.length = 0;
     await sendReplyWithRfcId({ ...args, grantId: 'acc_1', autoReplyHeaders: true });
@@ -380,6 +400,14 @@ describe('IP-B2 in ingestMail', () => {
     expect(db.rows('threads')[0]!['pending_sender']).toEqual({ name: null, email: 'anna@kund.se', phone: null, source: 'no_reply' });
     expect(draftWarnings()).toContain(REPLY_TO_LEAD_WARNING);
 
+    // No auto-send proof for a quarantined mail: the reply would go to an address a person approves later.
+    db = pipelineDb();
+    env['CHANNEL_AUTOREPLY'] = 'email';
+    await run(mail({ fromEmail: 'noreply@formular.se', intake: { replyTo: 'anna@kund.se' } }));
+    expect(stored()).toBe(true);
+    expect(db.calls.some(c => c.startsWith('rpc.estim_record_email_sender_proof'))).toBe(false);
+    delete env['CHANNEL_AUTOREPLY'];
+
     db = pipelineDb();
     await run(mail({ fromEmail: 'noreply@formular.se', intake: {} }));
     expect((db.rows('threads')[0]!['pending_sender'] as Row)['email']).toBeNull();
@@ -414,7 +442,8 @@ describe('IP-B2 in ingestMail', () => {
     triage.body = { category: 'ovrigt', is_form_mail: false, customer: { name: null, email: null, phone: null } };
     await run(mail({ intake: { bulk: 'mailing_list' } }));
     expect(stored()).toBe(false);
-    // 'ovrigt' leaves through the triage branch (thread matching's, unchanged here), which audits from level 3.
+    // 'ovrigt' leaves through the triage branch (thread matching's, unchanged here), which audits from level 3 only;
+    // AGENTS.md says so. Auditing it with IP_EMAIL_INTAKE belongs to that branch (PR #405).
     expect(audits()).toEqual([]);
     db = pipelineDb();
     env['EMAIL_INBOUND_LEVEL'] = '3';
@@ -429,8 +458,16 @@ describe('IP-B2 in ingestMail', () => {
     expect(audits()).toEqual(['bulk']);
   });
 
-  it('sorts list mail within half of the sorting cap only', async () => {
-    const sorted = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `a${i}`, company_id: 'c1', step: 'triage-email', created_at: new Date().toISOString() }));
+  it('sorts list mail within half of the sorting cap only, counting real sorting calls, not the case classifier', async () => {
+    const sorted = (n: number, version = 'triage-email@1') =>
+      Array.from({ length: n }, (_, i) => ({ id: `a${i}`, company_id: 'c1', step: 'triage-email', prompt_version: version, created_at: new Date().toISOString() }));
+    db = pipelineDb({ ai_calls: sorted(8, 'case-classify-3') });
+    env['AI_TRIAGE_DAILY_CAP'] = '10';
+    await run(mail({ intake: { bulk: 'mailing_list' } }));
+    expect(requests.some(r => r.url.endsWith('/triage-email'))).toBe(true);
+    expect(stored()).toBe(true);
+    requests.length = 0;
+
     db = pipelineDb({ ai_calls: sorted(5) });
     env['AI_TRIAGE_DAILY_CAP'] = '10';
     await run(mail({ intake: { bulk: 'mailing_list' } }));
@@ -456,6 +493,19 @@ describe('IP-B2 in ingestMail', () => {
     expect(db.calls.find(c => c.startsWith('rpc.estim_receive_email'))).toContain('"mode":"join_thread"');
     expect(requests.some(r => r.url.endsWith('/triage-email'))).toBe(false);
     expect(db.calls.some(c => c.startsWith('rpc.estim_record_email_sender_proof'))).toBe(false);
+  });
+
+  it('control: an ordinary mail a header joins to our thread at level 2 does record the proof', async () => {
+    db = pipelineDb({
+      customers: [{ id: 'cu1', company_id: 'c1', email: 'kund@example.com' }],
+      threads: [{ id: 't0', company_id: 'c1', channel: 'email', customer_id: 'cu1', status: 'skickad' }],
+      messages: [{ id: 'our', company_id: 'c1', channel: 'email', from: 'vv', thread_id: 't0', rfc_message_id: 'our@foretag.se', provider_message_id: 'p0' }],
+    });
+    env['EMAIL_INBOUND_LEVEL'] = '2';
+    env['CHANNEL_AUTOREPLY'] = 'email';
+    await run(mail({ headers: [{ name: 'In-Reply-To', value: '<our@foretag.se>' }] }));
+    expect(db.calls.find(c => c.startsWith('rpc.estim_receive_email'))).toContain('"mode":"join_thread"');
+    expect(db.calls.some(c => c.startsWith('rpc.estim_record_email_sender_proof'))).toBe(true);
   });
 
   it('stores a mail without text of its own with a warning and no automatic-send proof', async () => {

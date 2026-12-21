@@ -32,16 +32,17 @@ export function emailFlagMayBeOn(env: EnvRead, flag: string): boolean {
 /**
  * Header sets for an AI reply (never a person's approved reply), tried in order: RFC 3834 plus our markers; then only
  * X- headers (Microsoft Graph refuses other custom headers); then none, so a marker can never cost the reply.
- * X-Auto-Response-Suppress keeps Exchange from answering an AI reply with an out-of-office.
+ * X-Auto-Response-Suppress keeps Exchange from answering an AI reply with an out-of-office or auto-reply; delivery
+ * reports (NDR, DR) are not suppressed, so a bounced AI reply still comes back.
  */
 export const AUTO_REPLY_HEADER_TIERS: readonly (readonly { name: string; value: string }[])[] = [
   [
     { name: "Auto-Submitted", value: "auto-replied" },
-    { name: "X-Auto-Response-Suppress", value: "All" },
+    { name: "X-Auto-Response-Suppress", value: "OOF, AutoReply" },
     { name: "X-Estim-Auto", value: "1" },
   ],
   [
-    { name: "X-Auto-Response-Suppress", value: "All" },
+    { name: "X-Auto-Response-Suppress", value: "OOF, AutoReply" },
     { name: "X-Estim-Auto", value: "1" },
   ],
 ];
@@ -317,7 +318,7 @@ export function unreadableWarning(n: number): string {
 
 /** Draft warning for a mail with no text of its own (only a subject, attachments or quoted text): never sent to automatically. */
 export const EMPTY_BODY_WARNING =
-  "Mejlet hade ingen egen text (bara ämne, bilagor eller citerad text). Läs det innan du svarar.";
+  "Mejlet hade ingen egen text (bara ämne, bilagor eller citerad text). Läs hela mejlet i inkorgen hos din e-post innan du svarar.";
 
 /** Quarantine warning when the suggested customer address comes from Reply-To. */
 export const REPLY_TO_LEAD_WARNING =

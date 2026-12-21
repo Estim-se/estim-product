@@ -151,12 +151,14 @@ export async function aiAllowed(
 export async function triageAllowed(db: SupabaseClient, companyId: string, share = 1): Promise<boolean> {
   if (Deno.env.get("AI_ENABLED") === "false") return false;
   const since = new Date(Date.now() - 86_400_000).toISOString();
-  const used = await db
+  const query = db
     .from("ai_calls")
     .select("id", { count: "exact", head: true })
     .eq("company_id", companyId)
-    .eq("step", "triage-email")
-    .gte("created_at", since);
+    .eq("step", "triage-email");
+  // The list-mail share counts only real sorting calls (TRIAGE_VERSION "triage-email@N"): the CASES classifier logs
+  // under the same step for both channels, and a busy case day must not drop list-mail leads.
+  const used = await (share < 1 ? query.ilike("prompt_version", "triage-email@%") : query).gte("created_at", since);
   return !used.error && (used.count ?? 0) < optNumber("AI_TRIAGE_DAILY_CAP", 200) * share;
 }
 
@@ -1162,6 +1164,9 @@ export async function ingestMail(
     !mail.noAutoProof &&
     !intake?.bulk &&
     !intake?.emptyBody &&
+    // IP_EMAIL_INTAKE: a quarantined mail's reply would go to an address a person approves later (a Reply-To or a
+    // form's address), which no check verified. Flag off: today's condition.
+    !(intake && quarantine.quarantine) &&
     !triageCapped &&
     !caseRouting?.plan.route.manualOnly &&
     !unverifiedReplyClaim(triageCategory, threadMatch) &&

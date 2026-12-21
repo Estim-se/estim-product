@@ -29,7 +29,6 @@ import {
   getMessage,
   grantOf,
   gunzip,
-  htmlToText,
   mailText,
   parseNotification,
   pointer,
@@ -62,9 +61,10 @@ declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void } | unde
 const MAX_BODY_CHARS = 8000;
 const MAX_WEBHOOK_BYTES = 1_000_000;
 const UNIPILE_RETRY_DELAYS_MS = [0, 5_000, 20_000];
-// IP_EMAIL_INTAKE: our own retries once Nylas has its answer (about 1.5 minutes in all, inside the Edge runtime's
-// background time). A database outage longer than that loses the mail; the ops alert names it.
-const NYLAS_BACKGROUND_DELAYS_MS = [0, 5_000, 20_000, 60_000];
+// IP_EMAIL_INTAKE: our own retries once Nylas has its answer, the same as Unipile's (25 s of delays), so the attempts,
+// sorting (at most 60 s) and the AI wait (at most 112 s) stay inside the Edge runtime's background time on a paid
+// plan. A database outage longer than the retries loses the mail; the ops alert names it.
+const NYLAS_BACKGROUND_DELAYS_MS = UNIPILE_RETRY_DELAYS_MS;
 
 const text = (body: string, status = 200) =>
   new Response(body, { status, headers: { "content-type": "text/plain" } });
@@ -349,12 +349,11 @@ async function processInbound(
   const offered = intake ? offeredAttachments(msg.attachments) : msg.attachments.filter((a) => !a.is_inline);
   const mailBody = mailText(msg.body ?? msg.snippet ?? "", MAX_BODY_CHARS);
   if (!mailBody && !intake) return {};
-  // IP_EMAIL_INTAKE: a mail with no text of its own is kept: the whole body unstripped (a customer may have answered
-  // inside the quote), else the subject or a placeholder; never sent to automatically (emptyBody).
+  // IP_EMAIL_INTAKE: a mail with no text of its own is kept with its subject or a placeholder, never the quoted text
+  // (it holds our own earlier reply, which must never count as the customer's words); a draft warning sends the person
+  // to the whole mail, and it is never sent to automatically (emptyBody).
   const emptyBody = !mailBody;
-  const cleaned = mailBody ||
-    htmlToText(msg.body ?? msg.snippet ?? "").trim().slice(0, MAX_BODY_CHARS) ||
-    emptyMailText(msg.subject, offered.length);
+  const cleaned = mailBody || emptyMailText(msg.subject, offered.length);
   // EMAIL_QUOTE_TRIM unset: `stored` is `cleaned` and nothing more is read.
   const stored = !mailBody ? cleaned : await receivedMailText(db, {
     companyId,
