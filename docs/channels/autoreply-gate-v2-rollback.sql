@@ -1,11 +1,39 @@
 -- Undo for docs/channels/autoreply-gate-v2.sql.
--- Puts the eleven replaced functions back exactly as they were (the bodies whose checksums the proposal's header
--- lists), then removes the triggers, the new functions, the new tables and the two new sender-proof columns. The
+-- Puts the thirteen replaced functions back exactly as they were (the bodies whose checksums the proposal's header
+-- lists), then removes the triggers, the new functions, the new tables and the three new sender-proof columns. The
 -- draft-origin records go with it (that part came with this file). Stored outcomes, reply kinds, person-started marks,
 -- notices and every recorded from_address and intake are lost; no draft, message, conversation, job or setting is
 -- changed. After it, automatic replies are decided exactly as before the proposal, for e-mail as for WhatsApp.
 -- Run it while no e-mail auto-reply is being sent. One transaction; safe to run again.
 BEGIN;
+
+-- 0. Enforced guard: stop unless every function is this proposal's version (or today's, when the rollback runs again).
+DO $pre$
+DECLARE
+  r record;
+  v_sum text;
+BEGIN
+  FOR r IN SELECT * FROM (VALUES
+    ('public.estim_record_reply_safety(uuid,text,text,integer)', '2e89b49fee76136a7526c136d1458f22', 'ead7bfdf17e4cf47ccb9259bd281bbe7'),
+    ('public._estim_channel_autoreply_build_snapshot(uuid,uuid,uuid,uuid)', '44b86bbdeb12be67e701c04285626ba9', '75bb489b0fa72acb99babf70bd9077ad'),
+    ('public.estim_channel_autoreply_prepare_send(uuid,uuid,uuid)', '7247b8e654990e31a8fcc1046e8e4145', 'ecb082f9da662b4f64e9cc75a5699486'),
+    ('public.estim_channel_autoreply_enqueue(uuid,uuid,timestamptz,timestamptz)', '99429efb3b5dca3229a727e450aec1e3', '88592b2bcd079474d3907f5d872389f2'),
+    ('public.estim_channel_autoreply_due(integer)', '409407b38914a9cc49ed11d0448b34ab', 'bc9333a0a6c8b58ed0c8fcc4d30de04d'),
+    ('public.estim_channel_autoreply_claim(uuid)', '4a8669bb740c87d332b6e94af64db292', '37825bd7b1f24039805081f65d5f0ea7'),
+    ('public.estim_channel_autoreply_hold(uuid,uuid,timestamptz)', '0d06bafc54d1d5e722f46e872d3948f1', '4b7db5ffce9dbd44083037be3ae600d9'),
+    ('public.estim_channel_autoreply_finish(uuid,uuid,text,text)', '33ec71f3b18a81318d0e29eec136ccd9', '259b7ab42448dd3d49e395eaa041c071'),
+    ('public.estim_channel_autoreply_record_delivery(uuid,uuid,uuid,boolean,text,text)', '8e6def67de19e1ef74deb33f378b41cf', '42bff613aa2e5f5c0667e41355dcdfd7'),
+    ('public.estim_channel_autoreply_verify_email_send(uuid)', 'b3d1ad2e8ff0698a5470cedab7e4fab0', 'ca39256322e878781e01bf2d83c34173'),
+    ('public.estim_channel_autoreply_abort_send(uuid,uuid,uuid)', 'de7da2be08c15c7a91c3f87144988858', '1fc1bbd8b36e4a3351df5ea5f010e760'),
+    ('public.estim_channel_autoreply_require_approval(uuid,uuid,text)', 'fdc573e0d31cf278b4e0862dc80896eb', '3244f9c7bc9cb08e392857b57ddb35f1'),
+    ('public.estim_finish_send(uuid,boolean,text,text)', '8669249921b1bab2f08babcb639f948f', 'ba03a8b058f4099e60ee0cbbb3148f45')
+  ) AS f(sig, today_md5, gate_md5) LOOP
+    SELECT md5(replace(p.prosrc, chr(13), '')) INTO v_sum FROM pg_proc p WHERE p.oid = to_regprocedure(r.sig);
+    IF v_sum IS NULL OR v_sum NOT IN (r.gate_md5, r.today_md5) THEN
+      RAISE EXCEPTION '% differs from docs/channels/autoreply-gate-v2.sql (%); stop and compare before rolling back', r.sig, v_sum;
+    END IF;
+  END LOOP;
+END $pre$;
 
 -- 1. The replaced functions, as they were ------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.estim_record_reply_safety(
@@ -540,6 +568,70 @@ $$;
 REVOKE ALL ON FUNCTION public.estim_channel_autoreply_verify_email_send(uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.estim_channel_autoreply_verify_email_send(uuid) TO service_role;
 
+CREATE OR REPLACE FUNCTION public.estim_channel_autoreply_abort_send(
+  p_job_id uuid, p_lease uuid, p_reservation uuid
+) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  l public.channel_autoreply_leases;
+BEGIN
+  SELECT * INTO l FROM public.channel_autoreply_leases
+    WHERE job_id = p_job_id AND lease_token = p_lease
+      AND reservation_token = p_reservation AND dispatch_attempted_at IS NULL FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'invalid_reservation' USING ERRCODE = '42501'; END IF;
+
+  IF l.message_id IS NOT NULL THEN
+    UPDATE public.messages SET delivery_status = 'not_sent', delivery_error = 'Avbrutet innan utskick'
+      WHERE id = l.message_id AND delivery_status = 'sending';
+    DELETE FROM public.company_document_deliveries
+      WHERE message_id = l.message_id AND state = 'reserved';
+  END IF;
+
+  UPDATE public.channel_autoreply_jobs SET status = 'cancelled', last_error = 'aborted'
+    WHERE id = p_job_id;
+  DELETE FROM public.channel_autoreply_leases WHERE job_id = p_job_id AND lease_token = p_lease;
+END $$;
+REVOKE ALL ON FUNCTION public.estim_channel_autoreply_abort_send(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.estim_channel_autoreply_abort_send(uuid, uuid, uuid) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.estim_channel_autoreply_require_approval(
+  p_ai_job_id uuid, p_trigger_message_id uuid, p_reason text
+) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  j public.ai_jobs;
+  latest_in uuid;
+  v_warning text;
+BEGIN
+  SELECT * INTO j FROM public.ai_jobs
+    WHERE id = p_ai_job_id AND incoming_message_id = p_trigger_message_id;
+  IF NOT FOUND THEN RETURN; END IF;
+  PERFORM 1 FROM public.threads WHERE id = j.thread_id AND company_id = j.company_id FOR UPDATE;
+  SELECT id INTO latest_in FROM public.messages
+    WHERE company_id = j.company_id AND thread_id = j.thread_id AND "from" = 'kund'
+    ORDER BY created_at DESC, id DESC LIMIT 1;
+  IF latest_in IS DISTINCT FROM p_trigger_message_id THEN RETURN; END IF;
+
+  v_warning := CASE
+    WHEN p_reason = 'unverified-sender' THEN 'Overifierad avsändare: godkänn svaret manuellt innan det skickas.'
+    ELSE 'Utkastet kräver ditt godkännande innan det skickas.'
+  END;
+
+  UPDATE public.drafts
+    SET needs_review = true,
+        warnings = CASE
+          WHEN COALESCE(warnings, '[]'::jsonb) @> to_jsonb(ARRAY[v_warning]) THEN warnings
+          ELSE COALESCE(warnings, '[]'::jsonb) || to_jsonb(ARRAY[v_warning])
+        END
+    WHERE thread_id = j.thread_id AND company_id = j.company_id;
+
+  UPDATE public.channel_autoreply_jobs
+    SET status = 'cancelled', last_error = left('approval:' || COALESCE(p_reason, 'required'), 300)
+    WHERE thread_id = j.thread_id AND trigger_message_id = p_trigger_message_id AND status = 'pending';
+END $$;
+REVOKE ALL ON FUNCTION public.estim_channel_autoreply_require_approval(uuid, uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.estim_channel_autoreply_require_approval(uuid, uuid, text) TO service_role;
+
 CREATE OR REPLACE FUNCTION public.estim_finish_send(mid uuid,delivered boolean,failure text DEFAULT NULL,provider_id text DEFAULT NULL) RETURNS void LANGUAGE plpgsql SET search_path=public AS $$
 DECLARE m public.messages; BEGIN
 SELECT * INTO m FROM public.messages WHERE id=mid AND delivery_status='sending' FOR UPDATE; IF NOT FOUND THEN RAISE EXCEPTION 'Not allowed'; END IF;
@@ -568,6 +660,12 @@ DROP TRIGGER IF EXISTS ai_job_origin_track ON public.ai_jobs;
 
 -- 3. New functions ----------------------------------------------------------------------------------------------------
 DROP FUNCTION IF EXISTS public.estim_autoreply_keeps_status(uuid);
+DROP FUNCTION IF EXISTS public.estim_channel_autoreply_verified_recipient(uuid);
+DROP FUNCTION IF EXISTS public._estim_autoreply_hold_at_source(uuid, uuid, uuid, uuid, text);
+DROP FUNCTION IF EXISTS public._estim_autoreply_cancel_now(uuid, uuid, text);
+DROP FUNCTION IF EXISTS public._estim_autoreply_draft_warning(uuid, uuid, text, boolean);
+DROP FUNCTION IF EXISTS public.estim_channel_autoreply_outcome_noticed(uuid);
+DROP FUNCTION IF EXISTS public._estim_autoreply_released(text, text);
 DROP FUNCTION IF EXISTS public._estim_autoreply_email_delivered(uuid, boolean, text);
 DROP FUNCTION IF EXISTS public._estim_autoreply_email_finish(uuid, uuid, text, text);
 DROP FUNCTION IF EXISTS public._estim_autoreply_email_reserved(public.channel_autoreply_jobs, uuid, public.drafts);
@@ -596,7 +694,7 @@ DROP FUNCTION IF EXISTS public.estim_draft_origin_track();
 DROP FUNCTION IF EXISTS public.estim_thread_interpretation_track();
 DROP FUNCTION IF EXISTS public.estim_ai_job_origin_track();
 DROP FUNCTION IF EXISTS public.estim_draft_origin_digest(text, text, jsonb, jsonb, jsonb, boolean);
-DROP FUNCTION IF EXISTS public.estim_record_email_sender_proof_v2(uuid, uuid, boolean, text, text, text);
+DROP FUNCTION IF EXISTS public.estim_record_email_sender_proof_v2(uuid, uuid, boolean, text, text, text, boolean);
 
 -- 4. New tables and columns -------------------------------------------------------------------------------------------
 DROP TABLE IF EXISTS public.draft_ai_origin;
@@ -606,6 +704,7 @@ DROP TABLE IF EXISTS public.draft_notices;
 DROP TABLE IF EXISTS public.ai_job_person_started;
 DROP TABLE IF EXISTS public.channel_autoreply_messages;
 DROP TABLE IF EXISTS public.channel_autoreply_outcomes;
+ALTER TABLE public.channel_autoreply_sender_proof DROP COLUMN IF EXISTS auto_submitted;
 ALTER TABLE public.channel_autoreply_sender_proof DROP COLUMN IF EXISTS intake;
 ALTER TABLE public.channel_autoreply_sender_proof DROP COLUMN IF EXISTS from_address;
 

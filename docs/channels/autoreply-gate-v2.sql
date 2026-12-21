@@ -11,35 +11,38 @@
 --      automatic reply needs lower(customers.email) = from_address; otherwise the reply stays a draft. A forwarded
 --      offer answered by a third party, a form mail whose address came from the body, or two merged customers can no
 --      longer receive an automatic reply meant for someone else. estim_channel_autoreply_verify_email_send, the last
---      check before email-send delivers, asks the same.
+--      check before email-send delivers, asks the same, and estim_channel_autoreply_verified_recipient returns the
+--      bound address, which email-send must send to instead of reading customers.email again (IP-A3).
 --   2. Intake verdict. The proof gets intake: forfragan, header_join, svar_utan_join, triage_skipped, triage_failed,
---      merge_suggested, form or no_reply. Only forfragan and header_join may get an automatic reply. Intake writes both
---      through estim_record_email_sender_proof_v2 (IP-A2); a proof without them (today's recorder) means "no".
+--      merge_suggested, form or no_reply, and auto_submitted (the mail carried an automatic-reply marker). Only
+--      forfragan and header_join may get an automatic reply. Intake writes them through
+--      estim_record_email_sender_proof_v2 (IP-A2, falling back to today's recorder on PGRST202/42883); a proof
+--      without them (today's recorder) never passes.
 --   3. Draft origin (the semantics of docs/channels/autoreply-draft-origin.sql): only a draft the customer's own AI job
---      wrote, unchanged since, may go out. Pending jobs are cancelled when a person changes the draft, moves, splits
---      or merges messages, links a message to a case or makes a new-job choice, and through
---      estim_channel_autoreply_cancel_thread, which the server functions call before a person's own AI run ("Försök
---      igen", startCaseAi), since those runs have no ai_jobs row. Jobs a person's action queued are marked with
---      estim_ai_job_mark_person_started (IP-E) and never sealed.
+--      wrote, unchanged since, with the interpretation exactly as the server saved it, may go out. Pending jobs are
+--      cancelled when a person changes the draft or the interpretation, moves, splits or merges messages, links a
+--      message to a case or makes a new-job choice, and through estim_channel_autoreply_cancel_thread, which the
+--      server functions call before a person's own AI run ("Försök igen", startCaseAi), since those runs have no
+--      ai_jobs row. Jobs a person's action queued are marked with estim_ai_job_mark_person_started (IP-E).
 --   4. Content. Any warning holds the draft (informational lines belong in draft_notices, which never hold it). An
 --      attached "Offert" holds it, because the automatic path cannot deliver the PDF. A reply that names the total of
---      a sent or accepted fixed-price quote holds it. Amounts are also found as SEK, tkr, €, "kr 5000" and ranges
---      without a unit (estim_autoreply_has_amount; supabase/functions/_shared/amounts.ts must get the same pattern
---      in the release that applies this). A substantive reply also needs interpretation.auto_send_allowed = true, no
---      interpretation warnings, nothing unclear, no "warn" fact and every customer question answerable now; a reply
---      verified as a plain question or acknowledgement without an amount needs none of these (reply safety is
---      unchanged). At most one automatic reply per conversation until a person has sent a reply, or a new mail that
---      triage called forfragan arrives (a mail joined only by headers does not reset it: that is how two automatic
---      responders would loop).
+--      a sent or accepted fixed-price quote holds it. Amounts are also found as SEK, tkr, €, "kr 5000" and ranges with
+--      thousands groups (estim_autoreply_has_amount; never bare digit runs such as an org number, phone or bankgiro
+--      in the signature). A substantive reply is held by interpretation warnings, something unclear, a "warn" fact in
+--      the interpretation or in threads.facts (the warnings code adds), or a customer question not answerable now; a
+--      reply verified as a plain question or acknowledgement without an amount is not. The confidence rule is today's
+--      (estim_autoreply_block_reason; auto_send_allowed is not read). A mail marked as an automatic reply gets no
+--      automatic reply while one has gone out since a person last replied.
 --   5. CASES. "Latest customer message" and "answered since" are read across the case_conversations group, in the
 --      snapshot, the enqueue and prepare_send. Storing or linking a customer message cancels the conversation's
---      pending jobs.
---   6. Queue. An e-mail job expires 12 hours after it is due (a hold for quiet hours moves that along) and then ends as
---      a draft for a person; it is queued even while another reply is being sent, and the worker waits for that send;
---      finish and cancel mark a reserved, never dispatched reply as not sent, as abort_send does; a job out of attempts
---      (5) before dispatch ends as failed with a warning on the draft. Every e-mail job's end is kept in
---      channel_autoreply_outcomes (outcome and reason), readable by the company's members, for "why was this not sent
---      automatically".
+--      pending jobs. A reply released before dispatch never counts as an answer.
+--   6. Queue. An e-mail job expires 12 hours after it is due (a hold for quiet hours moves that along); it is queued
+--      even while another reply is being sent, and the worker waits for that send, at most 15 minutes. An expired job,
+--      one stuck behind another reply and one out of attempts (5) before dispatch end with a warning on the draft, the
+--      review mark and a notice marker. finish and cancel mark a reserved, never dispatched reply as not sent, as
+--      abort_send does; a member's cancel answers busy instead of skipping a job the worker holds. Every e-mail job's
+--      end, and a hold decided before anything was queued, is kept in channel_autoreply_outcomes (outcome, reason,
+--      needs_notice), readable by the company's members.
 --   7. estim_finish_send: an automatic e-mail reply leaves the conversation unread, and after an acknowledgement
 --      (reply safety 'kvittens', e.g. "jag återkommer") the conversation keeps its status instead of becoming
 --      "skickad".
@@ -48,25 +51,16 @@
 -- addition is behind a check that the thread or message is e-mail, and docs/channels/tests/autoreply-gate-v2-sql.test.ts
 -- runs the same WhatsApp conversations on today's functions and on these and compares every result.
 --
--- After applying, automatic e-mail replies wait for a person until intake records from_address and intake (IP-A2):
--- a proof without them never passes. That is the intended order; nothing is sent to the wrong person meanwhile.
+-- ORDER: applying this before IP-A2 is deployed turns e-mail auto-reply OFF for every company, also those whose setting
+-- still shows "always" or "deadline": a proof without from_address and intake never passes, so every e-mail reply waits
+-- for a person. Nothing goes to the wrong person meanwhile. Deploy A2 (calling estim_record_email_sender_proof_v2 with
+-- the PGRST202 fallback) together with or right after applying this.
 -- Apply while no e-mail auto-reply is waiting (channel_autoreply_jobs pending or sending on an e-mail thread): a draft
 -- written before this file has no origin record and stays a draft for a person.
 --
--- Before applying, confirm that the functions this file replaces are the ones production has. If a checksum differs,
--- stop: something changed the function outside the repository.
---   SELECT p.proname, md5(replace(p.prosrc, chr(13), '')) FROM pg_proc p WHERE p.oid IN (
---     'public.estim_record_reply_safety(uuid,text,text,integer)'::regprocedure,
---     'public._estim_channel_autoreply_build_snapshot(uuid,uuid,uuid,uuid)'::regprocedure,
---     'public.estim_channel_autoreply_prepare_send(uuid,uuid,uuid)'::regprocedure,
---     'public.estim_channel_autoreply_enqueue(uuid,uuid,timestamptz,timestamptz)'::regprocedure,
---     'public.estim_channel_autoreply_due(integer)'::regprocedure,
---     'public.estim_channel_autoreply_claim(uuid)'::regprocedure,
---     'public.estim_channel_autoreply_hold(uuid,uuid,timestamptz)'::regprocedure,
---     'public.estim_channel_autoreply_finish(uuid,uuid,text,text)'::regprocedure,
---     'public.estim_channel_autoreply_record_delivery(uuid,uuid,uuid,boolean,text,text)'::regprocedure,
---     'public.estim_channel_autoreply_verify_email_send(uuid)'::regprocedure,
---     'public.estim_finish_send(uuid,boolean,text,text)'::regprocedure);
+-- The guard in section 0 stops the transaction unless each replaced function's body is today's version or this file's
+-- (so it can run again). Today's versions, compare by hand with
+--   SELECT p.proname, md5(replace(p.prosrc, chr(13), '')) FROM pg_proc p WHERE p.proname IN (...);
 --   estim_record_reply_safety                   2e89b49fee76136a7526c136d1458f22
 --   _estim_channel_autoreply_build_snapshot     44b86bbdeb12be67e701c04285626ba9
 --   estim_channel_autoreply_prepare_send        7247b8e654990e31a8fcc1046e8e4145
@@ -77,14 +71,57 @@
 --   estim_channel_autoreply_finish              33ec71f3b18a81318d0e29eec136ccd9
 --   estim_channel_autoreply_record_delivery     8e6def67de19e1ef74deb33f378b41cf
 --   estim_channel_autoreply_verify_email_send   b3d1ad2e8ff0698a5470cedab7e4fab0
+--   estim_channel_autoreply_abort_send          de7da2be08c15c7a91c3f87144988858
+--   estim_channel_autoreply_require_approval    fdc573e0d31cf278b4e0862dc80896eb
 --   estim_finish_send                           8669249921b1bab2f08babcb639f948f
 -- (estim_record_reply_safety was read from production on 11 Dec 2026; the others are the bodies of the files named
--- above with line endings left out. docs/channels/tests/autoreply-gate-v2-sql.test.ts checks that those files give
--- these values and that each replaced function differs only by the edits marked "Gate v2".)
+-- above with line endings left out. Nine of them were applied from docs/channels, not from supabase/migrations, so
+-- production may have drifted: the guard is what catches that. docs/channels/tests/autoreply-gate-v2-sql.test.ts checks
+-- these values, the guard's, and that each replaced function differs only by the edits marked "Gate v2".)
 --
 -- No edge function is redeployed and no app code changes. Undo with docs/channels/autoreply-gate-v2-rollback.sql.
 -- One transaction; safe to run again.
 BEGIN;
+
+-- 0. Enforced guard: stop unless every replaced function is today's version (or this file's, when it runs again) and
+--    the objects this file builds on exist.
+DO $pre$
+DECLARE
+  r record;
+  v_sum text;
+BEGIN
+  IF to_regclass('public.case_conversations') IS NULL OR to_regclass('public.case_message_links') IS NULL
+     OR to_regclass('public.case_choices') IS NULL THEN
+    RAISE EXCEPTION 'case conversation tables are missing: apply docs/channels/case-conversations.sql first';
+  END IF;
+  IF to_regclass('public.company_autoreply_price_kinds') IS NULL OR to_regclass('public.draft_reply_safety') IS NULL
+     OR to_regclass('public.channel_autoreply_sender_proof') IS NULL OR to_regclass('public.sent_quotes') IS NULL THEN
+    RAISE EXCEPTION 'auto-reply objects are missing: apply the runtime, price-guard, reply-safety and price-kinds files first';
+  END IF;
+  FOR r IN SELECT * FROM (VALUES
+    ('public.estim_record_reply_safety(uuid,text,text,integer)', '2e89b49fee76136a7526c136d1458f22', 'ead7bfdf17e4cf47ccb9259bd281bbe7'),
+    ('public._estim_channel_autoreply_build_snapshot(uuid,uuid,uuid,uuid)', '44b86bbdeb12be67e701c04285626ba9', '75bb489b0fa72acb99babf70bd9077ad'),
+    ('public.estim_channel_autoreply_prepare_send(uuid,uuid,uuid)', '7247b8e654990e31a8fcc1046e8e4145', 'ecb082f9da662b4f64e9cc75a5699486'),
+    ('public.estim_channel_autoreply_enqueue(uuid,uuid,timestamptz,timestamptz)', '99429efb3b5dca3229a727e450aec1e3', '88592b2bcd079474d3907f5d872389f2'),
+    ('public.estim_channel_autoreply_due(integer)', '409407b38914a9cc49ed11d0448b34ab', 'bc9333a0a6c8b58ed0c8fcc4d30de04d'),
+    ('public.estim_channel_autoreply_claim(uuid)', '4a8669bb740c87d332b6e94af64db292', '37825bd7b1f24039805081f65d5f0ea7'),
+    ('public.estim_channel_autoreply_hold(uuid,uuid,timestamptz)', '0d06bafc54d1d5e722f46e872d3948f1', '4b7db5ffce9dbd44083037be3ae600d9'),
+    ('public.estim_channel_autoreply_finish(uuid,uuid,text,text)', '33ec71f3b18a81318d0e29eec136ccd9', '259b7ab42448dd3d49e395eaa041c071'),
+    ('public.estim_channel_autoreply_record_delivery(uuid,uuid,uuid,boolean,text,text)', '8e6def67de19e1ef74deb33f378b41cf', '42bff613aa2e5f5c0667e41355dcdfd7'),
+    ('public.estim_channel_autoreply_verify_email_send(uuid)', 'b3d1ad2e8ff0698a5470cedab7e4fab0', 'ca39256322e878781e01bf2d83c34173'),
+    ('public.estim_channel_autoreply_abort_send(uuid,uuid,uuid)', 'de7da2be08c15c7a91c3f87144988858', '1fc1bbd8b36e4a3351df5ea5f010e760'),
+    ('public.estim_channel_autoreply_require_approval(uuid,uuid,text)', 'fdc573e0d31cf278b4e0862dc80896eb', '3244f9c7bc9cb08e392857b57ddb35f1'),
+    ('public.estim_finish_send(uuid,boolean,text,text)', '8669249921b1bab2f08babcb639f948f', 'ba03a8b058f4099e60ee0cbbb3148f45')
+  ) AS f(sig, today_md5, gate_md5) LOOP
+    SELECT md5(replace(p.prosrc, chr(13), '')) INTO v_sum FROM pg_proc p WHERE p.oid = to_regprocedure(r.sig);
+    IF v_sum IS NULL THEN
+      RAISE EXCEPTION '% is missing: apply the files this one builds on first', r.sig;
+    END IF;
+    IF v_sum NOT IN (r.today_md5, r.gate_md5) THEN
+      RAISE EXCEPTION '% differs from the expected version (%); stop and compare before applying', r.sig, v_sum;
+    END IF;
+  END LOOP;
+END $pre$;
 
 -- 1. Sender proof: who wrote, and how the mail came in ------------------------------------------------------------
 ALTER TABLE public.channel_autoreply_sender_proof ADD COLUMN IF NOT EXISTS from_address text
@@ -93,12 +130,17 @@ ALTER TABLE public.channel_autoreply_sender_proof ADD COLUMN IF NOT EXISTS from_
 ALTER TABLE public.channel_autoreply_sender_proof ADD COLUMN IF NOT EXISTS intake text
   CONSTRAINT channel_autoreply_sender_proof_intake
   CHECK (intake IN ('forfragan', 'header_join', 'svar_utan_join', 'triage_skipped', 'triage_failed', 'merge_suggested', 'form', 'no_reply'));
+-- The mail carried an automatic-reply marker (Auto-Submitted other than "no", X-Autoreply, X-Autorespond, Precedence
+-- auto_reply, X-Estim-Auto): the one-reply limit then applies, so two automatic responders cannot answer each other.
+ALTER TABLE public.channel_autoreply_sender_proof ADD COLUMN IF NOT EXISTS auto_submitted boolean NOT NULL DEFAULT false;
 
 -- Trusted intake only (service_role). Like estim_record_email_sender_proof the first proof of a message wins, so a
 -- later call can never turn a proof into a better one. p_from_address is the address in From, never one read from
 -- the body or Reply-To; anything that is not one plain address is stored as NULL, which never passes.
+-- Intake (IP-A2) calls this instead of estim_record_email_sender_proof and falls back to that one on PGRST202/42883.
 CREATE OR REPLACE FUNCTION public.estim_record_email_sender_proof_v2(
-  p_company_id uuid, p_message_id uuid, p_checked boolean, p_status text, p_from_address text, p_intake text
+  p_company_id uuid, p_message_id uuid, p_checked boolean, p_status text, p_from_address text, p_intake text,
+  p_auto_submitted boolean DEFAULT false
 ) RETURNS boolean
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
@@ -118,27 +160,37 @@ BEGIN
   ) THEN
     RETURN false;
   END IF;
-  INSERT INTO public.channel_autoreply_sender_proof(message_id, company_id, checked, status, checked_at, from_address, intake)
-  VALUES (p_message_id, p_company_id, COALESCE(p_checked, false), p_status, now(), v_from, p_intake)
+  INSERT INTO public.channel_autoreply_sender_proof(message_id, company_id, checked, status, checked_at, from_address, intake, auto_submitted)
+  VALUES (p_message_id, p_company_id, COALESCE(p_checked, false), p_status, now(), v_from, p_intake, COALESCE(p_auto_submitted, false))
   ON CONFLICT (message_id) DO NOTHING;
   RETURN true;
 END $$;
-REVOKE ALL ON FUNCTION public.estim_record_email_sender_proof_v2(uuid, uuid, boolean, text, text, text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.estim_record_email_sender_proof_v2(uuid, uuid, boolean, text, text, text) TO service_role;
+REVOKE ALL ON FUNCTION public.estim_record_email_sender_proof_v2(uuid, uuid, boolean, text, text, text, boolean) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.estim_record_email_sender_proof_v2(uuid, uuid, boolean, text, text, text, boolean) TO service_role;
 
 -- 2. New tables ------------------------------------------------------------------------------------------------------
--- 2a. How each e-mail auto-reply job ended. The first end recorded wins. Members read their own company's rows (the
---     inbox shows "why was this not sent automatically"); only the functions in this file write.
+-- 2a. How each e-mail auto-reply ended: a queued job (job_id), or an AI job whose draft the gate held before anything
+--     was queued (ai_job_id). The first end recorded wins. Members read their own company's rows (the inbox shows "why
+--     was this not sent automatically"); only the functions in this file write.
+--     needs_notice marks an end where a person must act (held at send time, expired, stuck, failed) and nobody has
+--     been told: the notice worker (IP-C) reads needs_notice AND noticed_at IS NULL and calls
+--     estim_channel_autoreply_outcome_noticed after it mailed.
 CREATE TABLE IF NOT EXISTS public.channel_autoreply_outcomes (
-  job_id uuid PRIMARY KEY REFERENCES public.channel_autoreply_jobs(id) ON DELETE CASCADE,
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  job_id uuid UNIQUE REFERENCES public.channel_autoreply_jobs(id) ON DELETE CASCADE,
+  ai_job_id uuid UNIQUE REFERENCES public.ai_jobs(id) ON DELETE CASCADE,
   company_id uuid NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
   thread_id uuid NOT NULL REFERENCES public.threads(id) ON DELETE CASCADE,
   trigger_message_id uuid NOT NULL,
   outcome text NOT NULL CHECK (outcome IN ('sent', 'draft', 'cancelled', 'failed')),
   reason text NOT NULL,
-  created_at timestamptz NOT NULL DEFAULT now()
+  needs_notice boolean NOT NULL DEFAULT false,
+  noticed_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CHECK (num_nonnulls(job_id, ai_job_id) = 1)
 );
 CREATE INDEX IF NOT EXISTS channel_autoreply_outcomes_thread ON public.channel_autoreply_outcomes (company_id, thread_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS channel_autoreply_outcomes_notice ON public.channel_autoreply_outcomes (created_at) WHERE needs_notice AND noticed_at IS NULL;
 REVOKE ALL ON public.channel_autoreply_outcomes FROM PUBLIC, anon, authenticated, service_role;
 GRANT SELECT ON public.channel_autoreply_outcomes TO authenticated, service_role;
 ALTER TABLE public.channel_autoreply_outcomes ENABLE ROW LEVEL SECURITY;
@@ -268,6 +320,10 @@ BEGIN
       SET company_id = EXCLUDED.company_id, interpretation_md5 = EXCLUDED.interpretation_md5, recorded_at = now();
   ELSE
     DELETE FROM public.thread_ai_interpretation WHERE thread_id = NEW.id;
+    -- A person changed the interpretation (question list, browser): an e-mail reply waiting on it stops.
+    IF TG_ARGV[0] = 'other' AND TG_OP = 'UPDATE' AND NEW.channel = 'email' THEN
+      PERFORM public._estim_autoreply_cancel(NEW.company_id, NEW.id, 'person:interpretation', false);
+    END IF;
   END IF;
   RETURN NULL;
 END $$;
@@ -448,8 +504,17 @@ $$;
 REVOKE ALL ON FUNCTION public.estim_autoreply_latest_customer(uuid, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.estim_autoreply_latest_customer(uuid, uuid) TO service_role;
 
+-- A reply released before it was handed to the provider (abort, cancel, expired lease) never reached anyone.
+CREATE OR REPLACE FUNCTION public._estim_autoreply_released(p_status text, p_error text)
+RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path = public AS $$
+  SELECT p_status = 'not_sent' AND p_error IN ('Avbrutet innan utskick', 'Lease expired before dispatch')
+$$;
+REVOKE ALL ON FUNCTION public._estim_autoreply_released(text, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public._estim_autoreply_released(text, text) TO service_role;
+
 -- Has anyone answered the trigger message anywhere in the conversation? A reply still being sent is not an answer
--- yet (the worker waits for it, _estim_autoreply_email_waits); an automatic reply to this very message is.
+-- yet (the worker waits for it, _estim_autoreply_email_waits); an automatic reply to this very message is, unless it
+-- was released before dispatch.
 CREATE OR REPLACE FUNCTION public.estim_autoreply_replied_since(p_company_id uuid, p_thread_id uuid, p_trigger_message_id uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
   SELECT EXISTS (
@@ -459,7 +524,8 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS
       AND m.thread_id IN (SELECT conv_thread_id FROM public.estim_autoreply_conversation(p_company_id, p_thread_id))
       AND ((m.delivery_status = 'sent' AND m.created_at >= trig.created_at)
            OR (trig.provider_message_id IS NOT NULL AND m.in_reply_to = trig.provider_message_id
-               AND (m."from" = 'ai' OR m.delivery_status = 'sent'))))
+               AND (m."from" = 'ai' OR m.delivery_status = 'sent')
+               AND NOT public._estim_autoreply_released(m.delivery_status, m.delivery_error))))
 $$;
 REVOKE ALL ON FUNCTION public.estim_autoreply_replied_since(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.estim_autoreply_replied_since(uuid, uuid, uuid) TO service_role;
@@ -477,15 +543,16 @@ GRANT EXECUTE ON FUNCTION public._estim_autoreply_email_waits(uuid, uuid) TO ser
 
 -- 5. Content rules ---------------------------------------------------------------------------------------------------
 -- An amount in a reply, wider than the price guard's "kr / kronor / :-": also SEK, tkr, €, euro, "kr 5000",
--- "SEK 5 000", "€50" and ranges without a unit ("12 000-15 000", "12000-15000"). The same pattern must go into
--- supabase/functions/_shared/amounts.ts in the release that applies this file. A year range such as "2025-2026" also
--- counts; that only keeps a draft for a person.
+-- "SEK 5 000", "€50" and ranges written with thousands groups and no unit ("12 000-15 000", "12 000 till 15 000").
+-- Plain digit runs joined by a dash are NOT amounts: every e-mail ends with the company's signature, whose org number
+-- (556677-8899), phone (0701-234567), bankgiro (5050-1055) and opening hours (0800-1600) have that shape.
+-- If supabase/functions/_shared/amounts.ts gets the same pattern, only for e-mail: that file is shared with WhatsApp,
+-- whose behaviour must not change.
 CREATE OR REPLACE FUNCTION public.estim_autoreply_has_amount(p_text text)
 RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path = public AS $$
   SELECT COALESCE(p_text, '') ~* '[0-9](?:[[:space:]\u00a0\u202f.][0-9]{3})*(?:,[0-9]+)?[[:space:]\u00a0\u202f]*(?:kr\M|kronor|:-|sek\M|tkr\M|€|euro)'
       OR COALESCE(p_text, '') ~* '(?:\m(?:kr|sek|tkr)|€)[.:]?[[:space:]\u00a0\u202f]*[0-9]'
-      OR COALESCE(p_text, '') ~ '[0-9]{1,3}(?:[[:space:]\u00a0\u202f.][0-9]{3})+[[:space:]\u00a0\u202f]*(?:-|–|—|till)[[:space:]\u00a0\u202f]*[0-9]{1,3}(?:[[:space:]\u00a0\u202f.][0-9]{3})+'
-      OR COALESCE(p_text, '') ~ '[0-9]{4,}[[:space:]\u00a0\u202f]*(?:-|–|—)[[:space:]\u00a0\u202f]*[0-9]{4,}'
+      OR COALESCE(p_text, '') ~ '\m[0-9]{1,3}(?:[[:space:]\u00a0\u202f.][0-9]{3})+[[:space:]\u00a0\u202f]*(?:-|–|—|till)[[:space:]\u00a0\u202f]*[0-9]{1,3}(?:[[:space:]\u00a0\u202f.][0-9]{3})+\M'
 $$;
 REVOKE ALL ON FUNCTION public.estim_autoreply_has_amount(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.estim_autoreply_has_amount(text) TO service_role;
@@ -573,8 +640,14 @@ BEGIN
     RETURN 'warnings';
   END IF;
 
-  -- 3. Origin: the customer's own AI job wrote exactly this draft.
+  -- 3. Origin: the customer's own AI job wrote exactly this draft, and the interpretation is still exactly the one the
+  --    server saved (a member's question-list edit or browser write changes it without changing the confidence).
   IF NOT public.estim_draft_origin_ok(d, t.interpretation, m.id) THEN RETURN 'origin'; END IF;
+  IF NOT EXISTS (SELECT 1 FROM public.thread_ai_interpretation i
+                 WHERE i.thread_id = t.id AND i.company_id = t.company_id
+                   AND i.interpretation_md5 = md5(t.interpretation::text)) THEN
+    RETURN 'origin';
+  END IF;
 
   -- 4. An attached quote: the automatic path sends no quote PDF.
   IF jsonb_typeof(d.attachments) = 'array' THEN
@@ -599,10 +672,15 @@ BEGIN
     RETURN 'price';
   END IF;
 
-  -- 4. The interpretation's own signals hold a substantive reply. A reply verified as a plain question or
-  --    acknowledgement, without an amount, says nothing they could make wrong.
+  -- 4. The interpretation's own signals, and the warnings code adds to threads.facts (address conflict, "hör till ett
+  --    annat ärende", "Ej i prislista", an unread quote, an address not saved), hold a substantive reply. A reply verified
+  --    as a plain question or acknowledgement, without an amount, says nothing they could make wrong, so the
+  --    reply-safety rule for "låg" keeps working. auto_send_allowed is not read: interpret-request derives it from
+  --    "hög", and the confidence rule stays the one estim_autoreply_block_reason has.
   IF NOT (COALESCE(v_safe IN ('fraga', 'kvittens'), false) AND NOT v_amount) THEN
-    IF (v_interp->'auto_send_allowed') IS DISTINCT FROM 'true'::jsonb
+    IF (jsonb_typeof(t.facts) = 'array' AND EXISTS (
+          SELECT 1 FROM jsonb_array_elements(t.facts) f
+          WHERE (jsonb_typeof(f) = 'array' AND f->>0 = 'warn') OR (jsonb_typeof(f) = 'object' AND f->>'kind' = 'warn')))
        OR (jsonb_typeof(v_interp->'warnings') = 'array' AND jsonb_array_length(v_interp->'warnings') > 0)
        OR (jsonb_typeof(v_interp->'unclear') = 'array' AND jsonb_array_length(v_interp->'unclear') > 0)
        OR (jsonb_typeof(v_interp->'facts') = 'array' AND EXISTS (
@@ -614,14 +692,17 @@ BEGIN
     END IF;
   END IF;
 
-  -- 4. One automatic reply per conversation until a person has replied or triage read a new request.
+  -- 4. A mail marked as an automatic reply gets no automatic reply while one has gone out since a person last
+  --    replied: two responders cannot answer each other. Any other request or header-joined reply resets it, so
+  --    question rounds keep going out.
   SELECT max(created_at) INTO v_last_person FROM public.messages
     WHERE company_id = t.company_id AND "from" = 'vv' AND delivery_status = 'sent'
       AND thread_id IN (SELECT conv_thread_id FROM public.estim_autoreply_conversation(t.company_id, t.id));
-  IF p.intake <> 'forfragan' AND EXISTS (
+  IF p.auto_submitted AND EXISTS (
        SELECT 1 FROM public.messages
        WHERE company_id = t.company_id AND "from" = 'ai'
-         AND (delivery_status IN ('sent', 'sending') OR delivery_error = 'delivery-unknown')
+         AND (delivery_status IN ('sent', 'sending')
+              OR (delivery_status = 'not_sent' AND NOT public._estim_autoreply_released(delivery_status, delivery_error)))
          AND created_at > COALESCE(v_last_person, '-infinity'::timestamptz)
          AND thread_id IN (SELECT conv_thread_id FROM public.estim_autoreply_conversation(t.company_id, t.id))) THEN
     RETURN 'limit';
@@ -633,17 +714,47 @@ REVOKE ALL ON FUNCTION public.estim_autoreply_email_gate(public.threads, public.
 GRANT EXECUTE ON FUNCTION public.estim_autoreply_email_gate(public.threads, public.drafts, public.messages) TO service_role;
 
 -- 7. Ends, cancellations and the queue's own upkeep -------------------------------------------------------------------
--- Records how a job ended; the first end recorded wins.
+-- Records how an e-mail job ended; the first end recorded wins, and nothing is recorded for WhatsApp. An end where a
+-- person must act is marked for the notice worker: held at send time, expired, stuck behind another reply, failed.
+-- A person's own cancel, a newer message and a superseded job need no notice.
 CREATE OR REPLACE FUNCTION public._estim_autoreply_outcome(p_job_id uuid, p_outcome text, p_reason text)
 RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
-  INSERT INTO public.channel_autoreply_outcomes(job_id, company_id, thread_id, trigger_message_id, outcome, reason)
-  SELECT id, company_id, thread_id, trigger_message_id, p_outcome, left(COALESCE(nullif(p_reason, ''), 'none'), 120)
-  FROM public.channel_autoreply_jobs WHERE id = p_job_id
+  INSERT INTO public.channel_autoreply_outcomes(job_id, company_id, thread_id, trigger_message_id, outcome, reason, needs_notice)
+  SELECT j.id, j.company_id, j.thread_id, j.trigger_message_id, p_outcome, left(COALESCE(nullif(p_reason, ''), 'none'), 120),
+         p_outcome = 'failed' OR (p_outcome = 'draft' AND COALESCE(p_reason, '') <> 'off')
+  FROM public.channel_autoreply_jobs j
+  JOIN public.threads t ON t.id = j.thread_id AND t.company_id = j.company_id AND t.channel = 'email'
+  WHERE j.id = p_job_id
   ON CONFLICT (job_id) DO NOTHING
 $$;
 REVOKE ALL ON FUNCTION public._estim_autoreply_outcome(uuid, text, text) FROM PUBLIC, anon, authenticated, service_role;
 
--- A reply reserved but never handed to the provider did not go out: mark it so, as abort_send does.
+-- The notice worker (IP-C) marks an end as told.
+CREATE OR REPLACE FUNCTION public.estim_channel_autoreply_outcome_noticed(p_outcome_id uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  UPDATE public.channel_autoreply_outcomes SET noticed_at = now() WHERE id = p_outcome_id AND noticed_at IS NULL;
+  RETURN FOUND;
+END $$;
+REVOKE ALL ON FUNCTION public.estim_channel_autoreply_outcome_noticed(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.estim_channel_autoreply_outcome_noticed(uuid) TO service_role;
+
+-- A warning a person must read on the draft, kept once; with p_review the draft is also marked for review, as
+-- estim_channel_autoreply_require_approval does today.
+CREATE OR REPLACE FUNCTION public._estim_autoreply_draft_warning(p_company_id uuid, p_thread_id uuid, p_warning text, p_review boolean)
+RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
+  UPDATE public.drafts
+    SET warnings = CASE
+          WHEN COALESCE(warnings, '[]'::jsonb) @> to_jsonb(ARRAY[p_warning]) THEN warnings
+          ELSE COALESCE(warnings, '[]'::jsonb) || to_jsonb(ARRAY[p_warning])
+        END,
+        needs_review = needs_review OR p_review
+    WHERE thread_id = p_thread_id AND company_id = p_company_id
+$$;
+REVOKE ALL ON FUNCTION public._estim_autoreply_draft_warning(uuid, uuid, text, boolean) FROM PUBLIC, anon, authenticated, service_role;
+
+-- A reply reserved but never handed to the provider did not go out: mark it so, as abort_send does. The caller holds
+-- the lease row and has checked that dispatch was not attempted.
 CREATE OR REPLACE FUNCTION public._estim_autoreply_release(p_message_id uuid)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
@@ -657,25 +768,29 @@ REVOKE ALL ON FUNCTION public._estim_autoreply_release(uuid) FROM PUBLIC, anon, 
 -- Cancels the e-mail jobs of a conversation that have not been handed to the provider. p_pending_only leaves a job
 -- the worker is sending (a new customer message is caught again by prepare_send). Jobs another transaction holds are
 -- skipped rather than waited for, so a person's save never deadlocks with the worker; such a job is still stopped by
--- the draft origin and the conversation check in prepare_send.
+-- the draft origin and the conversation check in prepare_send. A sending job's lease is read again under lock: once
+-- dispatch was attempted the reply may have gone out, so it is left alone.
 CREATE OR REPLACE FUNCTION public._estim_autoreply_cancel(p_company_id uuid, p_thread_id uuid, p_reason text, p_pending_only boolean)
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
   r record;
+  l public.channel_autoreply_leases;
   n integer := 0;
 BEGIN
   FOR r IN
-    SELECT j.id, l.message_id
+    SELECT j.id, j.status
     FROM public.channel_autoreply_jobs j
     JOIN public.threads t ON t.id = j.thread_id AND t.company_id = j.company_id AND t.channel = 'email'
-    LEFT JOIN public.channel_autoreply_leases l ON l.job_id = j.id
     WHERE j.company_id = p_company_id
       AND j.thread_id IN (SELECT conv_thread_id FROM public.estim_autoreply_conversation(p_company_id, p_thread_id))
-      AND (j.status = 'pending'
-           OR (NOT p_pending_only AND j.status = 'sending' AND l.dispatch_attempted_at IS NULL))
+      AND (j.status = 'pending' OR (NOT p_pending_only AND j.status = 'sending'))
     FOR UPDATE OF j SKIP LOCKED
   LOOP
-    PERFORM public._estim_autoreply_release(r.message_id);
+    IF r.status = 'sending' THEN
+      SELECT * INTO l FROM public.channel_autoreply_leases WHERE job_id = r.id FOR UPDATE;
+      IF FOUND AND l.dispatch_attempted_at IS NOT NULL THEN CONTINUE; END IF;
+      IF FOUND THEN PERFORM public._estim_autoreply_release(l.message_id); END IF;
+    END IF;
     UPDATE public.channel_autoreply_jobs SET status = 'cancelled', last_error = left(p_reason, 300) WHERE id = r.id;
     PERFORM public._estim_autoreply_outcome(r.id, 'cancelled', p_reason);
     n := n + 1;
@@ -685,9 +800,10 @@ END $$;
 REVOKE ALL ON FUNCTION public._estim_autoreply_cancel(uuid, uuid, text, boolean) FROM PUBLIC, anon, authenticated, service_role;
 
 -- A company member stops the automatic reply of a conversation (any member, as for "AI skickar kl 14:30 · Avbryt"),
--- and the server functions call it before a person's own AI run. Returns how many jobs were stopped; 0 for WhatsApp.
+-- and the server functions call it before a person's own AI run. {cancelled: n, busy: false}, or busy: true when the
+-- worker holds a job right now (nothing is changed then; try again in a moment). cancelled 0 for WhatsApp.
 CREATE OR REPLACE FUNCTION public.estim_channel_autoreply_cancel_thread(p_thread_id uuid, p_reason text)
-RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
   cid uuid := public.my_company();
 BEGIN
@@ -695,20 +811,23 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM public.company_members WHERE company_id = cid AND user_id = auth.uid()) THEN
     RAISE EXCEPTION 'not_allowed' USING ERRCODE = '42501';
   END IF;
-  IF p_reason IS NULL OR p_reason NOT IN ('edit', 'ai', 'case', 'merge', 'split', 'choice', 'manual', 'outside') THEN
-    RAISE EXCEPTION 'invalid_reason' USING ERRCODE = '22023';
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.threads WHERE id = p_thread_id AND company_id = cid) THEN
-    RAISE EXCEPTION 'invalid_thread' USING ERRCODE = '22023';
-  END IF;
-  RETURN public._estim_autoreply_cancel(cid, p_thread_id, 'person:' || p_reason, false);
+  RETURN public._estim_autoreply_cancel_now(cid, p_thread_id, p_reason);
 END $$;
 REVOKE ALL ON FUNCTION public.estim_channel_autoreply_cancel_thread(uuid, text) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.estim_channel_autoreply_cancel_thread(uuid, text) TO authenticated;
 
 -- The same for server code that acts for a person with the service role (company from our own database).
 CREATE OR REPLACE FUNCTION public.estim_channel_autoreply_cancel_thread_server(p_company_id uuid, p_thread_id uuid, p_reason text)
-RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+BEGIN
+  RETURN public._estim_autoreply_cancel_now(p_company_id, p_thread_id, p_reason);
+END $$;
+REVOKE ALL ON FUNCTION public.estim_channel_autoreply_cancel_thread_server(uuid, uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.estim_channel_autoreply_cancel_thread_server(uuid, uuid, text) TO service_role;
+
+-- Shared by both: the jobs are locked without waiting first, so a job the worker holds is reported, not skipped.
+CREATE OR REPLACE FUNCTION public._estim_autoreply_cancel_now(p_company_id uuid, p_thread_id uuid, p_reason text)
+RETURNS jsonb LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 BEGIN
   IF p_reason IS NULL OR p_reason NOT IN ('edit', 'ai', 'case', 'merge', 'split', 'choice', 'manual', 'outside') THEN
     RAISE EXCEPTION 'invalid_reason' USING ERRCODE = '22023';
@@ -716,10 +835,17 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM public.threads WHERE id = p_thread_id AND company_id = p_company_id) THEN
     RAISE EXCEPTION 'invalid_thread' USING ERRCODE = '22023';
   END IF;
-  RETURN public._estim_autoreply_cancel(p_company_id, p_thread_id, 'person:' || p_reason, false);
+  BEGIN
+    PERFORM 1 FROM public.channel_autoreply_jobs j
+      WHERE j.company_id = p_company_id AND j.status IN ('pending', 'sending')
+        AND j.thread_id IN (SELECT conv_thread_id FROM public.estim_autoreply_conversation(p_company_id, p_thread_id))
+      FOR UPDATE NOWAIT;
+  EXCEPTION WHEN lock_not_available THEN
+    RETURN jsonb_build_object('cancelled', 0, 'busy', true);
+  END;
+  RETURN jsonb_build_object('cancelled', public._estim_autoreply_cancel(p_company_id, p_thread_id, 'person:' || p_reason, false), 'busy', false);
 END $$;
-REVOKE ALL ON FUNCTION public.estim_channel_autoreply_cancel_thread_server(uuid, uuid, text) FROM PUBLIC, anon, authenticated;
-GRANT EXECUTE ON FUNCTION public.estim_channel_autoreply_cancel_thread_server(uuid, uuid, text) TO service_role;
+REVOKE ALL ON FUNCTION public._estim_autoreply_cancel_now(uuid, uuid, text) FROM PUBLIC, anon, authenticated, service_role;
 
 -- 3. A person changes an e-mail draft (text, attachments, documents or the edited mark): its conversation's jobs stop.
 CREATE OR REPLACE FUNCTION public.estim_autoreply_draft_person_cancel() RETURNS trigger
@@ -779,29 +905,43 @@ CREATE TRIGGER case_link_autoreply_cancel AFTER INSERT ON public.case_message_li
 CREATE TRIGGER case_choice_autoreply_cancel AFTER INSERT OR UPDATE ON public.case_choices
   FOR EACH ROW EXECUTE FUNCTION public.estim_autoreply_case_cancel();
 
--- 6. Upkeep, run at the start of every estim_channel_autoreply_due: e-mail jobs past their expiry end as drafts for a
---    person; e-mail jobs out of attempts before dispatch end as failed, with a warning on the draft. A job whose reply
---    was handed to the provider is left alone: it may have gone out (IP-A3 decides those).
+-- 6. Upkeep, run at the start of every estim_channel_autoreply_due. Each ends as a draft or a failure with a warning
+--    on the draft, the review mark and a notice marker:
+--      stuck_sending  waiting more than 15 minutes on another reply of the conversation that is still "sending";
+--      expired        still waiting 12 hours after it was due (a hold for quiet hours moved that along);
+--      attempts       out of attempts before dispatch.
+--    A job whose reply was handed to the provider is left alone: it may have gone out (IP-A3 decides those). An error
+--    here is logged and the batch goes on, so it can never stop WhatsApp's queue.
 CREATE OR REPLACE FUNCTION public._estim_channel_autoreply_sweep_email()
 RETURNS integer LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
   r record;
   n integer := 0;
-  v_warning text := 'Autosvaret kunde inte skickas efter fem försök. Kontrollera svaret och skicka det själv.';
 BEGIN
   FOR r IN
-    SELECT j.id FROM public.channel_autoreply_jobs j
+    SELECT j.id, j.company_id, j.thread_id,
+           CASE WHEN j.expires_at IS NOT NULL AND j.expires_at <= now() THEN 'expired' ELSE 'stuck_sending' END AS why
+    FROM public.channel_autoreply_jobs j
     JOIN public.threads t ON t.id = j.thread_id AND t.company_id = j.company_id AND t.channel = 'email'
-    WHERE j.status = 'pending' AND j.expires_at IS NOT NULL AND j.expires_at <= now()
+    WHERE j.status = 'pending'
+      AND ((j.expires_at IS NOT NULL AND j.expires_at <= now())
+           OR (j.due_at <= now() - interval '15 minutes' AND EXISTS (
+                 SELECT 1 FROM public.messages m
+                 WHERE m.company_id = j.company_id AND m."from" <> 'kund' AND m.delivery_status = 'sending'
+                   AND m.created_at <= now() - interval '15 minutes'
+                   AND m.thread_id IN (SELECT conv_thread_id FROM public.estim_autoreply_conversation(j.company_id, j.thread_id)))))
     FOR UPDATE OF j SKIP LOCKED
   LOOP
-    UPDATE public.channel_autoreply_jobs SET status = 'cancelled', last_error = 'expired' WHERE id = r.id;
-    PERFORM public._estim_autoreply_outcome(r.id, 'draft', 'expired');
+    UPDATE public.channel_autoreply_jobs SET status = 'cancelled', last_error = r.why WHERE id = r.id;
+    PERFORM public._estim_autoreply_draft_warning(r.company_id, r.thread_id, CASE r.why
+      WHEN 'expired' THEN 'Autosvaret skickades inte i tid. Kontrollera svaret och skicka det själv.'
+      ELSE 'Autosvaret väntade på ett annat svar som aldrig blev skickat. Kontrollera konversationen och skicka själv.' END, true);
+    PERFORM public._estim_autoreply_outcome(r.id, 'draft', r.why);
     n := n + 1;
   END LOOP;
 
   FOR r IN
-    SELECT j.id, j.company_id, j.thread_id, l.job_id AS lease_job, l.message_id
+    SELECT j.id, j.company_id, j.thread_id, l.message_id
     FROM public.channel_autoreply_jobs j
     JOIN public.threads t ON t.id = j.thread_id AND t.company_id = j.company_id AND t.channel = 'email'
     LEFT JOIN public.channel_autoreply_leases l ON l.job_id = j.id
@@ -813,16 +953,15 @@ BEGIN
     PERFORM public._estim_autoreply_release(r.message_id);
     DELETE FROM public.channel_autoreply_leases WHERE job_id = r.id;
     UPDATE public.channel_autoreply_jobs SET status = 'failed', last_error = 'attempts' WHERE id = r.id;
-    UPDATE public.drafts
-      SET warnings = CASE
-            WHEN COALESCE(warnings, '[]'::jsonb) @> to_jsonb(ARRAY[v_warning]) THEN warnings
-            ELSE COALESCE(warnings, '[]'::jsonb) || to_jsonb(ARRAY[v_warning])
-          END
-      WHERE thread_id = r.thread_id AND company_id = r.company_id;
+    PERFORM public._estim_autoreply_draft_warning(r.company_id, r.thread_id,
+      'Autosvaret kunde inte skickas efter fem försök. Kontrollera svaret och skicka det själv.', true);
     PERFORM public._estim_autoreply_outcome(r.id, 'failed', 'attempts');
     n := n + 1;
   END LOOP;
   RETURN n;
+EXCEPTION WHEN OTHERS THEN
+  RAISE WARNING 'estim auto-reply e-mail upkeep failed: %', SQLSTATE;
+  RETURN 0;
 END $$;
 REVOKE ALL ON FUNCTION public._estim_channel_autoreply_sweep_email() FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public._estim_channel_autoreply_sweep_email() TO service_role;
@@ -841,6 +980,8 @@ BEGIN
     RETURN 'cancelled';
   END IF;
   IF p_job.expires_at IS NOT NULL AND p_job.expires_at <= now() THEN
+    PERFORM public._estim_autoreply_draft_warning(p_job.company_id, p_job.thread_id,
+      'Autosvaret skickades inte i tid. Kontrollera svaret och skicka det själv.', true);
     PERFORM public._estim_autoreply_outcome(p_job.id, 'draft', 'expired');
     RETURN 'draft';
   END IF;
@@ -863,12 +1004,29 @@ RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
 $$;
 REVOKE ALL ON FUNCTION public._estim_autoreply_email_reserved(public.channel_autoreply_jobs, uuid, public.drafts) FROM PUBLIC, anon, authenticated, service_role;
 
--- finish's e-mail part: release a reserved, never dispatched reply and record the end.
+-- The snapshot of an AI job held its draft before anything was queued: keep why, against the AI job.
+CREATE OR REPLACE FUNCTION public._estim_autoreply_hold_at_source(
+  p_ai_job_id uuid, p_company_id uuid, p_thread_id uuid, p_trigger_message_id uuid, p_reason text
+) RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
+  INSERT INTO public.channel_autoreply_outcomes(ai_job_id, company_id, thread_id, trigger_message_id, outcome, reason)
+  SELECT a.id, a.company_id, a.thread_id, p_trigger_message_id, 'draft', left(p_reason, 120)
+  FROM public.ai_jobs a
+  WHERE a.id = p_ai_job_id AND a.company_id = p_company_id AND a.thread_id = p_thread_id AND p_reason IS NOT NULL
+  ON CONFLICT (ai_job_id) DO NOTHING
+$$;
+REVOKE ALL ON FUNCTION public._estim_autoreply_hold_at_source(uuid, uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated, service_role;
+
+-- finish's e-mail part: release a reserved, never dispatched reply and record the end. A hold the worker read from the
+-- snapshot arrives as "approval:approval-required"; the gate is asked again so the real reason is kept.
 CREATE OR REPLACE FUNCTION public._estim_autoreply_email_finish(p_job_id uuid, p_lease uuid, p_status text, p_reason text)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
   j public.channel_autoreply_jobs;
   l public.channel_autoreply_leases;
+  t public.threads;
+  d public.drafts;
+  m public.messages;
+  v_reason text := regexp_replace(p_reason, '^approval:', '');
 BEGIN
   SELECT * INTO j FROM public.channel_autoreply_jobs WHERE id = p_job_id;
   IF NOT FOUND OR NOT public._estim_autoreply_is_email(j.company_id, j.thread_id) THEN RETURN; END IF;
@@ -876,25 +1034,49 @@ BEGIN
   IF FOUND AND l.dispatch_attempted_at IS NULL THEN
     PERFORM public._estim_autoreply_release(l.message_id);
   END IF;
+  IF v_reason = 'approval-required' THEN
+    SELECT * INTO t FROM public.threads WHERE id = j.thread_id AND company_id = j.company_id;
+    SELECT * INTO d FROM public.drafts WHERE thread_id = j.thread_id AND company_id = j.company_id;
+    SELECT * INTO m FROM public.messages WHERE id = j.trigger_message_id;
+    v_reason := COALESCE(public.estim_autoreply_email_gate(t, d, m), v_reason);
+  END IF;
   PERFORM public._estim_autoreply_outcome(p_job_id,
     CASE WHEN p_status = 'sent' THEN 'sent' WHEN p_status = 'failed' THEN 'failed'
          WHEN p_reason = 'off' OR p_reason LIKE 'approval:%' THEN 'draft' ELSE 'cancelled' END,
-    COALESCE(regexp_replace(p_reason, '^approval:', ''), CASE WHEN p_status = 'cancelled' THEN 'superseded' END));
+    COALESCE(v_reason, CASE WHEN p_status = 'cancelled' THEN 'superseded' END));
 END $$;
 REVOKE ALL ON FUNCTION public._estim_autoreply_email_finish(uuid, uuid, text, text) FROM PUBLIC, anon, authenticated, service_role;
 
 -- record_delivery's e-mail part: the end of a dispatched reply.
 CREATE OR REPLACE FUNCTION public._estim_autoreply_email_delivered(p_job_id uuid, p_delivered boolean, p_error text)
-RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
-DECLARE
-  j public.channel_autoreply_jobs;
-BEGIN
-  SELECT * INTO j FROM public.channel_autoreply_jobs WHERE id = p_job_id;
-  IF NOT FOUND OR NOT public._estim_autoreply_is_email(j.company_id, j.thread_id) THEN RETURN; END IF;
-  PERFORM public._estim_autoreply_outcome(p_job_id, CASE WHEN p_delivered THEN 'sent' ELSE 'failed' END,
-    CASE WHEN p_delivered THEN 'sent' ELSE COALESCE(p_error, 'delivery') END);
-END $$;
+RETURNS void LANGUAGE sql SECURITY DEFINER SET search_path = public AS $$
+  SELECT public._estim_autoreply_outcome(p_job_id, CASE WHEN p_delivered THEN 'sent' ELSE 'failed' END,
+    CASE WHEN p_delivered THEN 'sent' ELSE COALESCE(p_error, 'delivery') END)
+$$;
 REVOKE ALL ON FUNCTION public._estim_autoreply_email_delivered(uuid, boolean, text) FROM PUBLIC, anon, authenticated, service_role;
+
+-- 1. The address email-send must deliver an automatic reply to: the From address the proof is bound to, or NULL when
+--    estim_channel_autoreply_verify_email_send would refuse. email-send sends to this instead of reading
+--    customers.email a second time (IP-A3), so a change of the card between the check and the send cannot redirect it.
+CREATE OR REPLACE FUNCTION public.estim_channel_autoreply_verified_recipient(p_message_id uuid)
+RETURNS text LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public AS $$
+  SELECT p.from_address
+  FROM public.channel_autoreply_leases l
+  JOIN public.channel_autoreply_jobs j ON j.id = l.job_id
+  JOIN public.messages m ON m.id = l.message_id
+  JOIN public.channel_autoreply_sender_proof p ON p.message_id = j.trigger_message_id AND p.company_id = j.company_id
+  JOIN public.threads t ON t.id = j.thread_id AND t.company_id = j.company_id
+  JOIN public.customers c ON c.id = t.customer_id AND c.company_id = t.company_id
+  WHERE l.message_id = p_message_id AND l.reservation_token IS NOT NULL AND l.dispatch_attempted_at IS NOT NULL
+    AND j.status = 'sending' AND m."from" = 'ai' AND m.channel = 'email' AND m.delivery_status = 'sending'
+    AND m.company_id = j.company_id AND m.thread_id = j.thread_id
+    AND p.checked = true AND p.status = 'verified'
+    AND p.from_address IS NOT NULL AND p.from_address = lower(btrim(c.email))
+    AND p.intake IN ('forfragan', 'header_join')
+  LIMIT 1
+$$;
+REVOKE ALL ON FUNCTION public.estim_channel_autoreply_verified_recipient(uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.estim_channel_autoreply_verified_recipient(uuid) TO service_role;
 
 -- 7. Did this automatic e-mail reply only acknowledge ("tack, jag återkommer")? Then the conversation keeps its status.
 CREATE OR REPLACE FUNCTION public.estim_autoreply_keeps_status(p_message_id uuid)
@@ -1023,6 +1205,7 @@ BEGIN
     v_replied := public.estim_autoreply_replied_since(p_company_id, p_thread_id, p_trigger_message_id);
     v_gate := public.estim_autoreply_email_gate(t, d, trig_in);
     v_draft_safe := v_draft_safe AND v_gate IS NULL;
+    PERFORM public._estim_autoreply_hold_at_source(p_job_id, p_company_id, p_thread_id, p_trigger_message_id, v_gate);
   END IF;
 
   IF v_channel = 'email' THEN
@@ -1131,7 +1314,9 @@ BEGIN
       AND (
         delivery_status = 'sending'
         OR (delivery_status = 'sent' AND created_at >= incoming.created_at)
-        OR (in_reply_to = incoming.provider_message_id AND ("from" = 'ai' OR delivery_status = 'sent'))
+        OR (in_reply_to = incoming.provider_message_id AND ("from" = 'ai' OR delivery_status = 'sent')
+            -- Gate v2 (docs/channels/autoreply-gate-v2.sql): an e-mail reply released before dispatch answered nobody.
+            AND NOT (t.channel = 'email' AND public._estim_autoreply_released(delivery_status, delivery_error)))
       )
   ) THEN
     RETURN jsonb_build_object('action', 'cancelled');
@@ -1271,6 +1456,12 @@ BEGIN
   ) THEN RETURN false; END IF;
 
   -- Supersede any older pending jobs on this thread.
+  -- Gate v2 (docs/channels/autoreply-gate-v2.sql): an e-mail job's end is recorded.
+  IF v_email THEN
+    PERFORM public._estim_autoreply_outcome(x.id, 'cancelled', 'superseded') FROM public.channel_autoreply_jobs x
+      WHERE x.thread_id = j.thread_id AND x.company_id = j.company_id
+        AND x.trigger_message_id <> p_trigger_message_id AND x.status = 'pending';
+  END IF;
   UPDATE public.channel_autoreply_jobs
     SET status = 'cancelled', last_error = 'superseded'
     WHERE thread_id = j.thread_id AND company_id = j.company_id
@@ -1518,5 +1709,76 @@ ELSIF m."from"='ai' OR m.channel IS DISTINCT FROM 'wa' THEN
 UPDATE public.threads SET status='svar' WHERE id=m.thread_id AND company_id=m.company_id AND status<>'analys';
 END IF; END $$;
 REVOKE ALL ON FUNCTION public.estim_finish_send(uuid,boolean,text,text) FROM PUBLIC,anon,authenticated; GRANT EXECUTE ON FUNCTION public.estim_finish_send(uuid,boolean,text,text) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.estim_channel_autoreply_abort_send(
+  p_job_id uuid, p_lease uuid, p_reservation uuid
+) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  l public.channel_autoreply_leases;
+BEGIN
+  SELECT * INTO l FROM public.channel_autoreply_leases
+    WHERE job_id = p_job_id AND lease_token = p_lease
+      AND reservation_token = p_reservation AND dispatch_attempted_at IS NULL FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'invalid_reservation' USING ERRCODE = '42501'; END IF;
+
+  IF l.message_id IS NOT NULL THEN
+    UPDATE public.messages SET delivery_status = 'not_sent', delivery_error = 'Avbrutet innan utskick'
+      WHERE id = l.message_id AND delivery_status = 'sending';
+    DELETE FROM public.company_document_deliveries
+      WHERE message_id = l.message_id AND state = 'reserved';
+  END IF;
+
+  -- Gate v2 (docs/channels/autoreply-gate-v2.sql): an e-mail job's end is recorded.
+  PERFORM public._estim_autoreply_outcome(p_job_id, 'cancelled', 'aborted');
+
+  UPDATE public.channel_autoreply_jobs SET status = 'cancelled', last_error = 'aborted'
+    WHERE id = p_job_id;
+  DELETE FROM public.channel_autoreply_leases WHERE job_id = p_job_id AND lease_token = p_lease;
+END $$;
+REVOKE ALL ON FUNCTION public.estim_channel_autoreply_abort_send(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.estim_channel_autoreply_abort_send(uuid, uuid, uuid) TO service_role;
+
+CREATE OR REPLACE FUNCTION public.estim_channel_autoreply_require_approval(
+  p_ai_job_id uuid, p_trigger_message_id uuid, p_reason text
+) RETURNS void
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
+DECLARE
+  j public.ai_jobs;
+  latest_in uuid;
+  v_warning text;
+BEGIN
+  SELECT * INTO j FROM public.ai_jobs
+    WHERE id = p_ai_job_id AND incoming_message_id = p_trigger_message_id;
+  IF NOT FOUND THEN RETURN; END IF;
+  PERFORM 1 FROM public.threads WHERE id = j.thread_id AND company_id = j.company_id FOR UPDATE;
+  SELECT id INTO latest_in FROM public.messages
+    WHERE company_id = j.company_id AND thread_id = j.thread_id AND "from" = 'kund'
+    ORDER BY created_at DESC, id DESC LIMIT 1;
+  IF latest_in IS DISTINCT FROM p_trigger_message_id THEN RETURN; END IF;
+
+  v_warning := CASE
+    WHEN p_reason = 'unverified-sender' THEN 'Overifierad avsändare: godkänn svaret manuellt innan det skickas.'
+    ELSE 'Utkastet kräver ditt godkännande innan det skickas.'
+  END;
+
+  UPDATE public.drafts
+    SET needs_review = true,
+        warnings = CASE
+          WHEN COALESCE(warnings, '[]'::jsonb) @> to_jsonb(ARRAY[v_warning]) THEN warnings
+          ELSE COALESCE(warnings, '[]'::jsonb) || to_jsonb(ARRAY[v_warning])
+        END
+    WHERE thread_id = j.thread_id AND company_id = j.company_id;
+
+  -- Gate v2 (docs/channels/autoreply-gate-v2.sql): an e-mail job's end is recorded.
+  PERFORM public._estim_autoreply_outcome(x.id, 'draft', COALESCE(p_reason, 'required')) FROM public.channel_autoreply_jobs x
+    WHERE x.thread_id = j.thread_id AND x.trigger_message_id = p_trigger_message_id AND x.status = 'pending';
+
+  UPDATE public.channel_autoreply_jobs
+    SET status = 'cancelled', last_error = left('approval:' || COALESCE(p_reason, 'required'), 300)
+    WHERE thread_id = j.thread_id AND trigger_message_id = p_trigger_message_id AND status = 'pending';
+END $$;
+REVOKE ALL ON FUNCTION public.estim_channel_autoreply_require_approval(uuid, uuid, text) FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.estim_channel_autoreply_require_approval(uuid, uuid, text) TO service_role;
 
 COMMIT;

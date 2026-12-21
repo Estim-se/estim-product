@@ -39,6 +39,15 @@ const undo = file("docs/channels/autoreply-gate-v2-rollback.sql");
 const expected = new Map(
   [...sql.matchAll(/^-- {3}(\S+)\s+([0-9a-f]{32})$/gm)].map((m) => [m[1]!, m[2]!]),
 );
+/** The enforced guard's list: function, today's body checksum, this file's body checksum. */
+const guarded = (text: string) =>
+  new Map(
+    [
+      ...text.matchAll(
+        /^ {4}\('public\.([a-z_]+)\([^']*\)', '([0-9a-f]{32})', '([0-9a-f]{32})'\),?$/gm,
+      ),
+    ].map((m) => [m[1]!, { today: m[2]!, gate: m[3]! }]),
+  );
 const REPLACED = [
   "estim_record_reply_safety",
   "_estim_channel_autoreply_build_snapshot",
@@ -50,6 +59,8 @@ const REPLACED = [
   "estim_channel_autoreply_finish",
   "estim_channel_autoreply_record_delivery",
   "estim_channel_autoreply_verify_email_send",
+  "estim_channel_autoreply_abort_send",
+  "estim_channel_autoreply_require_approval",
   "estim_finish_send",
 ] as const;
 /** Where today's text of each replaced function lives. */
@@ -64,6 +75,8 @@ const TODAY: Record<(typeof REPLACED)[number], string> = {
   estim_channel_autoreply_finish: runtime,
   estim_channel_autoreply_record_delivery: runtime,
   estim_channel_autoreply_verify_email_send: runtime,
+  estim_channel_autoreply_abort_send: runtime,
+  estim_channel_autoreply_require_approval: runtime,
   estim_finish_send: finishSend,
 };
 const G = "Gate v2 (docs/channels/autoreply-gate-v2.sql)";
@@ -87,6 +100,7 @@ const EDITS: Record<(typeof REPLACED)[number], [string, string][]> = {
     v_replied := public.estim_autoreply_replied_since(p_company_id, p_thread_id, p_trigger_message_id);
     v_gate := public.estim_autoreply_email_gate(t, d, trig_in);
     v_draft_safe := v_draft_safe AND v_gate IS NULL;
+    PERFORM public._estim_autoreply_hold_at_source(p_job_id, p_company_id, p_thread_id, p_trigger_message_id, v_gate);
   END IF;
 
 `,
@@ -100,6 +114,12 @@ const EDITS: Record<(typeof REPLACED)[number], [string, string][]> = {
   ],
   estim_channel_autoreply_prepare_send: [
     [DECL, ""],
+    [
+      `        OR (in_reply_to = incoming.provider_message_id AND ("from" = 'ai' OR delivery_status = 'sent')
+            -- ${G}: an e-mail reply released before dispatch answered nobody.
+            AND NOT (t.channel = 'email' AND public._estim_autoreply_released(delivery_status, delivery_error)))`,
+      `        OR (in_reply_to = incoming.provider_message_id AND ("from" = 'ai' OR delivery_status = 'sent'))`,
+    ],
     [
       `  -- ${G}: e-mail only, so WhatsApp is decided exactly as before.
   IF t.channel = 'email' THEN
@@ -139,6 +159,16 @@ const EDITS: Record<(typeof REPLACED)[number], [string, string][]> = {
     [
       "((delivery_status = 'sending' AND NOT v_email) OR (delivery_status = 'sent' AND created_at >= trig_at))",
       "(delivery_status = 'sending' OR (delivery_status = 'sent' AND created_at >= trig_at))",
+    ],
+    [
+      `  -- ${G}: an e-mail job's end is recorded.
+  IF v_email THEN
+    PERFORM public._estim_autoreply_outcome(x.id, 'cancelled', 'superseded') FROM public.channel_autoreply_jobs x
+      WHERE x.thread_id = j.thread_id AND x.company_id = j.company_id
+        AND x.trigger_message_id <> p_trigger_message_id AND x.status = 'pending';
+  END IF;
+`,
+      "",
     ],
     [
       `  -- ${G}: an e-mail job expires 12 hours after it is due.
@@ -205,6 +235,22 @@ const EDITS: Record<(typeof REPLACED)[number], [string, string][]> = {
       "",
     ],
   ],
+  estim_channel_autoreply_abort_send: [
+    [
+      `  -- ${G}: an e-mail job's end is recorded.\n  PERFORM public._estim_autoreply_outcome(p_job_id, 'cancelled', 'aborted');\n\n`,
+      "",
+    ],
+  ],
+  estim_channel_autoreply_require_approval: [
+    [
+      `  -- ${G}: an e-mail job's end is recorded.
+  PERFORM public._estim_autoreply_outcome(x.id, 'draft', COALESCE(p_reason, 'required')) FROM public.channel_autoreply_jobs x
+    WHERE x.thread_id = j.thread_id AND x.trigger_message_id = p_trigger_message_id AND x.status = 'pending';
+
+`,
+      "",
+    ],
+  ],
   estim_finish_send: [
     [
       `-- ${G}: an automatic e-mail reply leaves the conversation unread, and an acknowledgement keeps its status.
@@ -224,7 +270,7 @@ CREATE TABLE public.companies(id uuid PRIMARY KEY, active boolean NOT NULL DEFAU
 CREATE TABLE public.company_members(user_id uuid, company_id uuid, role text);
 CREATE FUNCTION public.my_company() RETURNS uuid LANGUAGE sql STABLE SECURITY DEFINER AS $$ SELECT company_id FROM public.company_members WHERE user_id=auth.uid() $$;
 CREATE TABLE public.customers(id uuid PRIMARY KEY, company_id uuid NOT NULL, name text NOT NULL DEFAULT 'Kund', email text);
-CREATE TABLE public.threads(id uuid PRIMARY KEY, company_id uuid NOT NULL, customer_id uuid, channel text NOT NULL, status text NOT NULL DEFAULT 'svar', read boolean NOT NULL DEFAULT false, autopilot boolean NOT NULL DEFAULT false, last_message_at timestamptz NOT NULL DEFAULT now(), interpretation jsonb, whatsapp_auto_override boolean, last_customer_wa_at timestamptz, pending_sender jsonb, updated_at timestamptz NOT NULL DEFAULT now());
+CREATE TABLE public.threads(id uuid PRIMARY KEY, company_id uuid NOT NULL, customer_id uuid, channel text NOT NULL, facts jsonb NOT NULL DEFAULT '[]', status text NOT NULL DEFAULT 'svar', read boolean NOT NULL DEFAULT false, autopilot boolean NOT NULL DEFAULT false, last_message_at timestamptz NOT NULL DEFAULT now(), interpretation jsonb, whatsapp_auto_override boolean, last_customer_wa_at timestamptz, pending_sender jsonb, updated_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE public.messages(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid, thread_id uuid, "from" text, channel text, text text, attachments jsonb DEFAULT '[]', document_ids jsonb DEFAULT '[]', approved_by uuid, in_reply_to text, provider_message_id text, delivery_status text, delivery_error text, created_at timestamptz NOT NULL DEFAULT clock_timestamp());
 CREATE TABLE public.ai_jobs(id uuid PRIMARY KEY, company_id uuid, thread_id uuid, incoming_message_id uuid, state text);
 CREATE TABLE public.drafts(id uuid PRIMARY KEY DEFAULT gen_random_uuid(), company_id uuid, thread_id uuid UNIQUE, channel text, text text, attachments jsonb NOT NULL DEFAULT '[]', document_ids jsonb NOT NULL DEFAULT '[]', edited boolean NOT NULL DEFAULT false, needs_review boolean NOT NULL DEFAULT false, warnings jsonb DEFAULT '[]');
@@ -259,6 +305,9 @@ const OUTSIDER = "44444444-4444-4444-8444-444444444444";
 const ANNA = "anna@example.se";
 const REPLY = "Hej Anna! Vi kan komma på torsdag. Passar det?";
 const ACK = "Tack för ditt mejl! Jag går igenom underlaget och återkommer.";
+/** A company signature as write-reply ends every e-mail with (_shared/prompts.ts). */
+const SIGNATURE =
+  "Vänliga hälsningar\nPer Persson\nPerssons El AB\nOrg.nr 556677-8899\nTel 0701-234567 · 08-123 456 78\nBankgiro 5050-1055\nÖppet vardagar 0800-1600\nStorgatan 1, 123 45 Stockholm";
 const HIGH = {
   confidence: "hög",
   auto_send_allowed: true,
@@ -326,8 +375,16 @@ type Draft = {
   attachments?: string[];
   kind?: string | null;
   interpretation?: Record<string, unknown>;
+  /** threads.facts as interpret-request saves them: [kind, text] pairs, code warnings included. */
+  facts?: string[][];
 };
-type Proof = { from?: string | null; intake?: string; status?: string; v1?: boolean } | null;
+type Proof = {
+  from?: string | null;
+  intake?: string;
+  status?: string;
+  v1?: boolean;
+  auto?: boolean;
+} | null;
 
 /** A customer message stored by the webhook (service role), its draft row, its AI job and, for e-mail, its proof. */
 async function received(
@@ -382,12 +439,13 @@ async function received(
         p.status ?? "verified",
       ]);
     else
-      await c.server("SELECT public.estim_record_email_sender_proof_v2($1,$2,true,$3,$4,$5)", [
+      await c.server("SELECT public.estim_record_email_sender_proof_v2($1,$2,true,$3,$4,$5,$6)", [
         company,
         incoming,
         p.status ?? "verified",
         p.from === undefined ? ANNA : p.from,
         p.intake ?? "forfragan",
+        p.auto ?? false,
       ]);
   }
   const job = c.id("60000000");
@@ -402,9 +460,10 @@ async function received(
 }
 /** interpret-request and write-reply in job mode (service role), then the reply-safety record. */
 async function aiWrites(c: Ctx, s: Case, o: Draft = {}) {
-  await c.server("UPDATE threads SET interpretation=$2::jsonb WHERE id=$1", [
+  await c.server("UPDATE threads SET interpretation=$2::jsonb, facts=$3::jsonb WHERE id=$1", [
     s.thread,
     JSON.stringify(o.interpretation ?? HIGH),
+    JSON.stringify(o.facts ?? []),
   ]);
   await c.server(
     "UPDATE drafts SET text=$2, channel=$3, edited=false, warnings=$4::jsonb, needs_review=$5, attachments=$6::jsonb WHERE id=$1",
@@ -472,6 +531,11 @@ const pending = async (c: Ctx, s: Case) => {
     [c.id("81000000"), s.company, s.thread, s.incoming],
   ))!;
 };
+const notice = (c: Ctx, job: string) =>
+  c.admin<boolean>(
+    "SELECT needs_notice AND noticed_at IS NULL v FROM channel_autoreply_outcomes WHERE job_id=$1",
+    [job],
+  );
 const jobStatus = (c: Ctx, job: string) =>
   c.admin<string>(
     "SELECT status || ':' || COALESCE(last_error,'') v FROM channel_autoreply_jobs WHERE id=$1",
@@ -515,6 +579,62 @@ describe("autoreply gate v2: the proposal itself", () => {
     expect(marked).toBe(listed);
   }, 60_000);
 
+  it("enforces its guard: today's or this file's body, nothing else, and the rollback guards the same way", async () => {
+    const list = guarded(sql);
+    expect([...list.keys()].sort()).toEqual([...REPLACED].sort());
+    expect(guarded(undo)).toEqual(list);
+    for (const name of REPLACED) {
+      expect(list.get(name)!.today, name).toBe(expected.get(name));
+      expect(
+        await gate.admin<string>(
+          `SELECT md5(replace(prosrc, chr(13), '')) v FROM pg_proc WHERE proname=$1`,
+          [name],
+        ),
+        name,
+      ).toBe(list.get(name)!.gate);
+    }
+    const drift = (db: PGlite) =>
+      db.exec(
+        functionBlock(runtime, "estim_channel_autoreply_claim").replace(
+          "BEGIN\n",
+          "BEGIN\n  -- changed outside the repository\n",
+        ),
+      );
+    const fails = async (run: () => Promise<unknown>) => {
+      try {
+        await run();
+        return "ok";
+      } catch (e) {
+        return (e as Error).message;
+      }
+    };
+    const before = await today();
+    await drift(before);
+    expect(await fails(() => before.exec(sql))).toMatch(
+      /estim_channel_autoreply_claim\(uuid\) differs from the expected version/,
+    );
+    await before.exec("ROLLBACK");
+    expect(
+      await before
+        .query("SELECT to_regclass('public.channel_autoreply_outcomes') v")
+        .then((r) => (r.rows[0] as { v: unknown }).v),
+    ).toBeNull();
+    const after = await withGate();
+    await drift(after);
+    expect(await fails(() => after.exec(undo))).toMatch(
+      /estim_channel_autoreply_claim\(uuid\) differs from docs/,
+    );
+    await after.exec("ROLLBACK");
+    expect(
+      await after
+        .query("SELECT to_regclass('public.channel_autoreply_outcomes')::text v")
+        .then((r) => (r.rows[0] as { v: unknown }).v),
+    ).toBe("channel_autoreply_outcomes");
+    const twice = await withGate();
+    await twice.exec(undo);
+    await twice.exec(undo);
+  }, 120_000);
+
   it("leaves the older WhatsApp auto-send, the shared price rule and manual sending untouched", async () => {
     const now = on(await today());
     for (const name of [
@@ -522,7 +642,6 @@ describe("autoreply gate v2: the proposal itself", () => {
       "estim_autoreply_block_reason",
       "estim_autoreply_price_allowed",
       "estim_reply_safety_kind",
-      "estim_channel_autoreply_abort_send",
       "estim_channel_autoreply_begin_dispatch",
       "estim_record_email_sender_proof",
     ]) {
@@ -556,7 +675,7 @@ describe("autoreply gate v2: the proposal itself", () => {
     ).toBe("0");
     expect(
       await c.admin<string>(
-        `SELECT count(*)::text v FROM information_schema.columns WHERE table_name='channel_autoreply_sender_proof' AND column_name IN ('from_address','intake')`,
+        `SELECT count(*)::text v FROM information_schema.columns WHERE table_name='channel_autoreply_sender_proof' AND column_name IN ('from_address','intake','auto_submitted')`,
       ),
     ).toBe("0");
     expect(
@@ -682,12 +801,20 @@ describe("1. recipient binding", () => {
       gate.server<boolean>("SELECT public.estim_channel_autoreply_verify_email_send($1) v", [
         r.result["messageId"],
       ]);
+    const recipient = () =>
+      gate.server<string | null>("SELECT public.estim_channel_autoreply_verified_recipient($1) v", [
+        r.result["messageId"],
+      ]);
     expect(await verify()).toBe(true);
+    // email-send sends to the address the proof is bound to, not to a second read of the card.
+    expect(await recipient()).toBe(ANNA);
     // A merge put another customer on the conversation after the reservation.
     await gate.admin("UPDATE customers SET email='bertil@example.se' WHERE id=$1", [s.customer]);
     expect(await verify()).toBe(false);
+    expect(await recipient()).toBeNull();
     await gate.admin("UPDATE customers SET email=' ANNA@example.se ' WHERE id=$1", [s.customer]);
     expect(await verify()).toBe(true);
+    expect(await recipient()).toBe(ANNA);
     await gate.admin(
       "UPDATE channel_autoreply_sender_proof SET intake='triage_failed' WHERE message_id=$1",
       [s.incoming],
@@ -825,12 +952,12 @@ describe("3. draft origin and cancelling on a person's action", () => {
       ),
     ).toMatch(/permission denied/);
     expect(
-      await gate.member<number>(
+      await gate.member<Record<string, unknown>>(
         EMPLOYEE,
         "SELECT public.estim_channel_autoreply_cancel_thread($1,'ai') v",
         [s.thread],
       ),
-    ).toBe(1);
+    ).toEqual({ cancelled: 1, busy: false });
     expect(await jobStatus(gate, r.job)).toBe("cancelled:person:ai");
     expect(
       await gate.admin<string>("SELECT delivery_status v FROM messages WHERE id=$1", [
@@ -853,12 +980,47 @@ describe("3. draft origin and cancelling on a person's action", () => {
     const t = await scenario(gate, { channel: "email" });
     const job = await pending(gate, t);
     expect(
-      await gate.server<number>(
+      await gate.server<Record<string, unknown>>(
         "SELECT public.estim_channel_autoreply_cancel_thread_server($1,$2,'split') v",
         [t.company, t.thread],
       ),
-    ).toBe(1);
+    ).toEqual({ cancelled: 1, busy: false });
     expect(await jobStatus(gate, job)).toBe("cancelled:person:split");
+    // A reply already handed to the provider may have gone out: a cancel leaves it alone.
+    const u = await scenario(gate, { channel: "email" });
+    const d = await reserve(gate, u);
+    await gate.server("SELECT public.estim_channel_autoreply_begin_dispatch($1,$2,$3)", [
+      d.job,
+      d.lease,
+      d.result["reservation"],
+    ]);
+    expect(
+      await gate.member<Record<string, unknown>>(
+        EMPLOYEE,
+        "SELECT public.estim_channel_autoreply_cancel_thread($1,'manual') v",
+        [u.thread],
+      ),
+    ).toEqual({ cancelled: 0, busy: false });
+    expect(await jobStatus(gate, d.job)).toBe("sending:");
+    expect(
+      await gate.admin<string>("SELECT delivery_status v FROM messages WHERE id=$1", [
+        d.result["messageId"],
+      ]),
+    ).toBe("sending");
+  });
+
+  it("holds the draft and stops the reply when a member changes the interpretation after the seal", async () => {
+    const s = await scenario(gate, { channel: "email" });
+    const job = await pending(gate, s);
+    expect((await snapshot(gate, s))!["gateReason"]).toBeNull();
+    // The question list's edit writes the interpretation as the member; the confidence stays.
+    await gate.member(
+      EMPLOYEE,
+      'UPDATE threads SET interpretation = interpretation || \'{"unclear":[]}\'::jsonb || \'{"question_list":{"edited":true}}\'::jsonb WHERE id=$1',
+      [s.thread],
+    );
+    expect(await jobStatus(gate, job)).toBe("cancelled:person:interpretation");
+    expect((await snapshot(gate, s))!["gateReason"]).toBe("origin");
   });
 });
 
@@ -940,7 +1102,7 @@ describe("4. content", () => {
       "Hej! Priset är kr 5000.",
       "Hej! Ca €50 per timme.",
       "Hej! Runt 12 000–15 000 totalt.",
-      "Hej! Runt 12000-15000.",
+      "Hej! Räkna med 12 000 till 15 000.",
     ]) {
       expect(
         await gate.admin<boolean>("SELECT public.estim_autoreply_has_amount($1) v", [text]),
@@ -961,6 +1123,12 @@ describe("4. content", () => {
       "Vi ses 2026-12-21.",
       "Vi behöver 2-3 dagar.",
       "Postnummer 123 45.",
+      "Org.nr 556677-8899",
+      "Tel 0701-234567",
+      "Bankgiro 5050-1055",
+      "Öppet kl 0800-1600",
+      "Vi kan komma 2026-2027.",
+      SIGNATURE,
     ]) {
       expect(
         await gate.admin<boolean>("SELECT public.estim_autoreply_has_amount($1) v", [text]),
@@ -970,6 +1138,17 @@ describe("4. content", () => {
     expect(
       await reason({ channel: "email", text: "Hej! Det kostar 5 000 SEK." }, (s) => allowPrices(s)),
     ).toBeNull();
+    // A real range is an amount for both rules.
+    expect(
+      await gate.admin<boolean>("SELECT public.estim_autoreply_has_amount($1) v", [
+        "Hej! Det blir mellan 10 000 och 15 000 kr.",
+      ]),
+    ).toBe(true);
+    expect(
+      await reason({ channel: "email", text: "Hej! Det blir mellan 10 000 och 15 000 kr." }),
+    ).toBe("price");
+    // Every e-mail ends with the company's signature: it never holds a reply.
+    expect(await reason({ channel: "email", text: `${REPLY}\n\n${SIGNATURE}` })).toBeNull();
     expect(
       await reason(
         {
@@ -983,9 +1162,14 @@ describe("4. content", () => {
   });
 
   it("honours the interpretation's own signals for a substantive reply, not for a verified question or acknowledgement", async () => {
+    // auto_send_allowed is "hög" by another name: a medel reply goes as today.
+    expect(
+      await reason({
+        channel: "email",
+        interpretation: { ...HIGH, confidence: "medel", auto_send_allowed: false },
+      }),
+    ).toBeNull();
     const signals: Record<string, unknown>[] = [
-      { ...HIGH, confidence: "medel", auto_send_allowed: false },
-      { ...HIGH, auto_send_allowed: undefined },
       { ...HIGH, warnings: ["Okänt moment-id x"] },
       { ...HIGH, unclear: ["Vilken våning?"] },
       { ...HIGH, facts: [{ kind: "warn", text: "Adressen skiljer sig från förra gången" }] },
@@ -1016,7 +1200,35 @@ describe("4. content", () => {
     ).toBeNull();
   });
 
-  it("sends at most one automatic reply until a person replies or triage reads a new request", async () => {
+  it("holds a substantive reply on the warnings code adds to threads.facts", async () => {
+    for (const warn of [
+      "Kunden angav adressen Storgatan 2, men kortet har Storgatan 1. Kontrollera innan något ändras.",
+      "Utelämnat, hör till ett annat ärende i konversationen: Laddbox",
+      "Ej i prislista: Golvvärme",
+      "Kundens adress kunde inte sparas",
+    ]) {
+      const facts = [
+        ["info", "Villa"],
+        ["warn", warn],
+      ];
+      expect(await reason({ channel: "email", facts }), warn).toBe("interpretation");
+      expect(
+        await reason({ channel: "email", facts, text: ACK, kind: "kvittens" }),
+        warn,
+      ).toBeNull();
+    }
+    expect(
+      await reason({
+        channel: "email",
+        facts: [
+          ["info", "Villa"],
+          ["spark", "Snabb kund"],
+        ],
+      }),
+    ).toBeNull();
+  });
+
+  it("answers a mail marked as an automatic reply once, until a person replies; header-joined replies keep question rounds going", async () => {
     const first = await scenario(gate, { channel: "email" });
     await gate.server(
       `INSERT INTO messages(company_id,thread_id,"from",channel,text,delivery_status) VALUES ($1,$2,'ai','email','Hej!','sent')`,
@@ -1025,10 +1237,17 @@ describe("4. content", () => {
     const echo = await received(gate, {
       channel: "email",
       thread: first.thread,
-      proof: { intake: "header_join" },
+      proof: { intake: "header_join", auto: true },
     });
     await aiWrites(gate, echo);
     expect((await snapshot(gate, echo))!["gateReason"]).toBe("limit");
+    const answer = await received(gate, {
+      channel: "email",
+      thread: first.thread,
+      proof: { intake: "header_join" },
+    });
+    await aiWrites(gate, answer);
+    expect((await snapshot(gate, answer))!["gateReason"]).toBeNull();
     const request = await received(gate, {
       channel: "email",
       thread: first.thread,
@@ -1043,7 +1262,7 @@ describe("4. content", () => {
     const after = await received(gate, {
       channel: "email",
       thread: first.thread,
-      proof: { intake: "header_join" },
+      proof: { intake: "header_join", auto: true },
     });
     await aiWrites(gate, after);
     expect((await snapshot(gate, after))!["gateReason"]).toBeNull();
@@ -1156,6 +1375,126 @@ describe("6. queue lifecycle", () => {
     expect(await due(gate)).not.toContain(job);
     expect(await jobStatus(gate, job)).toBe("cancelled:expired");
     expect(await outcome(gate, job)).toBe("draft:expired");
+    expect(await notice(gate, job)).toBe(true);
+    expect(
+      await gate.admin<string>(
+        "SELECT needs_review::text || ' ' || (warnings->>-1) v FROM drafts WHERE id=$1",
+        [s.draft],
+      ),
+    ).toMatch(/^true Autosvaret skickades inte i tid/);
+    const marked = (await gate.admin<string>(
+      "SELECT id::text v FROM channel_autoreply_outcomes WHERE job_id=$1",
+      [job],
+    ))!;
+    expect(
+      await gate.server<boolean>("SELECT public.estim_channel_autoreply_outcome_noticed($1) v", [
+        marked,
+      ]),
+    ).toBe(true);
+    expect(await notice(gate, job)).toBe(false);
+  });
+
+  it("ends a job stuck behind a reply that never finished sending, with its own reason and a notice", async () => {
+    const s = await scenario(gate, { channel: "email" });
+    await gate.server(
+      `INSERT INTO messages(company_id,thread_id,"from",channel,text,delivery_status,created_at) VALUES ($1,$2,'vv','email','Fastnat','sending',now()-interval '20 minutes')`,
+      [s.company, s.thread],
+    );
+    expect(await enqueue(gate, s)).toBe(true);
+    const job = (await jobOf(gate, s))!;
+    await gate.admin(
+      "UPDATE channel_autoreply_jobs SET due_at=now()-interval '16 minutes' WHERE id=$1",
+      [job],
+    );
+    expect(await due(gate)).not.toContain(job);
+    expect(await jobStatus(gate, job)).toBe("cancelled:stuck_sending");
+    expect(await outcome(gate, job)).toBe("draft:stuck_sending");
+    expect(await notice(gate, job)).toBe(true);
+  });
+
+  it("records every other end too: abort, approval, a superseded job, a hold before queueing, the real hold reason", async () => {
+    const a = await scenario(gate, { channel: "email" });
+    const r = await reserve(gate, a);
+    await gate.server("SELECT public.estim_channel_autoreply_abort_send($1,$2,$3)", [
+      r.job,
+      r.lease,
+      r.result["reservation"],
+    ]);
+    expect(await outcome(gate, r.job)).toBe("cancelled:aborted");
+
+    const b = await scenario(gate, { channel: "email" });
+    const waiting = await pending(gate, b);
+    await gate.server(
+      "SELECT public.estim_channel_autoreply_require_approval($1,$2,'unverified-sender')",
+      [b.job, b.incoming],
+    );
+    expect(await outcome(gate, waiting)).toBe("draft:unverified-sender");
+
+    const c1 = await scenario(gate, { channel: "email" });
+    expect(await enqueue(gate, c1)).toBe(true);
+    const old = (await jobOf(gate, c1))!;
+    await gate.admin("UPDATE channel_autoreply_jobs SET status='pending' WHERE id=$1", [old]);
+    const c2 = await received(gate, { channel: "email", thread: c1.thread });
+    await gate.admin("UPDATE channel_autoreply_jobs SET status='pending' WHERE id=$1", [old]); // the new message's trigger cancelled it first
+    await gate.admin("DELETE FROM channel_autoreply_outcomes WHERE job_id=$1", [old]);
+    await aiWrites(gate, c2);
+    expect(await enqueue(gate, c2)).toBe(true);
+    expect(await outcome(gate, old)).toBe("cancelled:superseded");
+
+    const held = await scenario(gate, { channel: "email", proof: { intake: "triage_failed" } });
+    expect(
+      (await gate.server<Record<string, unknown>>(
+        "SELECT public.estim_channel_autoreply_source($1) v",
+        [held.job],
+      ))!["draftSafe"],
+    ).toBe(false);
+    expect(
+      await gate.admin<string>(
+        "SELECT outcome || ':' || reason v FROM channel_autoreply_outcomes WHERE ai_job_id=$1",
+        [held.job],
+      ),
+    ).toBe("draft:intake");
+
+    const late = await scenario(gate, { channel: "email" });
+    const lr = await reserve(gate, late);
+    await gate.server("SELECT public.estim_channel_autoreply_abort_send($1,$2,$3)", [
+      lr.job,
+      lr.lease,
+      lr.result["reservation"],
+    ]);
+    await gate.admin("DELETE FROM channel_autoreply_outcomes WHERE job_id=$1", [lr.job]);
+    const lease2 = gate.id("70000000");
+    await gate.admin("UPDATE channel_autoreply_jobs SET status='sending' WHERE id=$1", [lr.job]);
+    await gate.admin(
+      "INSERT INTO channel_autoreply_leases(job_id,lease_token,lease_expires_at) VALUES ($1,$2,now()+interval '1 hour')",
+      [lr.job, lease2],
+    );
+    await gate.admin('UPDATE threads SET pending_sender=\'{"email":"x@y.se"}\' WHERE id=$1', [
+      late.thread,
+    ]);
+    await gate.server(
+      "SELECT public.estim_channel_autoreply_finish($1,$2,'cancelled','approval:approval-required')",
+      [lr.job, lease2],
+    );
+    expect(await outcome(gate, lr.job)).toBe("draft:sender");
+  });
+
+  it("does not count a reply released before dispatch as an answer, so the job can try again", async () => {
+    const s = await scenario(gate, { channel: "email" });
+    const first = await reserve(gate, s);
+    expect(first.action).toBe("reserved");
+    await gate.server("SELECT public.estim_channel_autoreply_finish($1,$2,'cancelled',NULL)", [
+      first.job,
+      first.lease,
+    ]);
+    expect(
+      await gate.admin<string>(
+        "SELECT delivery_status || ' ' || delivery_error v FROM messages WHERE id=$1",
+        [first.result["messageId"]],
+      ),
+    ).toBe("not_sent Avbrutet innan utskick");
+    expect((await snapshot(gate, s))!["repliedSinceCustomer"]).toBe(false);
+    expect((await reserve(gate, s)).action).toBe("reserved");
   });
 
   it("queues while another reply is being sent, and the worker waits for that send", async () => {
@@ -1453,6 +1792,24 @@ describe("WhatsApp is decided exactly as before", () => {
       [r.job, r.lease],
     );
     out.push(await state(held));
+    // Abort after a reservation, and an approval request on a waiting job; then a retry after a released reply.
+    const aborted = await scenario(c, { channel: "wa" });
+    const ra = await reserve(c, aborted);
+    await c.server("SELECT public.estim_channel_autoreply_abort_send($1,$2,$3)", [
+      ra.job,
+      ra.lease,
+      ra.result["reservation"],
+    ]);
+    out.push(await state(aborted));
+    out.push((await reserve(c, aborted)).action);
+    const approval = await scenario(c, { channel: "wa" });
+    const asked = await pending(c, approval);
+    await c.server(
+      "SELECT public.estim_channel_autoreply_require_approval($1,$2,'unverified-sender')",
+      [approval.job, approval.incoming],
+    );
+    out.push(await jobStatus(c, asked));
+    out.push(await state(approval));
     const hold = await scenario(c, { channel: "wa" });
     const r2 = await reserve(c, hold);
     await c.admin(
