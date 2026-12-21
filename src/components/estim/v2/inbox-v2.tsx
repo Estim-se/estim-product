@@ -40,7 +40,7 @@ import { pendingCallThreads, SAMTAL_ITEM, useSamtalCalls } from '../samtal-inbox
 import { Avatar, Btn, Pill, Sheet } from './index';
 import { activeInList, casesCover, conversationCard, conversationEntries, conversationKey, WON_OPEN_TEXT, wonStaysOpen, type ConversationMessage } from '@/lib/case-conversations';
 import { useNewUi } from '@/lib/new-ui';
-import { CaseChoiceBoxes, CaseHistories, CaseLabels, CaseMessageMenu, CaseQuotes, ReplyingTo, replyingInBoxOn, caseTags, useCaseConversation } from '../case-conversation';
+import { CaseChoiceBoxes, caseChoiceInRow, CaseHistories, CaseLabels, CaseMessageMenu, CaseQuotes, ReplyingTo, replyingInBoxOn, caseTags, useCaseConversation } from '../case-conversation';
 
 const chLabel = (ch: string) => (demo.channels as Record<string, string[]>)[ch]?.[0] ?? ch;
 
@@ -431,7 +431,7 @@ export function ThreadV2({ thread: t, onBack }: { thread: Thread; onBack: () => 
       </section>
 
       {/* With a draft open the choice sits in the draft's button row (DraftTools). */}
-      {conv && <>{!(pending && real && newUi) && <CaseChoiceBoxes view={conv} />}{!(pending && replyingInBoxOn(workspace, newUi)) && <ReplyingTo view={conv} />}</>}
+      {conv && <>{!caseChoiceInRow({ newUi, real, replyBox: pending }) && <CaseChoiceBoxes view={conv} />}{!(pending && replyingInBoxOn(workspace, newUi)) && <ReplyingTo view={conv} />}</>}
       <div ref={panel} className={`v2-ib-reply${pending ? ' v2-ib-reply-dark' : ''}`}>
         {pending ? <Composer thread={rt} /> : <StatusCard thread={rt} />}
       </div>

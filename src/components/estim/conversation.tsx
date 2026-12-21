@@ -13,7 +13,7 @@ import { WorkspaceContext } from './workspace-context';
 import { useNewUi } from '@/lib/new-ui';
 import { featureVisible } from '@/lib/feature-flag';
 import { wonStaysOpen, type ConversationMessage } from '@/lib/case-conversations';
-import { CaseChoiceBoxes, CaseHistories, CaseLabels, CaseMessageMenu, ReplyingTo, replyingInBoxOn, caseTags, useCaseConversation } from './case-conversation';
+import { CaseChoiceBoxes, caseChoiceInRow, CaseHistories, CaseLabels, CaseMessageMenu, ReplyingTo, replyingInBoxOn, caseTags, useCaseConversation } from './case-conversation';
 
 export function Conversation({ thread, contained = false, header }: { thread: Thread; contained?: boolean; header?: ReactNode }) {
   const { state, actions } = useEstim();
@@ -90,7 +90,7 @@ export function Conversation({ thread, contained = false, header }: { thread: Th
     })}</div>
   </>;
   const reply = conv
-    ? <>{!(pending && newUi && workspace?.mode === 'real') && <CaseChoiceBoxes view={conv} />}{!(pending && workspace && replyingInBoxOn(workspace, newUi)) && <ReplyingTo view={conv} />}{pending ? <Composer thread={rt} /> : <StatusCard thread={rt} />}</>
+    ? <>{!caseChoiceInRow({ newUi, real: workspace?.mode === 'real', replyBox: pending }) && <CaseChoiceBoxes view={conv} />}{!(pending && workspace && replyingInBoxOn(workspace, newUi)) && <ReplyingTo view={conv} />}{pending ? <Composer thread={rt} /> : <StatusCard thread={rt} />}</>
     : pending ? <Composer thread={thread} /> : <StatusCard thread={thread} />;
   const labels = conv ? <><CaseHistories view={conv} openId={thread.id} /><CaseLabels view={conv} threads={state.threads} /></> : null;
   const readable = featureVisible(workspace, 'INBOX_READABLE');

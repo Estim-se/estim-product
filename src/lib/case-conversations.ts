@@ -383,6 +383,8 @@ export const CASE_TEXT = {
   choiceTitle: (job: string) => `Kunden nämner ett nytt jobb: ${job}`,
   choiceNote: 'Välj hur jobbet ska hanteras innan priset skickas. Inget skickas förrän du har valt.',
   choiceAsked: 'Svaret frågar kunden om jobbet ska vara i samma offert eller ett eget ärende.',
+  // IP-H (IR 6): the choice waits while the AI works on the conversation (a merge is refused while a job runs).
+  choiceBusy: 'AI arbetar, vänta.',
   same: 'Lägg i samma offert',
   own: 'Eget ärende',
   ask: 'Fråga kunden',
