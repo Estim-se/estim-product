@@ -107,7 +107,7 @@ function ruleDraftCopy(firm: string, threadUrl: string, appUrl: string, branded:
   const subject = "Nytt svarsutkast väntar på dig";
   const what = "Ett nytt svarsutkast är klart i estim för";
   const label = "Öppna och granska";
-  const note = autoAt ? `estim svarar automatiskt kl ${autoAt} om ingen har svarat.` : "Inget har skickats till kunden.";
+  const note = autoAt ? `estim svarar automatiskt ${autoAt} om ingen har svarat.` : "Inget har skickats till kunden.";
   const text = `${what} ${firm}.\n\n${label}: ${threadUrl}\n\n${note}`;
   if (branded) {
     return {
@@ -168,18 +168,22 @@ function jobAskCopy(firm: string, threadUrl: string, appUrl: string, branded: bo
 }
 
 /**
- * IP_NOTIFY_RULES (email part): a pending automatic reply for the conversation and the company's email mode. 'always'
- * means no notice (the reply goes out by itself), 'deadline' gives the time for the note. A failed read: none queued.
+ * IP_NOTIFY_RULES (email part): the time of a pending automatic reply for the conversation, for the note in the draft
+ * notice ("kl 14:30", "i morgon kl 07:00" or "den 23 dec kl 07:00", Swedish time). This notice is sent once, so it is
+ * never skipped because of a queued reply: the reply may still be refused or fail. A failed read: none queued.
  */
-async function queuedAutoReply(db: SupabaseClient, companyId: string, threadId: string): Promise<{ mode: string; at: string } | null> {
+async function queuedAutoReply(db: SupabaseClient, companyId: string, threadId: string): Promise<{ at: string } | null> {
   const job = await db.from("channel_autoreply_jobs").select("due_at").eq("company_id", companyId).eq("thread_id", threadId)
     .eq("status", "pending").order("due_at", { ascending: true }).limit(1);
   const due = !job.error && Array.isArray(job.data) ? (job.data[0] as { due_at?: unknown } | undefined)?.due_at : null;
   if (typeof due !== "string" || !Number.isFinite(Date.parse(due))) return null;
-  const setting = await db.from("company_channel_autoreply").select("mode").eq("company_id", companyId).eq("channel", "email").maybeSingle();
-  const mode = String((setting.data as { mode?: unknown } | null)?.mode ?? "always");
-  const at = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", hour: "2-digit", minute: "2-digit" }).format(Date.parse(due));
-  return { mode, at };
+  const at = Date.parse(due), now = Date.now();
+  const day = (t: number) => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", year: "numeric", month: "2-digit", day: "2-digit" }).format(t);
+  const clock = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", hour: "2-digit", minute: "2-digit" }).format(at);
+  if (day(at) === day(now)) return { at: `kl ${clock}` };
+  if (day(at) === day(now + 86_400_000)) return { at: `i morgon kl ${clock}` };
+  const date = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm", day: "numeric", month: "short" }).format(at).replace(".", "");
+  return { at: `den ${date} kl ${clock}` };
 }
 
 // Price gap (PRICE_GAP_BOX covers email): the AI finished without a draft and the price box asks for a price. No
@@ -360,9 +364,10 @@ export async function notifyDraftReady(
   const choiceOn = opts?.kind === undefined && quoteKeepEditsOn(new Set(await featureChannelsForCompany(flagEnv, db, companyId, "QUOTE_KEEP_EDITS")), "email");
   // CASES covering email: the same for the empty draft saved while the choice box waits for a new job.
   const casesOn = opts?.kind === undefined && channelOn(await featureChannelsForCompany(flagEnv, db, companyId, "CASES"), "email");
-  // IP_NOTIFY_RULES covering email (plan C0, the inbox worker's rules): no notice for a person's own draft or while an
-  // automatic reply waits to go out by itself, the job-bank question gets its own notice, the button opens the
-  // conversation and a deadline reply says when estim answers. Off: no extra read and today's notice.
+  // IP_NOTIFY_RULES covering email (plan C0, the inbox worker's rules): the job-bank question gets its own notice, the
+  // button opens the conversation and a queued automatic reply is named with its time instead of "Inget har skickats".
+  // This notice is sent once right after the AI job, so it is never skipped for a queued reply or a person's kept
+  // draft (either could still need a person). Off: no extra read and today's notice.
   const rulesOn = opts?.kind === undefined && channelOn(await featureChannelsForCompany(flagEnv, db, companyId, "IP_NOTIFY_RULES"), "email");
   const draft = await db
     .from("drafts")
@@ -376,7 +381,6 @@ export async function notifyDraftReady(
   let priceChoice: string[] = [];
   let jobAsk = false;
   let autoAt: string | null = null;
-  if (rulesOn && draftRow?.edited) return;
   if (!draftRow?.text?.trim()) {
     if (!draftRow || draftRow.edited || !Array.isArray(draftRow.warnings)) return;
     if (casesOn && hasCaseChoiceWait(draftRow.warnings)) caseChoice = true;
@@ -385,9 +389,7 @@ export async function notifyDraftReady(
     else if (choiceOn && priceChoiceNames(draftRow.warnings).length) priceChoice = priceChoiceNames(draftRow.warnings);
     else return;
   } else if (rulesOn) {
-    const queued = await queuedAutoReply(db, companyId, threadId);
-    if (queued && queued.mode !== "deadline") return; // the reply goes out by itself: no person is needed
-    autoAt = queued?.at ?? null;
+    autoAt = (await queuedAutoReply(db, companyId, threadId))?.at ?? null;
   }
 
   const [company, members] = await Promise.all([

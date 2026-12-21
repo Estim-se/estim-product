@@ -108,6 +108,8 @@ async function sendWithRetry(send: (input: SystemEmailInput) => Promise<string>,
       await send(input);
       return true;
     } catch (e) {
+      // Resend answers 409 when the same Idempotency-Key was already used (also with a changed body): the mail went.
+      if (e instanceof Error && e.message === 'resend_409') return true;
       console.error('[inbox-notify]', { code: 'send-failed', attempt, reason: e instanceof Error ? e.message.slice(0, 40) : 'unknown' });
     }
   }
@@ -222,8 +224,8 @@ async function loadCaseConversations(
 }
 
 interface RuleData {
-  /** Customer messages of the rule threads before the latest first pending message: tells a new request. */
-  earlier: { thread_id: string; created_at: string }[];
+  /** The rule threads with a customer message before their first pending one: not a new request. */
+  earlier: Set<string>;
   /** PERSON_DRAFT_KEEP holds: the AI's held suggestion's warnings and when it was written. */
   holds: Map<string, { aiWarnings: unknown; aiAt: number | null }>;
   /** CASES: the choice rows of the rule conversations' cases. */
@@ -240,7 +242,7 @@ interface RuleData {
 async function loadRuleData(
   db: Db,
   ruleThreadIds: readonly string[],
-  latestFirstIso: string,
+  firstPending: ReadonlyMap<string, string>,
   newest: ReadonlyMap<string, Msg>,
   caseConvs: CaseConvMap,
   casesOn: (companyId: string, channel: string) => boolean,
@@ -251,14 +253,23 @@ async function loadRuleData(
     const key = caseConvs.convKeyOf.get(`${m.company_id}:${tid}`);
     return [tid, ...(key ? caseConvs.membersOf.get(key) ?? [] : [])];
   }))];
-  const [earlier, holds, choices] = await Promise.all([
-    db.from('messages').select('thread_id,created_at').in('thread_id', [...ruleThreadIds]).eq('from', 'kund').lt('created_at', latestFirstIso),
+  // One head count per thread (a row read would be cut at the database's row limit and drop threads), ten at a time.
+  const earlier = new Set<string>();
+  for (let i = 0; i < ruleThreadIds.length; i += 10) {
+    const chunk = ruleThreadIds.slice(i, i + 10);
+    const counts = await Promise.all(chunk.map(tid => db.from('messages').select('id', { count: 'exact', head: true })
+      .eq('thread_id', tid).eq('from', 'kund').lt('created_at', firstPending.get(tid)!)));
+    for (const [j, c] of counts.entries()) {
+      if (c.error) return false;
+      if ((c.count ?? 0) > 0) earlier.add(chunk[j]!);
+    }
+  }
+  const [holds, choices] = await Promise.all([
     db.from('draft_person_holds').select('thread_id,ai_warnings,ai_at').in('thread_id', [...ruleThreadIds]),
     choiceIds.length
       ? db.from('case_choices').select('thread_id,parent_thread_id,state,chosen_at').in('thread_id', choiceIds)
       : Promise.resolve({ data: [], error: null }),
   ]);
-  if (earlier.error) return false;
   if (holds.error && !missingTable(holds.error)) console.warn('[inbox-notify]', { code: 'holds-read-failed' });
   if (choices.error && !missingTable(choices.error)) console.warn('[inbox-notify]', { code: 'case-choices-read-failed' });
   const holdMap = new Map<string, { aiWarnings: unknown; aiAt: number | null }>();
@@ -275,7 +286,7 @@ async function loadRuleData(
     if (queued.byThread.size) modes.set(companyId, await autoReplyModes(db, companyId));
   }
   return {
-    earlier: (earlier.data ?? []) as { thread_id: string; created_at: string }[],
+    earlier,
     holds: holdMap,
     choices: (choices.error ? [] : choices.data ?? []) as RuleData['choices'],
     pending,
@@ -347,6 +358,8 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
   return out;
 }
 
+type Recipient = { to: string; role: string; userId: string };
+
 interface RunCtx {
   db: Db;
   env: Env;
@@ -366,7 +379,7 @@ async function recipientsOf(ctx: RunCtx, memberRows: readonly { user_id: string;
     const to = emails[i];
     if (!to || to === system || seen.has(to)) return [];
     seen.add(to);
-    return [{ to, role: m.role }];
+    return [{ to, role: m.role, userId: m.user_id }];
   });
 }
 
@@ -397,13 +410,8 @@ async function catchUp(ctx: RunCtx, lastOk: number, result: InboxNotifyResult): 
     const list = parts.get(companyId) ?? [];
     const mine = open.filter(m => m.company_id === companyId && (m.channel === 'form' ? list.includes('email') : channelOn(list, m.channel)));
     if (!mine.length) continue;
-    const claim = await db.from('inbox_notices').upsert(
-      mine.map(m => ({ company_id: companyId, thread_id: m.thread_id, message_id: m.id, kind: 'covered' })),
-      { onConflict: 'message_id', ignoreDuplicates: true }).select('message_id');
-    if (claim.error) continue;
-    const claimed = ((claim.data ?? []) as { message_id: string }[]).length;
-    if (!claimed) continue;
-    result.recorded += claimed;
+    // Company and members first, the mail next, the claim last: a failed read or send leaves the messages for the
+    // next run's catch-up instead of recording them as handled.
     const [company, members] = await Promise.all([
       db.from('companies').select('name,active').eq('id', companyId).maybeSingle(),
       db.from('company_members').select('user_id,role').eq('company_id', companyId),
@@ -412,13 +420,19 @@ async function catchUp(ctx: RunCtx, lastOk: number, result: InboxNotifyResult): 
     if (members.error || company.error || firm?.active === false) continue;
     const recipients = await recipientsOf(ctx, (members.data ?? []) as { user_id: string; role: string }[], true);
     let sent = 0;
-    for (const [i, r] of recipients.entries()) {
-      const mail = catchUpMail(claimed, { companyName: firm?.name, role: r.role, inboxUrl: `${url}/inkorg` });
+    for (const r of recipients) {
+      const mail = catchUpMail(mine.length, { companyName: firm?.name, role: r.role, inboxUrl: `${url}/inkorg` });
       const card = { ...mail.card, appUrl: url };
-      if (await sendWithRetry(ctx.send, { to: r.to, subject: mail.subject, html: cardMailHtml(card), text: cardMailText(card), idempotencyKey: `catchup:${companyId}:${Math.floor(lastOk / 60_000)}:${i}` })) sent++;
+      if (await sendWithRetry(ctx.send, { to: r.to, subject: mail.subject, html: cardMailHtml(card), text: cardMailText(card), idempotencyKey: `catchup:${companyId}:${Math.floor(lastOk / 60_000)}:${r.userId}` })) sent++;
     }
+    if (!sent) continue;
     result.mails += sent;
-    if (sent) await db.from('audit_log').insert({ company_id: companyId, event: CATCH_UP_EVENT, after: { count: claimed, source: 'inbox_notify' } });
+    const claim = await db.from('inbox_notices').upsert(
+      mine.map(m => ({ company_id: companyId, thread_id: m.thread_id, message_id: m.id, kind: 'covered' })),
+      { onConflict: 'message_id', ignoreDuplicates: true }).select('message_id');
+    if (claim.error) console.error('[inbox-notify]', { code: 'catch-up-claim-failed' });
+    else result.recorded += ((claim.data ?? []) as { message_id: string }[]).length;
+    await db.from('audit_log').insert({ company_id: companyId, event: CATCH_UP_EVENT, after: { count: mine.length, source: 'inbox_notify' } });
   }
 }
 
@@ -502,21 +516,41 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
   const anyRules = ruleThreadIds.length > 0;
   const caseConvs = await loadCaseConversations(db, casePending, new Set(threadIds));
   const replyThreadIds = caseConvs.siblingThreadIds.length ? [...new Set([...threadIds, ...caseConvs.siblingThreadIds])] : threadIds;
+  // The conversation key a thread is decided and mailed under (CASES groups the cases of one conversation).
+  const groupKeyOf = (companyId: string, channel: string, threadId: string) =>
+    (casesOn(companyId, channel) ? caseConvs.convKeyOf.get(`${companyId}:${threadId}`) : undefined) ?? `t:${companyId}:${threadId}`;
+  // IP_NOTIFY_RULES (plan C2.3): one lock per conversation, taken before the conversation is read and decided, so an
+  // overlapping run neither decides on stale audit rows nor mails it twice. The SQL not applied yet: no lock, as today.
+  const lockToken = crypto.randomUUID();
+  const lockKeys = [...new Set(ruleThreadIds.map(tid => groupKeyOf(newest.get(tid)!.company_id, newest.get(tid)!.channel, tid)))];
+  const lockedOut = new Set<string>();
+  if (lockKeys.length) {
+    const locked = await db.rpc('estim_inbox_notify_lock', { p_keys: lockKeys, p_seconds: LOCK_SECONDS, p_token: lockToken });
+    if (!locked.error) {
+      const got = new Set(((locked.data ?? []) as unknown[]).map(k => (typeof k === 'string' ? k : Object.values(k as object)[0] as string)));
+      for (const k of lockKeys) if (!got.has(k)) lockedOut.add(k);
+    } else if (!missingFunction(locked.error)) {
+      console.error('[inbox-notify]', { code: 'lock-failed' });
+      for (const k of lockKeys) lockedOut.add(k);
+    }
+  }
+  try {
   const auditSince = anyRules ? Math.min(ms(oldestIso) - 60_000, now - COALESCE_MS) : ms(oldestIso) - 60_000;
   const [threads, drafts, jobs, replies, audits] = await Promise.all([
     db.from('threads').select('id,company_id,customer_id,job,place,pending_sender,interpretation').in('id', threadIds),
-    db.from('drafts').select(anyRules ? 'thread_id,text,warnings,edited,attachments' : anyBox ? 'thread_id,text,warnings,edited' : 'thread_id,text').in('thread_id', threadIds),
+    db.from('drafts').select(anyRules ? 'thread_id,text,warnings,edited,attachments,updated_at' : anyBox ? 'thread_id,text,warnings,edited' : 'thread_id,text').in('thread_id', threadIds),
     db.from('ai_jobs').select('incoming_message_id,state,updated_at').in('incoming_message_id', [...newest.values()].map(m => m.id)),
     db.from('messages').select(anyRules ? 'thread_id,created_at,from,delivery_status,text' : 'thread_id,created_at').in('thread_id', replyThreadIds).in('from', ['vv', 'ai']).gte('created_at', oldestIso),
     db.from('audit_log').select('company_id,event,created_at,after').in('company_id', companyIds)
       .in('event', [NOTICE_EVENT, UNVERIFIED_EVENT]).gte('created_at', new Date(auditSince).toISOString()),
   ]);
   if (threads.error || drafts.error || jobs.error || replies.error || audits.error) return { ...result, ready: false, reason: 'read_failed' };
-  const rule = anyRules ? await loadRuleData(db, ruleThreadIds, latestFirstIso, newest, caseConvs, (c, ch) => casesOn(c, ch)) : null;
+  const firstPending = new Map([...byThread].map(([t, list]) => [t, list[0]!.created_at]));
+  const rule = anyRules ? await loadRuleData(db, ruleThreadIds, firstPending, newest, caseConvs, (c, ch) => casesOn(c, ch)) : null;
   if (rule === false) return { ...result, ready: false, reason: 'read_failed' };
 
   const threadRow = new Map(((threads.data ?? []) as ThreadRow[]).map(t => [t.id, t]));
-  const draftRows = (drafts.data ?? []) as unknown as { thread_id: string; text: string | null; warnings?: unknown; edited?: boolean | null; attachments?: unknown }[];
+  const draftRows = (drafts.data ?? []) as unknown as { thread_id: string; text: string | null; warnings?: unknown; edited?: boolean | null; attachments?: unknown; updated_at?: string | null }[];
   const draftOf = new Map(draftRows.map(d => [d.thread_id, d]));
   const draftText = new Map(draftRows.map(d => [d.thread_id, d.text ?? '']));
   // The names the price box asks for: the empty draft write-reply saved, untouched by a person.
@@ -547,6 +581,7 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
     const oldestAt = ms(list[0]!.created_at), newestMsg = list[list.length - 1]!, newestAt = ms(newestMsg.created_at);
     const convKey = casesOn(thread.company_id, newestMsg.channel) ? caseConvs.convKeyOf.get(`${thread.company_id}:${threadId}`) : undefined;
     const groupKey = convKey ?? `t:${thread.company_id}:${threadId}`;
+    if (lockedOut.has(groupKey)) continue; // IP_NOTIFY_RULES: another run holds this conversation
     const memberIds = convKey ? [...new Set([threadId, ...(caseConvs.membersOf.get(convKey) ?? [])])] : [threadId];
     groups.set(groupKey, [...(groups.get(groupKey) ?? []), { thread, messages: list, oldestAt, newestMsg, newestAt, memberIds, groupKey }]);
   }
@@ -600,9 +635,12 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
           replies: replyList.filter(r => memberSet.has(r.thread_id) && ms(r.created_at) > convNewestAt)
             .map(r => ({ at: ms(r.created_at), from: r.from ?? '', status: r.delivery_status ?? null }))
             .sort((a, b) => a.at - b.at),
-          firstContact: !rule.earlier.some(e => e.thread_id === threadId && ms(e.created_at) < item.oldestAt),
+          firstContact: !rule.earlier.has(threadId),
           autoQueued: queued ? { dueAt: queued.dueAt, mode: modeFor(rule.modes.get(companyId) ?? new Map(), ch) } : null,
           draftEdited: draft?.edited === true,
+          // A person's change after the newest message and after the AI job (which may have put a held text back).
+          draftEditedAfter: draft?.edited === true && !!draft.updated_at
+            && ms(draft.updated_at) > Math.max(item.newestAt, jobOf.get(item.newestMsg.id)?.updatedAt ?? 0),
           holdBox: hold && hold.aiAt !== null && hold.aiAt >= item.oldestAt ? holdBoxOf(hold.aiWarnings) : null,
           jobAsk: jobAsk.get(threadId) ?? [],
           caseChoiceOpen: memberChoices.some(c => c.thread_id === threadId && c.state === 'vantar'),
@@ -611,7 +649,8 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
           storedOther: hasWarning(threadId, TRIAGE_OTHER_KEPT_WARNING),
         };
         // THANKS_NO_REPLY: also when write-reply put a held draft back (the draft is then not empty; plan C2.5).
-        facts.thanksOnly = jobOf.get(item.newestMsg.id)?.state === 'done' && noReplyNeeded(item.thread.interpretation, item.newestMsg.id);
+        // Only a batch of one message: a question before a quick "Tack!" must still be mailed.
+        facts.thanksOnly = item.messages.length === 1 && jobOf.get(item.newestMsg.id)?.state === 'done' && noReplyNeeded(item.thread.interpretation, item.newestMsg.id);
       }
       return { id: threadId, facts, data: item };
     });
@@ -639,35 +678,14 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
   const url = appUrl(env);
   const system = parseResendFromAddress(env['RESEND_FROM']);
   for (const companyId of new Set(decided.map(d => d.thread.company_id))) {
-    let mine = decided.filter(d => d.thread.company_id === companyId);
-    // IP_NOTIFY_RULES (plan C2.3): one lock per conversation, so an overlapping run cannot mail it twice. The SQL not
-    // applied yet: no lock, as today.
-    const lockToken = crypto.randomUUID();
-    const lockKeys = mine.flatMap(d => (d.rules ? [d.rules.key] : []));
-    if (lockKeys.length) {
-      const locked = await db.rpc('estim_inbox_notify_lock', { p_keys: lockKeys, p_seconds: LOCK_SECONDS, p_token: lockToken });
-      if (!locked.error) {
-        const got = new Set(((locked.data ?? []) as unknown[]).map(k => (typeof k === 'string' ? k : Object.values(k as object)[0] as string)));
-        mine = mine.filter(d => !d.rules || got.has(d.rules.key));
-      } else if (!missingFunction(locked.error)) {
-        console.error('[inbox-notify]', { code: 'lock-failed' });
-        mine = mine.filter(d => !d.rules);
-      }
-    }
-    try {
-      await notifyCompany(companyId, mine);
-    } finally {
-      if (lockKeys.length) {
-        const unlocked = await db.rpc('estim_inbox_notify_unlock', { p_keys: lockKeys, p_token: lockToken });
-        if (unlocked.error && !missingFunction(unlocked.error)) console.warn('[inbox-notify]', { code: 'unlock-failed' });
-      }
-    }
+    await notifyCompany(companyId, decided.filter(d => d.thread.company_id === companyId));
   }
   return result;
 
   async function notifyCompany(companyId: string, mine: Decided[]): Promise<void> {
     const silent = mine.filter(d => !isNoticeKind(d.outcome) && d.outcome !== 'flood');
-    let notices = mine.filter(d => isNoticeKind(d.outcome));
+    // IP_NOTIFY_RULES: under the hourly cap, mails that need a person go before the short "Ny förfrågan" mails.
+    let notices = [...mine.filter(d => isNoticeKind(d.outcome) && d.outcome !== 'new_request'), ...mine.filter(d => d.outcome === 'new_request')];
     // IP_NOTIFY_RULES (plan C2.1): flood mail gets one digest per company and FLOOD_EVERY_MS; until then its messages
     // stay unrecorded and join the next digest. The digest does not count against the hourly cap.
     let floods = mine.filter(d => d.outcome === 'flood');
@@ -849,6 +867,7 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
         const aiAfter = replyList.filter(r => memberSet.has(r.thread_id) && r.from === 'ai' && ms(r.created_at) > lastAt);
         content.rules = true;
         content.attachesQuote = attachesQuote(draft?.attachments);
+        if (d.outcome === 'draft' && facts.draftEdited) content.ownDraft = true;
         if (facts.replies.some(r => r.from === 'ai' && r.status === 'sent')) content.auto = { sent: true };
         else if (facts.autoQueued) content.auto = { at: facts.autoQueued.dueAt };
         if (d.outcome === 'job_ask') content.jobAsk = jobAsk.get(d.thread.id)?.length ? jobAsk.get(d.thread.id)! : jobAskNames(holdWarnings);
@@ -872,7 +891,7 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
       }
       // IP_NOTIFY_RULES (plan C1.5): each recipient is retried once with the same key; the audit entry is written only
       // after a mail went out, and a mail that reached nobody gives its messages back for the next run.
-      const sent = await mailEach(ruleRecipients, r => noticeMail(content, { companyName, role: r.role, threadUrl, now }), i => `${key}:${i}`);
+      const sent = await mailEach(ruleRecipients, r => noticeMail(content, { companyName, role: r.role, threadUrl, now }), r => `${key}:${r.userId}`);
       if (!sent) { await release(d); continue; }
       result.mails += sent;
       result.notified++;
@@ -884,7 +903,7 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
       const digest = await floodDigest(ctx, companyId, floodSend.flatMap(d => d.allMessages.filter(m => claimed.has(m.id))));
       const inboxUrl = `${url}/inkorg`;
       const firstId = floodSend[0]!.allMessages[0]!.id;
-      const sent = digest ? await mailEach(ruleRecipients, r => floodMail(digest, { companyName, role: r.role, inboxUrl, now }), i => `flood:${companyId}:${firstId}:${i}`) : 0;
+      const sent = digest ? await mailEach(ruleRecipients, r => floodMail(digest, { companyName, role: r.role, inboxUrl, now }), r => `flood:${companyId}:${firstId}:${r.userId}`) : 0;
       if (!sent) { for (const d of floodSend) await release(d); return; }
       result.mails += sent;
       result.notified++;
@@ -893,15 +912,21 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
     }
   }
 
-  /** Sends one mail per recipient (retried once each) and returns how many went out. */
-  async function mailEach(to: { to: string; role: string }[], build: (r: { to: string; role: string }) => NoticeMail, keyOf: (i: number) => string): Promise<number> {
+  /** Sends one mail per recipient (retried once each, keyed on the user, never on the position) and counts them. */
+  async function mailEach(to: Recipient[], build: (r: Recipient) => NoticeMail, keyOf: (r: Recipient) => string): Promise<number> {
     let sent = 0;
-    for (const [i, r] of to.entries()) {
+    for (const r of to) {
       const mail = build(r);
       const card = { ...mail.card, appUrl: url };
-      if (await sendWithRetry(send, { to: r.to, subject: mail.subject, html: cardMailHtml(card), text: cardMailText(card), idempotencyKey: keyOf(i) })) sent++;
+      if (await sendWithRetry(send, { to: r.to, subject: mail.subject, html: cardMailHtml(card), text: cardMailText(card), idempotencyKey: keyOf(r) })) sent++;
     }
     return sent;
+  }
+  } finally {
+    if (lockKeys.length) {
+      const unlocked = await db.rpc('estim_inbox_notify_unlock', { p_keys: lockKeys, p_token: lockToken });
+      if (unlocked.error && !missingFunction(unlocked.error)) console.warn('[inbox-notify]', { code: 'unlock-failed' });
+    }
   }
 }
 

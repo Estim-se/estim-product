@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { runInboxNotify } from '@/lib/inbox-notify-worker.server';
 import {
-  FLOOD_WARNING, TRIAGE_OTHER_KEPT_WARNING, decideThread, floodMail, inertLinks, noticeMail, storedKind,
+  FLOOD_WARNING, TRIAGE_OTHER_KEPT_WARNING, atText, decideConversation, decideThread, floodMail, inertLinks, noticeMail, storedKind,
   type NoticeContent, type RuleFacts, type ThreadFacts,
 } from '@/lib/inbox-notify';
 import { cardMailHtml, cardMailText } from '@/lib/email-card';
@@ -22,7 +22,7 @@ const EMAIL = { ...ENV, IP_NOTIFY_RULES: 'email' };
 // Pure rules
 
 const rules = (over: Partial<RuleFacts> = {}): RuleFacts => ({
-  replies: [], firstContact: false, autoQueued: null, draftEdited: false, holdBox: null, jobAsk: [],
+  replies: [], firstContact: false, autoQueued: null, draftEdited: false, draftEditedAfter: false, holdBox: null, jobAsk: [],
   caseChoiceOpen: false, caseAnswer: false, flood: false, storedOther: false, ...over,
 });
 const facts = (over: Partial<ThreadFacts> = {}, r: Partial<RuleFacts> = {}): ThreadFacts => ({
@@ -52,8 +52,9 @@ describe('decideThreadRules', () => {
     expect(decideThread({ ...facts(), rules: undefined, answeredSince: true }, NOW)).toBe('answered');
   });
 
-  it('the new-job choice is notified as soon as routing opens it, while the AI still runs', () => {
+  it('the new-job choice is notified as soon as routing opens it, while the AI still runs; a sender to review first', () => {
     expect(decideThread(facts({ job: { state: 'running', updatedAt: NOW } }, { caseChoiceOpen: true }), NOW)).toBe('case_choice');
+    expect(decideThread(facts({ job: { state: 'running', updatedAt: NOW }, review: 'approve' }, { caseChoiceOpen: true }), NOW)).toBe('approve');
   });
 
   it('waits while the AI job is queued or running, instead of "Inget utkast" after 4 minutes', () => {
@@ -67,18 +68,22 @@ describe('decideThreadRules', () => {
     expect(decideThread(facts({ job: null, review: 'approve', newestAt: NOW - 30_000 }), NOW)).toBe('approve');
   });
 
-  it('a queued automatic reply: waits when due soon; later a new request gets "Ny förfrågan" and a follow-up nothing', () => {
+  it('a queued automatic reply: only an "always" reply due soon is awaited; every other keeps the draft mail', () => {
     expect(decideThread(facts({}, { autoQueued: { dueAt: after(4), mode: 'always' } }), NOW)).toBeNull();
-    expect(decideThread(facts({}, { autoQueued: { dueAt: after(600), mode: 'always' } }), NOW)).toBe('quiet');
-    expect(decideThread(facts({}, { autoQueued: { dueAt: after(600), mode: 'always' }, firstContact: true }), NOW)).toBe('new_request');
+    // Due after quiet hours: never recorded as handled while the reply may still be refused or fail.
+    expect(decideThread(facts({}, { autoQueued: { dueAt: after(600), mode: 'always' } }), NOW)).toBe('draft');
+    expect(decideThread(facts({}, { autoQueued: { dueAt: after(600), mode: 'always' }, firstContact: true }), NOW)).toBe('draft');
     // Stuck in the queue: a person is needed.
     expect(decideThread(facts({ newestAt: NOW - 30 * 60_000 }, { autoQueued: { dueAt: NOW - 11 * 60_000, mode: 'always' } }), NOW)).toBe('draft');
     expect(decideThread(facts({}, { autoQueued: { dueAt: after(4), mode: 'deadline' } }), NOW)).toBe('draft');
+    // A failed mode read gives 'off': fail safe towards the draft mail.
+    expect(decideThread(facts({}, { autoQueued: { dueAt: after(4), mode: 'off' } }), NOW)).toBe('draft');
   });
 
-  it('a person\'s draft: nothing, unless the held AI suggestion waits on a box', () => {
-    expect(decideThread(facts({}, { draftEdited: true }), NOW)).toBe('quiet');
-    expect(decideThread(facts({}, { draftEdited: true, holdBox: 'price_gap' }), NOW)).toBe('price_gap');
+  it('a person\'s draft: nothing only when changed after the message and the AI; a kept older draft is mailed', () => {
+    expect(decideThread(facts({}, { draftEdited: true, draftEditedAfter: true }), NOW)).toBe('quiet');
+    expect(decideThread(facts({}, { draftEdited: true }), NOW)).toBe('draft');
+    expect(decideThread(facts({}, { draftEdited: true, draftEditedAfter: true, holdBox: 'price_gap' }), NOW)).toBe('price_gap');
   });
 
   it('job-bank question, case answer, flood, other mail and thanks', () => {
@@ -88,6 +93,31 @@ describe('decideThreadRules', () => {
     expect(decideThread(facts({ draftText: '', job: { state: 'failed', updatedAt: NOW - 3 * 60_000 } }, { storedOther: true }), NOW)).toBe('quiet');
     expect(decideThread(facts({ thanksOnly: true }), NOW)).toBe('no_reply_needed');
     expect(decideThread(facts({ draftText: '', job: { state: 'failed', updatedAt: NOW - 3 * 60_000 } }), NOW)).toBe('no_draft');
+  });
+
+  it('decideConversation: a new case\'s "Ny förfrågan" beats answered or quiet siblings; an open choice waits for no one', () => {
+    const c = (id: string, f: ThreadFacts) => ({ id, facts: f, data: id });
+    const sent = [{ at: after(1), from: 'ai', status: 'sent' }];
+    const answered = c('a', facts({}, { replies: sent }));
+    const newCase = c('n', facts({}, { replies: sent, firstContact: true }));
+    expect(decideConversation([answered, newCase], NOW)).toMatchObject({ winner: { id: 'n' }, outcome: 'new_request' });
+    const quiet = c('q', facts({}, { draftEdited: true, draftEditedAfter: true }));
+    expect(decideConversation([quiet, newCase], NOW)).toMatchObject({ winner: { id: 'n' }, outcome: 'new_request' });
+    const thanks = c('t', facts({ thanksOnly: true }));
+    expect(decideConversation([thanks, newCase], NOW)).toMatchObject({ outcome: 'new_request' });
+    // A sibling that needs a person still wins.
+    expect(decideConversation([c('d', facts()), newCase], NOW)).toMatchObject({ winner: { id: 'd' }, outcome: 'draft' });
+    // The open choice does not wait for a sibling's running AI job.
+    const running = c('r', facts({ job: { state: 'running', updatedAt: NOW }, draftText: '' }));
+    const choice = c('ch', facts({ job: { state: 'running', updatedAt: NOW } }, { caseChoiceOpen: true }));
+    expect(decideConversation([running, choice], NOW)).toMatchObject({ winner: { id: 'ch' }, outcome: 'case_choice' });
+    expect(decideConversation([running, c('x', facts())], NOW)).toBeNull();
+  });
+
+  it('names a later day in the time: today, tomorrow, or the date', () => {
+    expect(atText(Date.parse('2026-12-08T13:30:00Z'), NOW)).toBe('kl 14:30');
+    expect(atText(Date.parse('2026-12-09T06:00:00Z'), NOW)).toBe('i morgon kl 07:00');
+    expect(atText(Date.parse('2026-12-23T06:00:00Z'), NOW)).toBe('den 23 dec kl 07:00');
   });
 
   it('stores the new kinds on the existing check constraint', () => {
@@ -123,6 +153,7 @@ describe('IP_NOTIFY_RULES mails', () => {
   it('links in customer text cannot be clicked, also from the wider list of domains', () => {
     expect(inertLinks('se https://evil.example/x, www.a.se och evil.top')).toBe('se https[:]//evil[.]example/x, www[.]a[.]se och evil[.]top');
     expect(inertLinks('mejla anna@firma.se')).toBe('mejla anna@firma.se');
+    expect(inertLinks('se 192.168.1.10:8080/x och evil.sbs')).toBe('se 192[.]168[.]1[.]10:8080/x och evil[.]sbs');
     const m = render(content());
     expect(m.html).not.toContain('href="https://evil.example');
     expect(m.text).toContain('https[:]//evil[.]example/x');
@@ -137,6 +168,19 @@ describe('IP_NOTIFY_RULES mails', () => {
     const attached = render(content({ attachesQuote: true }));
     expect(attached.text).toContain('Svar till kunden:');
     expect(attached.text).toMatch(/Rivning av vägg, 12 h: 7\s800 kr/);
+  });
+
+  it('defangs links in every section, not only the customer\'s message', () => {
+    const m = render(content({ draftText: 'Se www.vår-sida.se för bilder.' }));
+    expect(m.text).toContain('www[.]vår-sida[.]se');
+    const failed = render(content({ kind: 'autoreply_failed', failedReply: 'Läs mer på http://a.b.se/x' }));
+    expect(failed.text).toContain('http[:]//a[.]b[.]se/x');
+  });
+
+  it('a person\'s kept draft is mailed as such', () => {
+    const m = render(content({ ownDraft: true }));
+    expect(m.text).toContain('Ditt utkast finns kvar och har inte skickats.');
+    expect(m.text).toContain('Ditt utkast:\n"Hej Karin! Vi kan komma på tisdag."');
   });
 
   it('says when estim answers by itself instead of "Inget skickas…"', () => {
@@ -336,7 +380,7 @@ describe('runInboxNotify with IP_NOTIFY_RULES', () => {
     expect(sent.map(m => m.to)).toEqual(['u1@firma.se', 'u2@firma.se']);
     expect(sent[0]!.subject).toBe('Autosvaret till Karin kunde inte skickas');
     expect(sent[0]!.text).toContain('Svaret som inte skickades');
-    expect(sent[0]!.idempotencyKey).toBe('inbox:t1:m-t1:0');
+    expect(sent.map(m => m.idempotencyKey)).toEqual(['inbox:t1:m-t1:u1', 'inbox:t1:m-t1:u2']);
   });
 
   it('waits for a pending always auto-reply due soon, and mails a deadline draft with the time', async () => {
@@ -353,14 +397,28 @@ describe('runInboxNotify with IP_NOTIFY_RULES', () => {
     expect(sent[0]!.text).not.toContain('Inget skickas till kunden utan ditt godkännande');
   });
 
-  it('a person\'s draft gets no mail, unless the held AI suggestion waits on the price box', async () => {
+  it('an "always" reply queued for tomorrow morning keeps the draft mail now, with its day and time', async () => {
     const { db, sent, deps } = setup();
-    db.thread('t1', { draftRow: { edited: true } });
-    db.thread('t2', { draftRow: { edited: true } });
-    db.tables['draft_person_holds']!.push({ thread_id: 't2', ai_warnings: ['Pris saknas: Laddbox'], ai_at: ago(3) });
+    db.thread('t1');
+    db.tables['channel_autoreply_jobs']!.push({ company_id: 'c1', thread_id: 't1', trigger_message_id: 'm-t1', due_at: '2026-12-09T06:00:00.000Z', status: 'pending' });
+    db.tables['company_channel_autoreply']!.push({ company_id: 'c1', channel: 'email', mode: 'always' });
     await runInboxNotify(deps);
-    expect(new Set(sent.map(m => m.subject))).toEqual(new Set(['estim efterfrågar ett pris för att kunna svara Karin']));
-    expect(sent[0]!.text).toContain('Laddbox');
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.text).toContain('estim svarar automatiskt i morgon kl 07:00 om ingen har svarat.');
+  });
+
+  it('a draft a person changed after the message gets no mail; a kept older one does; a held box always does', async () => {
+    const { db, sent, deps } = setup();
+    db.thread('t1', { draftRow: { edited: true, updated_at: ago(1) } });
+    db.thread('t2', { draftRow: { edited: true, updated_at: ago(1) } });
+    db.tables['draft_person_holds']!.push({ thread_id: 't2', ai_warnings: ['Pris saknas: Laddbox'], ai_at: ago(3) });
+    db.thread('t3', { draftRow: { edited: true, updated_at: ago(3 * 24 * 60) } });
+    await runInboxNotify(deps);
+    const byThread = (t: string) => sent.filter(m => m.html.includes(`konversation=${t}`));
+    expect(byThread('t1')).toHaveLength(0);
+    expect(byThread('t2')[0]!.subject).toBe('estim efterfrågar ett pris för att kunna svara Karin');
+    expect(byThread('t2')[0]!.text).toContain('Laddbox');
+    expect(byThread('t3')[0]!.text).toContain('Ditt utkast finns kvar och har inte skickats.');
   });
 
   it('the job-bank question gets its own mail instead of "Inget utkast"', async () => {
@@ -378,12 +436,18 @@ describe('runInboxNotify with IP_NOTIFY_RULES', () => {
     expect(sent[0]!.subject).toBe('Välj hur ett nytt jobb ska hanteras för Karin');
   });
 
-  it('a message that only thanks gets no mail, also when a held draft was put back', async () => {
+  it('a message that only thanks gets no mail, also when a held draft was put back; a question before it does', async () => {
     const { db, sent, deps } = setup();
     db.thread('t1');
     db.tables['threads']![0]!['interpretation'] = { reply_needed: { needed: false, message_id: 'm-t1' } };
     await runInboxNotify(deps);
     expect(sent).toHaveLength(0);
+    const two = setup();
+    two.db.thread('t1');
+    two.db.tables['messages']!.push({ id: 'm-q', company_id: 'c1', thread_id: 't1', channel: 'email', from: 'kund', text: 'Kan ni komma på fredag?', created_at: ago(6) });
+    two.db.tables['threads']![0]!['interpretation'] = { reply_needed: { needed: false, message_id: 'm-t1' } };
+    await runInboxNotify(two.deps);
+    expect(two.sent).toHaveLength(2);
   });
 
   it('flood mail: one digest per company and hour, without the mail body', async () => {
@@ -422,6 +486,26 @@ describe('runInboxNotify with IP_NOTIFY_RULES', () => {
     deps.send.mockRejectedValueOnce(new Error('blip')).mockResolvedValue('id');
     expect(await runInboxNotify(deps)).toMatchObject({ notified: 1, mails: 2 });
     expect(db.tables['audit_log']).toEqual([expect.objectContaining({ event: 'Notis skickad', after: expect.objectContaining({ key: 'inbox:t1:m-t1' }) })]);
+  });
+
+  it('a 409 for the same idempotency key counts as sent', async () => {
+    const { db, deps } = setup();
+    db.thread('t1');
+    deps.send.mockRejectedValue(new Error('resend_409'));
+    expect(await runInboxNotify(deps)).toMatchObject({ notified: 1, mails: 2 });
+    expect(deps.send).toHaveBeenCalledTimes(2);
+    expect(db.tables['inbox_notices']).toHaveLength(1);
+  });
+
+  it('under the hourly cap a mail that needs a person goes before "Ny förfrågan"', async () => {
+    const { db, sent, deps } = setup({ ...EMAIL, NOTIFY_HOURLY_CAP: '1' });
+    db.thread('t2');
+    db.reply('t2', 'ai', 'sent');
+    db.thread('t1');
+    db.earlier('t1');
+    db.reply('t1', 'ai', 'not_sent');
+    await runInboxNotify(deps);
+    expect(new Set(sent.map(m => m.subject))).toEqual(new Set(['Autosvaret till Karin kunde inte skickas']));
   });
 
   it('a deactivated company gets no mail', async () => {

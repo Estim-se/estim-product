@@ -307,11 +307,14 @@ Deno.test("notify: IP_NOTIFY_RULES covering email follows the inbox worker's rul
   assertEquals(today.mails.map((m) => m.subject), ["Nytt svarsutkast väntar på dig"]);
 
   const on = { IP_NOTIFY_RULES: "email" };
-  assertEquals((await run(draft({ edited: true }), on)).mails.length, 0, "a person's own draft");
-  assertEquals((await run(draft(), on, queued("always"))).mails.length, 0, "the reply goes out by itself");
+  // Sent once, right after the AI: never skipped for a person's kept draft or a queued reply (both may need a person).
+  assertEquals((await run(draft({ edited: true }), on)).mails.length, 1, "a person's kept draft is still announced");
+  for (const mode of ["always", "deadline"]) {
+    const r = await run(draft(), on, queued(mode));
+    assertEquals(r.mails.length, 1, mode);
+    assert(r.mails[0]!.body.includes("estim svarar automatiskt den 8 dec kl 14:30 om ingen har svarat."), `${mode} note with its date`);
+  }
   const deadline = await run(draft(), on, queued("deadline"));
-  assertEquals(deadline.mails.length, 1);
-  assert(deadline.mails[0]!.body.includes("estim svarar automatiskt kl 14:30 om ingen har svarat."), "deadline note");
   assert(!deadline.mails[0]!.body.includes("Inget har skickats"), "no 'Inget har skickats' when a reply is queued");
   assert(deadline.mails[0]!.body.includes('href="https://app.example/inkorg?konversation=t1"'), "button opens the conversation");
   const ask = await run(draft({ text: "", warnings: ["Gör ni detta: Solceller"] }), on);

@@ -77,8 +77,10 @@ export interface RuleFacts {
   firstContact: boolean;
   /** A pending automatic reply bound to the newest message, and the company's mode for the channel. */
   autoQueued: { dueAt: number; mode: 'off' | 'always' | 'deadline' } | null;
-  /** A person changed the draft (drafts.edited). */
+  /** The draft is a person's text (drafts.edited), possibly kept or put back by the AI. */
   draftEdited: boolean;
+  /** A person changed the draft after the newest customer message and after the AI job finished. */
+  draftEditedAfter: boolean;
   /** PERSON_DRAFT_KEEP: the box the AI's held suggestion waits on (from draft_person_holds.ai_warnings). */
   holdBox: 'job_ask' | 'price_gap' | 'price_choice' | null;
   /** JOB_BANK: names the empty, untouched draft asks the company about ("Gör ni detta: …"). */
@@ -108,13 +110,17 @@ export const COALESCE_MS = 10 * 60_000;
  * IP_NOTIFY_RULES: a mail only when a person is needed (the user's decisions 1, 2 and 5).
  * - A person's reply: nothing. A delivered automatic reply: nothing, except one short "Ny förfrågan" for a new
  *   request. An automatic reply that did not go out: a red mail. One still sending: wait.
- * - An open new-job choice (CASES) is notified as soon as routing opens it.
+ * - A sender to review comes first (that mail carries no customer content); then an open new-job choice (CASES) is
+ *   notified as soon as routing opens it.
  * - While the AI job is queued or running: wait (up to JOB_WAIT_MAX_MS), never "Inget utkast". Without a job a sender
  *   to review is notified at once.
- * - A queued automatic reply ('always'): wait for it when it is due soon, else a new request gets "Ny förfrågan" and
- *   a follow-up nothing. 'deadline': the ordinary draft mail (the worker adds when estim answers by itself).
- * - A person's own draft: nothing, unless the AI's held suggestion waits on a box. Flood mail: the digest. A message
- *   that only thanks: nothing, also when a held draft was put back.
+ * - A queued automatic reply in mode 'always' due within AUTO_WAIT_MS of the message: wait, so a delivered reply
+ *   gives no mail and a refused or failed one ends as a draft that is mailed. Every other queued reply (due later,
+ *   'deadline', or an unknown mode) keeps today's draft mail, which says when estim answers by itself: a message is
+ *   never recorded as handled while its reply may still fail outside the window.
+ * - A draft a person changed after the newest customer message and after the AI: nothing, unless the AI's held
+ *   suggestion waits on a box. A person's older draft (kept or put back by the AI) is mailed. Flood mail: the digest.
+ *   A batch that is a single thanks-only message: nothing, also when a held draft was put back.
  */
 export function decideThreadRules(f: ThreadFacts & { rules: RuleFacts }, now: number): ThreadOutcome | null {
   const r = f.rules;
@@ -127,28 +133,26 @@ export function decideThreadRules(f: ThreadFacts & { rules: RuleFacts }, now: nu
     if (last.status === 'sending' && now - last.at < SENDING_STUCK_MS) return null;
     return 'autoreply_failed';
   }
+  if (f.review) return f.review;
   if (r.caseChoiceOpen) return 'case_choice';
   const finished = f.job !== null && (f.job.state === 'done' || f.job.state === 'failed');
   const ready = f.job === null
-    ? f.review !== null || now - f.newestAt >= GIVE_UP_MS
+    ? now - f.newestAt >= GIVE_UP_MS
     : finished ? now - f.job.updatedAt >= SETTLE_MS : now - f.newestAt >= JOB_WAIT_MAX_MS;
   if (!ready) return null;
-  if (f.review) return f.review;
   const done = f.job?.state === 'done';
   if (r.caseAnswer) return 'case_answer';
-  if (done && r.autoQueued && r.autoQueued.mode !== 'deadline' && now <= r.autoQueued.dueAt + AUTO_LATE_MS) {
-    if (r.autoQueued.dueAt - f.newestAt <= AUTO_WAIT_MS) return null;
-    return r.firstContact ? 'new_request' : 'quiet';
-  }
+  if (done && r.autoQueued?.mode === 'always' && r.autoQueued.dueAt - f.newestAt <= AUTO_WAIT_MS
+    && now <= r.autoQueued.dueAt + AUTO_LATE_MS) return null;
   if (done && f.thanksOnly) return 'no_reply_needed';
-  if (done && f.draftText.trim()) return r.draftEdited ? r.holdBox ?? 'quiet' : 'draft';
+  if (r.holdBox) return r.holdBox;
+  if (done && f.draftText.trim()) return r.draftEditedAfter ? 'quiet' : 'draft';
   if (r.flood) return 'flood';
   if (r.storedOther) return 'quiet';
   if (done && f.caseChoice) return 'case_choice';
   if (done && r.jobAsk.length) return 'job_ask';
   if (done && f.priceGap?.length) return 'price_gap';
   if (done && f.priceChoice?.length) return 'price_choice';
-  if (done && r.holdBox) return r.holdBox;
   return 'no_draft';
 }
 
@@ -211,6 +215,8 @@ const OUTCOME_PRIORITY: Record<ThreadOutcome, number> = {
  *   no_reply_needed), breaking ties by newest customer message (then id), so a non-drafting sibling case that wrote
  *   nothing never triggers a second or spurious no-draft mail.
  */
+const SILENT_OUTCOMES = new Set<ThreadOutcome>(['answered', 'quiet', 'no_reply_needed']);
+
 export function decideConversation<T>(
   cases: readonly ConversationCase<T>[],
   now: number,
@@ -219,11 +225,20 @@ export function decideConversation<T>(
   const outcomes = cases.map(c => ({ c, outcome: decideThread(c.facts, now) }));
   const covered = outcomes.find(x => x.outcome === 'covered');
   if (covered) return { winner: covered.c, outcome: 'covered' };
+  // IP_NOTIFY_RULES (decision 5): an open new-job choice is mailed as soon as routing opens it, without waiting for
+  // another case's AI job.
+  const openChoice = outcomes.find(x => x.outcome === 'case_choice' && x.c.facts.rules?.caseChoiceOpen);
+  if (openChoice) return { winner: openChoice.c, outcome: 'case_choice' };
   // IP_NOTIFY_RULES: a new case's "Ny förfrågan" is not hidden by another case of the conversation being answered.
   const answered = outcomes.find(x => x.outcome === 'answered');
   if (answered && !outcomes.some(x => x.outcome === 'new_request')) return { winner: answered.c, outcome: 'answered' };
   if (outcomes.some(x => x.outcome === null)) return null;
   const ready = outcomes as { c: ConversationCase<T>; outcome: ThreadOutcome }[];
+  // IP_NOTIFY_RULES: a new request among cases that need nothing (answered, quiet, thanks) gets its short mail.
+  const newRequest = ready.find(x => x.outcome === 'new_request');
+  if (newRequest && ready.every(x => x.outcome === 'new_request' || SILENT_OUTCOMES.has(x.outcome))) {
+    return { winner: newRequest.c, outcome: 'new_request' };
+  }
   ready.sort((a, b) =>
     OUTCOME_PRIORITY[a.outcome] - OUTCOME_PRIORITY[b.outcome]
     || b.c.facts.newestAt - a.c.facts.newestAt
@@ -336,6 +351,8 @@ export interface NoticeContent {
   attachesQuote?: boolean;
   /** job_ask (JOB_BANK): the work the AI asks the company about. */
   jobAsk?: string[];
+  /** IP_NOTIFY_RULES, draft: the draft is a person's own text that is still there (kept or put back by the AI). */
+  ownDraft?: boolean;
   /** autoreply_failed: the reply that did not reach the customer. */
   failedReply?: string | null;
   /** IP_NOTIFY_RULES: questions on the question list the customer did not answer (status 'obesvarad'). */
@@ -360,7 +377,9 @@ const BARE_DOMAIN = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:se|com|nu|net|org|io|eu|i
  * a path or a common top-level domain. The message itself keeps its links, under a warning.
  */
 // IP_NOTIFY_RULES: more top-level domains, country codes and the cheap ones phishing likes (plan C3).
-const BARE_DOMAIN_WIDE = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:se|com|nu|net|org|io|eu|info|biz|co|me|app|dev|xyz|online|site|link|shop|dk|no|fi|is|de|uk|fr|nl|be|at|ch|pl|es|it|pt|ee|lv|lt|ru|cn|us|ca|au|in|top|club|live|store|tech|ai|page|sh|icu|buzz|work|click|zip|mov|ly|gl|to|cc|tk|ml|ga|cf|gq|pw|ws|cloud|digital|email|world|today|life|space|website|fun|vip|win|bid|loan|review|stream|download|support|help|news|blog|events|services|agency|company|solutions|systems|network)\b(?:\/[^\s<>"]*)?/gi;
+const BARE_DOMAIN_WIDE = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:se|com|nu|net|org|io|eu|info|biz|co|me|app|dev|xyz|online|site|link|shop|dk|no|fi|is|de|uk|fr|nl|be|at|ch|pl|es|it|pt|ee|lv|lt|ru|cn|us|ca|au|in|top|club|live|store|tech|ai|page|sh|icu|buzz|work|click|zip|mov|ly|gl|to|cc|tk|ml|ga|cf|gq|pw|ws|cloud|digital|email|world|today|life|space|website|fun|vip|win|bid|loan|review|stream|download|support|help|news|blog|events|services|agency|company|solutions|systems|network|sbs|cfd|bond|cyou|lat|tv|pro|mobi|asia|rest|bar|monster|quest|beauty|hair|skin|makeup|autos|boats|homes|motorcycles|yachts)\b(?:\/[^\s<>"]*)?/gi;
+// IP_NOTIFY_RULES: a bare IPv4 host, with an optional port and path, is a link too.
+const IP_HOST = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{2,5})?(?:\/[^\s<>"]*)?/g;
 
 /**
  * Short customer fields (name, address, job) with every link removed: http(s) and www addresses and bare domains with
@@ -370,7 +389,8 @@ const BARE_DOMAIN_WIDE = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:se|com|nu|net|org|io
 export function withoutLinks(text: string, wide = false): string {
   return text
     .replace(WEB_LINK, '[länk]')
-    .replace(wide ? BARE_DOMAIN_WIDE : BARE_DOMAIN, (m, offset: number, all: string) => (all[offset - 1] === '@' ? m : '[länk]'));
+    .replace(wide ? BARE_DOMAIN_WIDE : BARE_DOMAIN, (m, offset: number, all: string) => (all[offset - 1] === '@' ? m : '[länk]'))
+    .replace(wide ? IP_HOST : /(?!)/g, '[länk]');
 }
 
 /** Whether customer text contains something a mail program shows as a link (an email address does not count). */
@@ -390,7 +410,8 @@ export function inertLinks(text: string): string {
   const defang = (m: string) => m.replace(/^(https?):\/\//i, '$1[:]//').replace(/\./g, '[.]');
   return text
     .replace(WEB_LINK, defang)
-    .replace(BARE_DOMAIN_WIDE, (m, offset: number, all: string) => (all[offset - 1] === '@' || all[offset - 1] === '[' ? m : defang(m)));
+    .replace(BARE_DOMAIN_WIDE, (m, offset: number, all: string) => (all[offset - 1] === '@' || all[offset - 1] === '[' ? m : defang(m)))
+    .replace(IP_HOST, defang);
 }
 
 /** Like oneLine, but a cut never leaves half a link behind (a cut link would point somewhere else). */
@@ -409,6 +430,14 @@ const clean = cleanNarrow;
 const cleanWide = (value: string | null | undefined, max = 120) => oneLine(withoutLinks(value ?? '', true), max);
 /** "14:30" in Swedish time. */
 const clock = (at: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', hour: '2-digit', minute: '2-digit' }).format(at);
+const stockholmDay = (t: number) => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
+/** IP_NOTIFY_RULES: "kl 14:30" today, "i morgon kl 07:00", otherwise "den 23 dec kl 07:00" (Swedish time). */
+export function atText(at: number, now: number): string {
+  if (stockholmDay(at) === stockholmDay(now)) return `kl ${clock(at)}`;
+  if (stockholmDay(at) === stockholmDay(now + 86_400_000)) return `i morgon kl ${clock(at)}`;
+  const date = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', day: 'numeric', month: 'short' }).format(at).replace('.', '');
+  return `den ${date} kl ${clock(at)}`;
+}
 const cleanFirm = (name: string | null | undefined) => oneLine(name, 120).replace(/\*/g, '') || 'ditt företag';
 
 export function kr(n: number): string {
@@ -512,7 +541,9 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
   const lines = rules && !c.attachesQuote ? null : quoteLines(c.quote);
   // IP_NOTIFY_RULES: when estim answers by itself after a deadline, the note says so instead of "Inget skickas…".
   const queuedAt = rules && c.auto && 'at' in c.auto ? c.auto.at : null;
-  const approvalNote = queuedAt !== null ? `estim svarar automatiskt kl ${clock(queuedAt)} om ingen har svarat.` : 'Inget skickas till kunden utan ditt godkännande.';
+  const approvalNote = queuedAt !== null ? `estim svarar automatiskt ${atText(queuedAt, input.now)} om ingen har svarat.` : 'Inget skickas till kunden utan ditt godkännande.';
+  // IP_NOTIFY_RULES: every text in a section loses clickable links, not only the customer's message.
+  const inert = (text: string) => (rules ? inertLinks(text) : text);
   const sections: CardSection[] = [];
   if (c.message?.text.trim()) {
     const raw = messageText(c.message.text, c.kind === 'new_request' ? 200 : MAX_QUOTE_CHARS, rules);
@@ -544,7 +575,7 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
   const whose = first ? `${/[sxz]$/i.test(first) ? first : `${first}s`} förfrågan` : 'en förfrågan';
 
   if (c.kind === 'autoreply_failed') {
-    const failed = c.failedReply?.trim() ? [{ kind: 'quote' as const, label: 'Svaret som inte skickades', text: oneLine(c.failedReply, MAX_QUOTE_CHARS) }] : [];
+    const failed = c.failedReply?.trim() ? [{ kind: 'quote' as const, label: 'Svaret som inte skickades', text: inert(oneLine(c.failedReply, MAX_QUOTE_CHARS)) }] : [];
     return {
       subject: `Autosvaret till ${first || 'en kund'} kunde inte skickas`,
       card: {
@@ -605,7 +636,7 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
         heading: `Ny förfrågan från ${name}`,
         intro: [sent
           ? 'estim har svarat kunden automatiskt. Du behöver inte göra något nu; du får ett mejl när en person behövs.'
-          : `estim svarar kunden automatiskt${at !== null ? ` kl ${clock(at)}` : ''}. Du behöver inte göra något nu; du får ett mejl när en person behövs.`],
+          : `estim svarar kunden automatiskt${at !== null ? ` ${atText(at, input.now)}` : ''}. Du behöver inte göra något nu; du får ett mejl när en person behövs.`],
         sections,
         button: button('Öppna konversationen'),
         footer,
@@ -709,7 +740,7 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
   // QUESTION_NOTICE: the draft only asks questions, so the mail shows them and no quote lines, total or quote button.
   if (c.questions) {
     const auto = c.questions === 'auto';
-    sections.push({ kind: 'quote', label: 'Frågor till kunden', text: oneLine(c.draftText, MAX_QUOTE_CHARS) });
+    sections.push({ kind: 'quote', label: 'Frågor till kunden', text: inert(oneLine(c.draftText, MAX_QUOTE_CHARS)) });
     return {
       subject: c.firstContact ? `Ny förfrågan${job ? `: ${job}` : ''}${job && address ? `, ${address}` : ''}` : subjectBase,
       card: {
@@ -728,7 +759,7 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
   }
   if (rules) {
     // IP_NOTIFY_RULES (plan C3): the reply text always, the quote's lines only when the draft attaches it.
-    if (c.draftText.trim()) sections.push({ kind: 'quote', label: 'Svar till kunden', text: oneLine(c.draftText, MAX_QUOTE_CHARS) });
+    if (c.draftText.trim()) sections.push({ kind: 'quote', label: c.ownDraft ? 'Ditt utkast' : 'Svar till kunden', text: inert(oneLine(c.draftText, MAX_QUOTE_CHARS)) });
     if (lines) sections.push({ kind: 'lines', label: 'Bifogad offert', lines: lines.lines, total: lines.total, pay: lines.pay });
   } else if (lines) sections.push({ kind: 'lines', label: 'Utkast', lines: lines.lines, total: lines.total, pay: lines.pay });
   else if (c.draftText.trim()) sections.push({ kind: 'quote', label: 'Utkast', text: oneLine(c.draftText, MAX_QUOTE_CHARS) });
@@ -740,9 +771,12 @@ export function noticeMail(c: NoticeContent, input: { companyName: string | null
     card: {
       preheader: lines ? lines.preheader : 'Ett svarsutkast är klart att granska.',
       // The notice goes out after the AI: reply text and quote are both done by then.
-      pill: { text: lines ? 'Offertutkast klart' : 'Svarsutkast klart', tone: 'green' },
+      pill: rules && c.ownDraft ? { text: 'Ditt utkast finns kvar', tone: 'amber' } : { text: lines ? 'Offertutkast klart' : 'Svarsutkast klart', tone: 'green' },
       heading: c.firstContact ? `Ny offertförfrågan från ${name}` : `Nytt meddelande från ${name}`,
-      intro: [lines
+      // IP_NOTIFY_RULES: a person's own draft is still there; the customer wrote again since it was written.
+      intro: [rules && c.ownDraft
+        ? 'Kunden har skrivit igen. Ditt utkast finns kvar och har inte skickats. Läs meddelandet och skicka när svaret ser rätt ut.'
+        : lines
         ? 'estim har läst förfrågan och tagit fram ett första utkast utifrån era priser. Granska, justera och skicka när det ser rätt ut.'
         : 'estim har läst meddelandet och skrivit ett svarsutkast. Granska, justera och skicka när det ser rätt ut.'],
       sections,
