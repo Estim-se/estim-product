@@ -335,14 +335,14 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
     // Heartbeat: only while this is fresh does the email pipeline leave its notice to us.
     const beat = await db.from('inbox_notify_heartbeat').upsert({ id: true, last_run_at: new Date(now).toISOString() });
     if (beat.error) return { ...result, ready: false, reason: missingTable(beat.error) ? 'table_missing' : 'read_failed' };
-    return notifyRecent({ db, env, now, send, userEmails, sqlCandidates }, result);
+    return notifyRecent({ db, env, now, send, userEmails, sqlCandidates, lateBeat }, result);
   }
 
   const prev = await db.from('inbox_notify_heartbeat').select('last_run_at').eq('id', true).maybeSingle();
   if (prev.error) return { ...result, ready: false, reason: missingTable(prev.error) ? 'table_missing' : 'read_failed' };
   const prevAt = Date.parse(String((prev.data as { last_run_at?: unknown } | null)?.last_run_at ?? ''));
   const lastOk = Number.isFinite(prevAt) ? prevAt : null;
-  const out = await notifyRecent({ db, env, now, send, userEmails, sqlCandidates }, result);
+  const out = await notifyRecent({ db, env, now, send, userEmails, sqlCandidates, lateBeat }, result);
   const down = lastOk !== null && now - lastOk > HEARTBEAT_FRESH_MS;
   if (!out.ready) {
     // Repeated failures: the last successful run is older than the email pipeline's grace period.
@@ -354,7 +354,7 @@ export async function runInboxNotify(deps: InboxNotifyDeps): Promise<InboxNotify
   if (down) await opsAlert(env, now, send, 'back', `Notisworkern var nere i ${Math.round((now - lastOk!) / 60_000)} minuter.`);
   // Every run, not only right after an outage: the catch-up finds what is still unrecorded, so a failed send or read
   // is tried again on the next run instead of being lost behind a fresh heartbeat.
-  await catchUp({ db, env, now, send, userEmails, sqlCandidates }, out);
+  await catchUp({ db, env, now, send, userEmails, sqlCandidates, lateBeat }, out);
   return out;
 }
 
@@ -367,6 +367,8 @@ interface RunCtx {
   send: (input: SystemEmailInput) => Promise<string>;
   userEmails: (userIds: string[]) => Promise<(string | null)[]>;
   sqlCandidates: boolean;
+  /** IP_NOTIFY_RULES live for email: the heartbeat is written after a successful run. */
+  lateBeat: boolean;
 }
 
 /** The members to mail: owners first (IP_NOTIFY_RULES) or in today's order; the system address and doubles left out. */
@@ -392,7 +394,12 @@ async function recipientsOf(ctx: RunCtx, memberRows: readonly { user_id: string;
  */
 async function catchUp(ctx: RunCtx, result: InboxNotifyResult): Promise<void> {
   const { db, now } = ctx;
-  const from = new Date(now - CATCH_UP_MAX_MS).toISOString();
+  // Never before the worker's oldest recorded message: messages from before it ran (or before the flag went live)
+  // were never its to notify, so turning the flag on sends no catch-up mail for them.
+  const first = await db.from('inbox_notices').select('created_at').order('created_at', { ascending: true }).limit(1).maybeSingle();
+  const firstAt = Date.parse(String((first.data as { created_at?: unknown } | null)?.created_at ?? ''));
+  if (first.error || !Number.isFinite(firstAt)) return;
+  const from = new Date(Math.max(now - CATCH_UP_MAX_MS, firstAt)).toISOString();
   const to = new Date(now - WINDOW_MS).toISOString();
   const missed = await db.from('messages').select('id,company_id,thread_id,channel')
     .eq('from', 'kund').in('channel', ['wa', 'form']).gte('created_at', from).lt('created_at', to)
@@ -535,10 +542,12 @@ async function notifyRecent(ctx: RunCtx, result: InboxNotifyResult): Promise<Inb
       const got = new Set(((locked.data ?? []) as unknown[]).map(k => (typeof k === 'string' ? k : Object.values(k as object)[0] as string)));
       for (const k of lockKeys) if (!got.has(k)) lockedOut.add(k);
     } else if (!missingFunction(locked.error)) {
-      // A broken lock must not silence the rule mails behind a fresh heartbeat: the run fails, so the email
-      // pipeline keeps its own notice and operations are alerted.
       console.error('[inbox-notify]', { code: 'lock-failed' });
-      return { ...result, ready: false, reason: 'read_failed' };
+      // Live for email (heartbeat written after the run): fail the run, so the heartbeat does not move, the email
+      // pipeline keeps its own notice and operations are alerted. Otherwise the heartbeat was already written, and
+      // failing would silence every company: only the rule conversations wait for the next run.
+      if (ctx.lateBeat) return { ...result, ready: false, reason: 'read_failed' };
+      for (const k of lockKeys) lockedOut.add(k);
     }
   }
   try {

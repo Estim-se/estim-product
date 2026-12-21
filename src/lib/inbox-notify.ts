@@ -378,16 +378,20 @@ function oneLine(value: string | null | undefined, max = 120): string {
 const WEB_LINK = /\b(?:https?:\/\/|www\.)[^\s<>"]+/gi;
 const BARE_DOMAIN = /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:se|com|nu|net|org|io|eu|info|biz|co|me|app|dev|xyz|online|site|link|shop)\b(?:\/[^\s<>"]*)?/gi;
 
+/** IP_NOTIFY_RULES: top-level domains that make even a one-letter name a link (t.me, x.com, g.co, x.one). */
+const KNOWN_TLDS = 'se|com|nu|net|org|io|eu|info|biz|co|me|app|dev|xyz|online|site|link|shop|dk|no|fi|is|de|uk|fr|nl|be|at|ch|pl|es|it|pt|ee|lv|lt|ru|cn|us|ca|au|in|jp|br|gov|edu|top|club|live|store|tech|ai|page|sh|icu|buzz|work|click|zip|mov|ly|gl|to|cc|tk|ml|ga|cf|gq|pw|ws|gg|im|vc|tv|pro|one|fyi|sbs|cfd|bond|cyou|lat|cloud|digital|email|world|today|life|space|website|fun|vip|win|bid|loan|review|stream|download|support|help|news|blog|mobi|asia|rest|bar|monster|quest';
 /**
- * Short customer fields (name, address, job) with every link removed: http(s) and www addresses and bare domains with
- * a path or a common top-level domain. The message itself keeps its links, under a warning.
+ * IP_NOTIFY_RULES: links found by shape, not only by a list. A name.tld with a 2-24 letter domain is a link when a path
+ * follows (t.me/evilbot, a.se/b), when the domain is a known one (x.com, g.co, x.one), or when the name has two
+ * characters or more (evil.gg). A bare one-letter abbreviation without a path, such as "t.ex", "bl.a" or "o.s.v", is
+ * left alone, as are email addresses.
  */
-/**
- * IP_NOTIFY_RULES: any name.tld shape with a 2-24 letter top-level domain, with or without a path, so a new or rare
- * domain (evil.gg/login, x.one) is caught too. The label before the domain needs two characters, so Swedish
- * abbreviations such as "t.ex", "bl.a" or "o.s.v" are left alone.
- */
-const BARE_DOMAIN_ANY = /\b[a-z0-9-]{2,}(?:\.[a-z0-9-]+)*\.[a-z]{2,24}\b(?!@)(?:\/[^\s<>"]*)?/gi;
+const BARE_DOMAIN_ANY = new RegExp(
+  '\\b(?:[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.[a-z]{2,24}(?=\\/)'
+  + `|[a-z0-9-]+(?:\\.[a-z0-9-]+)*\\.(?:${KNOWN_TLDS})\\b`
+  + '|[a-z0-9-]{2,}(?:\\.[a-z0-9-]+)*\\.[a-z]{2,24}\\b)(?!@)(?:\\/[^\\s<>"]*)?',
+  'gi',
+);
 // IP_NOTIFY_RULES: a bare IPv4 host, with an optional port and path, is a link too.
 const IP_HOST = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d{2,5})?(?:\/[^\s<>"]*)?/g;
 

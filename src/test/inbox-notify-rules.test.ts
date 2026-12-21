@@ -166,6 +166,9 @@ describe('IP_NOTIFY_RULES mails', () => {
     // By shape, not by a list: any two-letter-or-longer domain; Swedish abbreviations and email addresses stay.
     expect(inertLinks('logga in på evil.gg/login, paypal-x.one eller site.fyi')).toBe('logga in på evil[.]gg/login, paypal-x[.]one eller site[.]fyi');
     expect(inertLinks('t.ex. bl.a. o.s.v. till anna.berg@firma.se')).toBe('t.ex. bl.a. o.s.v. till anna.berg@firma.se');
+    // One-letter names: a link with a path or a known domain, never a bare abbreviation.
+    expect(inertLinks('t.me/evilbot x.com/login t.co/abc g.co a.se/b x.one'))
+      .toBe('t[.]me/evilbot x[.]com/login t[.]co/abc g[.]co a[.]se/b x[.]one');
     const m = render(content());
     expect(m.html).not.toContain('href="https://evil.example');
     expect(m.text).toContain('https[:]//evil[.]example/x');
@@ -553,6 +556,7 @@ describe('runInboxNotify with IP_NOTIFY_RULES', () => {
   it('live for email: the heartbeat follows a successful run; after an outage an ops alert and one catch-up mail', async () => {
     const { db, sent, deps } = setup({ ...EMAIL, IP_NOTIFY_RULES: 'email,whatsapp', OPS_ALERT_EMAIL: 'drift@estim.se' });
     db.tables['inbox_notify_heartbeat'] = [{ id: true, last_run_at: ago(120) }];
+    db.tables['inbox_notices']!.push({ message_id: 'seed', created_at: ago(48 * 60) }); // the worker ran before
     db.tables['messages']!.push({ id: 'old-wa', company_id: 'c1', thread_id: 'tw', channel: 'wa', from: 'kund', text: 'hej', created_at: ago(90) });
     await runInboxNotify(deps);
     expect(db.tables['inbox_notify_heartbeat']).toEqual([{ id: true, last_run_at: new Date(NOW).toISOString() }]);
@@ -567,6 +571,7 @@ describe('runInboxNotify with IP_NOTIFY_RULES', () => {
   it('live for email: a failed catch-up is tried again on the next run, behind a fresh heartbeat', async () => {
     const { db, sent, deps } = setup({ ...EMAIL, OPS_ALERT_EMAIL: 'drift@estim.se' });
     db.tables['inbox_notify_heartbeat'] = [{ id: true, last_run_at: ago(120) }];
+    db.tables['inbox_notices']!.push({ message_id: 'seed', created_at: ago(48 * 60) }); // the worker ran before
     db.tables['messages']!.push({ id: 'old-wa', company_id: 'c1', thread_id: 'tw', channel: 'wa', from: 'kund', text: 'hej', created_at: ago(90) });
     // EMAIL is live for email only: WhatsApp messages need the whatsapp part, forms the email part.
     db.tables['messages']!.push({ id: 'old-form', company_id: 'c1', thread_id: 'tf', channel: 'form', from: 'kund', text: 'hej', created_at: ago(95) });
@@ -583,6 +588,26 @@ describe('runInboxNotify with IP_NOTIFY_RULES', () => {
     db.tables['messages']!.push({ id: 'old-form-2', company_id: 'c1', thread_id: 'tf', channel: 'form', from: 'kund', text: 'igen', created_at: ago(70) });
     await runInboxNotify(deps);
     expect(sent.filter(m => m.subject.includes('utan notis'))).toHaveLength(2);
+  });
+
+  it('no catch-up for messages from before the worker recorded anything (turning the flag on sends no burst)', async () => {
+    const { db, sent, deps } = setup({ ...EMAIL, IP_NOTIFY_RULES: 'email,whatsapp' });
+    db.tables['messages']!.push({ id: 'old-wa', company_id: 'c1', thread_id: 'tw', channel: 'wa', from: 'kund', text: 'hej', created_at: ago(90) });
+    await runInboxNotify(deps);
+    expect(sent).toHaveLength(0);
+    db.tables['inbox_notices']!.push({ message_id: 'seed', created_at: ago(80) }); // the worker started after it
+    await runInboxNotify(deps);
+    expect(sent).toHaveLength(0);
+  });
+
+  it('a broken lock function in test mode (heartbeat already written) skips only the rule conversations', async () => {
+    const { db, sent, deps } = setup({ ...ENV, IP_NOTIFY_RULES: 'whatsapp' });
+    db.thread('t1', { channel: 'wa' });
+    db.thread('t2');
+    db.rpcResult = name => (name === 'estim_inbox_notify_lock' ? { data: null, error: { code: '42501' } } : { data: null, error: null });
+    expect(await runInboxNotify(deps)).toMatchObject({ ready: true, notified: 1 });
+    expect(sent.every(m => m.html.includes('konversation=t2'))).toBe(true);
+    expect(db.tables['inbox_notices']!.map(n => n['message_id'])).toEqual(['m-t2']);
   });
 
   it('a broken lock function fails the run, so the heartbeat does not move and no rule mail is silenced', async () => {
