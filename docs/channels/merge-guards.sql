@@ -1,6 +1,7 @@
--- Merge guards (plan IP-D1): merges never mix two customers, never merge into a won case, never lose a person's
--- draft and never leave the kept thread without a draft row; plus a receive mode that stores an e-mail without
--- touching the draft, and a target choice for the CASES "Lägg i samma offert" choice. PROPOSED, not applied.
+-- Merge guards (plan IP-D1): merges never mix two customers and never leave the kept thread without a draft row; a
+-- case merge never merges into a won case and never loses a person's draft (the e-mail thread merge still does, see
+-- "Not changed" below); plus a receive mode that stores an e-mail without touching the draft, and a target choice for
+-- the CASES "Lägg i samma offert" choice. PROPOSED, not applied.
 -- Runs after docs/channels/case-conversations.sql (applied as migration 20261215072513), docs/channels/thread-cases.sql
 -- (applied as 20261214101628) and docs/channels/person-draft-keep.sql + person-draft-keep-warnings.sql (applied as
 -- 20261214120900 and 20261214134208).
@@ -56,7 +57,9 @@
 --    not an overload of estim_case_choose(tid, choice), so the existing two-argument PostgREST calls stay
 --    unambiguous.
 --
--- Not changed (known, same as today): an e-mail case merge still deletes src's 'utkast' quote even with hand edits;
+-- Not changed (known, same as today): estim_merge_email_thread still deletes the source thread's draft, also a
+-- person's edited text (only estim_case_merge moves it); an e-mail case merge still deletes src's 'utkast' quote even
+-- with hand edits;
 -- the drafts row and the person-text rules are e-mail only (WhatsApp, form and sms merges are unchanged on purpose);
 -- the lock order between a receive (companies FOR UPDATE) and a merge (threads FOR UPDATE, FK key-share locks) is the
 -- same class of deadlock risk as today's merge.
