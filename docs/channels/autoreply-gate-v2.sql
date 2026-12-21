@@ -101,7 +101,7 @@ BEGIN
   FOR r IN SELECT * FROM (VALUES
     ('public.estim_record_reply_safety(uuid,text,text,integer)', '2e89b49fee76136a7526c136d1458f22', 'ead7bfdf17e4cf47ccb9259bd281bbe7'),
     ('public._estim_channel_autoreply_build_snapshot(uuid,uuid,uuid,uuid)', '44b86bbdeb12be67e701c04285626ba9', '75bb489b0fa72acb99babf70bd9077ad'),
-    ('public.estim_channel_autoreply_prepare_send(uuid,uuid,uuid)', '7247b8e654990e31a8fcc1046e8e4145', 'ecb082f9da662b4f64e9cc75a5699486'),
+    ('public.estim_channel_autoreply_prepare_send(uuid,uuid,uuid)', '7247b8e654990e31a8fcc1046e8e4145', '9a55c1f84162da97cb19ebb23886fc90'),
     ('public.estim_channel_autoreply_enqueue(uuid,uuid,timestamptz,timestamptz)', '99429efb3b5dca3229a727e450aec1e3', '88592b2bcd079474d3907f5d872389f2'),
     ('public.estim_channel_autoreply_due(integer)', '409407b38914a9cc49ed11d0448b34ab', 'bc9333a0a6c8b58ed0c8fcc4d30de04d'),
     ('public.estim_channel_autoreply_claim(uuid)', '4a8669bb740c87d332b6e94af64db292', '37825bd7b1f24039805081f65d5f0ea7'),
@@ -109,7 +109,7 @@ BEGIN
     ('public.estim_channel_autoreply_finish(uuid,uuid,text,text)', '33ec71f3b18a81318d0e29eec136ccd9', '259b7ab42448dd3d49e395eaa041c071'),
     ('public.estim_channel_autoreply_record_delivery(uuid,uuid,uuid,boolean,text,text)', '8e6def67de19e1ef74deb33f378b41cf', '42bff613aa2e5f5c0667e41355dcdfd7'),
     ('public.estim_channel_autoreply_verify_email_send(uuid)', 'b3d1ad2e8ff0698a5470cedab7e4fab0', 'ca39256322e878781e01bf2d83c34173'),
-    ('public.estim_channel_autoreply_abort_send(uuid,uuid,uuid)', 'de7da2be08c15c7a91c3f87144988858', '1fc1bbd8b36e4a3351df5ea5f010e760'),
+    ('public.estim_channel_autoreply_abort_send(uuid,uuid,uuid)', 'de7da2be08c15c7a91c3f87144988858', 'a49a725e9b817d8ada9d637cfcd48028'),
     ('public.estim_channel_autoreply_require_approval(uuid,uuid,text)', 'fdc573e0d31cf278b4e0862dc80896eb', '3244f9c7bc9cb08e392857b57ddb35f1'),
     ('public.estim_finish_send(uuid,boolean,text,text)', '8669249921b1bab2f08babcb639f948f', 'ba03a8b058f4099e60ee0cbbb3148f45')
   ) AS f(sig, today_md5, gate_md5) LOOP
@@ -545,7 +545,8 @@ GRANT EXECUTE ON FUNCTION public._estim_autoreply_email_waits(uuid, uuid) TO ser
 -- An amount in a reply, wider than the price guard's "kr / kronor / :-": also SEK, tkr, €, euro, "kr 5000",
 -- "SEK 5 000", "€50" and ranges written with thousands groups and no unit ("12 000-15 000", "12 000 till 15 000").
 -- Plain digit runs joined by a dash are NOT amounts: every e-mail ends with the company's signature, whose org number
--- (556677-8899), phone (0701-234567), bankgiro (5050-1055) and opening hours (0800-1600) have that shape.
+-- (556677-8899), phone (0701-234567), bankgiro (5050-1055) and opening hours (0800-1600) have that shape. A unit-less
+-- amount or range counts only right after a price word.
 -- If supabase/functions/_shared/amounts.ts gets the same pattern, only for e-mail: that file is shared with WhatsApp,
 -- whose behaviour must not change.
 CREATE OR REPLACE FUNCTION public.estim_autoreply_has_amount(p_text text)
@@ -553,6 +554,9 @@ RETURNS boolean LANGUAGE sql IMMUTABLE SET search_path = public AS $$
   SELECT COALESCE(p_text, '') ~* '[0-9](?:[[:space:]\u00a0\u202f.][0-9]{3})*(?:,[0-9]+)?[[:space:]\u00a0\u202f]*(?:kr\M|kronor|:-|sek\M|tkr\M|€|euro)'
       OR COALESCE(p_text, '') ~* '(?:\m(?:kr|sek|tkr)|€)[.:]?[[:space:]\u00a0\u202f]*[0-9]'
       OR COALESCE(p_text, '') ~ '\m[0-9]{1,3}(?:[[:space:]\u00a0\u202f.][0-9]{3})+[[:space:]\u00a0\u202f]*(?:-|–|—|till)[[:space:]\u00a0\u202f]*[0-9]{1,3}(?:[[:space:]\u00a0\u202f.][0-9]{3})+\M'
+      -- Without a unit only right after a price word, and never a number that starts with 0 (times, phone numbers):
+      -- "pris 15000-20000", "mellan 10 000 och 15 000", "ca 4500". The signature has no price word.
+      OR COALESCE(p_text, '') ~* '\m(?:pris|priset|kostar|kostnad|kostnaden|ca|cirka|runt|mellan|ungefär)\M[^.!?\n0-9]{0,25}\m[1-9](?:[0-9]{0,2}(?:[[:space:]\u00a0\u202f.][0-9]{3})+|[0-9]{3,})\M'
 $$;
 REVOKE ALL ON FUNCTION public.estim_autoreply_has_amount(text) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.estim_autoreply_has_amount(text) TO service_role;
@@ -609,6 +613,7 @@ DECLARE
   v_block text;
   v_attachment jsonb;
   v_last_person timestamptz;
+  v_ai_in_row integer;
 BEGIN
   IF t.id IS NULL OR m.id IS NULL OR m.thread_id IS DISTINCT FROM t.id OR m.company_id IS DISTINCT FROM t.company_id
      OR m."from" IS DISTINCT FROM 'kund' THEN
@@ -692,19 +697,21 @@ BEGIN
     END IF;
   END IF;
 
-  -- 4. A mail marked as an automatic reply gets no automatic reply while one has gone out since a person last
-  --    replied: two responders cannot answer each other. Any other request or header-joined reply resets it, so
-  --    question rounds keep going out.
+  -- 4. Loops with other automatic responders. Counted across the conversation since a person's last reply:
+  --    - a mail marked as an automatic reply (proof auto_submitted) gets none once one automatic reply went out;
+  --    - any mail gets none once two automatic replies in a row went out, marker or not (a ticket system or CRM
+  --      acknowledging from the customer's own address without headers): the third waits for a person.
+  --    Requests and header-joined replies otherwise keep question rounds going.
   SELECT max(created_at) INTO v_last_person FROM public.messages
     WHERE company_id = t.company_id AND "from" = 'vv' AND delivery_status = 'sent'
       AND thread_id IN (SELECT conv_thread_id FROM public.estim_autoreply_conversation(t.company_id, t.id));
-  IF p.auto_submitted AND EXISTS (
-       SELECT 1 FROM public.messages
-       WHERE company_id = t.company_id AND "from" = 'ai'
-         AND (delivery_status IN ('sent', 'sending')
-              OR (delivery_status = 'not_sent' AND NOT public._estim_autoreply_released(delivery_status, delivery_error)))
-         AND created_at > COALESCE(v_last_person, '-infinity'::timestamptz)
-         AND thread_id IN (SELECT conv_thread_id FROM public.estim_autoreply_conversation(t.company_id, t.id))) THEN
+  SELECT count(*) INTO v_ai_in_row FROM public.messages
+    WHERE company_id = t.company_id AND "from" = 'ai'
+      AND (delivery_status IN ('sent', 'sending')
+           OR (delivery_status = 'not_sent' AND NOT public._estim_autoreply_released(delivery_status, delivery_error)))
+      AND created_at > COALESCE(v_last_person, '-infinity'::timestamptz)
+      AND thread_id IN (SELECT conv_thread_id FROM public.estim_autoreply_conversation(t.company_id, t.id));
+  IF v_ai_in_row >= 2 OR (p.auto_submitted AND v_ai_in_row >= 1) THEN
     RETURN 'limit';
   END IF;
 
@@ -919,7 +926,7 @@ DECLARE
   n integer := 0;
 BEGIN
   FOR r IN
-    SELECT j.id, j.company_id, j.thread_id,
+    SELECT j.id, j.company_id, j.thread_id, j.trigger_message_id,
            CASE WHEN j.expires_at IS NOT NULL AND j.expires_at <= now() THEN 'expired' ELSE 'stuck_sending' END AS why
     FROM public.channel_autoreply_jobs j
     JOIN public.threads t ON t.id = j.thread_id AND t.company_id = j.company_id AND t.channel = 'email'
@@ -932,6 +939,15 @@ BEGIN
                    AND m.thread_id IN (SELECT conv_thread_id FROM public.estim_autoreply_conversation(j.company_id, j.thread_id)))))
     FOR UPDATE OF j SKIP LOCKED
   LOOP
+    -- Already answered (a person's manual send deletes the draft without any trigger) or a newer message came:
+    -- nothing for a person to do, so no warning and no notice.
+    IF public.estim_autoreply_latest_customer(r.company_id, r.thread_id) IS DISTINCT FROM r.trigger_message_id
+       OR public.estim_autoreply_replied_since(r.company_id, r.thread_id, r.trigger_message_id) THEN
+      UPDATE public.channel_autoreply_jobs SET status = 'cancelled', last_error = 'answered' WHERE id = r.id;
+      PERFORM public._estim_autoreply_outcome(r.id, 'cancelled', 'answered');
+      n := n + 1;
+      CONTINUE;
+    END IF;
     UPDATE public.channel_autoreply_jobs SET status = 'cancelled', last_error = r.why WHERE id = r.id;
     PERFORM public._estim_autoreply_draft_warning(r.company_id, r.thread_id, CASE r.why
       WHEN 'expired' THEN 'Autosvaret skickades inte i tid. Kontrollera svaret och skicka det själv.'
@@ -1017,7 +1033,8 @@ $$;
 REVOKE ALL ON FUNCTION public._estim_autoreply_hold_at_source(uuid, uuid, uuid, uuid, text) FROM PUBLIC, anon, authenticated, service_role;
 
 -- finish's e-mail part: release a reserved, never dispatched reply and record the end. A hold the worker read from the
--- snapshot arrives as "approval:approval-required"; the gate is asked again so the real reason is kept.
+-- snapshot arrives as "approval:approval-required"; the gate is asked again so the real reason is kept. Most early ends
+-- were recorded where they happened (prepare_send); an end without a reason is a refused dispatch or the worker's own.
 CREATE OR REPLACE FUNCTION public._estim_autoreply_email_finish(p_job_id uuid, p_lease uuid, p_status text, p_reason text)
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = public AS $$
 DECLARE
@@ -1043,7 +1060,11 @@ BEGIN
   PERFORM public._estim_autoreply_outcome(p_job_id,
     CASE WHEN p_status = 'sent' THEN 'sent' WHEN p_status = 'failed' THEN 'failed'
          WHEN p_reason = 'off' OR p_reason LIKE 'approval:%' THEN 'draft' ELSE 'cancelled' END,
-    COALESCE(v_reason, CASE WHEN p_status = 'cancelled' THEN 'superseded' END));
+    COALESCE(v_reason, CASE
+      WHEN p_status <> 'cancelled' THEN NULL
+      -- Reserved but dispatch refused (a manual send or a cancel won the race).
+      WHEN l.reservation_token IS NOT NULL AND l.dispatch_attempted_at IS NULL THEN 'dispatch_refused'
+      ELSE 'worker' END));
 END $$;
 REVOKE ALL ON FUNCTION public._estim_autoreply_email_finish(uuid, uuid, text, text) FROM PUBLIC, anon, authenticated, service_role;
 
@@ -1276,6 +1297,8 @@ DECLARE
 BEGIN
   SELECT * INTO j FROM public.channel_autoreply_jobs WHERE id = p_job_id AND status = 'sending' FOR UPDATE;
   IF NOT FOUND OR j.trigger_message_id IS DISTINCT FROM p_trigger_message_id THEN
+    -- Gate v2 (docs/channels/autoreply-gate-v2.sql): each early end of an e-mail job keeps its reason (nothing is recorded for WhatsApp).
+    PERFORM public._estim_autoreply_outcome(j.id, 'cancelled', 'trigger');
     RETURN jsonb_build_object('action', 'cancelled');
   END IF;
 
@@ -1285,6 +1308,7 @@ BEGIN
   IF NOT FOUND THEN RAISE EXCEPTION 'invalid_lease' USING ERRCODE = '42501'; END IF;
 
   IF NOT EXISTS (SELECT 1 FROM public.companies WHERE id = j.company_id AND active) THEN
+    PERFORM public._estim_autoreply_outcome(j.id, 'cancelled', 'company_inactive'); -- Gate v2 (docs/channels/autoreply-gate-v2.sql)
     RETURN jsonb_build_object('action', 'cancelled');
   END IF;
 
@@ -1298,6 +1322,7 @@ BEGIN
   SELECT * INTO incoming FROM public.messages
     WHERE id = p_trigger_message_id AND company_id = j.company_id AND thread_id = j.thread_id AND "from" = 'kund';
   IF NOT FOUND OR incoming.provider_message_id IS NULL THEN
+    PERFORM public._estim_autoreply_outcome(j.id, 'cancelled', 'trigger'); -- Gate v2 (docs/channels/autoreply-gate-v2.sql)
     RETURN jsonb_build_object('action', 'cancelled');
   END IF;
 
@@ -1305,6 +1330,7 @@ BEGIN
     WHERE company_id = j.company_id AND thread_id = j.thread_id AND "from" = 'kund'
     ORDER BY created_at DESC, id DESC LIMIT 1;
   IF latest_in IS DISTINCT FROM p_trigger_message_id THEN
+    PERFORM public._estim_autoreply_outcome(j.id, 'cancelled', 'newer_message'); -- Gate v2 (docs/channels/autoreply-gate-v2.sql)
     RETURN jsonb_build_object('action', 'cancelled');
   END IF;
 
@@ -1319,6 +1345,7 @@ BEGIN
             AND NOT (t.channel = 'email' AND public._estim_autoreply_released(delivery_status, delivery_error)))
       )
   ) THEN
+    PERFORM public._estim_autoreply_outcome(j.id, 'cancelled', 'answered_or_sending'); -- Gate v2 (docs/channels/autoreply-gate-v2.sql)
     RETURN jsonb_build_object('action', 'cancelled');
   END IF;
 
@@ -1729,8 +1756,8 @@ BEGIN
       WHERE message_id = l.message_id AND state = 'reserved';
   END IF;
 
-  -- Gate v2 (docs/channels/autoreply-gate-v2.sql): an e-mail job's end is recorded.
-  PERFORM public._estim_autoreply_outcome(p_job_id, 'cancelled', 'aborted');
+  -- Gate v2 (docs/channels/autoreply-gate-v2.sql): an e-mail job's end is recorded (the worker aborts only when auto-reply was switched off mid-run).
+  PERFORM public._estim_autoreply_outcome(p_job_id, 'cancelled', 'switched_off');
 
   UPDATE public.channel_autoreply_jobs SET status = 'cancelled', last_error = 'aborted'
     WHERE id = p_job_id;

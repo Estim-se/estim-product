@@ -16,7 +16,7 @@ BEGIN
   FOR r IN SELECT * FROM (VALUES
     ('public.estim_record_reply_safety(uuid,text,text,integer)', '2e89b49fee76136a7526c136d1458f22', 'ead7bfdf17e4cf47ccb9259bd281bbe7'),
     ('public._estim_channel_autoreply_build_snapshot(uuid,uuid,uuid,uuid)', '44b86bbdeb12be67e701c04285626ba9', '75bb489b0fa72acb99babf70bd9077ad'),
-    ('public.estim_channel_autoreply_prepare_send(uuid,uuid,uuid)', '7247b8e654990e31a8fcc1046e8e4145', 'ecb082f9da662b4f64e9cc75a5699486'),
+    ('public.estim_channel_autoreply_prepare_send(uuid,uuid,uuid)', '7247b8e654990e31a8fcc1046e8e4145', '9a55c1f84162da97cb19ebb23886fc90'),
     ('public.estim_channel_autoreply_enqueue(uuid,uuid,timestamptz,timestamptz)', '99429efb3b5dca3229a727e450aec1e3', '88592b2bcd079474d3907f5d872389f2'),
     ('public.estim_channel_autoreply_due(integer)', '409407b38914a9cc49ed11d0448b34ab', 'bc9333a0a6c8b58ed0c8fcc4d30de04d'),
     ('public.estim_channel_autoreply_claim(uuid)', '4a8669bb740c87d332b6e94af64db292', '37825bd7b1f24039805081f65d5f0ea7'),
@@ -24,7 +24,7 @@ BEGIN
     ('public.estim_channel_autoreply_finish(uuid,uuid,text,text)', '33ec71f3b18a81318d0e29eec136ccd9', '259b7ab42448dd3d49e395eaa041c071'),
     ('public.estim_channel_autoreply_record_delivery(uuid,uuid,uuid,boolean,text,text)', '8e6def67de19e1ef74deb33f378b41cf', '42bff613aa2e5f5c0667e41355dcdfd7'),
     ('public.estim_channel_autoreply_verify_email_send(uuid)', 'b3d1ad2e8ff0698a5470cedab7e4fab0', 'ca39256322e878781e01bf2d83c34173'),
-    ('public.estim_channel_autoreply_abort_send(uuid,uuid,uuid)', 'de7da2be08c15c7a91c3f87144988858', '1fc1bbd8b36e4a3351df5ea5f010e760'),
+    ('public.estim_channel_autoreply_abort_send(uuid,uuid,uuid)', 'de7da2be08c15c7a91c3f87144988858', 'a49a725e9b817d8ada9d637cfcd48028'),
     ('public.estim_channel_autoreply_require_approval(uuid,uuid,text)', 'fdc573e0d31cf278b4e0862dc80896eb', '3244f9c7bc9cb08e392857b57ddb35f1'),
     ('public.estim_finish_send(uuid,boolean,text,text)', '8669249921b1bab2f08babcb639f948f', 'ba03a8b058f4099e60ee0cbbb3148f45')
   ) AS f(sig, today_md5, gate_md5) LOOP

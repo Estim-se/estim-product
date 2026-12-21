@@ -113,6 +113,25 @@ const EDITS: Record<(typeof REPLACED)[number], [string, string][]> = {
     ],
   ],
   estim_channel_autoreply_prepare_send: [
+    [
+      `    -- ${G}: each early end of an e-mail job keeps its reason (nothing is recorded for WhatsApp).
+    PERFORM public._estim_autoreply_outcome(j.id, 'cancelled', 'trigger');
+`,
+      "",
+    ],
+    [
+      `    PERFORM public._estim_autoreply_outcome(j.id, 'cancelled', 'company_inactive'); -- ${G}\n`,
+      "",
+    ],
+    [`    PERFORM public._estim_autoreply_outcome(j.id, 'cancelled', 'trigger'); -- ${G}\n`, ""],
+    [
+      `    PERFORM public._estim_autoreply_outcome(j.id, 'cancelled', 'newer_message'); -- ${G}\n`,
+      "",
+    ],
+    [
+      `    PERFORM public._estim_autoreply_outcome(j.id, 'cancelled', 'answered_or_sending'); -- ${G}\n`,
+      "",
+    ],
     [DECL, ""],
     [
       `        OR (in_reply_to = incoming.provider_message_id AND ("from" = 'ai' OR delivery_status = 'sent')
@@ -237,7 +256,7 @@ const EDITS: Record<(typeof REPLACED)[number], [string, string][]> = {
   ],
   estim_channel_autoreply_abort_send: [
     [
-      `  -- ${G}: an e-mail job's end is recorded.\n  PERFORM public._estim_autoreply_outcome(p_job_id, 'cancelled', 'aborted');\n\n`,
+      `  -- ${G}: an e-mail job's end is recorded (the worker aborts only when auto-reply was switched off mid-run).\n  PERFORM public._estim_autoreply_outcome(p_job_id, 'cancelled', 'switched_off');\n\n`,
       "",
     ],
   ],
@@ -1103,6 +1122,9 @@ describe("4. content", () => {
       "Hej! Ca €50 per timme.",
       "Hej! Runt 12 000–15 000 totalt.",
       "Hej! Räkna med 12 000 till 15 000.",
+      "Hej! Priset blir 15000-20000.",
+      "Hej! Det hamnar mellan 10 000 och 15 000.",
+      "Hej! Det kostar ca 4500 för hela jobbet.",
     ]) {
       expect(
         await gate.admin<boolean>("SELECT public.estim_autoreply_has_amount($1) v", [text]),
@@ -1123,6 +1145,10 @@ describe("4. content", () => {
       "Vi ses 2026-12-21.",
       "Vi behöver 2-3 dagar.",
       "Postnummer 123 45.",
+      "Vi kommer runt kl 0800.",
+      "Det tar ca 2 veckor.",
+      "Vi har 15000-20000 i lager.",
+      "Mellan 2 och 3 dagar.",
       "Org.nr 556677-8899",
       "Tel 0701-234567",
       "Bankgiro 5050-1055",
@@ -1255,6 +1281,26 @@ describe("4. content", () => {
     });
     await aiWrites(gate, request);
     expect((await snapshot(gate, request))!["gateReason"]).toBeNull();
+    // No marker at all (a ticket system acknowledging from the customer's own address): two automatic replies in a
+    // row, then the third waits for a person.
+    await gate.server(
+      `INSERT INTO messages(company_id,thread_id,"from",channel,text,delivery_status) VALUES ($1,$2,'ai','email','Hej igen!','sent')`,
+      [first.company, first.thread],
+    );
+    const third = await received(gate, {
+      channel: "email",
+      thread: first.thread,
+      proof: { intake: "header_join" },
+    });
+    await aiWrites(gate, third);
+    expect((await snapshot(gate, third))!["gateReason"]).toBe("limit");
+    const thirdRequest = await received(gate, {
+      channel: "email",
+      thread: first.thread,
+      proof: { intake: "forfragan" },
+    });
+    await aiWrites(gate, thirdRequest);
+    expect((await snapshot(gate, thirdRequest))!["gateReason"]).toBe("limit");
     await gate.server(
       `INSERT INTO messages(company_id,thread_id,"from",channel,text,delivery_status) VALUES ($1,$2,'vv','email','Hej, Per här.','sent')`,
       [first.company, first.thread],
@@ -1394,6 +1440,64 @@ describe("6. queue lifecycle", () => {
     expect(await notice(gate, job)).toBe(false);
   });
 
+  it("ends a waiting job quietly when the conversation was answered by hand meanwhile", async () => {
+    const s = await scenario(gate, { channel: "email" });
+    expect(await enqueue(gate, s)).toBe(true);
+    const job = (await jobOf(gate, s))!;
+    // A person sent a reply by hand: estim_finish_send deleted the draft, no trigger saw it.
+    await gate.server(
+      `INSERT INTO messages(company_id,thread_id,"from",channel,text,delivery_status) VALUES ($1,$2,'vv','email','Svar för hand','sent')`,
+      [s.company, s.thread],
+    );
+    await gate.admin(
+      "UPDATE channel_autoreply_jobs SET due_at=now()-interval '13 hours', expires_at=now()-interval '1 hour' WHERE id=$1",
+      [job],
+    );
+    await due(gate);
+    expect(await jobStatus(gate, job)).toBe("cancelled:answered");
+    expect(await outcome(gate, job)).toBe("cancelled:answered");
+    expect(await notice(gate, job)).toBe(false);
+    expect(
+      await gate.admin<string>("SELECT warnings::text v FROM drafts WHERE id=$1", [s.draft]),
+    ).toBe("[]");
+  });
+
+  it("keeps the real reason of an early end in prepare_send and of a refused dispatch", async () => {
+    const a = await scenario(gate, { channel: "email" });
+    await received(gate, { channel: "email", thread: a.thread, proof: null });
+    expect((await reserve(gate, a)).action).toBe("cancelled");
+    expect(
+      await gate.admin<string>(
+        "SELECT outcome || ':' || reason v FROM channel_autoreply_outcomes o JOIN channel_autoreply_jobs j ON j.id=o.job_id WHERE j.trigger_message_id=$1",
+        [a.incoming],
+      ),
+    ).toBe("cancelled:newer_message");
+    const b = await scenario(gate, { channel: "email" });
+    await gate.admin("UPDATE companies SET active=false WHERE id=$1", [A]);
+    const rb = await reserve(gate, b);
+    await gate.admin("UPDATE companies SET active=true WHERE id=$1", [A]);
+    expect(rb.action).toBe("cancelled");
+    expect(await outcome(gate, rb.job)).toBe("cancelled:company_inactive");
+    const c1 = await scenario(gate, { channel: "email" });
+    const rc = await reserve(gate, c1);
+    expect(rc.action).toBe("reserved");
+    await gate.admin(
+      "UPDATE channel_autoreply_leases SET lease_expires_at=now()-interval '1 second' WHERE job_id=$1",
+      [rc.job],
+    );
+    expect(
+      await gate.server<boolean>(
+        "SELECT public.estim_channel_autoreply_begin_dispatch($1,$2,$3) v",
+        [rc.job, rc.lease, rc.result["reservation"]],
+      ),
+    ).toBe(false);
+    await gate.server("SELECT public.estim_channel_autoreply_finish($1,$2,'cancelled',NULL)", [
+      rc.job,
+      rc.lease,
+    ]);
+    expect(await outcome(gate, rc.job)).toBe("cancelled:dispatch_refused");
+  });
+
   it("ends a job stuck behind a reply that never finished sending, with its own reason and a notice", async () => {
     const s = await scenario(gate, { channel: "email" });
     await gate.server(
@@ -1420,7 +1524,7 @@ describe("6. queue lifecycle", () => {
       r.lease,
       r.result["reservation"],
     ]);
-    expect(await outcome(gate, r.job)).toBe("cancelled:aborted");
+    expect(await outcome(gate, r.job)).toBe("cancelled:switched_off");
 
     const b = await scenario(gate, { channel: "email" });
     const waiting = await pending(gate, b);
