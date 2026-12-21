@@ -378,8 +378,9 @@ Deno.serve(async (req) => {
       : json({ ok: true, skipped: true });
   }
 
-  // IP_EMAIL_LOOP_GUARD (email part): AI replies count toward the hourly cap and carry Auto-Submitted / X-Estim-Auto.
-  // Off (or unset while TEST_COMPANY is off): no read, and the cap query and the send are exactly as before.
+  // IP_EMAIL_LOOP_GUARD (email part): an AI send counts AI replies toward the hourly cap (a person's send keeps today's
+  // cap on people's replies only) and carries Auto-Submitted / X-Estim-Auto. Off (or unset while TEST_COMPANY is off):
+  // no read, and the cap query and the send are exactly as before.
   const loopGuard = emailFlagMayBeOn(flagEnv, LOOP_GUARD_FLAG) &&
     (await featureChannelsForCompany(flagEnv, db, companyId, LOOP_GUARD_FLAG)).includes("email");
 
@@ -389,7 +390,8 @@ Deno.serve(async (req) => {
     .from("messages")
     .select("id", { count: "exact", head: true })
     .eq("company_id", companyId);
-  const recent = await (loopGuard ? recentQuery.in("from", hourlyCapSenders(true)) : recentQuery.eq("from", "vv"))
+  const capSenders = hourlyCapSenders(loopGuard, isAutoReply);
+  const recent = await (capSenders.length > 1 ? recentQuery.in("from", capSenders) : recentQuery.eq("from", "vv"))
     .eq("channel", "email")
     .in("delivery_status", ["sending", "sent"])
     .gte("created_at", since);

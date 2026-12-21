@@ -4,9 +4,10 @@
 // _shared/inbound_pipeline_test.ts cover that. Synthetic data only; no network.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
-  attachmentWanted, auditedSkip, AUTO_REPLY_HEADERS, BULK_KEPT_WARNING, emailFlagMayBeOn, emptyMailText, envelopeRecipients,
-  hourlyCapSenders, keptType, loopSkipReason, nameForType, pickIntakeAttachments, refusedRequest, replyToAddress, sniffType,
-  TRIAGE_CAP_WARNING, triagedBulk, unreadableWarning,
+  attachmentWanted, auditedSkip, AUTO_REPLY_HEADER_TIERS, AUTO_REPLY_HEADERS, BULK_KEPT_WARNING, calendarReply, emailFlagMayBeOn,
+  EMPTY_BODY_WARNING, emptyMailText, envelopeRecipients, hourlyCapSenders, intakeSkip, keptType, loopSkipReason, nameForType,
+  offeredAttachments, pickIntakeAttachments, refusedRequest, REPLY_TO_LEAD_WARNING, replyToAddress, sniffType, TRIAGE_CAP_WARNING,
+  triagedBulk, trustedReplyTo, unreadableWarning,
 } from '../../supabase/functions/_shared/mail-intake.ts';
 import { buildLibraryEmailRequest } from '../../supabase/functions/_shared/library-email-request.ts';
 import { FEATURE_FLAGS, registryProblems } from '../../supabase/functions/_shared/feature-flag.ts';
@@ -25,7 +26,7 @@ interface Mail {
   companyId: string; messageKey: string; fromEmail: string; fromName: string | null; subject: string; text: string;
   ts: number | null; attachments: { name: string; type: string; size: number; load: () => Promise<Uint8Array> }[];
   headers?: { name: string; value: string }[]; noAutoProof?: boolean;
-  intake?: { bulk?: 'mailing_list' | 'bulk' | null; replyTo?: string | null } | undefined;
+  intake?: { bulk?: 'mailing_list' | 'bulk' | null; replyTo?: string | null; emptyBody?: boolean } | undefined;
 }
 
 const env: Record<string, string | undefined> = {};
@@ -163,18 +164,30 @@ describe('IP-B1 loop protection', () => {
 
   it('skips Exchange reports and auto-reply subjects, never an ordinary customer subject', () => {
     expect(loopSkipReason({ ...plain, from: [{ email: 'MicrosoftExchange329e71ec88ae4615bbc36ab6ce41109e@kund.se' }] })).toBe('automated_sender');
-    for (const subject of ['Autosvar: Re: Offert', 'SV: Automatiskt svar: Offert', 'Out of Office: Re: Offert', 'Frånvaro: Re: Offert',
+    for (const subject of ['Autosvar: Re: Offert', 'Automatiskt svar: SV: Offert', 'Out of Office: Re: Offert', 'Frånvaro: Re: Offert',
       'Frånvaromeddelande', 'Automatic reply: Offert', 'Undeliverable: Re: Offert', 'Delivery Status Notification (Failure)']) {
       expect(loopSkipReason({ ...plain, subject })).toBe('auto_reply_subject');
     }
-    for (const subject of ['Frånvaro av värme i badrummet', 'Autosvaret ni skickade var bra', 'Re: Offert badrum', '']) {
+    for (const subject of ['Frånvaro av värme i badrummet', 'Autosvaret ni skickade var bra', 'Re: Offert badrum', '',
+      'SV: Automatiskt svar: Offert', 'Out of office (kontor) renovering']) {
       expect(loopSkipReason({ ...plain, subject })).toBeNull();
     }
   });
 
-  it('counts AI replies in the hourly cap only with the flag, and retries a refused request only', () => {
-    expect(hourlyCapSenders(false)).toEqual(['vv']);
-    expect(hourlyCapSenders(true)).toEqual(['vv', 'ai']);
+  it('lets a subject decide only without headers or together with a header only automatic mail carries', () => {
+    const subject = 'Frånvaro';
+    expect(loopSkipReason({ ...plain, subject })).toBe('auto_reply_subject');
+    expect(loopSkipReason({ ...plain, subject, headers: [{ name: 'Received', value: 'from x' }] })).toBeNull();
+    expect(loopSkipReason({ ...plain, subject, headers: [{ name: 'Return-Path', value: '<>' }] })).toBe('auto_reply_subject');
+    expect(loopSkipReason({ ...plain, subject, headers: [{ name: 'X-MS-Exchange-Generated-Message-Source', value: 'Mailbox Rules Agent' }] }))
+      .toBe('auto_reply_subject');
+  });
+
+  it('counts AI replies in the hourly cap only for an AI send with the flag, and retries a refused request only', () => {
+    expect(hourlyCapSenders(false, false)).toEqual(['vv']); // flag off: today's query
+    expect(hourlyCapSenders(false, true)).toEqual(['vv']);
+    expect(hourlyCapSenders(true, false)).toEqual(['vv']); // a person's send is never blocked by AI replies
+    expect(hourlyCapSenders(true, true)).toEqual(['vv', 'ai']);
     expect(refusedRequest(new Error('nylas_send_400'))).toBe(true);
     expect(refusedRequest(Object.assign(new Error('unipile_send_422'), { status: 422 }))).toBe(true);
     expect(refusedRequest(new Error('nylas_send_500'))).toBe(false);
@@ -192,24 +205,39 @@ describe('IP-B1 loop protection', () => {
     expect((JSON.parse(String(nylasForm.get('message'))) as Row)['custom_headers']).toEqual(AUTO_REPLY_HEADERS);
     const unipileForm = buildLibraryEmailRequest('unipile', { ...base, attachments: file, customHeaders: AUTO_REPLY_HEADERS }).body as FormData;
     expect(unipileForm.get('custom_headers[0][name]')).toBe('Auto-Submitted');
-    expect(unipileForm.get('custom_headers[1][value]')).toBe('1');
+    expect(unipileForm.get('custom_headers[2][value]')).toBe('1');
     const plainForm = buildLibraryEmailRequest('unipile', { ...base, attachments: file }).body as FormData;
     expect(plainForm.get('custom_headers[0][name]')).toBeNull();
   });
 
-  it('sends an AI reply with the headers, and once more without them when the provider refuses the request', async () => {
+  it('sends an AI reply with the headers, then only X- headers, then none when the provider refuses the request', async () => {
     db = pipelineDb();
     const args = { grantId: 'g-1111', to: { email: 'kund@example.com' }, subject: 'Re: Offert', html: '<p>Hej</p>' };
+    const headersOf = (r: { body: string }) => (JSON.parse(r.body) as Row)['custom_headers'];
     await sendReplyWithRfcId({ ...args, autoReplyHeaders: true });
-    expect((JSON.parse(requests.at(-1)!.body) as Row)['custom_headers']).toEqual(AUTO_REPLY_HEADERS);
+    expect(headersOf(requests.at(-1)!)).toEqual(AUTO_REPLY_HEADERS);
+    expect(AUTO_REPLY_HEADER_TIERS[1]!.every(h => h.name.startsWith('X-'))).toBe(true);
 
     requests.length = 0;
     sendStatus.push(400);
     const sent = await sendReplyWithRfcId({ ...args, autoReplyHeaders: true });
-    const sends = requests.filter(r => r.url.endsWith('/messages/send'));
-    expect(sends).toHaveLength(2);
-    expect(JSON.parse(sends[1]!.body)).not.toHaveProperty('custom_headers');
+    let sends = requests.filter(r => r.url.endsWith('/messages/send'));
+    expect(sends.map(headersOf)).toEqual([AUTO_REPLY_HEADERS, AUTO_REPLY_HEADER_TIERS[1]]);
     expect(sent.id).toBe('sent_1');
+
+    requests.length = 0;
+    sendStatus.push(400, 422);
+    await sendReplyWithRfcId({ ...args, autoReplyHeaders: true });
+    sends = requests.filter(r => r.url.endsWith('/messages/send'));
+    expect(sends.map(headersOf)).toEqual([AUTO_REPLY_HEADERS, AUTO_REPLY_HEADER_TIERS[1], undefined]);
+
+    // Unipile (Outlook through Microsoft Graph) refusing the non-X- header: the reply still goes out, with X-Estim-Auto.
+    requests.length = 0;
+    sendStatus.push(400);
+    const unipileSent = await sendReplyWithRfcId({ ...args, grantId: 'acc_1', autoReplyHeaders: true });
+    sends = requests.filter(r => r.url.endsWith('/emails/send'));
+    expect(sends.map(headersOf)).toEqual([AUTO_REPLY_HEADERS, AUTO_REPLY_HEADER_TIERS[1]]);
+    expect(unipileSent.id).toBe('u1@unipile.test');
 
     requests.length = 0;
     await sendReplyWithRfcId({ ...args, grantId: 'acc_1', autoReplyHeaders: true });
@@ -241,18 +269,67 @@ describe('IP-B2 pure intake rules', () => {
       .toEqual(['offert@foretag.se', 'a@b.se', 'c@d.se']);
   });
 
-  it('audits every skip but our own mail, and triages list and bulk mail', () => {
-    expect(auditedSkip('mailing_list')).toBe(true);
-    expect(auditedSkip('auto_submitted')).toBe(true);
-    expect(auditedSkip('own_message')).toBe(false);
-    expect(auditedSkip('estim_auto_reply')).toBe(false);
+  it('audits every skip but our own mail and mail to other addresses; loop reasons also with the loop guard alone', () => {
+    const intake = { loopGuard: false, intake: true }, loop = { loopGuard: true, intake: false };
+    expect(auditedSkip('mailing_list', intake)).toBe(true);
+    expect(auditedSkip('auto_submitted', intake)).toBe(true);
+    expect(auditedSkip('estim_auto_reply', intake)).toBe(true);
+    expect(auditedSkip('own_message', intake)).toBe(false);
+    expect(auditedSkip('not_addressed_to_watch_address', intake)).toBe(false);
+    expect(auditedSkip('auto_reply_subject', loop)).toBe(true);
+    expect(auditedSkip('estim_auto_reply', loop)).toBe(true);
+    expect(auditedSkip('mailing_list', loop)).toBe(false);
+    expect(auditedSkip('bounce', { loopGuard: false, intake: false })).toBe(false);
     expect(triagedBulk('mailing_list')).toBe(true);
     expect(triagedBulk('bulk')).toBe(true);
     expect(triagedBulk('auto_response')).toBe(false);
     expect(triagedBulk(null)).toBe(false);
   });
 
-  it('keeps inline photos, not signature logos', () => {
+  it('decides skips: watch address for list mail too, hidden auto-replies, calendar answers', () => {
+    const both = { loopGuard: true, intake: true };
+    const base = { from: [{ email: 'nyhet@butik.se' }], subject: 'Nyheter', to: [{ email: 'agare@privat.se' }], cc: [], headers: [] as { name: string; value: string }[] };
+    // A newsletter to the owner's other address stays out (shouldSkip returned at the list header before the watch check).
+    expect(intakeSkip(base, 'mailing_list', 'offert@foretag.se', both)).toEqual({ reason: 'not_addressed_to_watch_address', bulk: null });
+    expect(intakeSkip({ ...base, to: [{ email: 'Offert@foretag.se' }] }, 'mailing_list', 'offert@foretag.se', both)).toEqual({ reason: null, bulk: 'mailing_list' });
+    expect(intakeSkip(base, 'bulk', null, both)).toEqual({ reason: null, bulk: 'bulk' });
+    // BCC: only Delivered-To names the watch address.
+    const bcc = { ...base, headers: [{ name: 'Delivered-To', value: 'offert@foretag.se' }] };
+    expect(intakeSkip(bcc, 'not_addressed_to_watch_address', 'offert@foretag.se', both)).toEqual({ reason: null, bulk: null });
+    expect(intakeSkip(bcc, 'not_addressed_to_watch_address', 'offert@foretag.se', { loopGuard: true, intake: false }).reason).toBe('not_addressed_to_watch_address');
+    // An auto-reply behind list headers is not sorted.
+    const hidden = { ...base, to: [{ email: 'offert@foretag.se' }], headers: [{ name: 'List-Id', value: 'x' }, { name: 'Auto-Submitted', value: 'auto-replied' }] };
+    expect(intakeSkip(hidden, 'mailing_list', null, { loopGuard: false, intake: true })).toEqual({ reason: 'auto_submitted', bulk: null });
+    const suppress = { ...hidden, headers: [{ name: 'List-Id', value: 'x' }, { name: 'X-Auto-Response-Suppress', value: 'All' }] };
+    expect(intakeSkip(suppress, 'mailing_list', null, both)).toEqual({ reason: 'auto_response', bulk: null });
+    expect(intakeSkip({ ...hidden, headers: [{ name: 'Auto-Submitted', value: 'no' }] }, 'mailing_list', null, both)).toEqual({ reason: null, bulk: 'mailing_list' });
+    // The loop guard's reasons win over the list header; calendar answers are skipped with intake.
+    expect(intakeSkip({ ...base, headers: [{ name: 'X-Estim-Auto', value: '1' }] }, 'mailing_list', null, both).reason).toBe('estim_auto_reply');
+    const accepted = { ...base, subject: 'Accepterat: Platsbesök', attachments: [{ content_type: 'text/calendar; method=REPLY; charset=utf-8' }] };
+    expect(calendarReply(accepted)).toBe(true);
+    expect(calendarReply({ ...accepted, attachments: [{ content_type: 'text/calendar; method=REQUEST' }] })).toBe(false);
+    expect(intakeSkip(accepted, null, null, both).reason).toBe('calendar_reply');
+    expect(intakeSkip(accepted, null, null, { loopGuard: true, intake: false }).reason).toBeNull();
+    // Both flags off is never asked (the webhook keeps shouldSkip's answer), and returns it unchanged anyway.
+    expect(intakeSkip(base, 'mailing_list', 'offert@foretag.se', { loopGuard: false, intake: false })).toEqual({ reason: 'mailing_list', bulk: null });
+  });
+
+  it('offers Reply-To only from an authenticated sender, and never the company\'s own address', () => {
+    const h = [{ name: 'Reply-To', value: 'Anna <anna@kund.se>' }];
+    expect(trustedReplyTo(h, 'noreply@form.se', 'pass', ['info@foretag.se', null])).toBe('anna@kund.se');
+    expect(trustedReplyTo(h, 'noreply@form.se', 'unknown', ['info@foretag.se'])).toBeNull();
+    expect(trustedReplyTo(h, 'noreply@form.se', 'fail', [])).toBeNull();
+    expect(trustedReplyTo([{ name: 'Reply-To', value: 'Info@Foretag.se' }], 'noreply@form.se', 'pass', ['info@foretag.se'])).toBeNull();
+    expect(trustedReplyTo([{ name: 'Reply-To', value: 'offert@foretag.se' }], 'noreply@form.se', 'pass', ['info@foretag.se', 'offert@foretag.se'])).toBeNull();
+  });
+
+  it('keeps inline photos, not signature logos, after the real files', () => {
+    const files = [
+      { id: 'logo', is_inline: true, content_type: 'image/png', size: 2_000 },
+      { id: 'photo', is_inline: true, content_type: 'image/jpeg', size: 300_000 },
+      { id: 'pdf', is_inline: false, content_type: 'application/pdf', size: 10 },
+    ];
+    expect(offeredAttachments(files).map(f => f.id)).toEqual(['pdf', 'photo']);
     expect(attachmentWanted({ is_inline: false, content_type: 'application/pdf', size: 10 })).toBe(true);
     expect(attachmentWanted({ is_inline: true, content_type: 'image/jpeg', size: 300_000 })).toBe(true);
     expect(attachmentWanted({ is_inline: true, content_type: 'image/png', size: 4_000 })).toBe(false);
@@ -301,6 +378,11 @@ describe('IP-B2 in ingestMail', () => {
     const receive = db.calls.find(c => c.startsWith('rpc.estim_receive_email'))!;
     expect(receive).toContain('"mode":"quarantine"');
     expect(db.rows('threads')[0]!['pending_sender']).toEqual({ name: null, email: 'anna@kund.se', phone: null, source: 'no_reply' });
+    expect(draftWarnings()).toContain(REPLY_TO_LEAD_WARNING);
+
+    db = pipelineDb();
+    await run(mail({ fromEmail: 'noreply@formular.se', intake: {} }));
+    expect((db.rows('threads')[0]!['pending_sender'] as Row)['email']).toBeNull();
     expect(draftWarnings()).toContain('Mejlet kom från en no-reply-adress utan tydlig kundadress. Kontrollera och lägg till kunduppgifter innan du svarar.');
     expect(db.calls.some(c => c.startsWith('rpc.estim_receive(') )).toBe(false);
   });
@@ -347,6 +429,52 @@ describe('IP-B2 in ingestMail', () => {
     expect(audits()).toEqual(['bulk']);
   });
 
+  it('sorts list mail within half of the sorting cap only', async () => {
+    const sorted = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `a${i}`, company_id: 'c1', step: 'triage-email', created_at: new Date().toISOString() }));
+    db = pipelineDb({ ai_calls: sorted(5) });
+    env['AI_TRIAGE_DAILY_CAP'] = '10';
+    await run(mail({ intake: { bulk: 'mailing_list' } }));
+    expect(requests.some(r => r.url.endsWith('/triage-email'))).toBe(false);
+    expect(stored()).toBe(false);
+    expect(audits()).toEqual(['mailing_list']);
+
+    db = pipelineDb({ ai_calls: sorted(5) });
+    await run(mail()); // an ordinary new sender still gets sorted
+    expect(requests.some(r => r.url.endsWith('/triage-email'))).toBe(true);
+  });
+
+  it('keeps a list mail that a header joins to one of our threads, without sorting it and without proof', async () => {
+    db = pipelineDb({
+      customers: [{ id: 'cu1', company_id: 'c1', email: 'kund@example.com' }],
+      threads: [{ id: 't0', company_id: 'c1', channel: 'email', customer_id: 'cu1', status: 'skickad' }],
+      messages: [{ id: 'our', company_id: 'c1', channel: 'email', from: 'vv', thread_id: 't0', rfc_message_id: 'our@foretag.se', provider_message_id: 'p0' }],
+    });
+    env['EMAIL_INBOUND_LEVEL'] = '2';
+    env['CHANNEL_AUTOREPLY'] = 'email';
+    triage.body = { category: 'ovrigt', is_form_mail: false, customer: { name: null, email: null, phone: null } };
+    await run(mail({ intake: { bulk: 'mailing_list' }, headers: [{ name: 'In-Reply-To', value: '<our@foretag.se>' }] }));
+    expect(db.calls.find(c => c.startsWith('rpc.estim_receive_email'))).toContain('"mode":"join_thread"');
+    expect(requests.some(r => r.url.endsWith('/triage-email'))).toBe(false);
+    expect(db.calls.some(c => c.startsWith('rpc.estim_record_email_sender_proof'))).toBe(false);
+  });
+
+  it('stores a mail without text of its own with a warning and no automatic-send proof', async () => {
+    db = pipelineDb();
+    env['CHANNEL_AUTOREPLY'] = 'email';
+    await run(mail({ text: 'Offert badrum', intake: { emptyBody: true } }));
+    expect(stored()).toBe(true);
+    expect(draftWarnings()).toContain(EMPTY_BODY_WARNING);
+    expect(db.calls.some(c => c.startsWith('rpc.estim_record_email_sender_proof'))).toBe(false);
+  });
+
+  it('writes one audit row per mail even when the provider delivers it again', async () => {
+    const now = new Date().toISOString();
+    db = pipelineDb({ messages: Array.from({ length: 60 }, (_, i) => ({ id: `o${i}`, company_id: 'c1', channel: 'email', from: 'kund', created_at: now })) });
+    await run(mail());
+    await run(mail());
+    expect(audits()).toEqual(['inbound_rate_limited']);
+  });
+
   it('sorts a list mail even from a sender with an open thread', async () => {
     db = pipelineDb({
       customers: [{ id: 'cu1', company_id: 'c1', email: 'kund@example.com' }],
@@ -368,14 +496,23 @@ describe('IP-B2 in ingestMail', () => {
     expect(db.calls.some(c => c.startsWith('rpc.estim_record_email_sender_proof'))).toBe(false);
   });
 
-  it('skips the same mail under another provider id by its Message-ID', async () => {
-    db = pipelineDb({ messages: [{ id: 'old', company_id: 'c1', channel: 'email', from: 'kund', rfc_message_id: 'abc@kund.se', provider_message_id: 'other' }] });
+  it('skips the same mail under another provider id by its Message-ID from level 2, where it is stored', async () => {
+    const seen = { messages: [{ id: 'old', company_id: 'c1', channel: 'email', from: 'kund', rfc_message_id: 'abc@kund.se', provider_message_id: 'other' }] };
+    env['EMAIL_INBOUND_LEVEL'] = '2';
+    db = pipelineDb(seen);
     await run(mail({ headers: [{ name: 'Message-ID', value: '<abc@kund.se>' }] }));
     expect(stored()).toBe(false);
 
     db = pipelineDb();
     await run(mail({ headers: [{ name: 'Message-ID', value: '<abc@kund.se>' }] }));
     expect(stored()).toBe(true);
+    expect(db.rows('messages')[0]!['rfc_message_id']).toBe('abc@kund.se'); // what the next copy is matched against
+
+    // Below level 2 nothing stores the id, so nothing is read for it.
+    delete env['EMAIL_INBOUND_LEVEL'];
+    db = pipelineDb(seen);
+    await run(mail({ headers: [{ name: 'Message-ID', value: '<abc@kund.se>' }] }));
+    expect(db.calls.some(c => c.includes('eq(rfc_message_id'))).toBe(false);
   });
 
   it('stores a PDF sent as octet-stream as a PDF and warns about files the AI cannot read', async () => {
@@ -390,6 +527,14 @@ describe('IP-B2 in ingestMail', () => {
     expect(files).toEqual([{ name: 'ritning.pdf', type: 'application/pdf', size: PDF.length, path: expect.stringMatching(/\/1-ritning\.pdf$/) }]);
     expect(db.calls.some(c => c.includes('storage.mail-attachments.upload') && c.endsWith(',application/pdf)'))).toBe(true);
     expect(draftWarnings()).toContain('2 bilagor kunde inte läsas.');
+  });
+
+  it('keeps sniffed files within the 25 MB total, counted from the downloaded bytes', async () => {
+    db = pipelineDb();
+    const big = () => { const b = new Uint8Array(9 * 1024 * 1024); b.set(PDF); return Promise.resolve(b); };
+    await run(mail({ attachments: [1, 2, 3].map(i => ({ name: `fil${i}`, type: 'application/octet-stream', size: 0, load: big })) }));
+    expect((db.rows('messages')[0]!['attachment_files'] as Row[])).toHaveLength(2);
+    expect(draftWarnings()).toContain('1 bilaga kunde inte läsas.');
   });
 
   it('has its own cap for sorting: a new sender is kept for a person without AI, and replies are not used up by sorting', async () => {

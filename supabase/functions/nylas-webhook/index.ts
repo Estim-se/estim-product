@@ -29,6 +29,7 @@ import {
   getMessage,
   grantOf,
   gunzip,
+  htmlToText,
   mailText,
   parseNotification,
   pointer,
@@ -41,16 +42,14 @@ import { bindUnipileAccount } from "../_shared/connection-binding.ts";
 import { auditSkip, ingestMail, type Outcome } from "../_shared/inbound-pipeline.ts";
 import { featureChannelsForCompany } from "../_shared/feature-flag.ts";
 import {
-  attachmentWanted,
   auditedSkip,
   emailFlagMayBeOn,
   emptyMailText,
-  envelopeRecipients,
   INTAKE_FLAG,
-  loopSkipReason,
+  intakeSkip,
   LOOP_GUARD_FLAG,
-  replyToAddress,
-  triagedBulk,
+  offeredAttachments,
+  trustedReplyTo,
 } from "../_shared/mail-intake.ts";
 import { notifyConnectionLost, notifyOpsAlert } from "../_shared/notify.ts";
 import { resendEnabled } from "../_shared/resend.ts";
@@ -63,7 +62,9 @@ declare const EdgeRuntime: { waitUntil(promise: Promise<unknown>): void } | unde
 const MAX_BODY_CHARS = 8000;
 const MAX_WEBHOOK_BYTES = 1_000_000;
 const UNIPILE_RETRY_DELAYS_MS = [0, 5_000, 20_000];
-const NYLAS_BACKGROUND_DELAYS_MS = [0, 5_000, 20_000]; // IP_EMAIL_INTAKE: our own retries once Nylas has its answer
+// IP_EMAIL_INTAKE: our own retries once Nylas has its answer (about 1.5 minutes in all, inside the Edge runtime's
+// background time). A database outage longer than that loses the mail; the ops alert names it.
+const NYLAS_BACKGROUND_DELAYS_MS = [0, 5_000, 20_000, 60_000];
 
 const text = (body: string, status = 200) =>
   new Response(body, { status, headers: { "content-type": "text/plain" } });
@@ -330,33 +331,30 @@ async function processInbound(
   } catch {
     return { retry: true };
   }
-  let reason = shouldSkip(msg, conn.data.email, conn.data.watch_address);
-  // IP_EMAIL_INTAKE: BCC and forwarded mail name the watch address only in Delivered-To / X-Original-To.
-  const watch = typeof conn.data.watch_address === "string" ? conn.data.watch_address.trim().toLowerCase() : "";
-  if (intake && reason === "not_addressed_to_watch_address" && watch && envelopeRecipients(msg.headers).includes(watch)) {
-    reason = null;
-  }
-  // IP_EMAIL_LOOP_GUARD: auto-replies, bounces and estim's own AI mail (also when they carry list headers).
-  if (loopGuard && (reason === null || triagedBulk(reason))) reason = loopSkipReason(msg) ?? reason;
-  // IP_EMAIL_INTAKE: list and bulk mail is sorted and kept when it is a request (lead platforms send that way).
-  let bulk: "mailing_list" | "bulk" | null = null;
-  if (intake && triagedBulk(reason)) {
-    bulk = reason;
-    reason = null;
-  }
+  const watch = typeof conn.data.watch_address === "string" ? conn.data.watch_address : null;
+  // IP_EMAIL_LOOP_GUARD: auto-replies, bounces and estim AI mail. IP_EMAIL_INTAKE: BCC/forwarded mail to the watch
+  // address, calendar answers, and list/bulk mail sorted and kept when it is a request (lead platforms send that way).
+  // Both off: shouldSkip's answer, unchanged.
+  const { reason, bulk } = loopGuard || intake
+    ? intakeSkip(msg, shouldSkip(msg, conn.data.email, watch), watch, { loopGuard, intake })
+    : { reason: shouldSkip(msg, conn.data.email, watch), bulk: null };
   if (reason) {
     console.info(`[${source.tag}] skipped message:`, reason);
-    if (intake && auditedSkip(reason)) await auditSkip(db, companyId, reason, source.tag);
+    if (auditedSkip(reason, { loopGuard, intake })) await auditSkip(db, companyId, reason, source.tag, msg.id);
     return {};
   }
 
   const sender = msg.from[0]!;
-  // IP_EMAIL_INTAKE: inline photos (iPhone) are kept; signature logos under the size limit are not.
-  const offered = intake ? msg.attachments.filter(attachmentWanted) : msg.attachments.filter((a) => !a.is_inline);
+  // IP_EMAIL_INTAKE: inline photos (iPhone) are kept after the real files; signature logos under the size limit are not.
+  const offered = intake ? offeredAttachments(msg.attachments) : msg.attachments.filter((a) => !a.is_inline);
   const mailBody = mailText(msg.body ?? msg.snippet ?? "", MAX_BODY_CHARS);
   if (!mailBody && !intake) return {};
-  // IP_EMAIL_INTAKE: a mail with only attachments (or only a subject) is stored with its subject or a placeholder.
-  const cleaned = mailBody || emptyMailText(msg.subject, offered.length);
+  // IP_EMAIL_INTAKE: a mail with no text of its own is kept: the whole body unstripped (a customer may have answered
+  // inside the quote), else the subject or a placeholder; never sent to automatically (emptyBody).
+  const emptyBody = !mailBody;
+  const cleaned = mailBody ||
+    htmlToText(msg.body ?? msg.snippet ?? "").trim().slice(0, MAX_BODY_CHARS) ||
+    emptyMailText(msg.subject, offered.length);
   // EMAIL_QUOTE_TRIM unset: `stored` is `cleaned` and nothing more is read.
   const stored = !mailBody ? cleaned : await receivedMailText(db, {
     companyId,
@@ -400,7 +398,17 @@ async function processInbound(
       // Read only by the CASES adapter below level 2 (In-Reply-To / References); today's path ignores it there.
       headers: msg.headers,
       ...(loopGuard && msg.headers.length === 0 ? { noAutoProof: true } : {}),
-      ...(intake ? { intake: { bulk, replyTo: replyToAddress(msg.headers, sender.email) } } : {}),
+      ...(intake
+        ? {
+            intake: {
+              bulk,
+              emptyBody,
+              replyTo: msg.from.length === 1
+                ? trustedReplyTo(msg.headers, sender.email, senderVerdict(msg.headers, sender.email), [conn.data.email, watch])
+                : null,
+            },
+          }
+        : {}),
     },
     source.tag,
   );

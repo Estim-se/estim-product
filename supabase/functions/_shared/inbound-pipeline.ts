@@ -7,7 +7,7 @@
 import type { SupabaseClient } from "npm:@supabase/supabase-js@2.119.0";
 import { callAiFunction, dispatchAiJob, isNoReplySender, optNumber, sha256Hex } from "./nylas.ts";
 import { notifyDraftReady } from "./notify.ts";
-import { pickAttachments, safeFileName } from "./mail-format.ts";
+import { MAX_TOTAL_ATTACHMENT_BYTES, pickAttachments, safeFileName } from "./mail-format.ts";
 import { aiBudgetLeft, FLOOD_WARNING, floodDecision, floodGuardV2 } from "./mail-flood.ts";
 import { type SenderVerdict, withUnverifiedWarning } from "./sender-auth.ts";
 import { parseChannelAutoReplyFlag } from "./channel-autoreply-flag.ts";
@@ -31,9 +31,11 @@ import {
 import { normalizeMessageId } from "./unipile.ts";
 import {
   BULK_KEPT_WARNING,
+  EMPTY_BODY_WARNING,
   keptType,
   nameForType,
   pickIntakeAttachments,
+  REPLY_TO_LEAD_WARNING,
   TRIAGE_CAP_WARNING,
   unreadableWarning,
 } from "./mail-intake.ts";
@@ -95,7 +97,8 @@ export interface InboundMail {
 }
 export interface IntakeOptions {
   bulk?: "mailing_list" | "bulk" | null; // a list/bulk mail: triaged, kept only as a request, never sent to automatically
-  replyTo?: string | null; // the Reply-To address: suggested for a no-reply lead, never used without a person
+  replyTo?: string | null; // a trusted Reply-To (trustedReplyTo): suggested for a no-reply lead, never used without a person
+  emptyBody?: boolean; // the mail had no text of its own: a draft warning and no automatic-send proof
 }
 export interface Outcome {
   retry?: boolean;
@@ -141,8 +144,11 @@ export async function aiAllowed(
   return aiBudgetLeft({ used: used.error ? null : (used.count ?? 0), known, flag: floodGuardV2() });
 }
 
-/** IP_EMAIL_INTAKE: mail sorting's own daily cap (AI_TRIAGE_DAILY_CAP, default 200). A failed count is never 0. */
-export async function triageAllowed(db: SupabaseClient, companyId: string): Promise<boolean> {
+/**
+ * IP_EMAIL_INTAKE: mail sorting's own daily cap (AI_TRIAGE_DAILY_CAP, default 200). A failed count is never 0. List and
+ * bulk mail may use only the first half (`share` 0.5), so newsletters cannot use up sorting for new customers.
+ */
+export async function triageAllowed(db: SupabaseClient, companyId: string, share = 1): Promise<boolean> {
   if (Deno.env.get("AI_ENABLED") === "false") return false;
   const since = new Date(Date.now() - 86_400_000).toISOString();
   const used = await db
@@ -151,7 +157,7 @@ export async function triageAllowed(db: SupabaseClient, companyId: string): Prom
     .eq("company_id", companyId)
     .eq("step", "triage-email")
     .gte("created_at", since);
-  return !used.error && (used.count ?? 0) < optNumber("AI_TRIAGE_DAILY_CAP", 200);
+  return !used.error && (used.count ?? 0) < optNumber("AI_TRIAGE_DAILY_CAP", 200) * share;
 }
 
 /** Does this sender already have an open mail thread? Then the mail is a continuation and needs no triage. */
@@ -346,10 +352,23 @@ export async function auditSkip(
   companyId: string,
   reason: string,
   tag: string,
+  messageKey?: string, // IP flags: the provider id, so a redelivered webhook does not write the row again
 ): Promise<void> {
-  const res = await db
-    .from("audit_log")
-    .insert({ company_id: companyId, event: "Mejl hoppat över", after: { reason, provider: tag } });
+  if (messageKey) {
+    const seen = await db
+      .from("audit_log")
+      .select("id")
+      .eq("company_id", companyId)
+      .eq("event", "Mejl hoppat över")
+      .contains("after", { message_key: messageKey })
+      .limit(1);
+    if (!seen.error && (seen.data ?? []).length) return;
+  }
+  const res = await db.from("audit_log").insert({
+    company_id: companyId,
+    event: "Mejl hoppat över",
+    after: { reason, provider: tag, ...(messageKey ? { message_key: messageKey } : {}) },
+  });
   if (res.error) console.error("[mail] could not log skipped mail");
 }
 
@@ -623,8 +642,9 @@ export async function ingestMail(
   if (dup.error) return { retry: true };
   if (dup.data) return {};
   const intake = mail.intake;
-  if (intake) {
-    // IP_EMAIL_INTAKE: the same mail reached us under another provider id (BCC and To, a forward, a reconnect).
+  if (intake && level >= 2) {
+    // IP_EMAIL_INTAKE: the same mail reached us under another provider id (BCC and To, a forward, a reconnect). Only
+    // from level 2, where estim_receive_email stores rfc_message_id; below it there is nothing to match.
     const rfc = (mail.threadHeaders ?? parseThreadHeaders(mail.headers ?? [])).messageId;
     if (rfc) {
       const same = await db
@@ -664,7 +684,7 @@ export async function ingestMail(
   if (flood === "retry") return { retry: true };
   if (flood === "drop") {
     console.info(`[${tag}] skipped message: inbound_rate_limited`);
-    if (level >= 3 || intake) await auditSkip(db, companyId, "inbound_rate_limited", tag);
+    if (level >= 3 || intake) await auditSkip(db, companyId, "inbound_rate_limited", tag, intake ? mail.messageKey : undefined);
     return {};
   }
   if (flood === "store_no_ai") console.info(`[${tag}] flood: stored without ai`);
@@ -708,9 +728,11 @@ export async function ingestMail(
   let extracted: { name?: string | null; email?: string | null; phone?: string | null } = {};
   let triageOtherThreadId: string | null = null;
   let triageCategory: Triage["category"] | null = null;
+  // IP_EMAIL_INTAKE: list mail is sorted and kept only as a request, unless a header joins it to one of our threads.
+  const bulkSorted = Boolean(intake?.bulk) && threadMatch?.kind !== "join";
   const skipTriage =
-    intake?.bulk
-      ? false // IP_EMAIL_INTAKE: list mail is always sorted, and kept only as a request
+    bulkSorted
+      ? false
       : level >= 2
       ? threadMatch!.kind === "join" && !noReply && !unverified
       : level === 1
@@ -722,7 +744,7 @@ export async function ingestMail(
   let triageCapped = false;
   const mayTriage = async (): Promise<boolean> => {
     if (!intake) return await aiAllowed(db, companyId, known);
-    const ok = await triageAllowed(db, companyId);
+    const ok = await triageAllowed(db, companyId, bulkSorted ? 0.5 : 1);
     triageCapped = !ok && !known;
     return ok;
   };
@@ -763,9 +785,9 @@ export async function ingestMail(
   }
 
   // IP_EMAIL_INTAKE: a list/bulk mail is kept only when sorting called it a request; everything else is audited.
-  if (intake?.bulk && triageCategory !== "forfragan") {
+  if (intake?.bulk && bulkSorted && triageCategory !== "forfragan") {
     console.info(`[${tag}] skipped message: ${intake.bulk}`);
-    await auditSkip(db, companyId, intake.bulk, tag);
+    await auditSkip(db, companyId, intake.bulk, tag, mail.messageKey);
     return {};
   }
 
@@ -783,7 +805,7 @@ export async function ingestMail(
   // address is only a suggestion a person approves (a pending sender is never sent to).
   const replyToSuggestion = intake?.replyTo && !isNoReplySender(intake.replyTo, level) ? intake.replyTo : null;
   if (intake && quarantine.reason === "no_reply_lead" && quarantine.suggestion && !quarantine.suggestion.email && replyToSuggestion) {
-    quarantine = { ...quarantine, suggestion: { ...quarantine.suggestion, email: replyToSuggestion } };
+    quarantine = { ...quarantine, suggestion: { ...quarantine.suggestion, email: replyToSuggestion }, warning: REPLY_TO_LEAD_WARNING };
   }
   let noReplyLead = false;
   if (!quarantine.quarantine && !known && noReply && !customer.email) {
@@ -802,7 +824,7 @@ export async function ingestMail(
         phone: extracted.phone?.trim().slice(0, 100) || null,
         source: "no_reply",
       },
-      warning: NO_REPLY_LEAD_WARNING,
+      warning: replyToSuggestion ? REPLY_TO_LEAD_WARNING : NO_REPLY_LEAD_WARNING,
     };
   }
 
@@ -813,6 +835,7 @@ export async function ingestMail(
   const { kept, dropped } = intake ? pickIntakeAttachments(mail.attachments) : pickAttachments(mail.attachments);
   if (dropped > 0) console.info(`[${tag}] attachments dropped: ${dropped}`);
   let unreadable = dropped;
+  let keptBytes = 0; // IP_EMAIL_INTAKE: a sniffed file has no trusted declared size, so the total is checked after download
   const folder = `${companyId}/inbox/${(await sha256Hex(mail.messageKey)).slice(0, 24)}`;
   for (const [i, a] of kept.entries()) {
     try {
@@ -822,7 +845,7 @@ export async function ingestMail(
         continue;
       }
       const type = intake ? keptType(a.type, bytes) : a.type.split(";")[0]!.trim().toLowerCase();
-      if (!type) {
+      if (!type || (intake && keptBytes + bytes.length > MAX_TOTAL_ATTACHMENT_BYTES)) {
         unreadable++;
         continue;
       }
@@ -836,6 +859,7 @@ export async function ingestMail(
         unreadable++;
         continue;
       }
+      keptBytes += bytes.length;
       files.push({
         name: name.slice(0, 120),
         type,
@@ -886,7 +910,7 @@ export async function ingestMail(
         candidates: th ? levelCandidates : null,
         subject: cleanSubject,
         text: cleanText,
-        mayClassify: async () => flood === "normal" && (await aiAllowed(db, companyId, known)),
+        mayClassify: async () => flood === "normal" && (await aiAllowed(db, companyId, known, Boolean(intake))),
       });
       if (routed !== "retry") return routed;
       if (!(await caseSoft())) return "retry";
@@ -1031,7 +1055,7 @@ export async function ingestMail(
     // IP_EMAIL_INTAKE: the no-reply lead needs estim_receive_email; without it the mail is dropped as before, audited.
     if (noReplyLead && (pgCode === "PGRST202" || pgCode === "42883")) {
       console.info(`[${tag}] skipped message: no_reply_address`);
-      await auditSkip(db, companyId, "no_reply_address", tag);
+      await auditSkip(db, companyId, "no_reply_address", tag, mail.messageKey);
       return {};
     }
     if (
@@ -1137,6 +1161,7 @@ export async function ingestMail(
     parseChannelAutoReplyFlag(Deno.env.get("CHANNEL_AUTOREPLY")).includes("email") &&
     !mail.noAutoProof &&
     !intake?.bulk &&
+    !intake?.emptyBody &&
     !triageCapped &&
     !caseRouting?.plan.route.manualOnly &&
     !unverifiedReplyClaim(triageCategory, threadMatch) &&
@@ -1206,11 +1231,12 @@ export async function ingestMail(
     after: async () => {
       // CASES: the other cases this mail concerns get their own AI run (no read or call without linked cases).
       if (caseJobs.length) {
-        await startLinkedJobs(db, companyId, caseJobs, flood === "normal" && (await aiAllowed(db, companyId, known)));
+        await startLinkedJobs(db, companyId, caseJobs, flood === "normal" && (await aiAllowed(db, companyId, known, Boolean(intake))));
       }
       const state = await runAi();
       // IP_EMAIL_INTAKE: what a person must check before replying (after write-reply, which overwrites warnings).
       if (intake?.bulk) await warnDraft(db, companyId, threadId, BULK_KEPT_WARNING);
+      if (intake?.emptyBody) await warnDraft(db, companyId, threadId, EMPTY_BODY_WARNING);
       if (intake && unreadable > 0) await warnDraft(db, companyId, threadId, unreadableWarning(unreadable));
       if (quarantine.warning) {
         await warnDraft(db, companyId, threadId, quarantine.warning);

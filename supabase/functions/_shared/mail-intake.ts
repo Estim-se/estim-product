@@ -29,19 +29,39 @@ export function emailFlagMayBeOn(env: EnvRead, flag: string): boolean {
 
 /* ---------- IP-B1: loop protection ---------- */
 
-/** Headers on every AI reply (never on a person's approved reply). RFC 3834 plus our own marker. */
-export const AUTO_REPLY_HEADERS: readonly { name: string; value: string }[] = [
-  { name: "Auto-Submitted", value: "auto-replied" },
-  { name: "X-Estim-Auto", value: "1" },
+/**
+ * Header sets for an AI reply (never a person's approved reply), tried in order: RFC 3834 plus our markers; then only
+ * X- headers (Microsoft Graph refuses other custom headers); then none, so a marker can never cost the reply.
+ * X-Auto-Response-Suppress keeps Exchange from answering an AI reply with an out-of-office.
+ */
+export const AUTO_REPLY_HEADER_TIERS: readonly (readonly { name: string; value: string }[])[] = [
+  [
+    { name: "Auto-Submitted", value: "auto-replied" },
+    { name: "X-Auto-Response-Suppress", value: "All" },
+    { name: "X-Estim-Auto", value: "1" },
+  ],
+  [
+    { name: "X-Auto-Response-Suppress", value: "All" },
+    { name: "X-Estim-Auto", value: "1" },
+  ],
 ];
+export const AUTO_REPLY_HEADERS = AUTO_REPLY_HEADER_TIERS[0]!;
 
 /**
- * Subjects an auto-responder or a delivery report starts with (after any "Re:"/"SV:"/"Fwd:" prefixes). The word must
- * stand alone before a colon, a parenthesis or the end, so "Frånvaro av värme i badrummet" is a customer's subject.
+ * Subjects an auto-responder or a delivery report starts with. Matched at the very start only (an auto-reply puts its
+ * word first; "SV: Automatiskt svar: …" is a person answering one), and the word must be followed by a colon or end
+ * the subject, so "Frånvaro av värme" and "Out of office (kontor) renovering" are customers' subjects.
  */
 const AUTO_SUBJECT =
-  /^(autosvar|automatiskt svar|automatic reply|auto[- ]?reply|autoreply|out of (the )?office|fr[åa]nvaro(meddelande)?|abwesenheitsnotiz|undeliverable|olevererbart|kan inte levereras|delivery status notification|mail delivery failed|returned mail)\s*(:|\(|$)/i;
-const SUBJECT_PREFIX = /^\s*((re|sv|vs|aw|fw|fwd|vb)\s*:\s*)+/i;
+  /^(autosvar|automatiskt svar|automatic reply|auto[- ]?reply|autoreply|out of (the )?office|fr[åa]nvaro(meddelande)?|abwesenheitsnotiz|undeliverable|olevererbart|kan inte levereras|mail delivery failed|returned mail)\s*(:|$)|^delivery status notification\s*(:|\(|$)/i;
+
+/** Headers that only automatic or server-generated mail carries; a subject rule needs one when headers exist. */
+function automaticHeader(h: { name: string; value: string }): boolean {
+  const name = h.name.trim().toLowerCase();
+  if (name === "return-path") return h.value.trim() === "<>";
+  return name === "x-ms-exchange-generated-message-source" || name === "x-ms-exchange-inbox-rules-loop" || name === "x-loop" ||
+    name === "auto-submitted" || name === "x-auto-response-suppress";
+}
 
 export interface LoopMail {
   from: { email: string }[];
@@ -51,7 +71,7 @@ export interface LoopMail {
 
 /**
  * A reason to skip a mail that shouldSkip (nylas.ts) lets through but that only an automatic sender writes, or null.
- * Read only while IP_EMAIL_LOOP_GUARD covers email. Without headers only the sender and subject can be checked.
+ * Read only while IP_EMAIL_LOOP_GUARD covers email. A subject alone decides only when the provider gave no headers.
  */
 export function loopSkipReason(msg: LoopMail): string | null {
   const from = msg.from[0]?.email.trim().toLowerCase() ?? "";
@@ -66,17 +86,23 @@ export function loopSkipReason(msg: LoopMail): string | null {
     if (name === "x-failed-recipients") return "bounce";
     if (name === "content-type" && /^multipart\/report\b/i.test(value)) return "bounce";
   }
-  const subject = (msg.subject ?? "").replace(SUBJECT_PREFIX, "").trim();
-  if (AUTO_SUBJECT.test(subject)) return "auto_reply_subject";
+  const subject = (msg.subject ?? "").trim();
+  if (AUTO_SUBJECT.test(subject) && (msg.headers.length === 0 || msg.headers.some(automaticHeader))) return "auto_reply_subject";
   return null;
 }
 
-/** The hourly send cap's `from` values: AI replies count too while the loop guard covers email. */
-export function hourlyCapSenders(loopGuard: boolean): string[] {
-  return loopGuard ? ["vv", "ai"] : ["vv"];
+/** Reasons loopSkipReason gives: audited while the loop guard covers email, also without IP_EMAIL_INTAKE. */
+const LOOP_REASONS = new Set(["automated_sender", "estim_auto_reply", "auto_reply", "bounce", "auto_reply_subject"]);
+
+/**
+ * The hourly send cap's `from` values. An AI send counts AI replies too while the loop guard covers email; a person's
+ * send keeps today's cap on people's replies only, so a busy auto-reply hour never blocks a person.
+ */
+export function hourlyCapSenders(loopGuard: boolean, autoReply: boolean): string[] {
+  return loopGuard && autoReply ? ["vv", "ai"] : ["vv"];
 }
 
-/** A provider answer that refused the request itself (nothing was sent), so a send without custom headers may follow. */
+/** A provider answer that refused the request itself (nothing was sent), so a send with fewer headers may follow. */
 export function refusedRequest(e: unknown): boolean {
   if (typeof e !== "object" || e === null) return false;
   const status = (e as { status?: unknown }).status;
@@ -127,10 +153,81 @@ export function envelopeRecipients(headers: { name: string; value: string }[]): 
   return out;
 }
 
-/** Skip reasons that are our own mail: not audited (every sent reply would otherwise leave a row). */
-const NOT_AUDITED = new Set(["own_message", "estim_system_mail", "estim_auto_reply"]);
-export function auditedSkip(reason: string): boolean {
-  return !NOT_AUDITED.has(reason);
+/**
+ * Skip reasons that are not audited: our own mail (every sent reply would leave a row) and mail to the owner's other
+ * addresses. Everything else is, with IP_EMAIL_INTAKE; loop-guard reasons also with IP_EMAIL_LOOP_GUARD alone.
+ */
+const NOT_AUDITED = new Set(["own_message", "estim_system_mail", "not_addressed_to_watch_address"]);
+export function auditedSkip(reason: string, flags: { loopGuard: boolean; intake: boolean }): boolean {
+  if (NOT_AUDITED.has(reason)) return false;
+  return flags.intake || (flags.loopGuard && LOOP_REASONS.has(reason));
+}
+
+/** A mail an automatic sender hides behind list headers (shouldSkip returns at the first header it knows). */
+function hiddenAutoReason(headers: { name: string; value: string }[]): string | null {
+  for (const h of headers) {
+    const name = h.name.trim().toLowerCase();
+    if (name === "auto-submitted" && !/^no$/i.test(h.value.trim())) return "auto_submitted";
+    if (name === "x-auto-response-suppress") return "auto_response";
+  }
+  return null;
+}
+
+/** A calendar answer ("Accepterat: Platsbesök"): METHOD=REPLY in a text/calendar part. Never a request. */
+export function calendarReply(msg: { headers: { name: string; value: string }[]; attachments?: { content_type: string }[] }): boolean {
+  const reply = (type: string) => /text\/calendar/i.test(type) && /method\s*=\s*"?reply/i.test(type);
+  return msg.headers.some((h) => h.name.trim().toLowerCase() === "content-type" && reply(h.value)) ||
+    (msg.attachments ?? []).some((a) => reply(a.content_type));
+}
+
+export interface SkipMail extends LoopMail {
+  to: { email: string }[];
+  cc: { email: string }[];
+  attachments?: { content_type: string }[];
+}
+
+/**
+ * The webhook's skip decision after shouldSkip (`base`): the watch address also through Delivered-To/X-Original-To,
+ * the loop guard's reasons, calendar answers, and list/bulk mail turned into a mail to sort (`bulk`) only when no
+ * automatic sender hides behind the list headers and it is addressed to the watch address. Flags off: `base`.
+ */
+export function intakeSkip(
+  msg: SkipMail,
+  base: string | null,
+  watchAddress: string | null | undefined,
+  flags: { loopGuard: boolean; intake: boolean },
+): { reason: string | null; bulk: "mailing_list" | "bulk" | null } {
+  const watch = watchAddress?.trim().toLowerCase() || null;
+  const addressed = () =>
+    !watch || [...msg.to, ...msg.cc].some((a) => a.email.trim().toLowerCase() === watch) ||
+    envelopeRecipients(msg.headers).includes(watch);
+  let reason = base;
+  if (flags.intake && reason === "not_addressed_to_watch_address" && addressed()) reason = null;
+  if (flags.loopGuard && (reason === null || triagedBulk(reason))) reason = loopSkipReason(msg) ?? reason;
+  if (flags.intake && reason === null && calendarReply(msg)) reason = "calendar_reply";
+  if (flags.intake && triagedBulk(reason)) {
+    const hidden = hiddenAutoReason(msg.headers);
+    if (hidden) return { reason: hidden, bulk: null };
+    if (!addressed()) return { reason: "not_addressed_to_watch_address", bulk: null };
+    return { reason: null, bulk: reason };
+  }
+  return { reason, bulk: null };
+}
+
+/**
+ * The Reply-To address offered for a no-reply lead (D2): only when the sender passed the authentication check, the
+ * mail has one From, and the address is not the company's own mailbox or watch address. A suggestion for a person.
+ */
+export function trustedReplyTo(
+  headers: { name: string; value: string }[],
+  fromEmail: string,
+  verdict: string,
+  own: (string | null | undefined)[],
+): string | null {
+  if (verdict !== "pass") return null;
+  const address = replyToAddress(headers, fromEmail);
+  const ours = own.map((a) => (a ?? "").trim().toLowerCase()).filter(Boolean);
+  return address && !ours.includes(address) ? address : null;
 }
 
 /** shouldSkip reasons that are triaged instead of dropped (D3): lead platforms often send with List-Unsubscribe. */
@@ -140,6 +237,11 @@ export function triagedBulk(reason: string | null): reason is "mailing_list" | "
 
 /** Inline images at least this large are photos, not signature logos (D12). */
 export const INLINE_IMAGE_MIN_BYTES = 20 * 1024;
+
+/** The attachments offered for download, real files first so inline photos never take a PDF's place in the limits. */
+export function offeredAttachments<T extends { is_inline: boolean; content_type: string; size: number }>(items: T[]): T[] {
+  return [...items.filter((a) => !a.is_inline), ...items.filter((a) => a.is_inline && attachmentWanted(a))];
+}
 
 /** Whether an attachment is offered for download at all (D12): files, and inline images that are not tiny. */
 export function attachmentWanted(a: { is_inline: boolean; content_type: string; size: number }): boolean {
@@ -212,6 +314,14 @@ export function nameForType(name: string, type: string): string {
 export function unreadableWarning(n: number): string {
   return n === 1 ? "1 bilaga kunde inte läsas." : `${n} bilagor kunde inte läsas.`;
 }
+
+/** Draft warning for a mail with no text of its own (only a subject, attachments or quoted text): never sent to automatically. */
+export const EMPTY_BODY_WARNING =
+  "Mejlet hade ingen egen text (bara ämne, bilagor eller citerad text). Läs det innan du svarar.";
+
+/** Quarantine warning when the suggested customer address comes from Reply-To. */
+export const REPLY_TO_LEAD_WARNING =
+  "Mejlet kom från en no-reply-adress. Den föreslagna kundadressen kommer från Reply-To: kontrollera den innan du godkänner avsändaren.";
 
 /** Draft warning when mail sorting reached its own daily cap: the mail is kept for a person, without AI (D13). */
 export const TRIAGE_CAP_WARNING =
