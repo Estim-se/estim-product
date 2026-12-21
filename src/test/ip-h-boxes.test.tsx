@@ -50,7 +50,7 @@ import { JobBankBox } from '@/components/estim/job-bank-box';
 import { BOX_RUN_TEXT, amount, moneyAmount } from '@/lib/price-gap';
 import { JOB_ASK_MAX, JOB_PRICE_TEXT, jobPriceReady, jobPriceRows, jobPriceSubmit } from '@/lib/job-price';
 import { splitByBank } from '../../supabase/functions/_shared/job-bank';
-import { draftBoxes } from '@/lib/draft-boxes';
+import { draftBoxes, settledHoldKey } from '@/lib/draft-boxes';
 
 afterEach(() => { cleanup(); fx.data = null; fx.store = null; fx.interpretation = null; fx.readError = false; vi.clearAllMocks(); });
 
@@ -72,6 +72,7 @@ function snapshot({ parts = {}, priceGap = [], draft = {}, holds = [], statusUpd
     drafts: [{ thread_id: TID, company_id: 'c1', text: '', variant: 'std', channel: 'email', attachments: [], edited: false, warnings: [], needs_review: false, document_ids: null, created_at: CUSTOMER_AT, updated_at: CUSTOMER_AT, ...draft }],
     moments: [], audit: [], channels: [],
     priceGapChannels: priceGap,
+    quoteKeepEditsChannels: priceGap,
     draftHolds: holds.map(h => ({ thread_id: TID, person_text: PERSON, by_person: true, held_at: CUSTOMER_AT, ai_text: null, ai_warnings: [], ai_at: CUSTOMER_AT, ...h })),
     features: { on: [], parts, testCompany: false, testCompanies: true },
   };
@@ -466,5 +467,41 @@ describe('IP-H (second review of #409)', () => {
     fireEvent.click(screen.getByLabelText('Ja, det gör vi'));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara och fortsätt' })); });
     expect((await screen.findByRole('alert')).textContent).toBe(BOX_RUN_TEXT.aiFailed('Svaret'));
+  });
+});
+
+describe('IP-H (final review of #409): a hold with a missing price and a price choice', () => {
+  const both = [{ ai_text: null, ai_warnings: ['Pris saknas: Laddbox', 'Välj pris: Elcentral'] }];
+  const thread = { id: TID, ch: 'email', msgs: [{ from: 'kund', sentAt: '2026-12-14T08:00:00.000Z' }, { from: 'vv', sentAt: '2026-12-14T09:00:00.000Z' }, { from: 'kund', sentAt: CUSTOMER_AT }] };
+  const person = { text: PERSON, edited: true };
+
+  it('the price comes first; once it is answered (or listed) the price choice shows', () => {
+    const data = snapshot({ parts: { PERSON_DRAFT_KEEP: ['email'] }, priceGap: ['email'], draft: person, holds: both });
+    expect(draftBoxes({ data } as never, thread, person)).toEqual({ jobAsk: [], gap: ['Laddbox'], choice: [], overPerson: true });
+    // Answered in this visit (the store's record of answered lines).
+    const answered = new Map<string, unknown>([[settledHoldKey(TID, CUSTOMER_AT), ['Pris saknas: Laddbox']]]);
+    const realStore = { boxValues: { get: <T,>(k: string) => answered.get(k) as T | undefined } };
+    expect(draftBoxes({ data, realStore } as never, thread, person)).toEqual({ jobAsk: [], gap: [], choice: ['Elcentral'], overPerson: true });
+    // Or the price list now has the item.
+    (data as Record<string, unknown>)['moments'] = [{ name: 'Laddbox', active: true }];
+    expect(draftBoxes({ data } as never, thread, person).choice).toEqual(['Elcentral']);
+  });
+
+  it('a line the hold gains later shows again, though the hold kept its time', () => {
+    const data = snapshot({ parts: { PERSON_DRAFT_KEEP: ['email'] }, priceGap: ['email'], draft: person, holds: [{ ai_text: null, ai_warnings: ['Pris saknas: Golvvärme'] }] });
+    const answered = new Map<string, unknown>([[settledHoldKey(TID, CUSTOMER_AT), ['Pris saknas: Laddbox']]]);
+    const realStore = { boxValues: { get: <T,>(k: string) => answered.get(k) as T | undefined } };
+    expect(draftBoxes({ data, realStore } as never, thread, person).gap).toEqual(['Golvvärme']);
+  });
+
+  it('in the composer: saving the price above the person\'s text brings the price choice next', async () => {
+    setup({ parts: { PERSON_DRAFT_KEEP: ['email'] }, priceGap: ['email'], draft: person, holds: both });
+    render(<ComposerView />);
+    expect(screen.getByRole('form', { name: 'Pris saknas' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Material/), { target: { value: '500' } });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Spara pris' })); });
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Pris saknas' })).toBeNull());
+    expect(screen.getByRole('form', { name: 'Välj pris' })).toBeTruthy();
+    expect((screen.getByLabelText('AI-förslag till svar') as HTMLTextAreaElement).value).toBe(PERSON);
   });
 });

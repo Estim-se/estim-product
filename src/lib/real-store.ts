@@ -24,7 +24,8 @@ import {
   type QuoteSaveBase,
   type QuoteSaveRefusal,
 } from "./portal-choice";
-import { HOLD_REFUSED, holdBeforeRewrite, holdFor, holdPart, personDraftKeepOn } from "./person-draft";
+import { HOLD_REFUSED, holdBeforeRewrite, holdFor, holdPart, holdWarnings, personDraftKeepOn } from "./person-draft";
+import { PRICE_CHOICE_PREFIX } from "./price-choice";
 import { settledHoldKey } from "./draft-boxes";
 
 // AI steps are injected so the store stays testable without network access.
@@ -616,10 +617,14 @@ export function createRealStore() {
     return "ok";
   }
   // IP-H (C1.10): the box above a person's text was answered; it does not come back for this hold (draftBoxes).
-  const settleHold = (id: string) => {
+  // `kind`: the price choice answers its "Välj pris" lines; the price box and "Gör ni detta?" answer the others.
+  const settleHold = (id: string, kind: "price" | "choice") => {
     const hold = holdFor(data?.draftHolds, id);
     if (!hold) return;
-    boxValues.set(settledHoldKey(id, hold.held_at), true);
+    const key = settledHoldKey(id, hold.held_at);
+    const lines = holdWarnings(hold).filter((w) => (kind === "choice") === w.startsWith(PRICE_CHOICE_PREFIX));
+    const before = (boxValues.get(key) as string[] | undefined) ?? [];
+    boxValues.set(key, [...new Set([...before, ...lines])]);
     // A new snapshot, so the views read the mark (the draft itself may not change).
     state = { ...state };
     notify();
@@ -648,7 +653,7 @@ export function createRealStore() {
       }
       const out = await actions_runRequest(id, decline, write && !keepPerson);
       if (out !== "ok") throw new Error(out === "refused" ? "refused" : "ai_failed");
-      if (keepPerson) settleHold(id);
+      if (keepPerson) settleHold(id, "price");
     } finally {
       endOp(id, op);
       patchDraft(id, (x) => (x.busy ? { ...x, busy: false } : x));
@@ -671,7 +676,7 @@ export function createRealStore() {
       await withTimeout(ai.interpret(id, choices));
       if (keep) await persist({ kind: "thread", id, status: "svar" });
       else await withTimeout(ai.write(id, d?.v ?? "std", d?.ch === "sms" || d?.ch === "wa" ? d.ch : "email"));
-      if (personKeeps(id)) settleHold(id);
+      if (personKeeps(id)) settleHold(id, "choice");
     } catch {
       await aiFailed(id);
       throw new Error("price choice failed");

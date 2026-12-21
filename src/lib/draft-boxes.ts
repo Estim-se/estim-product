@@ -4,7 +4,7 @@
 // (C1.10). The box then stands above the person's text, which is never changed. Pure; no network.
 import { canUseAiDraft } from './can-use-ai-draft';
 import { jobAskVisible } from './job-bank';
-import { activeNamed, priceGapVisible } from './price-gap';
+import { PRICE_GAP_PREFIX, activeNamed, priceGapVisible } from './price-gap';
 import { priceChoiceVisible } from './price-choice';
 import { holdFor, personDraftBox, personDraftKeepOn, type DraftHoldRow, type ShownMessage } from './person-draft';
 import type { featurePartVisible } from './feature-flag';
@@ -20,9 +20,11 @@ type WorkspaceLike = Parameters<typeof featurePartVisible>[0] & {
 };
 
 /**
- * The store's mark that a box above a person's text was answered for this hold (realStore.boxValues). The hold's
- * warnings are not rewritten when no reply is written, so without the mark the same box would come back after the
- * reload, and with PRICE_BEFORE_NEW_JOB keep Skicka locked until the customer wrote again.
+ * The store's record of the hold's warning lines a box above a person's text has answered (realStore.boxValues, a
+ * list of lines, per thread and hold). The hold's warnings are not rewritten when no reply is written, so without it
+ * the same box would come back after the reload, and with PRICE_BEFORE_NEW_JOB keep Skicka locked until the customer
+ * wrote again. Keyed on the lines, not the hold alone: the next box of the same hold (the price choice after the
+ * price) still shows, and a line the hold gains later shows too.
  */
 export const settledHoldKey = (threadId: string, heldAt: string) => `settled-hold\u0001${threadId}\u0001${heldAt}`;
 type DraftLike = { text: string; edited?: boolean | undefined; manual?: boolean | undefined; warn?: readonly string[] | undefined } | undefined | null;
@@ -64,11 +66,11 @@ export function draftBoxes(
   const hold = holdFor(workspace?.data?.draftHolds, thread.id);
   const info = personDraftBox(personDraftKeepOn(workspace, thread.ch), hold, draft, thread.msgs);
   if (info?.kind !== 'kept' || !hold) return NONE;
-  // Answered in this visit: the box does not come back for this hold.
-  if (workspace?.realStore?.boxValues?.get<boolean>(settledHoldKey(thread.id, hold.held_at))) return NONE;
-  const held = pick(workspace, thread.ch, { text: '', warn: info.warnings });
-  // A price the list now has (saved here or elsewhere) is not missing any more.
-  const gap = held.gap.filter(name => !activeNamed(name, workspace?.data?.moments));
-  const out = { ...held, gap, choice: gap.length ? [] : held.choice };
-  return out.jobAsk.length || out.gap.length || out.choice.length ? { ...out, overPerson: true } : NONE;
+  // Lines answered in this visit, and a missing price the list now has (saved here or elsewhere), are not asked again;
+  // the next box comes from what is left (the price choice once the price is answered).
+  const answered = workspace?.realStore?.boxValues?.get<readonly string[]>(settledHoldKey(thread.id, hold.held_at)) ?? [];
+  const moments = workspace?.data?.moments;
+  const open = info.warnings.filter(w => !answered.includes(w) && !(w.startsWith(PRICE_GAP_PREFIX) && activeNamed(w.slice(PRICE_GAP_PREFIX.length).trim(), moments)));
+  const held = pick(workspace, thread.ch, { text: '', warn: open });
+  return held.jobAsk.length || held.gap.length || held.choice.length ? { ...held, overPerson: true } : NONE;
 }
