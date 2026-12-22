@@ -277,3 +277,48 @@ Deno.test("notify: case choice notice only when CASES covers email and the empty
   const both = await run(choiceDraft({ warnings: [CASE_CHOICE_WAIT, "Pris saknas: Dimmer"] }), { CASES: "email", PRICE_GAP_BOX: "email" });
   assertEquals(both.mails.map((m) => m.subject), [SUBJECT]);
 });
+
+Deno.test("notify: IP_NOTIFY_RULES covering email follows the inbox worker's rules", async () => {
+  const run = async (drafts: Row[], vars: Record<string, string>, extra: Record<string, Row[]> = {}) => {
+    const db = notifyDb({ drafts, ...extra });
+    const bodies: string[] = [];
+    const before = Deno.env.get("IP_NOTIFY_RULES");
+    Deno.env.delete("IP_NOTIFY_RULES");
+    try {
+      await withFetch((_url, init) => { bodies.push(String(init?.body)); return Response.json({ data: { id: "s1" } }); },
+        () => notifyDraftReady(asClient(db), "c1", "t1", "j1"), vars);
+    } finally { if (before === undefined) Deno.env.delete("IP_NOTIFY_RULES"); else Deno.env.set("IP_NOTIFY_RULES", before); }
+    return { db, mails: bodies.map((b) => JSON.parse(b) as { subject: string; body: string }) };
+  };
+  const draft = (over: Row = {}): Row[] => [{ thread_id: "t1", company_id: "c1", text: "Utkast", warnings: [], edited: false, ...over }];
+  const queued = (mode: string): Record<string, Row[]> => ({
+    channel_autoreply_jobs: [{ company_id: "c1", thread_id: "t1", status: "pending", due_at: "2026-12-08T13:30:00.000Z" }],
+    company_channel_autoreply: [{ company_id: "c1", channel: "email", mode }],
+  });
+
+  // Unset, off or WhatsApp only: exactly today's calls and notice, also with a person's draft or a queued reply.
+  const today = await run(draft({ edited: true }), {}, queued("always"));
+  for (const vars of [{ IP_NOTIFY_RULES: "off" }, { IP_NOTIFY_RULES: "whatsapp" }] as Record<string, string>[]) {
+    const r = await run(draft({ edited: true }), vars, queued("always"));
+    const calls = (c: string[]) => c.map((x) => x.replace(/\d{4}-\d\d-\d\dT[\d:.]+Z/g, "T"));
+    assertEquals(calls(r.db.calls), calls(today.db.calls), JSON.stringify(vars));
+    assertEquals(r.mails, today.mails, JSON.stringify(vars));
+  }
+  assertEquals(today.mails.map((m) => m.subject), ["Nytt svarsutkast väntar på dig"]);
+
+  const on = { IP_NOTIFY_RULES: "email" };
+  // Sent once, right after the AI: never skipped for a person's kept draft or a queued reply (both may need a person).
+  assertEquals((await run(draft({ edited: true }), on)).mails.length, 1, "a person's kept draft is still announced");
+  for (const mode of ["always", "deadline"]) {
+    const r = await run(draft(), on, queued(mode));
+    assertEquals(r.mails.length, 1, mode);
+    assert(r.mails[0]!.body.includes("estim svarar automatiskt den 8 dec kl 14:30 om ingen har svarat."), `${mode} note with its date`);
+  }
+  const deadline = await run(draft(), on, queued("deadline"));
+  assert(!deadline.mails[0]!.body.includes("Inget har skickats"), "no 'Inget har skickats' when a reply is queued");
+  assert(deadline.mails[0]!.body.includes('href="https://app.example/inkorg?konversation=t1"'), "button opens the conversation");
+  const ask = await run(draft({ text: "", warnings: ["Gör ni detta: Solceller"] }), on);
+  assertEquals(ask.mails.map((m) => m.subject), ["Gör ni detta? Svara i estim så att AI:n kan fortsätta"]);
+  assert(!ask.mails[0]!.body.includes("Solceller"), "no work names or customer text");
+  assertEquals(((ask.db.tables["audit_log"]!.find((a) => a["event"] === "Notis skickad")!)["after"] as Row)["kind"], "job_ask");
+});
