@@ -30,6 +30,7 @@ import { Route as KundvyCompanyIdRouteImport } from './routes/kundvy.$companyId'
 import { Route as OffertTokenRouteImport } from './routes/offert.$token'
 import { Route as ApiPublicAccountRetentionRouteImport } from './routes/api/public/account-retention'
 import { Route as ApiPublicChannelAutoreplyWorkerRouteImport } from './routes/api/public/channel-autoreply-worker'
+import { Route as ApiPublicConnectionRemindersWorkerRouteImport } from './routes/api/public/connection-reminders-worker'
 import { Route as ApiPublicInboxNotifyWorkerRouteImport } from './routes/api/public/inbox-notify-worker'
 import { Route as ApiPublicQuotePdfRouteImport } from './routes/api/public/quote-pdf'
 import { Route as ApiPublicReceiveMessageRouteImport } from './routes/api/public/receive-message'
@@ -144,6 +145,12 @@ const ApiPublicChannelAutoreplyWorkerRoute =
     path: '/api/public/channel-autoreply-worker',
     getParentRoute: () => rootRouteImport,
   } as any)
+const ApiPublicConnectionRemindersWorkerRoute =
+  ApiPublicConnectionRemindersWorkerRouteImport.update({
+    id: '/api/public/connection-reminders-worker',
+    path: '/api/public/connection-reminders-worker',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 const ApiPublicInboxNotifyWorkerRoute =
   ApiPublicInboxNotifyWorkerRouteImport.update({
     id: '/api/public/inbox-notify-worker',
@@ -198,6 +205,7 @@ export interface FileRoutesByFullPath {
   '/offert/$token': typeof OffertTokenRoute
   '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
   '/api/public/channel-autoreply-worker': typeof ApiPublicChannelAutoreplyWorkerRoute
+  '/api/public/connection-reminders-worker': typeof ApiPublicConnectionRemindersWorkerRoute
   '/api/public/inbox-notify-worker': typeof ApiPublicInboxNotifyWorkerRoute
   '/api/public/quote-pdf': typeof ApiPublicQuotePdfRoute
   '/api/public/receive-message': typeof ApiPublicReceiveMessageRoute
@@ -227,6 +235,7 @@ export interface FileRoutesByTo {
   '/offert/$token': typeof OffertTokenRoute
   '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
   '/api/public/channel-autoreply-worker': typeof ApiPublicChannelAutoreplyWorkerRoute
+  '/api/public/connection-reminders-worker': typeof ApiPublicConnectionRemindersWorkerRoute
   '/api/public/inbox-notify-worker': typeof ApiPublicInboxNotifyWorkerRoute
   '/api/public/quote-pdf': typeof ApiPublicQuotePdfRoute
   '/api/public/receive-message': typeof ApiPublicReceiveMessageRoute
@@ -257,6 +266,7 @@ export interface FileRoutesById {
   '/offert/$token': typeof OffertTokenRoute
   '/api/public/account-retention': typeof ApiPublicAccountRetentionRoute
   '/api/public/channel-autoreply-worker': typeof ApiPublicChannelAutoreplyWorkerRoute
+  '/api/public/connection-reminders-worker': typeof ApiPublicConnectionRemindersWorkerRoute
   '/api/public/inbox-notify-worker': typeof ApiPublicInboxNotifyWorkerRoute
   '/api/public/quote-pdf': typeof ApiPublicQuotePdfRoute
   '/api/public/receive-message': typeof ApiPublicReceiveMessageRoute
@@ -288,6 +298,7 @@ export interface FileRouteTypes {
     | '/offert/$token'
     | '/api/public/account-retention'
     | '/api/public/channel-autoreply-worker'
+    | '/api/public/connection-reminders-worker'
     | '/api/public/inbox-notify-worker'
     | '/api/public/quote-pdf'
     | '/api/public/receive-message'
@@ -317,6 +328,7 @@ export interface FileRouteTypes {
     | '/offert/$token'
     | '/api/public/account-retention'
     | '/api/public/channel-autoreply-worker'
+    | '/api/public/connection-reminders-worker'
     | '/api/public/inbox-notify-worker'
     | '/api/public/quote-pdf'
     | '/api/public/receive-message'
@@ -346,6 +358,7 @@ export interface FileRouteTypes {
     | '/offert/$token'
     | '/api/public/account-retention'
     | '/api/public/channel-autoreply-worker'
+    | '/api/public/connection-reminders-worker'
     | '/api/public/inbox-notify-worker'
     | '/api/public/quote-pdf'
     | '/api/public/receive-message'
@@ -375,6 +388,7 @@ export interface RootRouteChildren {
   OffertTokenRoute: typeof OffertTokenRoute
   ApiPublicAccountRetentionRoute: typeof ApiPublicAccountRetentionRoute
   ApiPublicChannelAutoreplyWorkerRoute: typeof ApiPublicChannelAutoreplyWorkerRoute
+  ApiPublicConnectionRemindersWorkerRoute: typeof ApiPublicConnectionRemindersWorkerRoute
   ApiPublicInboxNotifyWorkerRoute: typeof ApiPublicInboxNotifyWorkerRoute
   ApiPublicQuotePdfRoute: typeof ApiPublicQuotePdfRoute
   ApiPublicReceiveMessageRoute: typeof ApiPublicReceiveMessageRoute
@@ -532,6 +546,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiPublicChannelAutoreplyWorkerRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/public/connection-reminders-worker': {
+      id: '/api/public/connection-reminders-worker'
+      path: '/api/public/connection-reminders-worker'
+      fullPath: '/api/public/connection-reminders-worker'
+      preLoaderRoute: typeof ApiPublicConnectionRemindersWorkerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/public/inbox-notify-worker': {
       id: '/api/public/inbox-notify-worker'
       path: '/api/public/inbox-notify-worker'
@@ -608,6 +629,8 @@ const rootRouteChildren: RootRouteChildren = {
   OffertTokenRoute: OffertTokenRoute,
   ApiPublicAccountRetentionRoute: ApiPublicAccountRetentionRoute,
   ApiPublicChannelAutoreplyWorkerRoute: ApiPublicChannelAutoreplyWorkerRoute,
+  ApiPublicConnectionRemindersWorkerRoute:
+    ApiPublicConnectionRemindersWorkerRoute,
   ApiPublicInboxNotifyWorkerRoute: ApiPublicInboxNotifyWorkerRoute,
   ApiPublicQuotePdfRoute: ApiPublicQuotePdfRoute,
   ApiPublicReceiveMessageRoute: ApiPublicReceiveMessageRoute,

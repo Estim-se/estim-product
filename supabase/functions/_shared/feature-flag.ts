@@ -113,6 +113,11 @@ export const FEATURE_FLAGS = {
   // Display only (src/lib/inbox-notify.ts): in the notice mail "Pris saknas" the missing prices and the button
   // "Lägg till pris" come before the customer's message, in the HTML and the text version alike.
   PRICE_NOTICE_FIRST: { label: 'Notismejlet "Pris saknas": priserna och knappen före kundens meddelande', group: 'Notismejl', added: '2026-12-16' },
+  // IP-C (src/lib/inbox-notify*.ts, supabase/functions/_shared/notify.ts, src/lib/connection-reminders*.ts): notice mails
+  // only when a person is needed. A delivered auto-reply sends no mail (a failed one a red mail), a new request one short
+  // mail even in auto mode, job-bank and case questions their own mail, and mailbox-lost reminders after 1, 3, 6, 11, 21
+  // and 41 days. The part is the thread's channel (form threads keep today's notices); the reminders follow `email`.
+  IP_NOTIFY_RULES: { label: 'Notismejl bara när en person behövs: inget mejl efter ett skickat autosvar', group: 'Notismejl', added: '2026-12-21', parts: ['email', 'whatsapp'] },
   // Display only (src/lib/own-draft.ts, composer.tsx, v2/inbox-v2.tsx): a draft a person writes from an empty box
   // shows no "Väntar på dig", neither as the label in the draft's heading nor in the folded "Svarsutkast" row.
   OWN_DRAFT_NO_LABEL: { label: 'Inget "Väntar på dig" på ett utkast man skriver själv', group: 'Inkorgen', added: '2026-12-16' },
