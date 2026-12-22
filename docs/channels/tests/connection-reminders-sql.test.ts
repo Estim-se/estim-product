@@ -102,6 +102,27 @@ describe("connection reminders SQL", () => {
     expect(await claim("s1", 1, c, "Notis skickad")).toBe("ok");
   });
 
+  it("old duplicate reminder rows make the build fail and leave an invalid index; the given dedupe query fixes it", async () => {
+    const fresh = new PGlite();
+    await fresh.exec(STUBS);
+    const c = "11111111-1111-4111-8111-111111111111";
+    await fresh.exec(`INSERT INTO public.audit_log(company_id, event, after, created_at) VALUES
+      ('${c}', 'Koppla-om-påminnelse skickad', '{"series":"s1","step":1}', now() - interval '2 days'),
+      ('${c}', 'Koppla-om-påminnelse skickad', '{"series":"s1","step":1}', now() - interval '1 day'),
+      ('${c}', 'Koppla-om-påminnelse skickad', '{"series":"s1","step":2}', now());`);
+    await expect(fresh.query(indexStatement)).rejects.toThrow(/could not create unique index|duplicate/);
+    const valid = async () => (await fresh.query<{ v: boolean }>("SELECT indisvalid v FROM pg_index WHERE indexrelid = 'public.audit_log_reconnect_reminder_step'::regclass")).rows[0]?.v;
+    expect(await valid()).toBe(false);
+    const dedupe = sql.match(/--\s+(DELETE FROM public\.audit_log a[\s\S]*?;)/)![1]!.split("\n").map((l) => l.replace(/^--\s*/, "")).join("\n");
+    await fresh.query("DROP INDEX CONCURRENTLY public.audit_log_reconnect_reminder_step");
+    await fresh.exec(dedupe);
+    await fresh.query(indexStatement);
+    expect(await valid()).toBe(true);
+    const left = await fresh.query<{ step: string; n: number }>("SELECT after->>'step' step, count(*)::int n FROM public.audit_log GROUP BY 1 ORDER BY 1");
+    expect(left.rows).toEqual([{ step: "1", n: 1 }, { step: "2", n: 1 }]);
+    await fresh.close();
+  });
+
   it("the route and the file use the same header and secret names", () => {
     const route = file("src/routes/api/public/connection-reminders-worker.ts");
     expect(route).toContain("'x-estim-connection-reminders-secret'");

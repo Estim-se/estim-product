@@ -206,6 +206,24 @@ describe('runConnectionReminders', () => {
     expect(await runConnectionReminders(deps)).toMatchObject({ mails: 0 });
   });
 
+  it('the owners about to be mailed are in the claim while it sends; after a crash they are never mailed again', async () => {
+    const { db, deps } = setup();
+    db.lost(3.2);
+    let atSend: unknown = null;
+    deps.send.mockImplementation(async () => { atSend = (db.tables['audit_log']!.find(a => a['event'] === 'Koppla-om-påminnelse skickad')!['after'] as Row)['pending']; return 'id'; });
+    await runConnectionReminders(deps);
+    expect(atSend).toEqual(['u1']);
+    expect(db.tables['audit_log']!.find(a => a['event'] === 'Koppla-om-påminnelse skickad')!['after']).not.toHaveProperty('pending');
+    // A claim a crashed run left with its pending owners: an hour later they count as uncertain, not as free.
+    const crashed = setup();
+    crashed.db.tables['company_members']!.push({ company_id: 'c1', user_id: 'u3', role: 'ägare' });
+    crashed.db.lost(3.2);
+    crashed.db.tables['audit_log']!.push({ id: 'x', company_id: 'c1', event: 'Koppla-om-påminnelse skickad', created_at: new Date(NOW - 2 * 3_600_000).toISOString(), after: { series: daysAgo(3.2), step: 2, pending: ['u1'] } });
+    expect(await runConnectionReminders(crashed.deps)).toMatchObject({ mails: 1 });
+    expect(crashed.sent.map(m => m.to)).toEqual(['u3@firma.se']);
+    expect(crashed.db.tables['audit_log']!.find(a => a['id'] === 'x')!['after']).toMatchObject({ sent: ['u3'], uncertain: ['u1'] });
+  });
+
   it('a claim left without its recipient list (crash, failed release) is retried after an hour, not before', async () => {
     const fresh = setup();
     fresh.db.lost(3.2);

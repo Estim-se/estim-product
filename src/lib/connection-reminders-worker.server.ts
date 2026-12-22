@@ -106,8 +106,9 @@ export async function runConnectionReminders(deps: ConnectionRemindersDeps): Pro
       .filter(r => r.after?.['series'] === startedIso && typeof r.after?.['step'] === 'number');
     let step = dueStep(lostAt, claims.map(r => r.after!['step'] as number), now);
     // No new step due: finish the latest one for owners it did not reach (after.sent lists who got it, after.uncertain
-    // whose send may have gone through). A claim without a mail count is a run still sending, or, after
-    // STALE_CLAIM_MS, a crash or a failed release: treated as free and retried for all.
+    // whose send may have gone through). after.pending lists the owners a run was about to mail: written before the
+    // sends and removed by the final update, so after a crash or a failed update they count as uncertain and are never
+    // mailed again. A claim without a mail count is a run still sending, or, after STALE_CLAIM_MS, one that stopped.
     let retry: { id: string; done: Set<string>; uncertain: string[]; mails: number } | null = null;
     if (step === null) {
       const last = [...claims].sort((a, b) => (b.after!['step'] as number) - (a.after!['step'] as number))[0];
@@ -116,7 +117,7 @@ export async function runConnectionReminders(deps: ConnectionRemindersDeps): Pro
       if (!counted && now - Date.parse(last.created_at) < STALE_CLAIM_MS) continue;
       const ids = (v: unknown) => (Array.isArray(v) ? v.filter((u): u is string => typeof u === 'string') : []);
       const done = counted ? ids(last.after!['sent']) : [];
-      const uncertain = counted ? ids(last.after!['uncertain']) : [];
+      const uncertain = [...new Set([...(counted ? ids(last.after!['uncertain']) : []), ...ids(last.after!['pending'])])];
       step = last.after!['step'] as number;
       retry = { id: last.id, done: new Set([...done, ...uncertain]), uncertain, mails: counted ? last.after!['mails'] as number : 0 };
     }
@@ -153,13 +154,21 @@ export async function runConnectionReminders(deps: ConnectionRemindersDeps): Pro
     // run has it. Without the index (SQL not applied yet) the daily schedule is the only guard. A retry reuses its row.
     const after = { series: startedIso, step, transport: 'resend' };
     let claimId: string | null = retry?.id ?? null;
+    const pending = targets.map(r => r.userId);
     if (!retry) {
-      const claim = await db.from('audit_log').insert({ company_id: companyId, event: REMINDER_EVENT, after }).select('id').maybeSingle();
+      const claim = await db.from('audit_log').insert({ company_id: companyId, event: REMINDER_EVENT, after: { ...after, pending } }).select('id').maybeSingle();
       if (claim.error) {
         if ((claim.error as { code?: string }).code !== '23505') console.error('[connection-reminders]', { code: 'claim-failed' });
         continue;
       }
       claimId = (claim.data as { id?: string } | null)?.id ?? null;
+    } else {
+      // The owners about to be mailed go into the row first; if this fails, nobody is mailed now.
+      const mark = await db.from('audit_log').update({ after: {
+        ...after, mails: retry.mails, sent: [...retry.done].filter(u => !retry!.uncertain.includes(u)),
+        ...(retry.uncertain.length ? { uncertain: retry.uncertain } : {}), pending,
+      } }).eq('id', retry.id);
+      if (mark.error) { console.error('[connection-reminders]', { code: 'pending-failed' }); continue; }
     }
     const mailbox = String((conn.data as { email?: unknown } | null)?.email ?? '');
     const mail = reminderMail({ step, days: elapsedDays(lostAt, now), mailbox, companyName: (company.data as { name?: string } | null)?.name, reconnectUrl: `${url}/kanaler` });
@@ -186,12 +195,14 @@ export async function runConnectionReminders(deps: ConnectionRemindersDeps): Pro
       }
     }
     if (!claimId) { result.mails += mails; if (mails) result.reminders++; continue; }
-    if (!mails && !uncertain.length) {
-      if (retry) continue; // the row keeps its list; the next run tries the missing owners again
-      // Nobody got it: give the step back so the next daily run tries again. If the delete fails, the claim without
-      // a recipient list is retried after STALE_CLAIM_MS.
+    if (!mails && !uncertain.length && !retry) {
+      // Nobody got it, for sure: give the step back so the next daily run tries again. If the delete fails, the row
+      // is rewritten without its pending list, so the owners are tried again on the next run instead of never.
       const undo = await db.from('audit_log').delete().eq('id', claimId);
-      if (undo.error) console.error('[connection-reminders]', { code: 'release-failed' });
+      if (undo.error) {
+        console.error('[connection-reminders]', { code: 'release-failed' });
+        await db.from('audit_log').update({ after: { ...after, mails: 0, sent: [] } }).eq('id', claimId);
+      }
       continue;
     }
     if (!retry && mails) result.reminders++;

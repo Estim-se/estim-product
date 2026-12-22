@@ -24,6 +24,12 @@ CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS audit_log_reconnect_reminder_step
 
 -- 0b. Must return true. false means a failed build left an invalid index that IF NOT EXISTS would silently keep: run
 --     DROP INDEX CONCURRENTLY public.audit_log_reconnect_reminder_step; on its own, then 0a again.
+--     The build fails when audit_log already holds duplicate reminder rows (the worker ran with the flag before the
+--     index existed). Then keep the oldest row of each (company, series, step) and build again:
+--       DELETE FROM public.audit_log a USING public.audit_log b
+--        WHERE a.event = 'Koppla-om-påminnelse skickad' AND b.event = a.event AND a.user_id IS NULL AND b.user_id IS NULL
+--          AND a.company_id = b.company_id AND a.after->>'series' = b.after->>'series' AND a.after->>'step' = b.after->>'step'
+--          AND (a.created_at, a.id) > (b.created_at, b.id);
 SELECT indisvalid FROM pg_index WHERE indexrelid = 'public.audit_log_reconnect_reminder_step'::regclass;
 
 -- Steps 1-2 (may run together).
